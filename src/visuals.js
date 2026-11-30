@@ -1955,7 +1955,7 @@ DEMON.ghoulHead = () => {
 		bll("eye", [.062, .065, -.135], .022, .018, .014, { seg: 6 }),
 		bll("skin", [-.095, .0, -.085], .04, .038, .04, { seg: 6 }),
 		bll("skin", [.095, .0, -.085], .04, .038, .04, { seg: 6 }),
-		bll("dark", [0, .02, -.145], .016, .022, .012, { seg: 5 }),
+		bll("dark", [0, .02, -.132], .016, .022, .014, { seg: 5 }),
 		// gaping mouth and slack jaw
 		p("dark", "box", .15, .085, .13, 0, -.075, -.085),
 		p("skin", "box", .17, .05, .19, 0, -.14, -.045, .28, 0, 0),
@@ -2778,8 +2778,84 @@ function getMergedSpecsGeometries(cacheKey, specs, bulk) {
 	partGeoCache.set(cacheKey, merged);
 	return merged;
 }
+/**
+* Joint sockets: a ball on BOTH sides of every joint, centred exactly on the joint's pivot, so body parts
+* always overlap however they swing (no visible gaps at neck, shoulders, hips or wing roots).
+* Purely visual: hitboxes (BASE_SKELETON) are untouched. Applies to every enemy type automatically.
+*/
+var JOINT_CAP_SCALE = { head: .6, armL: .85, armR: .85, legL: .8, legR: .8, wingL: .9, wingR: .9 };
+function specRadius(sp) {
+	if (sp.kind === "tri") return 0;
+	if (sp.kind === "cyl") return Math.min(sp.sx, sp.sz) * .5 * Math.max(.6, Math.min(1, sp.topScale ?? 1));
+	if (sp.kind === "cone") return Math.min(sp.sx, sp.sz) * .3;
+	if (sp.kind === "torus") return sp.tube ?? sp.sx * .24;
+	return Math.min(sp.sx, sp.sy, sp.sz) * .5;
+}
+function jointCapSpecs(type, part, specs) {
+	const sk = getSkeleton(type);
+	const bulk = ENEMY_SCALE[type].bulk;
+	// joint position in this part's model coordinates (model coords are scaled by bulk on x/z later)
+	const localOf = (owner, pt) => {
+		const rc = sk[owner].rc;
+		return [(pt[0] - rc[0]) / bulk, pt[1] - rc[1], (pt[2] - rc[2]) / bulk];
+	};
+	const nearest = (pt) => {
+		let best = null, bd = 1e9;
+		for (const sp of specs) {
+			if (sp.slot === "eye" || sp.kind === "tri") continue;
+			const r = specRadius(sp);
+			if (r < .03) continue;
+			const d = Math.hypot(sp.x - pt[0], sp.y - pt[1], sp.z - pt[2]) - r;
+			if (d < bd) {
+				bd = d;
+				best = { slot: sp.slot, r };
+			}
+		}
+		return best || { slot: "skin", r: .1 };
+	};
+	// the biggest body piece closest to a point: the socket bridges back into it
+	const anchorOf = (pt) => {
+		let best = null, bd = 1e9;
+		for (const sp of specs) {
+			if (sp.slot === "eye" || sp.kind === "tri" || specRadius(sp) < .08) continue;
+			const d = Math.hypot(sp.x - pt[0], sp.y - pt[1], sp.z - pt[2]);
+			if (d < bd) {
+				bd = d;
+				best = [sp.x, sp.y, sp.z];
+			}
+		}
+		return best;
+	};
+	const caps = [];
+	const add = (pt, scale, bridge = false) => {
+		const n = nearest(pt);
+		const r = Math.max(.06, Math.min(.16, n.r * scale));
+		caps.push(bll(n.slot, pt, r, r, r, { seg: 10 }));
+		const a = bridge && anchorOf(pt);
+		if (a && Math.hypot(a[0] - pt[0], a[1] - pt[1], a[2] - pt[2]) > .02) caps.push(lmb(n.slot, pt, a, r * .9, r, { seg: 9 }));
+	};
+	if (part === "torso") {
+		// head and arms hang off the torso group at (joint - HIP_JOINT); legs hang off the body root
+		const tj = sk.torso.j, trc = sk.torso.rc;
+		for (const q of ["head", "armL", "armR"]) {
+			const j = sk[q].j;
+			const pt = [(j[0] - HIP_JOINT[0] - (trc[0] - tj[0])) / bulk, j[1] - HIP_JOINT[1] - (trc[1] - tj[1]), (j[2] - HIP_JOINT[2] - (trc[2] - tj[2])) / bulk];
+			if (q === "head" && type === "fiend") {
+				pt[1] += .1;
+				pt[2] -= .06 / bulk;
+			}
+			add(pt, JOINT_CAP_SCALE[q], true);
+		}
+		for (const q of ["legL", "legR"]) add(localOf("torso", sk[q].j), JOINT_CAP_SCALE[q], true);
+		if (FLYERS[type]) for (const s of [-1, 1]) add([s * .45, .42, .22], JOINT_CAP_SCALE.wingL, true);
+	} else if (part === "wingL" || part === "wingR") {
+		add([(part === "wingL" ? -1 : 1) * .45, .42, .22], JOINT_CAP_SCALE[part]);
+	} else if (sk[part]) add(localOf(part, sk[part].j), JOINT_CAP_SCALE[part] ?? .8);
+	return caps;
+}
 function getPartGeometries(type, part) {
-	return getMergedSpecsGeometries(`${type}|${part}`, PART_BLUEPRINTS[type][part], ENEMY_SCALE[type].bulk);
+	const specs = PART_BLUEPRINTS[type][part];
+	return getMergedSpecsGeometries(`${type}|${part}`, [...specs, ...jointCapSpecs(type, part, specs)], ENEMY_SCALE[type].bulk);
 }
 function getKnightArmorGeometries(part) {
 	return getMergedSpecsGeometries(`knight_armor|${part}`, KNIGHT_ARMOR_BLUEPRINTS[part], ENEMY_SCALE.knight.bulk);

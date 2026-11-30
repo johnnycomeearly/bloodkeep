@@ -41,6 +41,7 @@ greybox = flat boxes (shows hitboxes), textured = full look. build.mjs only repl
 - Build them in the detailed "DEMON" style, like the existing cast: helpers `lmb` (tapered limb), `bll` (ball), `spk` (spike/claw/tooth), `crv` (curved horn/tail), `flap`, `tri` (thin triangle: wing skin, feathers, cloaks), `tuftRing` (fur/feather tufts), `hArm`/`hLeg` (full arm/leg with joints, claws, toes). Never plain stacked boxes/cylinders.
 - Each enemy needs a clear silhouette and character details: face (eyes in `eye` slot, teeth/fangs, nose/beak), claws/talons, horns/ears/spikes where they fit, clothing/armor/fur detail, and its weapon kept where its attack animation expects it.
 - Use the material slots `skin, cloth, bone, dark, eye, metal, wood` (textures set per type in `SLOT_TEXTURES`). Keep hitboxes (BASE_SKELETON in constants.js) unchanged; models stay roughly inside each part's box.
+- No gaps: `getPartGeometries` automatically adds joint sockets (`jointCapSpecs`): a ball on both sides of every pivot (neck, shoulders, hips, wing roots) plus a bridge into the body. Head/arms hang off the torso group at (joint - HIP_JOINT). Keep pieces inside a part touching each other. Measure with a gap check (min distance between part meshes over idle + walk poses) after any model change.
 - Check it: render front/angled/side screenshots in the built game, plus a fight/dismember/kill test with no console errors.
 
 ## Testing tips
