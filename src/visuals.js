@@ -226,7 +226,7 @@ var VertexLitMaterial = class extends MeshLambertMaterial {
 };
 var POINT_POOL = 10;
 var SPOT_POOL = 6;
-var TORCH_RANGE = 15;
+var TORCH_RANGE = 21;
 var LightRig = class {
 	constructor() {
 		this.group = new Group();
@@ -245,7 +245,7 @@ var LightRig = class {
 			this.spots.push(l);
 		}
 		// the player's own lantern glow, so the area right around you is never pitch black
-		this.lantern = new PointLight(new Color(1, .78, .52), 0, 12, 2);
+		this.lantern = new PointLight(new Color(1, .82, .62), 0, 24, 2);
 		// moonlight: a wide spotlight high above the player while outdoors
 		this.moon = new SpotLight(new Color(.55, .65, 1), 0, 90, .9, .7, 0);
 		this.moon.target = new Object3D();
@@ -316,7 +316,7 @@ var LightRig = class {
 		for (let k = 0; k < nb; k++) {
 			const { t } = braz[k], l = this.points[pi++];
 			const fl = torchFlicker(time, t.x * .37 + t.z * .71);
-			const it = (t.lantern ? 20 : 26) * t.intensity * fl * fadeAt(braz, nb, k);
+			const it = (t.lantern ? 34 : 46) * t.intensity * fl * fadeAt(braz, nb, k);
 			const ly = t.lantern ? t.y : (t.baseY ?? t.y - 1.35) + 1.7;
 			l.position.set(t.x, ly, t.z);
 			l.color.setRGB(t.color[0], t.color[1], t.color[2]);
@@ -334,7 +334,7 @@ var LightRig = class {
 			}
 			const { t } = wall[k];
 			const fl = t.moon ? 1 : torchFlicker(time, t.x * .37 + t.z * .71);
-			const it = (t.moon ? 140 : 30) * t.intensity * fl * fadeAt(wall, ns, k);
+			const it = (t.moon ? 190 : 52) * t.intensity * fl * fadeAt(wall, ns, k);
 			const sx = t.x + t.nx * .45, sy = t.y + .35, sz = t.z + t.nz * .45;
 			l.position.set(sx, sy, sz);
 			// moonlight falls in a narrower, longer beam angled down into the tower
@@ -348,13 +348,13 @@ var LightRig = class {
 		}
 		// ---- the player's lantern and the moon ----
 		this.lantern.position.set(px, py + .15, pz);
-		this.lantern.intensity = 6;
-		this.active.push({ x: px, y: py + .15, z: pz, r: 1, g: .78, b: .52, i: 6, range: 12 });
+		this.lantern.intensity = 32;
+		this.active.push({ x: px, y: py + .15, z: pz, r: 1, g: .82, b: .62, i: 32, range: 24 });
 		const out = level.isOutdoorAt(px, pz) ? 1 : 0;
 		this.outdoor += (out - this.outdoor) * Math.min(1, dt * 3);
 		this.moon.position.set(px + 6, py + 30, pz + 4);
 		this.moon.target.position.set(px, py - 2, pz);
-		this.moon.intensity = 1.5 * this.outdoor;
+		this.moon.intensity = 3.2 * this.outdoor;
 	}
 	/**
 	* What the live lights add up to at a point. Only for things that cannot take part in real lighting
@@ -1477,7 +1477,7 @@ function createRetroMaterial(opts) {
 		uEmissive: { value: opts.emissive || 0 }
 	};
 	const mat = new VertexLitMaterial({
-		map: opts.map,
+		map: opts.map ?? null,
 		color: new Color(tint[0], tint[1], tint[2]),
 		roughness: opts.roughness ?? .84,
 		metalness: opts.metalness ?? .05,
@@ -8585,7 +8585,7 @@ var GameRenderer = class {
 		this.shadowsEnabled = false;
 		this.renderer.outputColorSpace = SRGBColorSpace;
 		this.renderer.toneMapping = GREYBOX_MODE ? 0 : 4;
-		this.renderer.toneMappingExposure = 1.18;
+		this.renderer.toneMappingExposure = 1.45;
 		this.renderer.shadowMap.enabled = false;
 		this.renderer.shadowMap.type = this.isSoftwareGl ? 1 : 2;
 		this.renderer.autoClear = false;
@@ -8882,7 +8882,7 @@ var GameRenderer = class {
 		}
 		// the Moon Tower is one huge open space: thin the fog so you can see across it and up to the top
 		if (world.level.tower && !GREYBOX_MODE) fog.density = Math.min(fog.density, .0085);
-		this.renderer.toneMappingExposure = 1.18 + world.slowMoStrength * .08;
+		this.renderer.toneMappingExposure = 1.45 + world.slowMoStrength * .08;
 		const deadDrop = player.alive ? 0 : Math.min(1, player.deathT * 1.5);
 		this.dip *= Math.max(0, 1 - 7 * simDt);
 		cam.rotation.order = "YXZ";
