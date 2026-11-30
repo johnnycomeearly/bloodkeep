@@ -25,6 +25,8 @@ var EMPTY_INPUT = {
 	execute: false,
 	sword: false
 };
+/** Large enemies: fiend, juggernaut, sasquatch. */
+var isBigEnemy = (type) => type === "fiend" || type === "juggernaut" || type === "sasquatch";
 var GameWorld = class {
 	constructor(seed = 1337) {
 		this.harpoon = {
@@ -929,11 +931,27 @@ var GameWorld = class {
 					bestEnemy = enemy;
 				}
 			}
+			// A large enemy's head lying on the ground: the harpoon grabs it so it can be hurled.
+			if (!h.thrown && !h.carry) {
+				const headGib = this._findGroundHead(h.x, h.y, h.z, h.dx, h.dy, h.dz, bestHit ? bestHit.t : maxT);
+				if (headGib) {
+					this._grabGroundHead(headGib);
+					return;
+				}
+			}
 			if (bestHit && bestEnemy) {
 				h.x = bestHit.px;
 				h.y = bestHit.py;
 				h.z = bestHit.pz;
 				const floorUnder = this.level.floorAtForY(player.x, player.z, player.y, PLAYER_CFG.stepHeight);
+				if (!h.thrown && bestHit.part === "head" && isBigEnemy(bestEnemy.type)) {
+					// Large enemies keep their head until they are badly hurt; until then the hook just grabs them.
+					const torso = bestEnemy.parts.torso;
+					if (torso.hp > torso.max * HARPOON_CFG.bigHeadPullHealth) {
+						bestHit.part = "torso";
+						this.bus.emit("hud:message", { text: "Too strong to behead - wear it down first!", time: 1.8 });
+					}
+				}
 				if (h.thrown) {
 					this._throwHit(bestEnemy, bestHit);
 					return;
@@ -1208,6 +1226,63 @@ var GameWorld = class {
 			pz: c.z
 		});
 	}
+	/** Nearest large-enemy head lying loose on the ground along the harpoon's path (or null). */
+	_findGroundHead(ox, oy, oz, dx, dy, dz, maxT) {
+		let best = null;
+		let bestT = maxT;
+		for (const g of this.gibs.bodies) {
+			if (g.part !== "head" || g.kind !== "flesh" || !isBigEnemy(g.type)) continue;
+			const px = g.x - ox;
+			const py = g.y - oy;
+			const pz = g.z - oz;
+			const t = px * dx + py * dy + pz * dz;
+			if (t < 0 || t > bestT) continue;
+			const r = g.radius + .3;
+			const cx = px - dx * t;
+			const cy = py - dy * t;
+			const cz = pz - dz * t;
+			if (cx * cx + cy * cy + cz * cz > r * r) continue;
+			best = g;
+			bestT = t;
+		}
+		return best;
+	}
+	/** Pick a loose head up off the ground with the harpoon: it is reeled back, ready to hurl. */
+	_grabGroundHead(g) {
+		const h = this.harpoon;
+		const idx = this.gibs.bodies.indexOf(g);
+		if (idx >= 0) this.gibs.bodies.splice(idx, 1);
+		this.bus.emit("gib:remove", g.id);
+		h.x = g.x;
+		h.y = g.y;
+		h.z = g.z;
+		h.carry = {
+			part: "head",
+			type: g.type
+		};
+		this.particles.blood(g.x, g.y, g.z, -h.dx * .4, .6, -h.dz * .4, 8, 3.4, 1.4);
+		this.bus.emit("hud:message", {
+			text: "Grabbed a head! Press Harpoon to hurl it at an enemy.",
+			time: 2.4
+		});
+		this.slowMoEnemy = null;
+		h.phase = "retracting";
+	}
+	/** Slamming / dropping an enemy with the harpoon heals the player a little (less than an assassination). */
+	_harpoonImpactHeal() {
+		const player = this.player;
+		if (!player.alive) return;
+		// one heal per impact, even if a single slam hits several things at once
+		if (this._lastImpactHealAt !== undefined && Math.abs(this.time - this._lastImpactHealAt) < .3) return;
+		this._lastImpactHealAt = this.time;
+		const healed = Math.min(PLAYER_CFG.maxHealth, player.health + PLAYER_CFG.harpoonImpactHeal) - player.health;
+		if (healed <= 0) return;
+		player.health += healed;
+		this.bus.emit("hud:message", {
+			text: "+" + Math.round(healed) + " health",
+			time: 1.2
+		});
+	}
 	/** A thrown limb/head struck an enemy: injure them, then the harpoon returns empty. */
 	_throwHit(enemy, hit) {
 		const h = this.harpoon;
@@ -1293,6 +1368,7 @@ var GameWorld = class {
 		}
 	}
 	_dropDamage(enemy, fallH) {
+		this._harpoonImpactHeal();
 		enemy.flung = false;
 		enemy.flungVy = 0;
 		enemy.flungRoll = 0;
@@ -1448,6 +1524,7 @@ var GameWorld = class {
 		if (enemy.flungT > 3.2) this._splatEnemy(enemy, "floor", 0, 1, 0, Math.max(speed3d, 16));
 	}
 	_splatEnemy(enemy, surface, nx, ny, nz, speed) {
+		this._harpoonImpactHeal();
 		enemy.flung = false;
 		enemy.flungVy = 0;
 		enemy.flungRoll = 0;
@@ -1549,7 +1626,8 @@ var GameWorld = class {
 	/** A swung/flung enemy hits another one: both die, unless either is a large enemy (then the big one is only hurt). */
 	_enemyCollide(a, b, speed) {
 		if (!b.alive) return;
-		const big = (e) => e.type === "fiend" || e.type === "juggernaut" || e.type === "sasquatch";
+		this._harpoonImpactHeal();
+		const big = (e) => isBigEnemy(e.type);
 		const dir = { x: b.x - a.x, y: .35, z: b.z - a.z };
 		if (!big(a) && !big(b)) {
 			b.parts.torso.hp = 0;

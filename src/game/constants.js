@@ -1202,6 +1202,8 @@ var PLAYER_CFG = {
 	stepHeight: .95,
 	maxHealth: 100,
 	executionHeal: 30,
+	// health for slamming an enemy into a wall/floor/another enemy, or dropping it from a height, with the harpoon
+	harpoonImpactHeal: 10,
 	startShells: 8,
 	maxShells: 8
 };
@@ -1250,6 +1252,9 @@ var HARPOON_CFG = {
 	flingHorizSpeed: 26,
 	flingUpVy: 10.5,
 	splatMinSpeed: 11,
+	// large enemies (fiend, juggernaut, sasquatch): the harpoon can only rip the head off
+	// once their body health is at or below this share of full (0.3 = 30%)
+	bigHeadPullHealth: .3,
 	slowMoMaxSeconds: 3,
 	slowMoHookScale: .34,
 	slowMoHookDur: .95,
