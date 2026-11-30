@@ -3,7 +3,7 @@
 // =====================================================================
 
 // Greybox = flat grey boxes with no textures (for testing the layout). The build script sets this for you.
-export const GREYBOX_MODE = true;
+export const GREYBOX_MODE = false;
 
 // ---------------------------------------------------------------------
 //  PS1 LOOK CONTROL PANEL

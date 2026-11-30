@@ -13,10 +13,10 @@ Owner: Johnny. **He has no coding experience.** Give complete working code, make
 ## Build
 ```
 npm install              # once
-node build.mjs --both    # writes bloodkeep.html, bloodkeep-greybox.html, bloodkeep-textured.html
+node build.mjs           # writes bloodkeep.html + bloodkeep-textured.html (same full-look game)
 ```
-Test by opening the HTML in Chrome. `GREYBOX_MODE` (src/config.js) is switched per build by `--both`:
-greybox = flat boxes (shows hitboxes), textured = full look. build.mjs only replaces that one line in config.js, so the PS1 panel in config.js is preserved.
+Test by opening the HTML in Chrome.
+- GREYBOX is TEST-ONLY now (Johnny never opens it): `node build.mjs --greybox` also writes bloodkeep-greybox.html (enemies as flat hitbox boxes) for checking hitboxes. Keep `GREYBOX_MODE = false` in src/config.js. New features do NOT need a greybox version; only keep greybox from crashing.
 
 ## Architecture (see ARCHITECTURE.md)
 - `src/game/*` = gameplay only (positions, hitboxes, states). `src/visuals.js` = the ONLY file with textures/meshes/shaders/effects. Game talks to visuals through `world.bus` events (`enemy:die`, `blood:splat`, ...). Only `App.js` imports visuals.js.

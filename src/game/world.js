@@ -1011,6 +1011,9 @@ var GameWorld = class {
 						z: -h.dz
 					};
 					let caught = null;
+					// remember how the part looked before it was torn off, so the harpoon shows that exact piece
+					const hitPart = bestEnemy.parts[bestHit.part];
+					const lookDmg = Math.max(0, Math.min(1, 1 - hitPart.hp / hitPart.max));
 					for (const out of applyPartDamage(bestEnemy, bestHit.part, 99999)) {
 						if (out.kind === "armorBreak") this.breakArmor(bestEnemy, out.part, dir);
 						else if (out.kind === "sever") {
@@ -1027,7 +1030,10 @@ var GameWorld = class {
 					if (caught) {
 						h.carry = {
 							part: caught,
-							type: bestEnemy.type
+							type: bestEnemy.type,
+							// same texture seed + wear the enemy's own model used for this part
+							seed: bestEnemy.id * .137 + PART_NAMES.indexOf(caught) * .31,
+							dmg: lookDmg
 						};
 					}
 					bestEnemy.flinch = .25;
@@ -1295,7 +1301,10 @@ var GameWorld = class {
 		h.z = g.z;
 		h.carry = {
 			part: "head",
-			type: g.type
+			type: g.type,
+			// same texture seed + wear the head had while lying on the ground
+			seed: g.id * .31,
+			dmg: .55
 		};
 		this.particles.blood(g.x, g.y, g.z, -h.dx * .4, .6, -h.dz * .4, 8, 3.4, 1.4);
 		this.slowMoEnemy = null;

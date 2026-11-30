@@ -1,11 +1,11 @@
 // Builds the game into ONE double-clickable HTML file.
-//   node build.mjs            -> bloodkeep.html (uses GREYBOX_MODE from src/config.js)
-//   node build.mjs --both     -> bloodkeep.html + bloodkeep-greybox.html + bloodkeep-textured.html
+//   node build.mjs            -> bloodkeep.html + bloodkeep-textured.html (the full-looking game)
+//   node build.mjs --greybox  -> also bloodkeep-greybox.html (test-only: enemies as plain hitbox boxes)
 import { build } from "esbuild";
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 
-const both = process.argv.includes("--both");
+const greybox = process.argv.includes("--greybox");
 execSync("npx tailwindcss -i src/styles.css -o .tmp-app.css --minify", { stdio: "ignore" });
 const css = fs.readFileSync(".tmp-app.css", "utf8");
 
@@ -38,9 +38,7 @@ async function make(outName, greyboxOverride) {
   console.log("wrote", outName, (html.length / 1048576).toFixed(2) + " MB");
 }
 
-await make("bloodkeep.html");
-if (both) {
-  await make("bloodkeep-greybox.html", true);
-  await make("bloodkeep-textured.html", false);
-}
+await make("bloodkeep.html", false);
+await make("bloodkeep-textured.html", false);
+if (greybox) await make("bloodkeep-greybox.html", true);
 fs.rmSync(".tmp-app.css", { force: true });

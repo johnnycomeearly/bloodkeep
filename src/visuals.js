@@ -1,4 +1,4 @@
-import { BoxGeometry, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
+import { Box3, BoxGeometry, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
 import { GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS } from "./config.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Level } from "./game/rng.js";
@@ -5439,21 +5439,43 @@ var HarpoonView = class {
 			this.segs.push(sg);
 			this.group.add(sg);
 		}
-		// A caught limb/head riding on the spear (flat red lump; same in greybox and full mode).
-		this.carryMesh = new Mesh(new BoxGeometry(.24, .24, .24), new MeshBasicMaterial({ color: 0xa02020 }));
-		this.carryMesh.position.z = .1;
-		this.carryMesh.visible = false;
-		this.spear.add(this.carryMesh);
+		// The exact limb/head torn off (or being thrown) rides on the spear tip.
+		this.carryHolder = new Group();
+		this.carryHolder.position.z = .02;
+		this.carryHolder.visible = false;
+		this.carryKey = null;
+		this.carryMats = [];
+		this.carryLight = [1, 1, 1];
+		this.spear.add(this.carryHolder);
 		this.group.add(this.spear, this.cable);
 		this.group.visible = false;
 	}
-	update(harpoon, player) {
+	_setCarry(carry) {
+		const key = carryKeyOf(carry);
+		if (key === this.carryKey) return;
+		this.carryKey = key;
+		const h = this.carryHolder;
+		if (GREYBOX_MODE) for (const c of h.children) c.traverse((o) => o.geometry?.dispose());
+		for (const c of [...h.children]) h.remove(c);
+		for (const m of this.carryMats) m.dispose();
+		this.carryMats = [];
+		h.visible = !!carry;
+		if (!carry) return;
+		const built = buildCarriedPart(carry);
+		this.carryMats = built.mats;
+		h.add(built.group);
+	}
+	update(harpoon, player, field = null) {
 		if (harpoon.phase === "idle" || harpoon.phase === "aiming") {
 			this.group.visible = false;
 			return;
 		}
 		this.group.visible = true;
-		this.carryMesh.visible = !!(harpoon.carry || harpoon.thrown);
+		this._setCarry(harpoon.carry || harpoon.thrown || null);
+		if (this.carryKey && field) {
+			const l = field.sample(harpoon.x, harpoon.y, harpoon.z, 0, 0, 0, this.carryLight);
+			for (const m of this.carryMats) m.retroUniforms?.uLight.value.setRGB(l[0], l[1], l[2]);
+		}
 		const fwd = player.forward(this.fwdScratch);
 		const rightX = Math.cos(player.yaw);
 		const rightZ = -Math.sin(player.yaw);
@@ -8711,8 +8733,8 @@ var Viewmodel = class {
 		this.carryKey = null;
 		sg.add(this.carryHolder);
 	}
-	_showCarry(part) {
-		showCarryLimb(this, part);
+	_showCarry(carry) {
+		showCarryLimb(this, carry);
 	}
 	resize(aspect) {
 		this.camera.aspect = aspect;
@@ -8723,6 +8745,9 @@ var Viewmodel = class {
 		const m = Math.max(rgb[0], rgb[1], rgb[2], .001);
 		this.light.color.setRGB(rgb[0] / m, rgb[1] / m, rgb[2] / m);
 		this.light.intensity = m * Math.PI * .3 * 2.2;
+		// the held limb/head uses the enemy's own (self-lit retro) materials: give them the same light
+		this.carryLight = rgb;
+		for (const mt of this.carryMats || []) mt.retroUniforms?.uLight.value.setRGB(rgb[0], rgb[1], rgb[2]);
 	}
 	update(dt, weapon, player, time, lookYaw, lookPitch, exec = null, harpoon = null, sword = null) {
 		const k = Math.min(1, 9 * dt);
@@ -8789,7 +8814,7 @@ var Viewmodel = class {
 		}
 		poseSword(this.swordIdle, sword, this.ex < .5 && player.alive, sx, sy, time);
 		const holdingLimb = !!(harpoon && harpoon.carry && harpoon.phase === "idle" && !gunExec);
-		this._showCarry(holdingLimb ? harpoon.carry.part : null);
+		this._showCarry(holdingLimb ? harpoon.carry : null);
 		const uf = player.wingUnfurl;
 		const showWings = uf > .015 && player.alive && this.ex < .5;
 		this.wingLeft.visible = showWings;
@@ -9067,38 +9092,72 @@ var GreySkybox = class {
 	follow() {}
 	dispose() {}
 };
-/** Builds / shows the small limb or head held on the harpoon gun (shared by both viewmodels). */
-function showCarryLimb(vm, part) {
-	if (part === vm.carryKey) return;
-	vm.carryKey = part;
+/**
+ * The EXACT limb/head torn off by the harpoon: the enemy's own model for that part (same type,
+ * texture seed and wear) plus a bloody stump. fit > 0 shrinks it so its longest side is `fit` m
+ * (held on the gun); otherwise it keeps its real size (riding on the flying spear).
+ * Returns { group, mats } — only `mats` are owned here (geometries + stump pieces are shared caches).
+ */
+function buildCarriedPart(carry, fit = 0) {
+	const { type, part } = carry;
+	const mats = [];
+	const inner = new Group();
+	const box = getSkeleton(type)[part];
+	if (GREYBOX_MODE) {
+		// greybox enemies are flat boxes, so the carried part is that same box with a red torn end
+		const flesh = new MeshBasicMaterial({ color: 0x8a6a5c });
+		const raw = new MeshBasicMaterial({ color: 0x8a1212 });
+		mats.push(flesh, raw);
+		inner.add(new Mesh(new BoxGeometry(box.h[0] * 2, box.h[1] * 2, box.h[2] * 2), flesh));
+		const cap = new Mesh(new BoxGeometry(box.h[0] * 2.1, .04, box.h[2] * 2.1), raw);
+		cap.position.set(box.j[0] - box.c[0], box.j[1] - box.c[1], box.j[2] - box.c[2]);
+		inner.add(cap);
+	} else {
+		const slotMats = {};
+		for (const slot of Object.keys(getPartGeometries(type, part))) {
+			const mat = createPartMaterial(type, slot, carry.seed ?? 0);
+			mat.retroUniforms.uDmg.value = carry.dmg ?? .55;
+			slotMats[slot] = mat;
+			mats.push(mat);
+		}
+		inner.add(buildPartGroup(type, part, slotMats));
+		// the model is drawn around rc (not the hitbox centre c), so the stump goes at joint - rc
+		const cap = buildSeverCap(box.rh[0] * 2 * 1.05, box.rh[2] * 2 * 1.05);
+		cap.position.set(box.j[0] - box.rc[0], box.j[1] - box.rc[1], box.j[2] - box.rc[2]);
+		inner.add(cap);
+	}
+	// arms/legs lie along the spear with the torn end toward the gun; a head stays upright, face toward the player
+	if (part !== "head") inner.rotation.x = Math.PI / 2;
+	const outer = new Group();
+	outer.add(inner);
+	const bb = new Box3().setFromObject(outer);
+	const ctr = bb.getCenter(new Vector3());
+	inner.position.sub(ctr);
+	const size = bb.getSize(new Vector3());
+	const longest = Math.max(size.x, size.y, size.z, .01);
+	outer.scale.setScalar(fit > 0 ? fit / longest : ENEMY_SCALE[type].scale);
+	return { group: outer, mats };
+}
+function carryKeyOf(carry) {
+	return carry ? `${carry.type}|${carry.part}|${carry.seed ?? 0}` : null;
+}
+/** Shows the exact limb or head held on the harpoon gun (shared by both viewmodels). */
+function showCarryLimb(vm, carry) {
+	const key = carryKeyOf(carry);
+	if (key === vm.carryKey) return;
+	vm.carryKey = key;
 	const h = vm.carryHolder;
-	for (const c of [...h.children]) {
-		h.remove(c);
-		c.traverse((o) => {
-			if (o.geometry) o.geometry.dispose();
-			if (o.material) o.material.dispose();
-		});
-	}
-	h.visible = !!part;
-	if (!part) return;
-	const flesh = new MeshBasicMaterial({ color: 0x8a6a5c });
-	const raw = new MeshBasicMaterial({ color: 0x8a1212 });
-	if (part === "head") {
-		const skull = new Mesh(new SphereGeometry(.1, 10, 8), flesh);
-		const stump = new Mesh(new CylinderGeometry(.07, .08, .03, 8), raw);
-		stump.position.y = -.1;
-		h.add(skull, stump);
-		return;
-	}
-	const len = part.startsWith("leg") ? .44 : .36;
-	const limb = new Mesh(new CylinderGeometry(.045, .055, len, 8), flesh);
-	limb.rotation.x = Math.PI / 2;
-	const cap = new Mesh(new CylinderGeometry(.056, .056, .03, 8), raw);
-	cap.rotation.x = Math.PI / 2;
-	cap.position.z = len / 2;
-	const end = new Mesh(new SphereGeometry(.065, 8, 6), flesh);
-	end.position.z = -len / 2;
-	h.add(limb, cap, end);
+	if (GREYBOX_MODE) for (const c of h.children) c.traverse((o) => o.geometry?.dispose());
+	for (const c of [...h.children]) h.remove(c);
+	for (const m of vm.carryMats || []) m.dispose();
+	vm.carryMats = [];
+	h.visible = !!carry;
+	if (!carry) return;
+	const fit = carry.part === "head" ? .28 : carry.part.startsWith("leg") ? .46 : .38;
+	const built = buildCarriedPart(carry, fit);
+	vm.carryMats = built.mats;
+	h.add(built.group);
+	if (vm.carryLight) for (const m of built.mats) m.retroUniforms?.uLight.value.setRGB(vm.carryLight[0], vm.carryLight[1], vm.carryLight[2]);
 }
 var GreyViewmodel = class {
 	/** A plain box "shotgun" and box "harpoon launcher" with simple bob and recoil. */
@@ -9163,7 +9222,7 @@ var GreyViewmodel = class {
 		const out = harpoon && harpoon.phase !== "idle" && harpoon.phase !== "aiming";
 		poseSword(this.swordIdle, sword, player.alive, sx, sy, time);
 		this.underSpear.visible = !out;
-		showCarryLimb(this, harpoon && harpoon.carry && harpoon.phase === "idle" ? harpoon.carry.part : null);
+		showCarryLimb(this, harpoon && harpoon.carry && harpoon.phase === "idle" ? harpoon.carry : null);
 	}
 };
 
@@ -9560,7 +9619,7 @@ var GameRenderer = class {
 			if (visible) view.update(this.simElapsed, simDt);
 		}
 		this.gibs.update(world.gibs.bodies);
-		this.harpoon.update(world.harpoon, player);
+		this.harpoon.update(world.harpoon, player, this.field);
 		this.projectiles.update(world.projectiles.list);
 		this.shockwaves.update(world.projectiles.shockwaves);
 		this.pickups.update(this.simElapsed, player.x, player.z, cullRange);
