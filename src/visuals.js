@@ -1,7 +1,6 @@
-import { AmbientLight, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DirectionalLight, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, HemisphereLight, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, NearestFilter, NearestMipmapLinearFilter, Object3D, PMREMGenerator, PerspectiveCamera, PlaneGeometry, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector3, WebGLRenderer } from "three";
+import { BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector3, WebGLRenderer } from "three";
 import { GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS } from "./config.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Level } from "./game/rng.js";
 import { CELL_SIZE, ENEMY_SCALE, FLYERS, HIP_JOINT, PART_NAMES, PIVOT_Y } from "./game/constants.js";
 import { getSkeleton, groundedPivotY, localToWorld } from "./game/damage.js";
@@ -176,32 +175,182 @@ var NightSkybox = class {
 
 
 // ===== dynamicLights =====
+// The ONLY lighting in the game: real-time point and spot lights, shaded per vertex (Gouraud, like the PS1).
+// No ambient, sky, sun, environment map, shadow map or baked lighting.
 function torchFlicker(time, seed) {
 	const t = time * 9 + seed;
 	return .85 + .15 * Math.sin(t) + .08 * Math.sin(t * 2.7 + 1.3) + .05 * Math.sin(t * 5.1);
 }
-var AmbientRig = class {
-	/** Level lighting is baked into vertex colors, so the only live light is one cheap sky/ground fill. */
+// Patch three's Lambert shader once: light is summed in the vertex shader and interpolated across each triangle.
+(function patchLambertForVertexLighting() {
+	const L = ShaderLib.lambert;
+	const loop = (kind, arr) => `
+	#if NUM_${kind}_LIGHTS > 0
+	#pragma unroll_loop_start
+	for ( int i = 0; i < NUM_${kind}_LIGHTS; i ++ ) {
+		get${kind === "POINT" ? "Point" : "Spot"}LightInfo( ${arr}[ i ], mvPosition.xyz, bkInc );
+		bkNdotL = dot( bkN, bkInc.direction );
+		#ifdef DOUBLE_SIDED
+		bkNdotL = abs( bkNdotL );
+		#endif
+		bkLit += saturate( bkNdotL ) * bkInc.color;
+	}
+	#pragma unroll_loop_end
+	#endif`;
+	L.vertexShader = L.vertexShader.replace("#include <common>", "#include <common>\n#include <lights_pars_begin>\nvarying vec3 vVertexLight;").replace("vViewPosition = - mvPosition.xyz;", `vViewPosition = - mvPosition.xyz;
+	vec3 bkN = normalize( transformedNormal );
+	vec3 bkLit = vec3( 0.0 );
+	IncidentLight bkInc;
+	float bkNdotL;
+	${loop("POINT", "pointLights")}
+	${loop("SPOT", "spotLights")}
+	vVertexLight = bkLit * RECIPROCAL_PI;`);
+	L.fragmentShader = L.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vVertexLight;").replace(/#include <lights_lambert_fragment>[\s\S]*?#include <lights_fragment_end>/, "reflectedLight.directDiffuse = diffuseColor.rgb * vVertexLight;");
+})();
+/** Every lit surface uses this: a Lambert material lit per vertex. Settings for the old shiny materials are ignored. */
+var VertexLitMaterial = class extends MeshLambertMaterial {
+	constructor(params = {}) {
+		const { roughness, metalness, envMapIntensity, roughnessMap, metalnessMap, bumpMap, bumpScale, normalMap, normalScale, envMap, shadowSide, flatShading, ...rest } = params;
+		super(rest);
+	}
+};
+var POINT_POOL = 10;
+var SPOT_POOL = 6;
+var TORCH_RANGE = 15;
+var LightRig = class {
 	constructor() {
 		this.group = new Group();
-		this.group.name = "ambient";
-		this.outdoorBlend = 0;
-		this.hemi = new HemisphereLight(4938882, 1709074, .34);
-		if (GREYBOX_MODE) {
-			// Greybox lighting: one even ambient light + one directional light so flat surfaces read clearly.
-			const sun = new DirectionalLight(16777215, .7);
-			sun.position.set(.4, 1, .3);
-			this.group.add(new AmbientLight(16777215, .62), sun);
-			return;
+		this.group.name = "lights";
+		this.points = [];
+		this.spots = [];
+		for (let i = 0; i < POINT_POOL; i++) {
+			const l = new PointLight(16777215, 0, TORCH_RANGE, 2);
+			this.group.add(l);
+			this.points.push(l);
 		}
-		this.group.add(this.hemi);
+		for (let i = 0; i < SPOT_POOL; i++) {
+			const l = new SpotLight(16777215, 0, TORCH_RANGE, 1.05, .6, 2);
+			l.target = new Object3D();
+			this.group.add(l, l.target);
+			this.spots.push(l);
+		}
+		// the player's own lantern glow, so the area right around you is never pitch black
+		this.lantern = new PointLight(new Color(1, .78, .52), 0, 12, 2);
+		// moonlight: a wide spotlight high above the player while outdoors
+		this.moon = new SpotLight(new Color(.55, .65, 1), 0, 90, .9, .7, 0);
+		this.moon.target = new Object3D();
+		this.group.add(this.lantern, this.moon, this.moon.target);
+		this.flashes = [];
+		this.outdoor = 0;
+		this.active = [];
 	}
-	update(focusX, focusZ, level, dt) {
-		if (GREYBOX_MODE) return;
-		const inOutdoor = level.isOutdoorAt(focusX, focusZ) ? 1 : 0;
-		this.outdoorBlend += (inOutdoor - this.outdoorBlend) * Math.min(1, dt * 4.5);
-		this.hemi.intensity = .28 + this.outdoorBlend * .42;
-		this.hemi.color.setRGB(.24 + this.outdoorBlend * .28, .22 + this.outdoorBlend * .4, .28 + this.outdoorBlend * .56);
+	/** A short burst of light (gunshot, impact, spike eruption). */
+	flash(x, y, z, r, g, b, intensity, range, dur) {
+		this.flashes.push({ x, y, z, r, g, b, intensity, range, dur, t: 0 });
+	}
+	update(time, dt, player, level, projectiles) {
+		const px = player.x, pz = player.z, py = player.eyeY ?? player.y + 1.6;
+		this.active.length = 0;
+		// ---- moving / temporary lights first: fireballs and flashes ----
+		const dyn = [];
+		for (const pr of projectiles) if (pr.kind === "fireorb") dyn.push({ x: pr.x, y: pr.y, z: pr.z, r: 1, g: .45, b: .12, i: 9 * torchFlicker(time * 2, pr.id), range: 8 });
+		for (let k = this.flashes.length - 1; k >= 0; k--) {
+			const f = this.flashes[k];
+			f.t += dt;
+			if (f.t >= f.dur) {
+				this.flashes.splice(k, 1);
+				continue;
+			}
+			const fade = 1 - f.t / f.dur;
+			dyn.push({ x: f.x, y: f.y, z: f.z, r: f.r, g: f.g, b: f.b, i: f.intensity * fade * fade, range: f.range });
+		}
+		dyn.sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz));
+		const dynCount = Math.min(dyn.length, 4);
+		// ---- level torches: braziers are point lights, wall torches are spotlights ----
+		const braz = [];
+		const wall = [];
+		for (const t of level.torches) {
+			const d = Math.hypot(t.x - px, t.z - pz);
+			if (d > 45) continue;
+			(t.brazier ? braz : wall).push({ t, d });
+		}
+		braz.sort((a, b) => a.d - b.d);
+		wall.sort((a, b) => a.d - b.d);
+		let pi = 0;
+		for (let k = 0; k < dynCount; k++) {
+			const s = dyn[k], l = this.points[pi++];
+			l.position.set(s.x, s.y, s.z);
+			l.color.setRGB(s.r, s.g, s.b);
+			l.intensity = s.i;
+			l.distance = s.range;
+			this.active.push(s);
+		}
+		// fade the farthest assigned torch out as it nears the edge of the pool, so lights never pop
+		const fadeAt = (list, n, k) => {
+			const cut = list[n] ? list[n].d : 1e9;
+			return Math.max(0, Math.min(1, (cut - list[k].d) / 4));
+		};
+		const nb = Math.min(braz.length, POINT_POOL - pi);
+		for (let k = 0; k < nb; k++) {
+			const { t } = braz[k], l = this.points[pi++];
+			const fl = torchFlicker(time, t.x * .37 + t.z * .71);
+			const it = 26 * t.intensity * fl * fadeAt(braz, nb, k);
+			l.position.set(t.x, (t.baseY ?? t.y - 1.35) + 1.7, t.z);
+			l.color.setRGB(t.color[0], t.color[1], t.color[2]);
+			l.intensity = it;
+			l.distance = TORCH_RANGE;
+			this.active.push({ x: t.x, y: (t.baseY ?? t.y - 1.35) + 1.7, z: t.z, r: t.color[0], g: t.color[1], b: t.color[2], i: it, range: TORCH_RANGE });
+		}
+		for (; pi < POINT_POOL; pi++) this.points[pi].intensity = 0;
+		const ns = Math.min(wall.length, SPOT_POOL);
+		for (let k = 0; k < SPOT_POOL; k++) {
+			const l = this.spots[k];
+			if (k >= ns) {
+				l.intensity = 0;
+				continue;
+			}
+			const { t } = wall[k];
+			const fl = torchFlicker(time, t.x * .37 + t.z * .71);
+			const it = 30 * t.intensity * fl * fadeAt(wall, ns, k);
+			const sx = t.x + t.nx * .45, sy = t.y + .35, sz = t.z + t.nz * .45;
+			l.position.set(sx, sy, sz);
+			l.target.position.set(sx + t.nx * 1.6, sy - 2.6, sz + t.nz * 1.6);
+			l.color.setRGB(t.color[0], t.color[1], t.color[2]);
+			l.intensity = it;
+			this.active.push({ x: sx, y: sy, z: sz, r: t.color[0], g: t.color[1], b: t.color[2], i: it * .55, range: TORCH_RANGE });
+		}
+		// ---- the player's lantern and the moon ----
+		this.lantern.position.set(px, py + .15, pz);
+		this.lantern.intensity = 6;
+		this.active.push({ x: px, y: py + .15, z: pz, r: 1, g: .78, b: .52, i: 6, range: 12 });
+		const out = level.isOutdoorAt(px, pz) ? 1 : 0;
+		this.outdoor += (out - this.outdoor) * Math.min(1, dt * 3);
+		this.moon.position.set(px + 6, py + 30, pz + 4);
+		this.moon.target.position.set(px, py - 2, pz);
+		this.moon.intensity = 1.5 * this.outdoor;
+	}
+	/**
+	* What the live lights add up to at a point. Only for things that cannot take part in real lighting
+	* themselves (particle sprites, the first-person weapon in its own scene).
+	*/
+	sample(x, y, z, nx, ny, nz, out = [0, 0, 0]) {
+		let r = 0, g = 0, b = 0;
+		for (const s of this.active) {
+			const dx = s.x - x, dy = s.y - y, dz = s.z - z;
+			const d = Math.hypot(dx, dy, dz) || .01;
+			if (d > s.range) continue;
+			const win = Math.max(0, 1 - Math.pow(d / s.range, 4));
+			let k = s.i / Math.max(d * d, .01) * win * win / Math.PI;
+			if (nx || ny || nz) k *= Math.max(0, (dx * nx + dy * ny + dz * nz) / d);
+			r += s.r * k;
+			g += s.g * k;
+			b += s.b * k;
+		}
+		const m = this.moon.intensity / Math.PI;
+		out[0] = Math.min(1.6, r + .55 * m);
+		out[1] = Math.min(1.6, g + .65 * m);
+		out[2] = Math.min(1.6, b + 1 * m);
+		return out;
 	}
 };
 
@@ -1265,7 +1414,7 @@ function createGreyMaterial(opts) {
 		1
 	];
 	color.multiply(new Color(Math.min(1, t[0]), Math.min(1, t[1]), Math.min(1, t[2])));
-	const mat = new MeshLambertMaterial({
+	const mat = new VertexLitMaterial({
 		color,
 		side: opts.side ?? 0,
 		alphaTest: opts.alphaTest ? .5 : 0,
@@ -1300,7 +1449,7 @@ function createRetroMaterial(opts) {
 		uFull: { value: opts.full || 0 },
 		uEmissive: { value: opts.emissive || 0 }
 	};
-	const mat = new MeshStandardMaterial({
+	const mat = new VertexLitMaterial({
 		map: opts.map,
 		color: new Color(tint[0], tint[1], tint[2]),
 		roughness: opts.roughness ?? .84,
@@ -1327,7 +1476,6 @@ function createRetroMaterial(opts) {
 		shader.uniforms.uLevels = SHARED_UNIFORMS.uLevels;
 		shader.uniforms.uBounceScale = SHARED_UNIFORMS.uBounceScale;
 		shader.uniforms.uWobbleGrid = SHARED_UNIFORMS.uWobbleGrid;
-		if (useLightAttr) shader.vertexShader = `attribute vec3 aLight;\nvarying vec3 vBakedLight;\n` + shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>\nvBakedLight = aLight;`);
 		// PS1 vertex wobble: snap every vertex to a coarse screen grid (0 = off).
 		shader.vertexShader = "uniform float uWobbleGrid;\n" + shader.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>
       if (uWobbleGrid > 1.0 && gl_Position.w > 0.15) {
@@ -1344,7 +1492,6 @@ uniform float uFull;
 uniform float uEmissive;
 uniform float uLevels;
 uniform float uBounceScale;
-${useLightAttr ? "varying vec3 vBakedLight;" : ""}
 
 float bkM2(vec2 p) { p = mod(p, 2.0); return mod(p.x * 2.0 + p.y * 3.0, 4.0); }
 float bkBayer4(vec2 p) { return (bkM2(p) * 4.0 + bkM2(floor(p * 0.5))) / 16.0; }
@@ -1368,8 +1515,6 @@ float bkBayer4(vec2 p) { return (bkM2(p) * 4.0 + bkM2(floor(p * 0.5))) / 16.0; }
         roughnessFactor = mix(roughnessFactor, 0.22, bkWetMask * 0.85);
         `);
 		frag = frag.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-      vec3 bkBaked = ${useLightAttr ? "vBakedLight" : "uLight"};
-      totalEmissiveRadiance += diffuseColor.rgb * bkBaked * uBounceScale;
       if (uEmissive > 0.001) {
         float glow = uEmissive * clamp((bkRawAlbedo.r - 0.35) * 3.5, 0.0, 1.0) * clamp((bkRawAlbedo.r - bkRawAlbedo.b - 0.25) * 3.0, 0.0, 1.0);
         totalEmissiveRadiance += bkRawAlbedo * glow * 2.2;
@@ -3842,7 +3987,7 @@ var DecalView = class {
 		this.footprintAlphas = new Float32Array(fpCap).fill(1);
 		this.footprintAlphaAttr = new InstancedBufferAttribute(this.footprintAlphas, 1);
 		fpGeo.setAttribute("aAlpha", this.footprintAlphaAttr);
-		const fpMat = new MeshStandardMaterial({
+		const fpMat = new VertexLitMaterial({
 			map: atlas.footprint,
 			transparent: true,
 			depthWrite: false,
@@ -3882,7 +4027,7 @@ var DecalView = class {
 		});
 	}
 	_createPool(map, capacity, wet, roughnessOverride, metalnessOverride, envMapIntensityOverride) {
-		const mesh = new InstancedMesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({
+		const mesh = new InstancedMesh(new PlaneGeometry(1, 1), new VertexLitMaterial({
 			map,
 			transparent: true,
 			depthWrite: false,
@@ -4066,9 +4211,9 @@ var DecalView = class {
 var PROP_MATS = null;
 function buildPropMesh(kind) {
 	if (!PROP_MATS) PROP_MATS = {
-		wood: new MeshLambertMaterial({ color: 8016432 }),
-		plank: new MeshLambertMaterial({ color: 6240542 }),
-		band: new MeshLambertMaterial({ color: 3029290 })
+		wood: new VertexLitMaterial({ color: 8016432 }),
+		plank: new VertexLitMaterial({ color: 6240542 }),
+		band: new VertexLitMaterial({ color: 3029290 })
 	};
 	const g = new Group();
 	if (kind === "barrel") {
@@ -4443,11 +4588,11 @@ var PickupView = class {
 	}
 	add(item) {
 		const g = new Group();
-		const mat = (rgb, opts = {}) => GREYBOX_MODE ? new MeshLambertMaterial({
+		const mat = (rgb, opts = {}) => GREYBOX_MODE ? new VertexLitMaterial({
 			color: new Color(rgb[0], rgb[1], rgb[2]),
 			emissive: new Color(rgb[0], rgb[1], rgb[2]),
 			emissiveIntensity: .3
-		}) : new MeshStandardMaterial({
+		}) : new VertexLitMaterial({
 			color: new Color(rgb[0], rgb[1], rgb[2]),
 			metalness: opts.metalness ?? .2,
 			roughness: opts.roughness ?? .4,
@@ -4688,7 +4833,7 @@ var HarpoonView = class {
 			y: 0,
 			z: 0
 		};
-		const stdOrFlat = (o) => GREYBOX_MODE ? new MeshLambertMaterial({ color: o.color }) : new MeshStandardMaterial(o);
+		const stdOrFlat = (o) => GREYBOX_MODE ? new VertexLitMaterial({ color: o.color }) : new VertexLitMaterial(o);
 		const steelMat = stdOrFlat({
 			color: 13685980,
 			roughness: .25,
@@ -4898,7 +5043,7 @@ var ExteriorWorld = class {
 		}
 		geo.setAttribute("color", new BufferAttribute(colors, 3));
 		geo.computeVertexNormals();
-		const mat = new MeshStandardMaterial({
+		const mat = new VertexLitMaterial({
 			vertexColors: true,
 			roughness: .96,
 			metalness: .02,
@@ -4973,7 +5118,7 @@ var ExteriorWorld = class {
 		const count = trees.length;
 		const trunkGeo = new CylinderGeometry(.24, .48, 1, 6);
 		trunkGeo.translate(0, .5, 0);
-		const trunkMat = new MeshStandardMaterial({
+		const trunkMat = new VertexLitMaterial({
 			color: 2497557,
 			roughness: .95,
 			metalness: .02,
@@ -4985,7 +5130,7 @@ var ExteriorWorld = class {
 		tier2Geo.translate(0, .68, 0);
 		const tier3Geo = new ConeGeometry(.52, .36, 7);
 		tier3Geo.translate(0, .9, 0);
-		const foliageMat = new MeshStandardMaterial({
+		const foliageMat = new VertexLitMaterial({
 			color: 1782824,
 			roughness: .92,
 			metalness: .03,
@@ -5084,7 +5229,7 @@ var ExteriorWorld = class {
 		geo.setAttribute("color", new Float32BufferAttribute(colors, 3));
 		geo.setIndex(indices);
 		geo.computeVertexNormals();
-		const mat = new MeshStandardMaterial({
+		const mat = new VertexLitMaterial({
 			vertexColors: true,
 			roughness: .92,
 			metalness: .04,
@@ -5099,13 +5244,13 @@ var ExteriorWorld = class {
 		this.disposables.push(geo, mat);
 	}
 	_buildOuterWatchtowers(minX, maxX, minZ, maxZ) {
-		const towerMat = new MeshStandardMaterial({
+		const towerMat = new VertexLitMaterial({
 			color: 3685704,
 			roughness: .9,
 			metalness: .06,
 			flatShading: true
 		});
-		const spireMat = new MeshStandardMaterial({
+		const spireMat = new VertexLitMaterial({
 			color: 1777968,
 			roughness: .78,
 			metalness: .18,
@@ -5176,20 +5321,16 @@ function buildLevelMesh(level, field) {
 				pos: [],
 				norm: [],
 				uv: [],
-				light: [],
 				idx: []
 			};
 			buckets.set(ck, b);
 		}
 		return b;
 	};
-	const sampleOut = [
-		0,
-		0,
-		0
-	];
 	const cs = CELL_SIZE;
-	const subStep = cs / 3;
+	// vertices every 0.9 m: vertex lighting needs enough points to catch torchlight
+	const LIT_SUBDIV = 5;
+	const subStep = cs / LIT_SUBDIV;
 	const uvScale = 3.2;
 	const emitQuad = (bucketKey, x0, y0, z0, ux, uy, uz, vx, vy, vz, su, sv, normal, cellCx, cellCz, uvFn) => {
 		const b = getBucket(bucketKey, x0 + (ux * su + vx * sv) * .5, z0 + (uz * su + vz * sv) * .5);
@@ -5202,11 +5343,6 @@ function buildLevelMesh(level, field) {
 			b.norm.push(normal[0], normal[1], normal[2]);
 			const [u, v] = uvFn(px, py, pz);
 			b.uv.push(u, v);
-			const sx = px + (cellCx - px) * .04 + normal[0] * .14;
-			const sy = py + normal[1] * .14;
-			const sz = pz + (cellCz - pz) * .04 + normal[2] * .14;
-			field.sample(sx, sy, sz, normal[0], normal[1], normal[2], sampleOut);
-			b.light.push(sampleOut[0], sampleOut[1], sampleOut[2]);
 		}
 		for (let j = 0; j < sv; j++) for (let i = 0; i < su; i++) {
 			const a = base + j * (su + 1) + i;
@@ -5230,11 +5366,6 @@ function buildLevelMesh(level, field) {
 			b.norm.push(normal[0], normal[1], normal[2]);
 			const [u, v] = uvFn(pt[0], pt[1], pt[2]);
 			b.uv.push(u, v);
-			const sx = pt[0] + (cellCx - pt[0]) * .04 + normal[0] * .14;
-			const sy = pt[1] + normal[1] * .14;
-			const sz = pt[2] + (cellCz - pt[2]) * .04 + normal[2] * .14;
-			field.sample(sx, sy, sz, normal[0], normal[1], normal[2], sampleOut);
-			b.light.push(sampleOut[0], sampleOut[1], sampleOut[2]);
 		}
 		b.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
 	};
@@ -5857,7 +5988,7 @@ function buildLevelMesh(level, field) {
 		const wallKey = "wall_" + theme;
 		if (sDir === 0) {
 			const fy = level.floorY[i];
-			emitQuad(floorKey, wx, fy, wz + cs, subStep, 0, 0, 0, 0, -subStep, 3, 3, [
+			emitQuad(floorKey, wx, fy, wz + cs, subStep, 0, 0, 0, 0, -subStep, LIT_SUBDIV, LIT_SUBDIV, [
 				0,
 				1,
 				0
@@ -6156,31 +6287,31 @@ function buildLevelMesh(level, field) {
 					cs / slopeLen,
 					dy / slopeLen
 				];
-				emitQuad(floorKey, wx, y0, wz + cs, subStep, 0, 0, 0, dy / 3, -subStep, 3, 3, n, midX, midZ, uvFlat);
+				emitQuad(floorKey, wx, y0, wz + cs, subStep, 0, 0, 0, dy / LIT_SUBDIV, -subStep, LIT_SUBDIV, LIT_SUBDIV, n, midX, midZ, uvFlat);
 			} else if (sDir === 2) {
 				const n = [
 					0,
 					cs / slopeLen,
 					-dy / slopeLen
 				];
-				emitQuad(floorKey, wx, y1, wz + cs, subStep, 0, 0, 0, -dy / 3, -subStep, 3, 3, n, midX, midZ, uvFlat);
+				emitQuad(floorKey, wx, y1, wz + cs, subStep, 0, 0, 0, -dy / LIT_SUBDIV, -subStep, LIT_SUBDIV, LIT_SUBDIV, n, midX, midZ, uvFlat);
 			} else if (sDir === 3) {
 				const n = [
 					-dy / slopeLen,
 					cs / slopeLen,
 					0
 				];
-				emitQuad(floorKey, wx, y0, wz + cs, subStep, dy / 3, 0, 0, 0, -subStep, 3, 3, n, midX, midZ, uvFlat);
+				emitQuad(floorKey, wx, y0, wz + cs, subStep, dy / LIT_SUBDIV, 0, 0, 0, -subStep, LIT_SUBDIV, LIT_SUBDIV, n, midX, midZ, uvFlat);
 			} else {
 				const n = [
 					dy / slopeLen,
 					cs / slopeLen,
 					0
 				];
-				emitQuad(floorKey, wx, y1, wz + cs, subStep, -dy / 3, 0, 0, 0, -subStep, 3, 3, n, midX, midZ, uvFlat);
+				emitQuad(floorKey, wx, y1, wz + cs, subStep, -dy / LIT_SUBDIV, 0, 0, 0, -subStep, LIT_SUBDIV, LIT_SUBDIV, n, midX, midZ, uvFlat);
 			}
 		}
-		if (!isOut) emitQuad("ceil_" + theme, wx, wallTop, wz, subStep, 0, 0, 0, 0, subStep, 3, 3, [
+		if (!isOut) emitQuad("ceil_" + theme, wx, wallTop, wz, subStep, 0, 0, 0, 0, subStep, LIT_SUBDIV, LIT_SUBDIV, [
 			0,
 			-1,
 			0
@@ -6215,8 +6346,8 @@ function buildLevelMesh(level, field) {
 				const yStart = curFloorMin;
 				const h = wallTop - yStart;
 				if (h > .05) {
-					const segY = Math.max(1, Math.ceil(h / 3));
-					emitQuad(wallKey, sx, yStart, sz, ux, 0, uz, 0, h / segY, 0, 3, segY, [
+					const segY = Math.max(1, Math.ceil(h / .9));
+					emitQuad(wallKey, sx, yStart, sz, ux, 0, uz, 0, h / segY, 0, LIT_SUBDIV, segY, [
 						nx,
 						0,
 						nz
@@ -6244,8 +6375,8 @@ function buildLevelMesh(level, field) {
 			if (!nbrOut && nbrTop < wallTop - .05) {
 				const yStart = nbrTop;
 				const h = wallTop - yStart;
-				const segY = Math.max(1, Math.ceil(h / 3));
-				emitQuad(wallKey, sx, yStart, sz, ux, 0, uz, 0, h / segY, 0, 3, segY, [
+				const segY = Math.max(1, Math.ceil(h / .9));
+				emitQuad(wallKey, sx, yStart, sz, ux, 0, uz, 0, h / segY, 0, LIT_SUBDIV, segY, [
 					nx,
 					0,
 					nz
@@ -6309,7 +6440,6 @@ function buildLevelMesh(level, field) {
 		geo.setAttribute("position", new Float32BufferAttribute(b.pos, 3));
 		geo.setAttribute("normal", new Float32BufferAttribute(b.norm, 3));
 		geo.setAttribute("uv", new Float32BufferAttribute(b.uv, 2));
-		geo.setAttribute("aLight", new Float32BufferAttribute(b.light, 3));
 		geo.setIndex(b.idx);
 		geo.computeBoundingSphere();
 		const tex = atlas[key];
@@ -6321,7 +6451,6 @@ function buildLevelMesh(level, field) {
 		if (!lmat) {
 			lmat = createRetroMaterial({
 				map: tex,
-				lightAttr: true,
 				roughness: isIron ? .42 : isWood ? .76 : isFloor ? .78 : isWall ? .86 : .9,
 				metalness: isIron ? .72 : isWood ? .06 : isFloor ? .08 : .04,
 				bumpScale: isWall ? .045 : isFloor || isWood ? .035 : .025
@@ -6343,43 +6472,17 @@ function buildLevelMesh(level, field) {
 
 // src/render/lighting.ts
 var LightField = class {
-	constructor(level) {
+	/** Reads the live real-time lights (see LightRig.sample). Nothing is baked any more. */
+	constructor(level, rig) {
 		this.level = level;
+		this.rig = rig;
 	}
 	sample(x, y, z, nx, ny, nz, out = [
 		0,
 		0,
 		0
 	]) {
-		const level = this.level;
-		const isOutdoor = level.isOutdoorAt(x, z);
-		let r = isOutdoor ? .24 : .14;
-		let g = isOutdoor ? .3 : .12;
-		let b = isOutdoor ? .44 : .12;
-		if (isOutdoor && ny > .2) {
-			r += .14 * ny;
-			g += .18 * ny;
-			b += .28 * ny;
-		}
-		const torches = level.torches;
-		for (let i = 0; i < torches.length; i++) {
-			const t = torches[i];
-			const dx = t.x - x;
-			const dy = t.y - y;
-			const dz = t.z - z;
-			const d2 = dx * dx + dy * dy + dz * dz;
-			if (d2 > 360) continue;
-			const d = Math.sqrt(d2) || .01;
-			const dot = nx === 0 && ny === 0 && nz === 0 ? 1 : Math.max(.15, (dx * nx + dy * ny + dz * nz) / d);
-			const k = t.intensity * 9.5 / (1 + d2 * .22) * dot;
-			r += t.color[0] * k;
-			g += t.color[1] * k;
-			b += t.color[2] * k;
-		}
-		out[0] = Math.min(1.6, r);
-		out[1] = Math.min(1.6, g);
-		out[2] = Math.min(1.6, b);
-		return out;
+		return this.rig.sample(x, y, z, nx, ny, nz, out);
 	}
 };
 
@@ -6613,7 +6716,7 @@ var PropsView = class {
 			const sz = zNorth + .5 + (deckLen - 1) * k / 6;
 			this.box(deckW + .06, .045, .24, "iron", deckX, .035, sz, sample, { castShadow: false });
 		}
-		const moatMesh = new Mesh(new PlaneGeometry(db.w * cs - .1, db.h * cs - .1), new MeshStandardMaterial({
+		const moatMesh = new Mesh(new PlaneGeometry(db.w * cs - .1, db.h * cs - .1), new VertexLitMaterial({
 			color: 463390,
 			roughness: .14,
 			metalness: .58
@@ -6837,7 +6940,7 @@ var PropsView = class {
 				this.box(3.8, .72, .35, "wall_courtyard", p.x, fy + .62, p.z + 1.72, sample);
 				this.box(.35, .72, 3.8, "wall_courtyard", p.x - 1.72, fy + .62, p.z, sample);
 				this.box(.35, .72, 3.8, "wall_courtyard", p.x + 1.72, fy + .62, p.z, sample);
-				const water = new Mesh(new BoxGeometry(3.2, .14, 3.2), new MeshStandardMaterial({
+				const water = new Mesh(new BoxGeometry(3.2, .14, 3.2), new VertexLitMaterial({
 					color: 726562,
 					roughness: .16,
 					metalness: .45
@@ -7073,8 +7176,10 @@ var Viewmodel = class {
 		this.swayY = 0;
 		this.restPos = new Vector3(.21, -.2, -.37);
 		this.harpoonRestPos = new Vector3(-.24, -.22, -.39);
-		this.hemiLight = new HemisphereLight(4865594, 1708558, .55);
-		this.scene.add(this.hemiLight);
+		// lit only by a point light beside the gun, coloured by the live lights where the player stands
+		this.light = new PointLight(16777215, 0, 4, 2);
+		this.light.position.set(.15, .35, .1);
+		this.scene.add(this.light);
 		const atlas = getTextures();
 		const makeMat = (texKey, tint, roughness, metalness, bumpScale = .015) => {
 			return createRetroMaterial({
@@ -7324,10 +7429,10 @@ var Viewmodel = class {
 		this.camera.updateProjectionMatrix();
 	}
 	setLight(rgb) {
-		const r = Math.max(.28, rgb[0] * 1.1);
-		const g = Math.max(.26, rgb[1] * 1.1);
-		const b = Math.max(.24, rgb[2] * 1.1);
-		for (const m of Object.values(this.mats)) m.retroUniforms.uLight.value.setRGB(r, g, b);
+		// light sits ~0.5 m from the gun: intensity chosen so the gun shows the same brightness as the world there
+		const m = Math.max(rgb[0], rgb[1], rgb[2], .001);
+		this.light.color.setRGB(rgb[0] / m, rgb[1] / m, rgb[2] / m);
+		this.light.intensity = m * Math.PI * .3 * 2.2;
 	}
 	update(dt, weapon, player, time, lookYaw, lookPitch, exec = null, harpoon = null, sword = null) {
 		const k = Math.min(1, 9 * dt);
@@ -7607,7 +7712,7 @@ var GreyEnemyView = class {
 		for (const part of PART_NAMES) {
 			const box = sk[part];
 			const shade = part === "head" ? 1.2 : part === "torso" ? 1 : .82;
-			const mat = new MeshLambertMaterial({ color: base.clone().multiplyScalar(shade), emissive: new Color(0, 0, 0) });
+			const mat = new VertexLitMaterial({ color: base.clone().multiplyScalar(shade), emissive: new Color(0, 0, 0) });
 			this.mats.push(mat);
 			// Each box is padded a little so neighbouring parts overlap and no seams or gaps show between them.
 			const padX = part.startsWith("arm") ? .05 : .04;
@@ -7618,7 +7723,7 @@ var GreyEnemyView = class {
 			this.parts[part] = mesh;
 		}
 		// A small "nose" so you can see which way the enemy is facing.
-		const nose = new Mesh(new BoxGeometry(.1, .1, .22), new MeshLambertMaterial({ color: 16777215 }));
+		const nose = new Mesh(new BoxGeometry(.1, .1, .22), new VertexLitMaterial({ color: 16777215 }));
 		nose.position.set(0, sk.head.c[1], sk.head.h[2] + .08);
 		this.inner.add(nose);
 		this.mats.push(nose.material);
@@ -7666,9 +7771,9 @@ var GreyGibView = class {
 		this.meshes = /* @__PURE__ */ new Map();
 		this.field = field;
 		this.geo = new BoxGeometry(1, 1, 1);
-		this.fleshMat = new MeshLambertMaterial({ color: 10037802 });
-		this.boneMat = new MeshLambertMaterial({ color: 13616324 });
-		this.armorMat = new MeshLambertMaterial({ color: 8099494 });
+		this.fleshMat = new VertexLitMaterial({ color: 10037802 });
+		this.boneMat = new VertexLitMaterial({ color: 13616324 });
+		this.armorMat = new VertexLitMaterial({ color: 8099494 });
 	}
 	add(body) {
 		const mat = body.kind === "armor" ? this.armorMat : body.part === "chunk" ? this.fleshMat : this.boneMat;
@@ -7802,10 +7907,12 @@ var GreyViewmodel = class {
 	constructor() {
 		this.scene = new Scene();
 		this.camera = new PerspectiveCamera(58, 1, .01, 10);
-		this.scene.add(new AmbientLight(16777215, .75), new DirectionalLight(16777215, .8));
+		this.light = new PointLight(16777215, 0, 4, 2);
+		this.light.position.set(.15, .35, .1);
+		this.scene.add(this.light);
 		this.gun = new Group();
-		const bodyMat = new MeshLambertMaterial({ color: 5921370 });
-		const woodMat = new MeshLambertMaterial({ color: 7351338 });
+		const bodyMat = new VertexLitMaterial({ color: 5921370 });
+		const woodMat = new VertexLitMaterial({ color: 7351338 });
 		const barrel = new Mesh(new BoxGeometry(.03, .03, .4), bodyMat);
 		barrel.position.set(0, .02, -.1);
 		const stock = new Mesh(new BoxGeometry(.04, .05, .16), woodMat);
@@ -7814,14 +7921,14 @@ var GreyViewmodel = class {
 		this.pump.position.set(0, -.02, -.12);
 		this.gun.add(barrel, stock, this.pump);
 		this.harpoonGun = new Group();
-		const launcher = new Mesh(new BoxGeometry(.03, .03, .25), new MeshLambertMaterial({ color: 9143875 }));
+		const launcher = new Mesh(new BoxGeometry(.03, .03, .25), new VertexLitMaterial({ color: 9143875 }));
 		launcher.position.set(0, 0, -.1);
 		this.harpoonGun.add(launcher);
 		// The harpoon is slung under the shotgun barrel (the separate left-hand launcher stays hidden).
-		const hm = new MeshLambertMaterial({ color: 9143875 });
+		const hm = new VertexLitMaterial({ color: 9143875 });
 		const tube = new Mesh(new BoxGeometry(.022, .022, .34), hm);
 		tube.position.set(0, -.048, -.13);
-		this.underSpear = new Mesh(new BoxGeometry(.012, .012, .22), new MeshLambertMaterial({ color: 13685980 }));
+		this.underSpear = new Mesh(new BoxGeometry(.012, .012, .22), new VertexLitMaterial({ color: 13685980 }));
 		this.underSpear.position.set(0, -.048, -.36);
 		this.gun.add(tube, this.underSpear);
 		this.carryHolder = new Group();
@@ -7842,7 +7949,11 @@ var GreyViewmodel = class {
 		this.camera.aspect = aspect;
 		this.camera.updateProjectionMatrix();
 	}
-	setLight() {}
+	setLight(rgb) {
+		const m = Math.max(rgb[0], rgb[1], rgb[2], .001);
+		this.light.color.setRGB(rgb[0] / m, rgb[1] / m, rgb[2] / m);
+		this.light.intensity = m * Math.PI * .3 * 2.2;
+	}
 	update(dt, weapon, player, time, lookYaw, lookPitch, exec, harpoon, sword = null) {
 		const k = Math.min(1, 9 * dt);
 		this.swayX += (-lookYaw * 1.6 - this.swayX) * k;
@@ -7934,18 +8045,12 @@ var GameRenderer = class {
 			this.outdoorFogCol.set(GREY_SKY_COLOR);
 			this.envTex = null;
 		} else {
-			const pmrem = new PMREMGenerator(this.renderer);
-			const roomEnv = new RoomEnvironment();
-			this.envTex = pmrem.fromScene(roomEnv, .04).texture;
-			roomEnv.dispose();
-			pmrem.dispose();
-			this.scene.environment = this.envTex;
-			this.scene.environmentIntensity = .14;
+			this.envTex = null;
 		}
 		this.camera = new PerspectiveCamera(BASE_FOV, 16 / 9, .05, 860);
 		this.camera.rotation.order = "YXZ";
-		this.field = new LightField(world.level);
-		this.lights = new AmbientRig();
+		this.lights = new LightRig();
+		this.field = new LightField(world.level, this.lights);
 		this.levelMesh = buildLevelMesh(world.level, this.field);
 		this.exterior = GREYBOX_MODE ? new GreyExterior() : new ExteriorWorld(world.level);
 		this.props = new PropsView(world.level, this.field);
@@ -7959,10 +8064,6 @@ var GameRenderer = class {
 		this.harpoon = new HarpoonView();
 		this.skybox = GREYBOX_MODE ? new GreySkybox() : new NightSkybox();
 		this.viewmodel = GREYBOX_MODE ? new GreyViewmodel() : new Viewmodel();
-		if (!GREYBOX_MODE) {
-			this.viewmodel.scene.environment = this.envTex;
-			this.viewmodel.scene.environmentIntensity = .22;
-		}
 		this.enemyGroup = new Group();
 		this.customGroup = new Group();
 		this.customGroup.name = "custom_visuals";
@@ -7989,7 +8090,7 @@ var GameRenderer = class {
 			});
 		}
 		this.exterior.dispose();
-		this.field = new LightField(world.level);
+		this.field = new LightField(world.level, this.lights);
 		this.levelMesh = buildLevelMesh(world.level, this.field);
 		this.exterior = GREYBOX_MODE ? new GreyExterior() : new ExteriorWorld(world.level);
 		this.props = new PropsView(world.level, this.field);
@@ -8056,6 +8157,7 @@ var GameRenderer = class {
 		on("projectile:remove", (id) => this.projectiles.remove(id));
 		on("shockwave:spawn", (sw) => {
 			this.shockwaves.add(sw);
+			if (sw.color === "green") this.lights.flash(sw.x, sw.y + 1, sw.z, .25, 1, .15, 90, 16, .7);
 			this._shakeFrom(sw.x, sw.z, .28);
 		});
 		on("shockwave:remove", (id) => this.shockwaves.remove(id));
@@ -8077,6 +8179,10 @@ var GameRenderer = class {
 			this.dip += heavy ? .1 : .04;
 			this.shake += heavy ? last ? .9 : .5 : kind === "decap" || kind === "throat_cleave" || last ? .45 : .2;
 			if (kind === "point_blank" && last) this.flashT = .16;
+		});
+		on("weapon:fire", (e) => this.lights.flash(e.x, e.y, e.z, 1, .78, .45, 40, 11, .09));
+		on("projectile:impact", (e) => {
+			if (e.kind === "fireorb") this.lights.flash(e.x, e.y, e.z, 1, .45, .12, 30, 9, .35);
 		});
 		on("weapon:fire", () => {
 			this.flashT = .14;
@@ -8181,7 +8287,7 @@ var GameRenderer = class {
 				cam.fov = BASE_FOV;
 				cam.updateProjectionMatrix();
 			}
-			this.lights.update(cx, cz, world.level, dt);
+			this.lights.update(elapsed, dt, { x: cx, z: cz, eyeY: cy }, world.level, world.projectiles.list);
 			this.props.update(elapsed, cx, cz, 95);
 			for (const [id, view] of this.views) {
 				view.update(elapsed, dt);
@@ -8236,7 +8342,7 @@ var GameRenderer = class {
 		const rightX = Math.cos(player.yaw);
 		const rightZ = -Math.sin(player.yaw);
 		const flashStrength = this.flashT / .14 * 3.4;
-		this.lights.update(player.x, player.z, world.level, simDt);
+		this.lights.update(this.simElapsed, simDt, player, world.level, world.projectiles.list);
 		this.lightT -= dt;
 		if (this.lightT <= 0) {
 			this.lightT = .12;
@@ -8332,7 +8438,7 @@ function createEntityVisual(type, id, opts = {}) {
 	const [sx, sy, sz] = Array.isArray(size) ? size : [size, size, size];
 	const radius = opts.radius ?? Math.max(sx, sz) * .5;
 	const height = opts.height ?? sy;
-	const mat = GREYBOX_MODE ? new MeshLambertMaterial({ color: toColor(opts.color) }) : new MeshBasicMaterial({ color: toColor(opts.color) });
+	const mat = GREYBOX_MODE ? new VertexLitMaterial({ color: toColor(opts.color) }) : new MeshBasicMaterial({ color: toColor(opts.color) });
 	let mesh;
 	if (type === "sphere") mesh = new Mesh(new SphereGeometry(radius, 14, 10), mat);
 	else if (type === "cylinder") mesh = new Mesh(new CylinderGeometry(radius, radius, height, 14), mat);
