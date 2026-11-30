@@ -1405,6 +1405,10 @@ var ENEMY_SCALE = {
 		scale: 1.12,
 		bulk: 1.05
 	},
+	archer: {
+		scale: 1.04,
+		bulk: .9
+	},
 	wolf: {
 		scale: .95,
 		bulk: .86
@@ -1527,6 +1531,19 @@ var ENEMY_DEFS = {
 		hp: { head: 28, torso: 60, arm: 22, leg: 24 },
 		gibAt: 44
 	},
+	archer: {
+		name: "Demon Archer",
+		speed: 3.6,
+		crawlSpeed: 1.4,
+		radius: .46,
+		hp: {
+			head: 26,
+			torso: 70,
+			arm: 24,
+			leg: 28
+		},
+		gibAt: 48
+	},
 	sasquatch: {
 		name: "Demon Sasquatch",
 		speed: 4.3,
@@ -1537,6 +1554,7 @@ var ENEMY_DEFS = {
 	}
 };
 var PAIN_THRESHOLD = {
+	archer: 18,
 	ghoul: 14,
 	knight: 24,
 	fiend: 45,

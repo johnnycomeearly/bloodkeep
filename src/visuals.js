@@ -2564,6 +2564,100 @@ PART_BLUEPRINTS.owl = {
 	head: DEMON.owlHead()
 };
 
+// ================= DEMON ARCHER: lean horned demon in a leather hood and harness, bone-tipped longbow, quiver =================
+DEMON.archerLeg = (s) => [
+	...hLeg(s, { m: "skin", j: "skin", f: "skin", c: "bone", t0: .1, t1: .074, s0: .074, s1: .05, toes: 3, toeLen: .15, heel: .08, kneeSpike: .1 }),
+	lmb("cloth", [0, .34, 0], [0, .16, -.02], .118, .1, { seg: 9 }),
+	lmb("cloth", [0, -.06, -.01], [0, -.25, .02], .082, .07, { seg: 8 }),
+	p("dark", "cyl", .17, .025, .17, 0, -.1, 0, 0, 0, 0, { seg: 8 }),
+	p("dark", "cyl", .15, .025, .15, 0, -.2, .01, 0, 0, 0, { seg: 8 })
+];
+DEMON.archerArm = (s, bow) => {
+	const o = [
+		...hArm(s, { m: "skin", j: "skin", c: "bone", sh: .12, u0: .08, u1: .062, f0: .066, f1: .05, claws: 3, clawLen: .11 }),
+		// leather bracer and a spiked shoulder guard
+		lmb("cloth", [0, -.08, -.02], [0, -.27, -.035], .075, .064, { seg: 8 }),
+		bll("metal", [-s * .03, .33, 0], .135, .07, .125, { seg: 9 }),
+		spk("metal", [-s * .02, .38, 0], [-s * .06, .5, .02], .03, 5)
+	];
+	if (bow) {
+		// longbow held across the hand: vertical when the arm is raised to shoot; grip is the forward-most point
+		const H = [0, -.42, -.06];
+		const top = [[0, -.42, -.06], [0, -.4, -.26], [0, -.35, -.44], [0, -.29, -.58]];
+		const bot = [[0, -.42, -.06], [0, -.4, .14], [0, -.35, .32], [0, -.29, .46]];
+		o.push(...crv("wood", top, .028, .014, { seg: 6 }), ...crv("wood", bot, .028, .014, { seg: 6 }));
+		o.push(bll("cloth", H, .04, .045, .04, { seg: 7 }));
+		o.push(spk("bone", top[3], [0, -.24, -.66], .016, 4), spk("bone", bot[3], [0, -.24, .54], .016, 4));
+		o.push(lmb("dark", [0, -.29, -.58], [0, -.29, .46], .005, .005, { seg: 4 }));
+	}
+	return o;
+};
+DEMON.archerTorso = () => {
+	const o = [
+		bll("skin", [0, .16, 0], .2, .21, .14, { seg: 11 }),
+		bll("skin", [-.1, .17, -.1], .1, .1, .06, { seg: 8 }),
+		bll("skin", [.1, .17, -.1], .1, .1, .06, { seg: 8 }),
+		bll("skin", [-.24, .28, 0], .11, .1, .1, { seg: 9 }),
+		bll("skin", [.24, .28, 0], .11, .1, .1, { seg: 9 }),
+		lmb("skin", [0, .02, 0], [0, -.22, 0], .14, .14, { seg: 10 }),
+		bll("skin", [0, -.05, -.1], .09, .08, .05, { seg: 8 }),
+		bll("skin", [0, -.27, 0], .16, .09, .12, { seg: 9 }),
+		// leather harness: crossing straps, belt, loin flaps
+		p("cloth", "box", .06, .56, .03, 0, .1, -.15, 0, 0, .62),
+		p("cloth", "box", .06, .56, .03, 0, .1, .15, 0, 0, -.62),
+		p("dark", "cyl", .34, .07, .26, 0, -.18, 0, 0, 0, 0, { seg: 10 }),
+		p("metal", "box", .07, .06, .04, 0, -.18, -.13),
+		flap("cloth", -.07, -.36, -.13, .12, .26, .08, .05),
+		flap("cloth", .07, -.37, -.13, .12, .28, .06, -.05),
+		flap("cloth", 0, -.36, .13, .24, .26, -.08, 0),
+		// quiver slung across the back, full of arrows
+		lmb("cloth", [.12, -.12, .18], [-.08, .36, .21], .065, .06, { seg: 9 }),
+		p("metal", "torus", .06, .06, .06, -.08, .36, .21, Math.PI / 2 - .4, 0, -.4, { seg: 8, tube: .012 })
+	];
+	for (let i = 0; i < 5; i++) {
+		const ox = -.1 + (i % 3) * .025, oz = .2 + (i % 2) * .02;
+		const base = [ox, .33, oz], tip = [ox - .1, .58, oz + .02];
+		o.push(lmb("wood", base, tip, .007, .007, { seg: 4 }));
+		o.push(tri("cloth", tip, [tip[0] + .03, tip[1] - .09, tip[2]], [tip[0] - .03, tip[1] - .07, tip[2]], .008));
+	}
+	// bony ridge down the spine (beside the quiver)
+	for (let i = 0; i < 5; i++) o.push(spk("bone", [.05, .3 - i * .09, .14 - i * .004], [.06, .33 - i * .09, .24], .022, 4));
+	return o;
+};
+DEMON.archerHead = () => {
+	const o = [
+		bll("skin", [0, .06, .0], .125, .13, .135, { seg: 12 }),
+		// hood over the back of the skull (face left open)
+		bll("cloth", [0, .09, .045], .15, .15, .15, { seg: 11 }),
+		p("cloth", "cyl", .28, .1, .26, 0, -.12, .03, 0, 0, 0, { seg: 10, topScale: .8 }),
+		p("skin", "box", .2, .045, .07, 0, .1, -.105, .25, 0, 0),
+		bll("eye", [-.05, .065, -.12], .026, .016, .012, { seg: 6 }),
+		bll("eye", [.05, .065, -.12], .026, .016, .012, { seg: 6 }),
+		bll("skin", [0, .0, -.12], .06, .05, .05, { seg: 8 }),
+		bll("dark", [0, -.04, -.14], .045, .02, .02, { seg: 6 }),
+		p("skin", "box", .12, .04, .12, 0, -.08, -.07, .3, 0, 0),
+		// pointed ears sticking out of the hood
+		spk("skin", [-.11, .07, .0], [-.24, .14, .06], .035, 4),
+		spk("skin", [.11, .07, .0], [.24, .14, .06], .035, 4),
+		// swept-back horns through the hood
+		...crv("bone", [[-.06, .17, -.03], [-.1, .25, .03], [-.12, .29, .14], [-.1, .27, .24]], .03, .01, { seg: 6, tip: true }),
+		...crv("bone", [[.06, .17, -.03], [.1, .25, .03], [.12, .29, .14], [.1, .27, .24]], .03, .01, { seg: 6, tip: true })
+	];
+	for (const s of [-1, 1]) {
+		o.push(spk("bone", [s * .028, -.035, -.15], [s * .03, -.075, -.152], .011, 4));
+		o.push(spk("bone", [s * .022, -.07, -.135], [s * .024, -.04, -.138], .009, 4));
+	}
+	return o;
+};
+PART_BLUEPRINTS.archer = {
+	legL: DEMON.archerLeg(-1),
+	legR: DEMON.archerLeg(1),
+	torso: DEMON.archerTorso(),
+	armL: DEMON.archerArm(-1, true),
+	armR: DEMON.archerArm(1, false),
+	head: DEMON.archerHead()
+};
+
 // ================= SASQUATCH: towering shaggy ape, long arms, heavy brow, fangs =================
 DEMON.sasqLeg = (s) => [
 	...hLeg(s, { m: "skin", j: "skin", f: "dark", c: "bone", t0: .165, t1: .13, s0: .13, s1: .1, toes: 4, toeLen: .08, heel: .05 }),
@@ -2683,7 +2777,8 @@ var SLOT_TEXTURES = {
 	},
 	wolf: { skin: "wolf_fur", cloth: "wolf_dark", bone: "bone", dark: "wolf_dark", eye: "eye_crimson", metal: "iron", wood: "wood" },
 	owl: { skin: "owl_feather", cloth: "owl_belly", bone: "bone", dark: "knight_dark", eye: "eye_yellow", metal: "iron", wood: "wood" },
-	sasquatch: { skin: "sasq_fur", cloth: "sasq_fur", bone: "bone", dark: "wolf_dark", eye: "eye_orange", metal: "iron", wood: "wood" }
+	sasquatch: { skin: "sasq_fur", cloth: "sasq_fur", bone: "bone", dark: "wolf_dark", eye: "eye_orange", metal: "iron", wood: "wood" },
+	archer: { skin: "fiend_skin", cloth: "stalker_cloth", bone: "fiend_bone", dark: "fiend_dark", eye: "eye_crimson", metal: "iron", wood: "wood" }
 };
 var partGeoCache = /* @__PURE__ */ new Map();
 var scratchMat4 = new Matrix4();
@@ -4354,7 +4449,7 @@ var PropView = class {
 	}
 };
 // Projectiles: real-looking fireballs, blood globs and crossbow bolts, each with a trail.
-var TRAIL_LEN = { fireorb: 12, gob: 7, bolt: 6 };
+var TRAIL_LEN = { fireorb: 12, gob: 7, bolt: 6, arrow: 6 };
 var ProjectileView = class {
 	constructor() {
 		this.group = new Group();
@@ -4389,6 +4484,9 @@ var ProjectileView = class {
 		this.headMat = new MeshBasicMaterial({ color: new Color(.62, .64, .7) });
 		this.vaneGeo = new BoxGeometry(.004, .055, .13);
 		this.vaneMat = new MeshBasicMaterial({ color: new Color(.7, .1, .08) });
+		this.arrowShaftMat = new MeshBasicMaterial({ color: new Color(.16, .1, .08) });
+		this.arrowHeadMat = new MeshBasicMaterial({ color: new Color(.85, .8, .68) });
+		this.arrowVaneMat = new MeshBasicMaterial({ color: new Color(.06, .05, .06) });
 		this.boltGlowMat = new SpriteMaterial({ map: glowTex, color: new Color(.9, .75, .5), ...add2, opacity: .35 });
 		// --- leftover stone shard ---
 		this.shardGeo = new ConeGeometry(.1, .48, 5);
@@ -4457,6 +4555,24 @@ var ProjectileView = class {
 			this._trail(g, "gob");
 		} else if (p.kind === "shard") {
 			g.add(new Mesh(this.shardGeo, this.shardMat));
+		} else if (p.kind === "arrow") {
+			// demon arrow: long dark shaft, barbed bone head, black fletching
+			const shaft = new Mesh(this.shaftGeo, this.arrowShaftMat);
+			shaft.scale.set(1, 1, 1.45);
+			g.add(shaft);
+			const head = new Mesh(this.headGeo, this.arrowHeadMat);
+			head.position.z = .46;
+			head.scale.set(1.1, 1.1, 1.3);
+			g.add(head);
+			for (let i = 0; i < 3; i++) {
+				const v = new Mesh(this.vaneGeo, this.arrowVaneMat);
+				const a = i / 3 * Math.PI * 2;
+				v.position.set(Math.cos(a) * .03, Math.sin(a) * .03, -.33);
+				v.rotation.z = a + Math.PI / 2;
+				v.scale.set(1, 1.2, 1.3);
+				g.add(v);
+			}
+			this._trail(g, "arrow");
 		} else {
 			// crossbow bolt: wooden shaft, iron head in front (+z), red fletching at the back
 			g.add(new Mesh(this.shaftGeo, this.shaftMat));
@@ -7764,7 +7880,8 @@ var GREY_ENEMY_COLORS = {
 	gargoyle: 0x6a7480,
 	wolf: 0x5a5e6e,
 	owl: 0xa8845a,
-	sasquatch: 0x7a4e2a
+	sasquatch: 0x7a4e2a,
+	archer: 0xb03a3a
 };
 var GreyEnemyView = class {
 	/** One flat box per hitbox part (head, torso, arms, legs). Position/rotation/state come straight from `enemy`. */

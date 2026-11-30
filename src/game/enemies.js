@@ -40,7 +40,8 @@ function updateSenses(e, ctx, dt) {
 	let sees = false;
 	// Crypt ghouls are dim: they only notice you when you come very close (until something hurts them).
 	const senseRange = e.type === "ghoul" && !e.alert ? 6.5 : 54;
-	if (p.alive && dist < senseRange && Math.abs(dy) < 16) {
+	// archers watch up and down the tower
+	if (p.alive && dist < senseRange && Math.abs(dy) < (e.type === "archer" ? 30 : 16)) {
 		const fwd = forwardXZ(e.yaw);
 		if (((dx * fwd[0] + dz * fwd[1]) / (dist || 1) > (e.alert ? -.35 : .15) || dist < 5.5) && ctx.physics.hasLOS(e.x, e.y + 1.45, e.z, p.x, p.eyeY, p.z)) sees = true;
 	}
@@ -858,9 +859,210 @@ function runEnemyAI(e, ctx, dt) {
 	e.ai.update(e, ctx, dt);
 }
 
+// ---------------------------------------------------------------------------------------
+// DEMON ARCHER: holds its perch, strafes along it and looses single aimed arrows from range.
+// It never steps off the edge of the platform it stands on. Claws at anyone who gets close.
+var ARCHER_MIN_RANGE = 6;
+var ARCHER_AIM_TIME = .85;
+var ARCHER_ARROW_SPEED = 36;
+function canDrawBow(e) {
+	return countArms(e) === 2 && !e.parts.head.severed;
+}
+/** Can an arrow loosed from the bow reach the player at this height (no platform edge or wall in the way)? */
+function archerShotClear(e, ctx, ty) {
+	const p = ctx.player;
+	const mx = e.x, my = e.y + 1.5, mz = e.z;
+	const dx = p.x - mx, dy = p.y + ty - my, dz = p.z - mz;
+	const d = Math.hypot(dx, dy, dz) || 1;
+	const hit = ctx.physics.raycast(mx, my, mz, dx / d, dy / d, dz / d, d - .4);
+	return !hit;
+}
+/** Undo a step that would take an enemy off the edge of the surface it stands on. */
+function ledgeGuard(e, ctx, px, pz, py) {
+	if (!e.alive || e.flung || e.harpooned || (e.leapY || 0) > .3) return;
+	const sup = ctx.level.floorAtForY(e.x, e.z, py, 1.15);
+	if (sup < py - .7) {
+		e.x = px;
+		e.z = pz;
+		e.y = py;
+		e.vx = 0;
+		e.vz = 0;
+		e.strafe = -(e.strafe ?? 1);
+	}
+}
+var ArcherAI = {
+	base: "engage",
+	init(e, ctx) {
+		e.homeX = e.x;
+		e.homeZ = e.z;
+		e.patrolPt = null;
+		e.reload = ctx.rng.range(.8, 2);
+		e.strafe = ctx.rng.sign();
+		e.strafeT = 0;
+		e.cool = 0;
+	},
+	update(e, ctx, dt) {
+		const px = e.x, pz = e.z, py = e.y;
+		ArcherAI.think(e, ctx, dt);
+		ledgeGuard(e, ctx, px, pz, py);
+	},
+	think(e, ctx, dt) {
+		updateSenses(e, ctx, dt);
+		updateCrawlPitch(e, dt);
+		e.stateT += dt;
+		e.reload = (e.reload ?? 0) - dt;
+		e.cool = (e.cool ?? 0) - dt;
+		if (handleStagger(e, ctx, dt)) return;
+		const player = ctx.player;
+		const speed = enemySpeed(e);
+		if (countArms(e) === 0 && e.alert && e.state !== "flee") {
+			e.attackKind = null;
+			setState(e, "flee");
+		}
+		switch (e.state) {
+			case "idle":
+				e.attackKind = null;
+				if (e.alert) return setState(e, "engage");
+				if (!e.patrolPt || Math.hypot(e.patrolPt.x - e.homeX, e.patrolPt.z - e.homeZ) > 5) e.patrolPt = { x: e.homeX + ctx.rng.range(-3, 3), z: e.homeZ + ctx.rng.range(-3, 3) };
+				if (moveToward(e, ctx, e.patrolPt.x, e.patrolPt.z, speed * .35, dt, { stopDist: .7, turnRate: 2.2 })) {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt);
+					e.pauseT = (e.pauseT || 0) + dt;
+					if (e.pauseT > 2.5) {
+						e.pauseT = 0;
+						e.patrolPt = null;
+					}
+				}
+				return;
+			case "engage": {
+				e.attackKind = null;
+				if (!player.alive) {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt);
+					return;
+				}
+				const dist = e.distP;
+				if (e.seesPlayer && heightClose(e, player) && dist < 1.9 && e.cool <= 0 && countArms(e) > 0) {
+					e.attackKind = "claw";
+					e.hit = false;
+					ctx.bus.emit("enemy:attack", { enemy: e, kind: "claw" });
+					return setState(e, "claw");
+				}
+				if (!e.seesPlayer) {
+					// archers keep their post: look toward where the player was, give up after a while
+					if (e.lastKnown) turnToward(e, yawToward(e.lastKnown.x - e.x, e.lastKnown.z - e.z), 3, dt);
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt);
+					scanLook(e, dt);
+					if ((e.lostT || 0) > 7) {
+						e.alert = false;
+						return setState(e, "idle");
+					}
+					return;
+				}
+				const aimYaw = yawToward(player.x - e.x, player.z - e.z);
+				turnToward(e, aimYaw, 5, dt);
+				// pick a clear shot: chest, else head; if neither, step toward the player (the ledge guard stops us at the edge)
+				e.aimH = archerShotClear(e, ctx, 1.2) ? 1.2 : archerShotClear(e, ctx, 1.6) ? 1.6 : 0;
+				if (!e.aimH && dist >= ARCHER_MIN_RANGE) {
+					moveToward(e, ctx, player.x, player.z, speed * .7, dt, { stopDist: 2 });
+				} else if (dist < ARCHER_MIN_RANGE && heightClose(e, player, 3)) {
+					const bx = (e.x - player.x) / (dist || 1);
+					const bz = (e.z - player.z) / (dist || 1);
+					if (ctx.physics.sweepClear(e.x, e.z, bx, bz, 2.2, e.radius, e.y)) moveInDir(e, ctx, bx, bz, speed * .85, dt, 5, false);
+					else {
+						dampVelocity(e, dt);
+						stepEnemyBody(e, ctx, dt);
+					}
+				} else {
+					e.strafeT = (e.strafeT ?? 0) - dt;
+					if (e.strafeT <= 0) {
+						e.strafe = ctx.rng.sign();
+						e.strafeT = ctx.rng.range(1.4, 3);
+					}
+					const fwd = forwardXZ(e.yaw);
+					const sx = -fwd[1] * (e.strafe ?? 1);
+					const sz = fwd[0] * (e.strafe ?? 1);
+					if (ctx.physics.sweepClear(e.x, e.z, sx, sz, 1.6, e.radius, e.y)) moveInDir(e, ctx, sx, sz, speed * .45, dt, 5, false);
+					else {
+						e.strafe = -(e.strafe ?? 1);
+						dampVelocity(e, dt);
+						stepEnemyBody(e, ctx, dt);
+					}
+				}
+				if (e.reload <= 0 && e.aimH && canDrawBow(e) && Math.abs(angleDiff(e.yaw, aimYaw)) < .3) {
+					e.attackKind = "shoot";
+					e.fired = false;
+					ctx.bus.emit("enemy:attack", { enemy: e, kind: "shoot" });
+					setState(e, "aim");
+				}
+				return;
+			}
+			case "aim": {
+				dampVelocity(e, dt * .6);
+				stepEnemyBody(e, ctx, dt);
+				e.attackT = Math.min(1, e.stateT / ARCHER_AIM_TIME);
+				const muzzleY = e.y + 1.5;
+				const targetY = player.y + (e.aimH || 1.2);
+				const d3 = Math.hypot(player.x - e.x, targetY - muzzleY, player.z - e.z) || 1;
+				const lead = d3 / ARCHER_ARROW_SPEED;
+				const tx = player.x + (player.vx || 0) * lead;
+				const tz = player.z + (player.vz || 0) * lead;
+				turnToward(e, yawToward(tx - e.x, tz - e.z), 6, dt);
+				if (!canDrawBow(e)) {
+					e.attackKind = null;
+					return setState(e, "engage");
+				}
+				if (!e.fired && e.stateT >= ARCHER_AIM_TIME) {
+					e.fired = true;
+					const fwd = forwardXZ(e.yaw);
+					const dx = tx - e.x, dy = targetY - muzzleY, dz = tz - e.z;
+					const dd = Math.hypot(dx, dy, dz) || 1;
+					ctx.world.spawnProjectile("arrow", e.x + fwd[0] * .55, muzzleY, e.z + fwd[1] * .55, dx / dd * ARCHER_ARROW_SPEED, dy / dd * ARCHER_ARROW_SPEED, dz / dd * ARCHER_ARROW_SPEED, 10, e);
+					e.reload = ctx.rng.range(1.6, 2.6);
+				}
+				if (e.fired && e.stateT > ARCHER_AIM_TIME + .4) {
+					e.attackKind = null;
+					setState(e, "engage");
+				}
+				return;
+			}
+			case "claw":
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				e.attackT = Math.min(1, e.stateT / .7);
+				turnToward(e, yawToward(player.x - e.x, player.z - e.z), 4.5, dt);
+				if (!e.hit && e.attackT >= .5) {
+					e.hit = true;
+					const dx = player.x - e.x;
+					const dz = player.z - e.z;
+					const dist = Math.hypot(dx, dz);
+					const fwd = forwardXZ(e.yaw);
+					if (player.alive && heightClose(e, player) && dist < 2.3 && (dx * fwd[0] + dz * fwd[1]) / (dist || 1) > .3) ctx.world.hurtPlayer(12, e.x, e.z, 2.5, e);
+				}
+				if (e.attackT >= 1) {
+					e.cool = 1.2;
+					e.attackKind = null;
+					setState(e, "engage");
+				}
+				return;
+			case "flee": {
+				e.attackKind = null;
+				const ref = e.lastKnown || player;
+				const dist = Math.hypot(e.x - ref.x, e.z - ref.z) || 1;
+				const fx = (e.x - ref.x) / dist;
+				const fz = (e.z - ref.z) / dist;
+				if (ctx.physics.sweepClear(e.x, e.z, fx, fz, 3, e.radius, e.y)) moveInDir(e, ctx, fx, fz, speed * 1.1, dt, 6);
+				else moveInDir(e, ctx, -fz, fx, speed, dt, 6);
+				return;
+			}
+		}
+	}
+};
 var ENEMY_AIS = {
 	ghoul: GhoulAI,
 	knight: KnightAI,
+	archer: ArcherAI,
 	fiend: {
 		base: "stalk",
 		init(e, ctx) {
@@ -2281,4 +2483,4 @@ ENEMY_AIS.sasquatch = {
 	}
 };
 
-export { runEnemyAI, gargoyleFly, angleDiff, yawToward, forwardXZ, turnToward, setState, updateSenses, enemyBlockerAt, resolveEnemyOverlap, stepEnemyBody, dampVelocity, moveInDir, moveToward, pickPatrolPoint, scanLook, updateCrawlPitch, handleStagger, heightClose, GhoulAI, KNIGHT_MIN_RANGE, KNIGHT_MAX_RANGE, KNIGHT_AIM_TIME, KNIGHT_RELOAD, KNIGHT_SWORD_REACH, canShootCrossbow, KnightAI, FIEND_CHARGE_SPEED, FIEND_CHARGE_DUR, FIEND_ROAR_DUR, FIEND_STUN_DUR, FIEND_SWIPE_REACH, ENEMY_AIS };
+export { ledgeGuard, runEnemyAI, gargoyleFly, angleDiff, yawToward, forwardXZ, turnToward, setState, updateSenses, enemyBlockerAt, resolveEnemyOverlap, stepEnemyBody, dampVelocity, moveInDir, moveToward, pickPatrolPoint, scanLook, updateCrawlPitch, handleStagger, heightClose, GhoulAI, KNIGHT_MIN_RANGE, KNIGHT_MAX_RANGE, KNIGHT_AIM_TIME, KNIGHT_RELOAD, KNIGHT_SWORD_REACH, canShootCrossbow, KnightAI, FIEND_CHARGE_SPEED, FIEND_CHARGE_DUR, FIEND_ROAR_DUR, FIEND_STUN_DUR, FIEND_SWIPE_REACH, ENEMY_AIS };
