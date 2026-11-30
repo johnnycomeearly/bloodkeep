@@ -69,6 +69,9 @@ greybox = flat boxes (shows hitboxes), textured = full look. build.mjs only repl
 - Falling in: player.js triggers the pitfall when sinking 0.3 m into the blood (`level.pitKillY`), world adds a blood splash; damage/respawn unchanged.
 - Drawn in `PropsView._bloodPits` / `_skeleton` (blood = flesh texture tinted dark red, spikes = rusty iron cones, skeleton = bone pieces, blood sleeve on impaling spikes).
 
+## Fire sounds (audio/SoundEngine.js)
+- `_crackleBuffer()`: one synthesized loopable crackle (roar + random pops). Fireball (`fireorb`) throw = cast sample + `_crackleBurst`. `_fireLoops`: the 3 nearest fireballs (<24 m) each carry a looping crackle on a 3D panner, pitch from closing speed (pass-by), louder/brighter up close. `_torchLoops`: faint crackle from the 2 nearest torches/braziers (<9 m, lanterns skipped), re-picked every 0.25 s. All loops stop on title/pause/mute (`_stopFireLoops`).
+
 ## Other settings / HUD
 - GOD MODE toggle in Settings > General (row 10; saved as `godMode` in settings.js). `world.godMode`: full health + 8 shells every frame, hits never cost health.
 - Johnny asked for no instruction words on screen: no level intro/objective, key, "gate sealed", chasm, grab/harpoon tips. Only short feedback messages remain (+health, arm torn off, PS1/audio/invert toggles). Don't add new instruction text.

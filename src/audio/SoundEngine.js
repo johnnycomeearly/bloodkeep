@@ -76,6 +76,9 @@ var SoundEngine = class {
 		for (const id of this.cleanupTimers) window.clearTimeout(id);
 		this.cleanupTimers.clear();
 		this.samples.clear();
+		this.fireVoices?.clear();
+		this.torchVoices?.clear();
+		this.crackleBuf = null;
 		this.activeVoices = 0;
 		if (this.ctx && this.ctx.state !== "closed") this.ctx.close().catch(() => {});
 		this.ctx = null;
@@ -399,6 +402,188 @@ var SoundEngine = class {
 		src.stop(stopTime);
 		this._extendBus(bus, stopTime);
 	}
+	// ---------------- fireballs: crackling flame that rides along with each fireball ----------------
+	/** A loopable 2.5 s of fire: low roar plus random crackles and the odd bigger pop. Made once. */
+	_crackleBuffer() {
+		if (this.crackleBuf) return this.crackleBuf;
+		const ctx = this.ctx, sr = ctx.sampleRate, n = Math.floor(sr * 2.5);
+		const buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
+		let lp = 0, lp2 = 0;
+		for (let i = 0; i < n; i++) {
+			const w = Math.random() * 2 - 1;
+			lp += (w - lp) * .06;
+			lp2 += (lp - lp2) * .2;
+			d[i] = lp2 * 1.4 + (w - lp) * .05;
+		}
+		const crack = (at, amp, len) => {
+			const L = Math.floor(sr * len);
+			for (let k = 0; k < L; k++) {
+				const idx = (at + k) % n;
+				d[idx] += (Math.random() * 2 - 1) * amp * Math.exp(-k / (L * .25));
+			}
+		};
+		for (let t = 0; t < n; ) {
+			t += Math.floor(sr * (.004 + Math.random() * .045));
+			const big = Math.random() < .07;
+			crack(t, big ? .9 + Math.random() * .5 : .15 + Math.random() * Math.random() * .6, big ? .012 + Math.random() * .01 : .002 + Math.random() * .005);
+		}
+		let peak = 0;
+		for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
+		for (let i = 0; i < n; i++) d[i] /= peak || 1;
+		return this.crackleBuf = buf;
+	}
+	/** Short flare of crackling when a fireball is thrown. */
+	_crackleBurst(bus, vol = .7, dur = .55) {
+		if (!bus || !this.ctx) return;
+		const ctx = this.ctx, t0 = ctx.currentTime + SCHEDULE_LOOKAHEAD;
+		const src = ctx.createBufferSource();
+		src.buffer = this._crackleBuffer();
+		src.playbackRate.value = (.68 + .32 * this.world.timeScale) * (1.05 + Math.random() * .15);
+		const hp = ctx.createBiquadFilter();
+		hp.type = "highpass";
+		hp.frequency.value = 260;
+		const g = ctx.createGain();
+		g.gain.setValueAtTime(0, t0);
+		g.gain.linearRampToValueAtTime(vol, t0 + .015);
+		g.gain.exponentialRampToValueAtTime(.001, t0 + dur);
+		src.connect(hp);
+		hp.connect(g);
+		g.connect(bus.input);
+		src.onended = () => {
+			try {
+				src.disconnect();
+				hp.disconnect();
+				g.disconnect();
+			} catch {}
+		};
+		src.start(t0, Math.random() * 1.8, dur + .05);
+		this._extendBus(bus, t0 + dur + .08);
+	}
+	/** Each frame: the 3 nearest fireballs each carry a looping crackle, placed in 3D, pitched by how fast it closes in. */
+	_fireLoops() {
+		const ctx = this.ctx, pl = this.world.player;
+		if (!this.fireVoices) this.fireVoices = new Map();
+		const near = [];
+		for (const p of this.world.projectiles.list) {
+			if (p.kind !== "fireorb") continue;
+			const d = Math.hypot(p.x - pl.x, p.y - pl.eyeY, p.z - pl.z);
+			if (d < 24) near.push({ p, d });
+		}
+		near.sort((a, b) => a.d - b.d);
+		const live = new Set();
+		const now = ctx.currentTime;
+		const slowPitch = .68 + .32 * this.world.timeScale;
+		for (const { p, d } of near.slice(0, 3)) {
+			let v = this.fireVoices.get(p.id);
+			if (!v) {
+				v = this._startFireLoop(p);
+				if (!v) continue;
+				this.fireVoices.set(p.id, v);
+			}
+			live.add(p.id);
+			v.pan.positionX.setTargetAtTime(p.x, now, .02);
+			v.pan.positionY.setTargetAtTime(p.y, now, .02);
+			v.pan.positionZ.setTargetAtTime(p.z, now, .02);
+			// coming at you = higher, flying away = lower (the pass-by "fwoosh")
+			const closing = -((p.x - pl.x) * p.vx + (p.y - pl.eyeY) * p.vy + (p.z - pl.z) * p.vz) / Math.max(.5, d);
+			const rate = Math.max(.78, Math.min(1.32, 1 + closing / 38)) * slowPitch;
+			v.src.playbackRate.setTargetAtTime(rate, now, .04);
+			// louder and brighter right up close
+			v.gain.gain.setTargetAtTime(Math.min(1, .55 + 3 / (1 + d)), now, .05);
+			v.lp.frequency.setTargetAtTime(Math.min(9e3, 1800 + 14e3 / (1 + d)), now, .05);
+		}
+		for (const [id, v] of this.fireVoices) if (!live.has(id)) this._endFireLoop(id, v);
+	}
+	_startFireLoop(p) {
+		const ctx = this.ctx;
+		if (!this.dry || this.activeVoices >= MAX_ACTIVE_VOICES) return null;
+		const src = ctx.createBufferSource();
+		src.buffer = this._crackleBuffer();
+		src.loop = true;
+		const lp = ctx.createBiquadFilter();
+		lp.type = "lowpass";
+		lp.frequency.value = 3e3;
+		const gain = ctx.createGain();
+		gain.gain.value = 0;
+		const pan = ctx.createPanner();
+		pan.panningModel = "equalpower";
+		pan.distanceModel = "inverse";
+		pan.refDistance = 1.6;
+		pan.rolloffFactor = 1.5;
+		pan.maxDistance = 30;
+		pan.positionX.value = p.x;
+		pan.positionY.value = p.y;
+		pan.positionZ.value = p.z;
+		const send = ctx.createGain();
+		send.gain.value = .16;
+		src.connect(lp);
+		lp.connect(gain);
+		gain.connect(pan);
+		pan.connect(this.dry);
+		pan.connect(send);
+		send.connect(this.verb);
+		src.start(ctx.currentTime, Math.random() * 2);
+		this.activeVoices++;
+		return { src, lp, gain, pan, send };
+	}
+	_endFireLoop(id, v) {
+		const ctx = this.ctx;
+		if (id !== null && this.fireVoices) this.fireVoices.delete(id);
+		const t = ctx ? ctx.currentTime : 0;
+		try {
+			v.gain.gain.cancelScheduledValues(t);
+			v.gain.gain.setTargetAtTime(0, t, .05);
+			v.src.stop(t + .3);
+		} catch {}
+		v.src.onended = () => {
+			for (const n of [v.src, v.lp, v.gain, v.pan, v.send]) try {
+				n.disconnect();
+			} catch {}
+		};
+		this.activeVoices = Math.max(0, this.activeVoices - 1);
+	}
+	_stopFireLoops() {
+		if (this.fireVoices) for (const [id, v] of this.fireVoices) this._endFireLoop(id, v);
+		if (this.torchVoices) for (const [t, v] of this.torchVoices) this._endTorchLoop(t, v);
+	}
+	/** Faint crackle from the two nearest torches / braziers within a few metres. */
+	_torchLoops(dt) {
+		const ctx = this.ctx, pl = this.world.player, now = ctx.currentTime;
+		if (!this.torchVoices) this.torchVoices = new Map();
+		this.torchPick = (this.torchPick || 0) - dt;
+		if (this.torchPick <= 0 || this.torchLevel !== this.world.level) {
+			// re-pick the nearest flames a few times a second (there are hundreds of torches in the world)
+			this.torchPick = .25;
+			this.torchLevel = this.world.level;
+			const near = [];
+			for (const t of this.world.level.torches) {
+				if (t.lantern) continue;
+				const d = Math.hypot(t.x - pl.x, t.y - pl.eyeY, t.z - pl.z);
+				if (d < 9) near.push({ t, d });
+			}
+			near.sort((a, b) => a.d - b.d);
+			const keep = new Set(near.slice(0, 2).map((o) => o.t));
+			for (const [t, v] of this.torchVoices) if (!keep.has(t)) this._endTorchLoop(t, v);
+			for (const t of keep) if (!this.torchVoices.has(t)) {
+				const v = this._startFireLoop(t);
+				if (!v) continue;
+				// torches: softer, lower and duller than a fireball rushing past
+				v.src.playbackRate.value = .72 + Math.random() * .18;
+				v.lp.frequency.value = t.brazier ? 2600 : 2000;
+				v.send.gain.value = .22;
+				this.torchVoices.set(t, v);
+			}
+		}
+		for (const [t, v] of this.torchVoices) {
+			const d = Math.hypot(t.x - pl.x, t.y - pl.eyeY, t.z - pl.z);
+			const near = Math.max(0, 1 - d / 9);
+			v.gain.gain.setTargetAtTime((t.brazier ? .3 : .22) * near, now, .15);
+		}
+	}
+	_endTorchLoop(t, v) {
+		this.torchVoices.delete(t);
+		this._endFireLoop(null, v);
+	}
 	_ok(key, cooldown) {
 		if (!this.ctx) return false;
 		const now = this.ctx.currentTime;
@@ -448,8 +633,12 @@ var SoundEngine = class {
 	}
 	update(dt, mode = "playing") {
 		this.music.update(dt, mode);
-		if (!this._ready()) return;
-		if (mode === "title" || mode === "paused") return;
+		if (!this._ready() || mode === "title" || mode === "paused") {
+			this._stopFireLoops();
+			return;
+		}
+		this._fireLoops();
+		this._torchLoops(dt);
 		const p = this.world.player;
 		const ctx = this.ctx;
 		const listener = ctx.listener;
@@ -1252,11 +1441,14 @@ var SoundEngine = class {
 		on("projectile:spawn", (p) => {
 			if (!this._ok("projspawn", .07)) return;
 			const o = this._out(posOf(p), .28, .82);
-			if (p.kind === "fireorb") this._play(o, "fire_cast", {
-				vol: .72,
-				rate: 1.25,
-				dur: .45
-			});
+			if (p.kind === "fireorb") {
+				this._play(o, "fire_cast", {
+					vol: .72,
+					rate: 1.25,
+					dur: .45
+				});
+				this._crackleBurst(o, .75, .6);
+			}
 			else if (!this._play(o, "bolt_fire", {
 				vol: .82,
 				rate: p.kind === "shard" ? 1.25 : 1
