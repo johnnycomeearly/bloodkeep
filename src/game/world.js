@@ -252,6 +252,7 @@ var GameWorld = class {
 				const bx = pool.x + Math.cos(ang) * push;
 				const bz = pool.z + Math.sin(ang) * push;
 				if (!this.level.isSolidAt(bx, bz) && !this.level.isPitAt(bx, bz)) this.bus.emit("blood:splat", {
+					y: pool.y,
 					x: bx,
 					z: bz,
 					size: rng.range(.45, .95) * Math.min(1.25, gust + .3)

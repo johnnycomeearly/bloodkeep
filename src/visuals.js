@@ -5043,19 +5043,54 @@ var DecalView = class {
 		const gx = (this.surfaceY(x + d, z, fy) - this.surfaceY(x - d, z, fy)) / (2 * d);
 		const gz = (this.surfaceY(x, z + d, fy) - this.surfaceY(x, z - d, fy)) / (2 * d);
 		const g = Math.hypot(gx, gz);
-		if (g < .02 || g > 1.6) return { q: null, lift: 0 };
+		if (g < .02 || g > 1.6) return { q: null, lift: 0, gx: 0, gz: 0 };
 		this._tn = this._tn || new Vector3();
 		this._up = this._up || new Vector3(0, 1, 0);
 		this._tn.set(-gx, 1, -gz).normalize();
-		return { q: new Quaternion().setFromUnitVectors(this._up, this._tn), lift: 0 };
+		return { q: new Quaternion().setFromUnitVectors(this._up, this._tn), lift: 0, gx, gz };
+	}
+	/**
+	 * Largest splat size (<= size) whose whole footprint lies on the surface: checks 8 points around the rim,
+	 * so a splat never sticks out over a platform edge, a step, a pit or into a wall (no blood hanging in the air).
+	 * Returns 0 when not even a small splat fits.
+	 */
+	_fitFloor(x, z, fy, size, gx = 0, gz = 0) {
+		const L = this.level;
+		for (const k of [1, .72, .5, .34]) {
+			const r = size * k * 1.65 * .5 * .82;
+			let ok = true;
+			for (let a = 0; a < 8 && ok; a++) {
+				const dx = Math.cos(a * Math.PI / 4) * r, dz = Math.sin(a * Math.PI / 4) * r;
+				const px = x + dx, pz = z + dz;
+				if (L.isSolidAt(px, pz) || L.isPitAt(px, pz)) ok = false;
+				else if (Math.abs(this.surfaceY(px, pz, fy) - (fy + gx * dx + gz * dz)) > .14) ok = false;
+			}
+			if (ok) return size * k;
+		}
+		return 0;
 	}
 	floor(x, z, size, y) {
 		if (this.level.isPitAt(x, z)) return;
 		const fy = this.surfaceY(x, z, y);
 		if (y != null && Math.abs(fy - y) > 1.6) return;
-		const pool = this.sets[this.nextVariant++ % this.sets.length];
 		const t = this.slopeTilt(x, z, fy, size);
+		size = this._fitFloor(x, z, fy, size, t.gx, t.gz);
+		if (!size) return;
+		const pool = this.sets[this.nextVariant++ % this.sets.length];
 		this._put(pool, x, fy + .016 + this.nextVariant % 9 * 5e-4, z, 0, -Math.PI / 2, Math.random() * 6.28, size * 1.65, this.col.setRGB(1, .95, .95), t.q);
+	}
+	/** Height range of the surface a wall splat sits on: castle wall up to its top, a cover block, or a catwalk side. */
+	_wallSpan(x, z, nx, nz) {
+		const L = this.level;
+		const bx = x - nx * .12, bz = z - nz * .12;
+		for (const ob of L.obstacles) if (bx >= ob.x0 - .05 && bx <= ob.x1 + .05 && bz >= ob.z0 - .05 && bz <= ob.z1 + .05) return [ob.minY ?? L.floorAt(x + nx * .3, z + nz * .3), ob.maxY];
+		for (const cw of L.catwalks) {
+			const top = L.catwalkTopAt(cw, bx, bz, .05);
+			if (top !== null) return [top - cw.thickness, top];
+		}
+		const ox = x + nx * .3, oz = z + nz * .3;
+		const cx = Math.floor(ox / L.cell), cz = Math.floor(oz / L.cell);
+		return [L.floorAt(ox, oz), L.inTowerArea && L.inTowerArea(ox, oz) ? 200 : L.wallTopAt(cx, cz)];
 	}
 	/** Forest clearings have no walls any more (trees stand behind the edge), so no wall marks there. */
 	_forestEdge(x, z, nx, nz) {
@@ -5065,6 +5100,13 @@ var DecalView = class {
 	}
 	wall(x, y, z, nx, nz, size) {
 		if (this._forestEdge(x, z, nx, nz)) return;
+		// keep the splat inside the real height of what it is stuck to (never above a wall top or a cover block)
+		const [lo, hi] = this._wallSpan(x, z, nx, nz);
+		const room = hi - lo;
+		if (room < .25) return;
+		size = Math.min(size, room / (1.65 * .82));
+		const h = size * 1.65 * .5 * .82;
+		y = Math.max(lo + h, Math.min(hi - h, y));
 		const pool = this.wallSets[this.nextWallVariant++ % this.wallSets.length];
 		const slightTilt = (Math.random() - .5) * .24;
 		this._put(pool, x + nx * .018, y, z + nz * .018, Math.atan2(nx, nz), 0, slightTilt, size * 1.65, this.col.setRGB(1, .95, .95));
@@ -5072,6 +5114,8 @@ var DecalView = class {
 	pool(x, z, targetSize = 1.9, refY) {
 		if (this.level.isPitAt(x, z)) return;
 		const fy = this.surfaceY(x, z, refY);
+		targetSize = this._fitFloor(x, z, fy, targetSize);
+		if (!targetSize) return;
 		const idx = this.pools.i;
 		const slot = this.poolSlots[idx];
 		slot.tilt = this.slopeTilt(x, z, fy, targetSize).q;

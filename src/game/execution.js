@@ -250,6 +250,7 @@ var ExecutionSystem = class {
 		world.particles.bloodMist(hitPos.x, hitPos.y, hitPos.z, -pf[0] * .2, .35, -pf[1] * .2, last ? 12 : 5, 2.5, 1.5);
 		if (kind === "point_blank") world.particles.sparks(hitPos.x, hitPos.y, hitPos.z, -pf[0], .5, -pf[1], 14);
 		world.bus.emit("blood:splat", {
+			y: enemy.y,
 			x: enemy.x + world.rng.range(-.6, .6),
 			z: enemy.z + world.rng.range(-.6, .6),
 			size: last ? 2.1 : 1.1

@@ -92,7 +92,8 @@ var ParticleSim = class {
 				const nz = oz + this.vz[i] * dt;
 				if (k === 0 || k === 4) {
 					const wall = level.castGrid(ox, oz, nx - ox, nz - oz, Math.hypot(nx - ox, nz - oz));
-					const floorH = level.floorAt(nx, nz);
+					// land on whatever is below: a catwalk, platform or ramp as well as the ground
+					const floorH = level.floorAtForY(nx, nz, this.y[i], .05);
 					if (wall) {
 						if (rng.float() < (k === 4 ? .82 : .58)) this.bus.emit("blood:wallsplat", {
 							x: ox + (nx - ox) * .98,
@@ -106,12 +107,13 @@ var ParticleSim = class {
 					} else if (ny <= floorH) {
 						if (!level.isPitAt(nx, nz) && rng.float() < (k === 4 ? .85 : .52)) this.bus.emit("blood:splat", {
 							x: nx,
+							y: floorH,
 							z: nz,
 							size: this.size[i] * rng.range(k === 4 ? 5.2 : 3.4, k === 4 ? 9.2 : 7.4)
 						});
 						remove = true;
 					} else if (ny >= level.ceilAt(nx, nz)) remove = true;
-				} else if (ny <= level.floorAt(nx, nz)) remove = true;
+				} else if (ny <= level.floorAtForY(nx, nz, this.y[i], .05)) remove = true;
 				this.x[i] = nx;
 				this.y[i] = ny;
 				this.z[i] = nz;

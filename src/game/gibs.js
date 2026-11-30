@@ -134,6 +134,7 @@ var GibSim = class {
 						});
 						if (!level.isPitAt(nx, nz)) this.bus.emit("blood:splat", {
 							x: nx,
+							y: floorH,
 							z: nz,
 							size: rng.range(.85, 1.65) * g.size
 						});
