@@ -8,156 +8,143 @@ import { MAX_PARTICLES } from "./game/particles.js";
 
 // ===== skybox =====
 var MOON_DIR = new Vector3(-.34, .52, -.78).normalize();
-function hash2$1(x, y) {
-	let n = Math.imul(x, 374761393) ^ Math.imul(y, 668265263);
-	n = Math.imul(n ^ n >>> 13, 1274126177);
-	return ((n ^ n >>> 16) >>> 0) / 4294967296;
+/**
+ * Night sky drawn per screen pixel on the graphics card (no stretched picture, so it stays sharp):
+ * deep blue gradient with a faint glow at the horizon, pinpoint stars of many brightnesses and colours
+ * that twinkle a little, a faint Milky Way band with dark dust lanes, a realistic moon (dark "seas",
+ * craters, darker edge) with a soft halo, and thin clouds drifting past, lit silver near the moon.
+ * Colours are written as normal screen colours and converted the same way as every other material.
+ */
+var SKY_VERT = `
+varying vec3 vDir;
+void main() {
+  vDir = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
-function noise2$1(x, y, px, py) {
-	const xi = Math.floor(x);
-	const yi = Math.floor(y);
-	const xf = x - xi;
-	const yf = y - yi;
-	const ux = xf * xf * (3 - 2 * xf);
-	const uy = yf * yf * (3 - 2 * yf);
-	const x0 = (xi % px + px) % px;
-	const x1 = (x0 + 1) % px;
-	const y0 = (yi % py + py) % py;
-	const y1 = (y0 + 1) % py;
-	const a = hash2$1(x0, y0);
-	const b = hash2$1(x1, y0);
-	const c = hash2$1(x0, y1);
-	const d = hash2$1(x1, y1);
-	return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+`;
+var SKY_FRAG = `
+uniform float uTime;
+uniform vec3 uMoonDir;
+varying vec3 vDir;
+
+float h13(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+vec3 h33(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+float vnoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h13(i), h13(i + vec3(1,0,0)), f.x), mix(h13(i + vec3(0,1,0)), h13(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(h13(i + vec3(0,0,1)), h13(i + vec3(1,0,1)), f.x), mix(h13(i + vec3(0,1,1)), h13(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
-function cloudFbm(u, v) {
-	let sum = 0;
-	let amp = .5;
-	let fx = 8;
-	let fy = 4;
-	for (let i = 0; i < 4; i++) {
-		sum += amp * noise2$1(u * fx, v * fy, fx, fy);
-		fx *= 2;
-		fy *= 2;
-		amp *= .5;
-	}
-	return sum;
+float fbm(vec3 p) { float s = 0.0, a = .5; for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = p * 2.03 + 1.7; a *= .5; } return s; }
+vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
+
+// one layer of stars: a few cells of the sky each hold one star at a random spot
+vec3 starLayer(vec3 d, float scale, float density, float px, float bright) {
+  vec3 p = d * scale;
+  vec3 cell = floor(p);
+  float has = h13(cell + 17.0);
+  if (has > density) return vec3(0.0);
+  vec3 sp = normalize((cell + .2 + .6 * h33(cell)) / scale);
+  float ang = length(d - sp);
+  float mag = pow(h13(cell + 3.1), 5.0);                 // most stars faint, a few bright
+  float r = max(px * .6, .0008);
+  float core = exp(-ang * ang / (r * r));
+  float tw = .8 + .2 * sin(uTime * (1.3 + 3.0 * h13(cell + 9.0)) + 40.0 * h13(cell));
+  float t = h13(cell + 5.7);                              // star colour: blue-white, white, warm
+  vec3 tint = t < .25 ? vec3(.72, .82, 1.0) : t < .8 ? vec3(1.0) : t < .93 ? vec3(1.0, .9, .74) : vec3(1.0, .76, .6);
+  return tint * core * (.0035 + .55 * mag) * tw * bright;
 }
-function makeNightSkyTexture() {
-	const W = 1024;
-	const H = 512;
-	const canvas = document.createElement("canvas");
-	canvas.width = W;
-	canvas.height = H;
-	const ctx = canvas.getContext("2d");
-	const img = ctx.createImageData(W, H);
-	const data = img.data;
-	const mx = MOON_DIR.x;
-	const my = MOON_DIR.y;
-	const mz = MOON_DIR.z;
-	for (let y = 0; y < H; y++) {
-		const v = y / 511;
-		const theta = v * Math.PI;
-		const sinT = Math.sin(theta);
-		const cosT = Math.cos(theta);
-		const horizonGlow = Math.exp(-Math.pow(Math.max(0, cosT) * 3.8, 1.4));
-		const zenithFactor = Math.max(0, cosT);
-		const baseR = 5 + horizonGlow * 13 + zenithFactor * 3;
-		const baseG = 9 + horizonGlow * 21 + zenithFactor * 5;
-		const baseB = 18 + horizonGlow * 38 + zenithFactor * 14;
-		for (let x = 0; x < W; x++) {
-			const u = x / W;
-			const phi = u * Math.PI * 2;
-			const dx = -Math.cos(phi) * sinT;
-			const dy = cosT;
-			const dz = Math.sin(phi) * sinT;
-			const moonDot = dx * mx + dy * my + dz * mz;
-			const moonAng = Math.acos(Math.max(-1, Math.min(1, moonDot)));
-			let r = baseR;
-			let g = baseG;
-			let b = baseB;
-			if (moonDot > 0) {
-				const wideGlow = Math.pow(moonDot, 6) * .55 + Math.pow(moonDot, 28) * .65;
-				r += wideGlow * 42;
-				g += wideGlow * 58;
-				b += wideGlow * 92;
-			}
-			if (dy > -.06) {
-				const c1 = cloudFbm(u + .13, v * 1.4);
-				const c2 = cloudFbm(u * 2.1 + .4, v * 2.2 + .2);
-				const density = Math.max(0, Math.min(1, (c1 * .72 + c2 * .38 - .46) * 2.8));
-				const cAmt = density * (Math.min(1, Math.max(0, (dy + .04) * 5.5)) * (1 - Math.max(0, dy - .8) * 2.5));
-				if (cAmt > .01) {
-					const rim = Math.pow(Math.max(0, moonDot), 4) * (1 - Math.abs(density - .45) * 1.6);
-					const cloudR = 12 + rim * 74;
-					const cloudG = 16 + rim * 92;
-					const cloudB = 26 + rim * 124;
-					r = r * (1 - cAmt * .78) + cloudR * (cAmt * .78);
-					g = g * (1 - cAmt * .78) + cloudG * (cAmt * .78);
-					b = b * (1 - cAmt * .78) + cloudB * (cAmt * .78);
-				}
-			}
-			const moonRadius = .056;
-			if (moonAng < moonRadius * 2.6) {
-				if (moonAng < moonRadius) {
-					const limb = Math.sqrt(Math.max(0, 1 - (moonAng / moonRadius) ** 2));
-					const cr = cloudFbm(u * 18 + .3, v * 18 + .7);
-					const maria = .72 + .28 * Math.min(1, Math.max(0, (cr - .32) * 2.4));
-					const shade = (.76 + .24 * limb) * maria;
-					r = 236 * shade;
-					g = 242 * shade;
-					b = 252 * shade;
-				} else {
-					const corona = Math.exp(-((moonAng - moonRadius) / (moonRadius * .7)) * 2.4);
-					r += corona * 115;
-					g += corona * 136;
-					b += corona * 175;
-				}
-			}
-			const idx = (y * W + x) * 4;
-			data[idx] = Math.min(255, Math.max(0, r));
-			data[idx + 1] = Math.min(255, Math.max(0, g));
-			data[idx + 2] = Math.min(255, Math.max(0, b));
-			data[idx + 3] = 255;
-		}
-	}
-	ctx.putImageData(img, 0, 0);
-	let seed = 9001;
-	const rand = () => {
-		seed = seed * 16807 % 2147483647;
-		return seed / 2147483647;
-	};
-	for (let i = 0; i < 620; i++) {
-		const sx = rand() * W;
-		const sy = rand() * (H * .48);
-		const mag = Math.pow(rand(), 3.2);
-		const radius = .55 + mag * 1.35;
-		const alpha = .28 + mag * .72;
-		const tint = rand();
-		ctx.fillStyle = tint < .25 ? `rgba(185, 214, 255, ${alpha})` : tint < .4 ? `rgba(255, 232, 195, ${alpha})` : `rgba(235, 244, 255, ${alpha})`;
-		ctx.beginPath();
-		ctx.arc(sx, sy, radius, 0, Math.PI * 2);
-		ctx.fill();
-	}
-	const tex = new CanvasTexture(canvas);
-	tex.colorSpace = SRGBColorSpace;
-	tex.wrapS = RepeatWrapping;
-	tex.wrapT = ClampToEdgeWrapping;
-	tex.magFilter = LinearFilter;
-	tex.minFilter = LinearMipmapLinearFilter;
-	tex.needsUpdate = true;
-	return tex;
+
+void main() {
+  vec3 d = normalize(vDir);
+  float px = max(length(fwidth(d)), 1e-4);                // how much sky one screen pixel covers
+  float up = d.y;
+  float h = clamp(up, 0.0, 1.0);
+  float moonDot = dot(d, uMoonDir);
+
+  // sky gradient: deep navy overhead, softer blue haze near the horizon (same palette as before)
+  float horizon = exp(-pow(max(up, 0.0) * 3.8, 1.3));
+  vec3 col = mix(vec3(.030, .055, .125), vec3(.075, .125, .235), horizon);
+  col = mix(col, vec3(.022, .040, .100), smoothstep(.35, 1.0, h));
+  // moonlight scattering in the air around the moon
+  float glow = pow(max(moonDot, 0.0), 8.0) * .35 + pow(max(moonDot, 0.0), 60.0) * .5 + pow(max(moonDot, 0.0), 600.0) * .9;
+  col += vec3(.20, .27, .42) * glow;
+  vec3 c = lin(col);
+
+  // Milky Way: a faint dusty band across the sky
+  vec3 bandN = normalize(vec3(.55, .35, .76));
+  float bd = dot(d, bandN);
+  float band = exp(-bd * bd / .028);
+  float neb = fbm(d * 4.0 + 3.0);
+  float dust = smoothstep(.45, .75, fbm(d * 9.0 + 11.0)) * exp(-bd * bd / .006);
+  float mw = band * (.35 + .9 * neb) * (1.0 - .8 * dust);
+
+  // stars fade near the horizon (thicker air) and in the moon's glare
+  float vis = smoothstep(-.02, .25, up) * (1.0 - smoothstep(.75, .995, moonDot));
+  vec3 stars = starLayer(d, 80.0, .022, px, 1.0) + starLayer(d, 150.0, .008 + .03 * band, px, .5) + starLayer(d, 260.0, .003 + .035 * band, px, .3);
+  c += lin(vec3(.40, .42, .52)) * mw * .55 * vis + stars * vis * (1.0 + .6 * band);
+
+  // thin clouds drifting slowly, silver where the moon lights them
+  if (up > -.05) {
+    vec2 cp = d.xz / (up + .18) * 1.3 + vec2(uTime * .006, uTime * .002);
+    float cl = fbm(vec3(cp, 1.0)) * .7 + fbm(vec3(cp * 3.1, 4.0)) * .3;
+    float dens = smoothstep(.52, .78, cl) * smoothstep(-.05, .08, up) * (1.0 - smoothstep(.45, .85, up));
+    float lit = pow(max(moonDot, 0.0), 6.0);
+    vec3 cloudCol = lin(vec3(.06, .08, .13)) + lin(vec3(.55, .62, .78)) * lit * (.4 + .6 * (1.0 - dens));
+    c = mix(c, cloudCol, dens * .85);
+  }
+
+  // the moon: sharp disc, darker towards its edge, dark seas and bright craters, thin cloud may pass over it
+  float R = .05;
+  float ma = acos(clamp(moonDot, -1.0, 1.0));
+  // soft halo around the moon (light scattering in the eye / air)
+  c += lin(vec3(.55, .65, .85)) * .7 * exp(-max(ma - R, 0.0) / .02);
+  if (ma < R) {
+    vec3 mx = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0)));
+    vec3 my = cross(mx, uMoonDir);
+    vec2 q = vec2(dot(d, mx), dot(d, my)) / R;            // -1..1 across the moon's face
+    float rr = dot(q, q);
+    float limb = pow(max(0.0, 1.0 - rr), .25);
+    vec3 sp = vec3(q, sqrt(max(0.0, 1.0 - rr)));
+    float seas = smoothstep(.48, .62, fbm(sp * 2.2 + 7.0));
+    float crat = 0.0;
+    for (int k = 0; k < 3; k++) {
+      vec3 g = sp * (5.0 + float(k) * 6.0);
+      vec3 cell = floor(g);
+      vec3 cpos = cell + .5 + .3 * (h33(cell) - .5);
+      float dc = length(g - cpos);
+      float rad = .18 + .2 * h13(cell);
+      crat += (smoothstep(rad, rad * .7, dc) * -.25 + smoothstep(rad * 1.25, rad, dc) * smoothstep(rad * .9, rad, dc) * .35) * step(.55, h13(cell + 2.0));
+    }
+    float rough = fbm(sp * 14.0) * .18;
+    float albedo = clamp(.92 - .38 * seas + crat * .5 + rough - .09, .35, 1.1);
+    vec3 moon = lin(vec3(.93, .92, .88)) * albedo * (.55 + .45 * limb) * .62;
+    float edge = smoothstep(R, R - px * 1.5, ma);
+    c = mix(c, moon, edge);
+  }
+
+  // below the horizon: dark (mountains and trees stand there)
+  c *= mix(.35, 1.0, smoothstep(-.12, .0, up));
+  gl_FragColor = vec4(c, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
+`;
 var NightSkybox = class {
 	constructor() {
-		this.tex = makeNightSkyTexture();
-		const geo = new SphereGeometry(680, 32, 20);
-		const mat = new MeshBasicMaterial({
-			map: this.tex,
+		const geo = new SphereGeometry(680, 48, 32);
+		this.uniforms = {
+			uTime: SHARED_UNIFORMS.uTime,
+			uMoonDir: { value: MOON_DIR.clone() }
+		};
+		const mat = new ShaderMaterial({
+			vertexShader: SKY_VERT,
+			fragmentShader: SKY_FRAG,
+			uniforms: this.uniforms,
 			side: 1,
 			fog: false,
 			depthWrite: false
 		});
+		mat.toneMapped = true;
 		this.mesh = new Mesh(geo, mat);
 		this.mesh.name = "night_skybox";
 		this.mesh.renderOrder = -100;
@@ -169,7 +156,6 @@ var NightSkybox = class {
 	dispose() {
 		this.mesh.geometry.dispose();
 		this.mesh.material.dispose();
-		this.tex.dispose();
 	}
 };
 
