@@ -1,4 +1,5 @@
 import { Audio } from "three";
+import { HardcoreBand } from "./HardcoreBand.js";
 // src/audio/MusicDirector.ts
 var MUSIC_THEMES = {
 	cathedral_elegy: {
@@ -220,6 +221,8 @@ function classifyMusicState(mode, worldState, intensity, combatTail) {
 }
 var MAX_MUSIC_VOICES = 14;
 var LOOKAHEAD_SEC = .14;
+// tempo of the fight music (hardcore groove; breakdowns play half-time on top of it)
+var METAL_BPM = 128;
 /**
 * Procedural Dark-Fantasy Adaptive Music Engine.
 * Synthesizes gothic pipe-organ drones, cathedral choir formant pads, bowed dark cello
@@ -434,6 +437,8 @@ var MusicDirector = class {
 			this.choirOscs.push(osc);
 			this.persistentLFOs.push(vib);
 		}
+		// fight music: an instrumental hardcore band that takes over while fighting
+		this.band = new HardcoreBand(ctx, musicFilter, reverbSend, noiseBuf);
 		this.nextStepTime = ctx.currentTime + .1;
 	}
 	setVolume(vol) {
@@ -499,7 +504,8 @@ var MusicDirector = class {
 		const prevState = this.state;
 		this.state = classifyMusicState(mode, this.world.state, this.intensity, this.combatTail);
 		const theme = MUSIC_THEMES[this.themeId];
-		const targetBpm = this.state === "title" ? theme.baseBpm - 4 : this.state === "victory" || this.state === "defeat" ? theme.baseBpm - 8 : theme.baseBpm + (theme.combatBpm - theme.baseBpm) * this.intensity;
+		const fighting = this.state === "combat" || this.state === "frenzy";
+		const targetBpm = fighting ? METAL_BPM : this.state === "title" ? theme.baseBpm - 4 : this.state === "victory" || this.state === "defeat" ? theme.baseBpm - 8 : theme.baseBpm + (theme.combatBpm - theme.baseBpm) * this.intensity;
 		this.bpm += (targetBpm - this.bpm) * Math.min(1, clampedDt * 1.4);
 		if (this.state === "victory" && this.endCuePlayed !== "victory") {
 			this.endCuePlayed = "victory";
@@ -517,7 +523,7 @@ var MusicDirector = class {
 		const pauseMult = isPaused ? .42 : 1;
 		const targetGain = this.volume * baseStateVol * pauseMult;
 		this.musicOut.gain.setTargetAtTime(Math.max(1e-4, targetGain), now, .18);
-		let targetCutoff = 1150 + this.intensity * 4200;
+		let targetCutoff = fighting ? 9000 : 1150 + this.intensity * 4200;
 		if (this.state === "title") targetCutoff = 1450;
 		if (isPaused) targetCutoff = 540;
 		if (slowMo > .01) targetCutoff = targetCutoff * Math.pow(640 / Math.max(640, targetCutoff), slowMo);
@@ -525,18 +531,28 @@ var MusicDirector = class {
 		if (this.droneFilter && this.droneGain) {
 			const droneCut = 155 + this.intensity * 260 + (readout.flying ? 70 : 0);
 			this.droneFilter.frequency.setTargetAtTime(droneCut, now, .35);
-			const dGain = this.state === "defeat" ? .18 : .2 + this.intensity * .14;
+			const dGain = fighting ? .03 : this.state === "defeat" ? .18 : .2 + this.intensity * .14;
 			this.droneGain.gain.setTargetAtTime(dGain, now, .3);
 		}
 		if (this.choirGain && this.choirF1 && this.choirF2) {
 			const flightBoost = readout.flying ? .1 : 0;
-			const cGain = this.state === "title" ? .18 : this.state === "defeat" ? .14 : this.state === "victory" ? .28 : .13 + this.intensity * .19 + flightBoost;
+			const cGain = fighting ? .02 : this.state === "title" ? .18 : this.state === "defeat" ? .14 : this.state === "victory" ? .28 : .13 + this.intensity * .19 + flightBoost;
 			this.choirGain.gain.setTargetAtTime(cGain, now, .45);
 			const vowelOpen = this.intensity * 115 + (readout.flying ? 90 : 0);
 			this.choirF1.frequency.setTargetAtTime(theme.choirFormants[0] + vowelOpen * .65, now, .4);
 			this.choirF2.frequency.setTargetAtTime(theme.choirFormants[1] + vowelOpen * 1.4, now, .4);
 		}
-		if (prevState !== this.state && (this.state === "combat" || this.state === "frenzy")) this._triggerAccentStinger(this.state === "frenzy" ? "choir" : "brass");
+		const wasFighting = prevState === "combat" || prevState === "frenzy";
+		if (this.band) {
+			if (fighting && !wasFighting && !isPaused) {
+				// the fight kicks in: snap to metal tempo, restart the bar, crash + big chord
+				this.band.setActive(true, now);
+				this.bpm = METAL_BPM;
+				this.stepIndex = 0;
+				this.nextStepTime = now + .06;
+				this.band.kickIn(now + .03, this.state === "frenzy");
+			} else if (!fighting && wasFighting) this.band.setActive(false, now);
+		}
 		if (isPaused || this.volume <= .001) {
 			this.nextStepTime = now + .08;
 			return;
@@ -637,6 +653,10 @@ var MusicDirector = class {
 			return;
 		}
 		const isFrenzy = state === "frenzy";
+		if (this.band) {
+			this.band.step(t, stepDur, step, isFrenzy, () => this._rand());
+			return;
+		}
 		if (step === 0 || step === 8 || isFrenzy && (step === 3 || step === 11 || step === 14)) {
 			const accent = step === 0 ? .62 : step === 8 ? .5 : .36;
 			const pitch = step === 0 ? 112 : step === 8 ? 98 : 88;
@@ -973,6 +993,10 @@ var MusicDirector = class {
 		const ctx = this.ctx;
 		if (!ctx || ctx.state !== "running" || this.volume <= .01 || this.lastMode !== "playing") return;
 		const now = ctx.currentTime + .02;
+		if (this.band && (this.state === "combat" || this.state === "frenzy")) {
+			this.band.accent(now);
+			return;
+		}
 		const theme = MUSIC_THEMES[this.themeId];
 		const chord = theme.chords[this.chordIndex % theme.chords.length];
 		if (kind === "brass") {
@@ -1026,6 +1050,8 @@ var MusicDirector = class {
 		this._playBowedCello(now + .1, theme.rootMidi, .26, 3.8);
 	}
 	_teardownAudio() {
+		this.band?.dispose();
+		this.band = null;
 		for (const osc of this.droneOscs) try {
 			osc.stop();
 			osc.disconnect();

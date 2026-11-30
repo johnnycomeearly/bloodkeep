@@ -77,6 +77,9 @@ Test by opening the HTML in Chrome.
 ## Fire sounds (audio/SoundEngine.js)
 - `_crackleBuffer()`: one synthesized loopable crackle (roar + random pops). Fireball (`fireorb`) throw = cast sample + `_crackleBurst`. `_fireLoops`: the 3 nearest fireballs (<24 m) each carry a looping crackle on a 3D panner, pitch from closing speed (pass-by), louder/brighter up close. `_torchLoops`: faint crackle from the 2 nearest torches/braziers (<9 m, lanterns skipped), re-picked every 0.25 s. All loops stop on title/pause/mute (`_stopFireLoops`).
 
+## Fight music (audio/HardcoreBand.js)
+- When the music state turns "combat"/"frenzy", MusicDirector hands every 16th step to `HardcoreBand` (instrumental beatdown hardcore, Kublai Khan TX-like, no vocals; synthesized live): drop-A (`ROOT` 33) double-tracked guitars (L/R) through a high-gain amp + cab filters, palm-mute "m" / open chord "c" / clashing "d" / pinch squeal "s"; bass; kick/snare/hats/crash/china on a compressed drum bus. `RIFFS` = groove, gallop, dbeat, breakdown (half-time, kick with every hit); 4-bar sections, frenzy favours breakdowns; fills into each section. Kick-in = tempo snaps to `METAL_BPM` (128), bar restarts, crash + chord; event stingers become china accents. Gothic drone/choir duck to near silence while fighting; the gothic score returns when the fight ends.
+
 ## Voices: REAL recordings (audio/voiceAssets.js)
 - Johnny wants real recorded voices, not synthesized ones. All are CC0 from OpenGameArt (sources: `src/audio/CREDITS.md`; originals in `assets_src/voices/`).
 - `tools/voice_list.txt` lists key + source file (+ max seconds); `python3 tools/make_voice_assets.py` trims silence, evens loudness, cuts long clips, and writes `src/audio/voiceAssets.js` (embedded mp3s, loaded with the other samples). Run it after changing the list, then build.
