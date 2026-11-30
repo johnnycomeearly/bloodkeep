@@ -867,7 +867,7 @@ function runEnemyAI(e, ctx, dt) {
 // It never steps off the edge of the platform it stands on. Claws at anyone who gets close.
 var ARCHER_MIN_RANGE = 6;
 var ARCHER_AIM_TIME = .85;
-var ARCHER_ARROW_SPEED = 36;
+var ARCHER_ARROW_SPEED = 28;
 function canDrawBow(e) {
 	return countArms(e) === 2 && !e.parts.head.severed;
 }
@@ -1022,7 +1022,7 @@ var ArcherAI = {
 					const dx = tx - e.x, dy = targetY - muzzleY, dz = tz - e.z;
 					const dd = Math.hypot(dx, dy, dz) || 1;
 					ctx.world.spawnProjectile("arrow", e.x + fwd[0] * .55, muzzleY, e.z + fwd[1] * .55, dx / dd * ARCHER_ARROW_SPEED, dy / dd * ARCHER_ARROW_SPEED, dz / dd * ARCHER_ARROW_SPEED, 10, e);
-					e.reload = ctx.rng.range(1.6, 2.6);
+					e.reload = ctx.rng.range(2.1, 3.2);
 				}
 				if (e.fired && e.stateT > ARCHER_AIM_TIME + .4) {
 					e.attackKind = null;

@@ -5640,7 +5640,8 @@ var HarpoonView = class {
 		this.carryMats = [];
 		h.visible = !!carry;
 		if (!carry) return;
-		const built = buildCarriedPart(carry);
+		// 1.5x real size so the torn-off piece reads clearly while it is reeled in
+		const built = buildCarriedPart(carry, 0, 1.5);
 		this.carryMats = built.mats;
 		h.add(built.group);
 	}
@@ -9001,7 +9002,7 @@ var Viewmodel = class {
 		sg.add(this.underSpear);
 		// A limb / head that has been reeled in and is held on the spear, ready to be thrown.
 		this.carryHolder = new Group();
-		this.carryHolder.position.set(0, -.082, -.74);
+		this.carryHolder.position.set(-.07, -.13, -.74);
 		this.carryHolder.scale.setScalar(.8);
 		this.carryHolder.visible = false;
 		this.carryKey = null;
@@ -9372,7 +9373,7 @@ var GreySkybox = class {
  * (held on the gun); otherwise it keeps its real size (riding on the flying spear).
  * Returns { group, mats } — only `mats` are owned here (geometries + stump pieces are shared caches).
  */
-function buildCarriedPart(carry, fit = 0) {
+function buildCarriedPart(carry, fit = 0, boost = 1) {
 	const { type, part } = carry;
 	const mats = [];
 	const inner = new Group();
@@ -9409,7 +9410,7 @@ function buildCarriedPart(carry, fit = 0) {
 	inner.position.sub(ctr);
 	const size = bb.getSize(new Vector3());
 	const longest = Math.max(size.x, size.y, size.z, .01);
-	outer.scale.setScalar(fit > 0 ? fit / longest : ENEMY_SCALE[type].scale);
+	outer.scale.setScalar((fit > 0 ? fit / longest : ENEMY_SCALE[type].scale) * boost);
 	return { group: outer, mats };
 }
 function carryKeyOf(carry) {
@@ -9427,7 +9428,7 @@ function showCarryLimb(vm, carry) {
 	vm.carryMats = [];
 	h.visible = !!carry;
 	if (!carry) return;
-	const fit = carry.part === "head" ? .28 : carry.part.startsWith("leg") ? .46 : .38;
+	const fit = carry.part === "head" ? .4 : carry.part.startsWith("leg") ? .66 : .55;
 	const built = buildCarriedPart(carry, fit);
 	vm.carryMats = built.mats;
 	h.add(built.group);
