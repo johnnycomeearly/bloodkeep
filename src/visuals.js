@@ -194,18 +194,28 @@ function torchFlicker(time, seed) {
 		bkNdotL = abs( bkNdotL );
 		#endif
 		bkLit += saturate( bkNdotL ) * bkInc.color;
+		#ifdef BK_SHINY
+		bkSpec += pow( saturate( dot( bkN, normalize( bkInc.direction + bkV ) ) ), BK_SHININESS ) * bkInc.color * step( 0.0, bkNdotL );
+		#endif
 	}
 	#pragma unroll_loop_end
 	#endif`;
-	L.vertexShader = L.vertexShader.replace("#include <common>", "#include <common>\n#include <lights_pars_begin>\nvarying vec3 vVertexLight;").replace("vViewPosition = - mvPosition.xyz;", `vViewPosition = - mvPosition.xyz;
+	L.vertexShader = L.vertexShader.replace("#include <common>", "#include <common>\n#include <lights_pars_begin>\nvarying vec3 vVertexLight;\n#ifdef BK_SHINY\nvarying vec3 vVertexSpec;\n#endif").replace("vViewPosition = - mvPosition.xyz;", `vViewPosition = - mvPosition.xyz;
 	vec3 bkN = normalize( transformedNormal );
 	vec3 bkLit = vec3( 0.0 );
+	#ifdef BK_SHINY
+	vec3 bkSpec = vec3( 0.0 );
+	vec3 bkV = normalize( -mvPosition.xyz );
+	#endif
 	IncidentLight bkInc;
 	float bkNdotL;
 	${loop("POINT", "pointLights")}
 	${loop("SPOT", "spotLights")}
-	vVertexLight = bkLit * RECIPROCAL_PI;`);
-	L.fragmentShader = L.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vVertexLight;").replace(/#include <lights_lambert_fragment>[\s\S]*?#include <lights_fragment_end>/, "reflectedLight.directDiffuse = diffuseColor.rgb * vVertexLight;");
+	vVertexLight = bkLit * RECIPROCAL_PI;
+	#ifdef BK_SHINY
+	vVertexSpec = bkSpec * BK_SPEC_STRENGTH;
+	#endif`);
+	L.fragmentShader = L.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vVertexLight;\n#ifdef BK_SHINY\nvarying vec3 vVertexSpec;\n#endif").replace(/#include <lights_lambert_fragment>[\s\S]*?#include <lights_fragment_end>/, "reflectedLight.directDiffuse = diffuseColor.rgb * vVertexLight;\n\t#ifdef BK_SHINY\n\ttotalEmissiveRadiance += vVertexSpec;\n\t#endif");
 })();
 /** Every lit surface uses this: a Lambert material lit per vertex. Settings for the old shiny materials are ignored. */
 var VertexLitMaterial = class extends MeshLambertMaterial {
@@ -5006,15 +5016,18 @@ function makeSteelSword(mats) {
 	{
 		const z0 = -.03, z1 = -.84, zt = -.97, w0 = .034, w1 = .026, t = .008;
 		const ring = (z, w) => [[-w, 0, z], [0, t, z], [w, 0, z], [0, -t, z]];
-		const A = ring(z0, w0), Bq = ring(z1, w1), tip = [0, 0, zt];
+		const RINGS = 14;
+		const rings = [];
+		for (let r = 0; r <= RINGS; r++) rings.push(ring(z0 + (z1 - z0) * r / RINGS, w0 + (w1 - w0) * r / RINGS));
+		const A = rings[0], Bq = rings[RINGS], tip = [0, 0, zt];
 		const pos = [];
 		const tri = (a, b, c) => pos.push(...a, ...b, ...c);
-		for (let i = 0; i < 4; i++) {
-			const j = (i + 1) % 4;
-			tri(A[i], Bq[i], Bq[j]);
-			tri(A[i], Bq[j], A[j]);
-			tri(Bq[i], tip, Bq[j]);
+		for (let r = 0; r < RINGS; r++) for (let i = 0; i < 4; i++) {
+			const j = (i + 1) % 4, P0 = rings[r], P1 = rings[r + 1];
+			tri(P0[i], P1[i], P1[j]);
+			tri(P0[i], P1[j], P0[j]);
 		}
+		for (let i = 0; i < 4; i++) tri(Bq[i], tip, Bq[(i + 1) % 4]);
 		tri(A[0], A[2], A[1]);
 		tri(A[0], A[3], A[2]);
 		const geo = new BufferGeometry();
@@ -5026,7 +5039,7 @@ function makeSteelSword(mats) {
 		}
 		geo.setAttribute("uv", new BufferAttribute(uv, 2));
 		geo.computeVertexNormals();
-		add(geo, M.steel, 0, 0, 0);
+		add(geo, M.blade || M.steel, 0, 0, 0);
 		// fuller: a darker groove down both faces
 		add(new BoxGeometry(.012, .0175, .56), M.darkIron, 0, 0, -.36);
 	}
@@ -7760,7 +7773,10 @@ var Viewmodel = class {
 		};
 		this.bloodBlade = box(.026, .056, .13, "blood", 0, 0, -.2);
 		this.bloodBlade.visible = false;
-		const swordMats = { steel: this.mats.steel, darkIron: this.mats.darkIron, leather: this.mats.leather, black: this.mats.black };
+		// polished blade: brighter steel with real-time specular glints from the lights
+		const blade = createRetroMaterial({ tint: [.9, .92, .98], noFog: true });
+		blade.defines = { ...(blade.defines || {}), BK_SHINY: 1, BK_SHININESS: "36.0", BK_SPEC_STRENGTH: "2.2" };
+		const swordMats = { steel: this.mats.steel, blade, darkIron: this.mats.darkIron, leather: this.mats.leather, black: this.mats.black };
 		this.dagger = hiddenGroup(makeSteelSword(swordMats));
 		this.dagger.scale.setScalar(.85);
 		this.swordIdle = makeSteelSword(swordMats);
