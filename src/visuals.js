@@ -4132,45 +4132,65 @@ var PropView = class {
 		}
 	}
 };
+// Projectiles: real-looking fireballs, blood globs and crossbow bolts, each with a trail.
+var TRAIL_LEN = { fireorb: 12, gob: 7, bolt: 6 };
 var ProjectileView = class {
 	constructor() {
 		this.group = new Group();
 		this.meshes = /* @__PURE__ */ new Map();
-		this.boltGeo = new BoxGeometry(.05, .05, .55);
-		this.boltMat = new MeshBasicMaterial({ color: new Color(.55, .4, .25) });
-		this.orbGeo = new SphereGeometry(.18, 10, 8);
-		this.orbMat = new MeshBasicMaterial({ color: new Color(1, .26, .14) });
-		this.shardGeo = new ConeGeometry(.1, .48, 5);
-		this.shardMat = new MeshBasicMaterial({ color: new Color(.42, .45, .52) });
-		this.shardGeo.rotateX(Math.PI / 2);
-		this.gobGeo = new SphereGeometry(.2, 9, 7);
-		this.gobMat = new MeshBasicMaterial({ color: new Color(.55, .04, .05) });
+		const add2 = { blending: 2, depthWrite: false, fog: false, transparent: true };
 		const glowTex = getTextures().glow;
-		this.boltGlowMat = new SpriteMaterial({
-			map: glowTex,
-			color: new Color(1, .5, .15),
-			blending: 2,
-			depthWrite: false,
-			fog: false,
-			transparent: true
-		});
-		this.orbGlowMat = new SpriteMaterial({
-			map: glowTex,
-			color: new Color(1, .18, .12),
-			blending: 2,
-			depthWrite: false,
-			fog: false,
-			transparent: true
-		});
-		this.shardGlowMat = new SpriteMaterial({
-			map: glowTex,
-			color: new Color(.8, .28, .35),
-			blending: 2,
-			depthWrite: false,
-			fog: false,
-			transparent: true,
-			opacity: .7
-		});
+		// --- fireball ---
+		this.fireCoreGeo = new SphereGeometry(.1, 10, 8);
+		this.fireCoreMat = new MeshBasicMaterial({ color: new Color(1, .97, .75) });
+		this.fireShellGeo = new SphereGeometry(.17, 12, 9);
+		this.fireShellMat = new MeshBasicMaterial({ color: new Color(1, .45, .08), transparent: true, opacity: .8, blending: 2, depthWrite: false });
+		this.fireOuterMat = new MeshBasicMaterial({ color: new Color(.9, .16, .03), transparent: true, opacity: .55, blending: 2, depthWrite: false });
+		this.flameGeo = new ConeGeometry(.075, .42, 6);
+		this.flameGeo.translate(0, .21, 0);
+		this.flameGeo.rotateX(-Math.PI / 2); // tip points backwards (-z), away from the direction of travel
+		this.flameMat = new MeshBasicMaterial({ color: new Color(1, .55, .1), transparent: true, opacity: .75, blending: 2, depthWrite: false });
+		this.fireGlowMat = new SpriteMaterial({ map: glowTex, color: new Color(1, .42, .1), ...add2 });
+		this.fireHotGlowMat = new SpriteMaterial({ map: glowTex, color: new Color(1, .85, .45), ...add2 });
+		// --- blood glob ---
+		this.gobGeo = new SphereGeometry(.15, 10, 8);
+		this.gobMat = new MeshBasicMaterial({ color: new Color(.42, .02, .03) });
+		this.gobShineGeo = new SphereGeometry(.04, 6, 5);
+		this.gobShineMat = new MeshBasicMaterial({ color: new Color(1, .55, .5) });
+		this.dropGeo = new SphereGeometry(.05, 6, 5);
+		this.gobGlowMat = new SpriteMaterial({ map: glowTex, color: new Color(.7, .04, .05), ...add2, opacity: .55 });
+		// --- crossbow bolt ---
+		this.shaftGeo = new CylinderGeometry(.014, .014, .56, 6);
+		this.shaftGeo.rotateX(Math.PI / 2);
+		this.shaftMat = new MeshBasicMaterial({ color: new Color(.45, .3, .16) });
+		this.headGeo = new ConeGeometry(.035, .12, 4);
+		this.headGeo.rotateX(Math.PI / 2);
+		this.headMat = new MeshBasicMaterial({ color: new Color(.62, .64, .7) });
+		this.vaneGeo = new BoxGeometry(.004, .055, .13);
+		this.vaneMat = new MeshBasicMaterial({ color: new Color(.7, .1, .08) });
+		this.boltGlowMat = new SpriteMaterial({ map: glowTex, color: new Color(.9, .75, .5), ...add2, opacity: .35 });
+		// --- leftover stone shard ---
+		this.shardGeo = new ConeGeometry(.1, .48, 5);
+		this.shardGeo.rotateX(Math.PI / 2);
+		this.shardMat = new MeshBasicMaterial({ color: new Color(.42, .45, .52) });
+		this.trailTex = glowTex;
+	}
+	_trail(g, kind) {
+		const n = TRAIL_LEN[kind] || 0;
+		const sprites = [];
+		for (let i = 0; i < n; i++) {
+			const k = i / n;
+			let col, blending = 2;
+			if (kind === "fireorb") col = new Color(1, .75 - .6 * k, .3 - .28 * k);
+			else if (kind === "gob") { col = new Color(.35, .01, .02); blending = 1; }
+			else col = new Color(.8, .72, .6);
+			const mat = new SpriteMaterial({ map: this.trailTex, color: col, blending, depthWrite: false, fog: false, transparent: true, opacity: 0 });
+			const s = new Sprite(mat);
+			s.visible = false;
+			this.group.add(s);
+			sprites.push(s);
+		}
+		g.userData.trail = { sprites, hist: [], kind };
 	}
 	add(p) {
 		const g = new Group();
@@ -4178,26 +4198,62 @@ var ProjectileView = class {
 			g.add(buildPropMesh(p.kind));
 			g.userData.tumble = true;
 		} else if (p.kind === "fireorb") {
-			g.add(new Mesh(this.orbGeo, this.orbMat));
-			const s = new Sprite(this.orbGlowMat);
-			s.scale.set(1.25, 1.25, 1);
-			g.add(s);
+			const outer = new Mesh(this.fireShellGeo, this.fireOuterMat);
+			outer.scale.setScalar(1.35);
+			g.add(new Mesh(this.fireCoreGeo, this.fireCoreMat), new Mesh(this.fireShellGeo, this.fireShellMat), outer);
+			const flames = [];
+			for (let i = 0; i < 7; i++) {
+				const f = new Mesh(this.flameGeo, this.flameMat);
+				const a = i / 7 * Math.PI * 2;
+				f.position.set(Math.cos(a) * .09, Math.sin(a) * .09, -.04);
+				f.rotation.set(Math.sin(a) * .5, -Math.cos(a) * .5, 0);
+				g.add(f);
+				flames.push(f);
+			}
+			const glow = new Sprite(this.fireGlowMat);
+			glow.scale.set(1.5, 1.5, 1);
+			const hot = new Sprite(this.fireHotGlowMat);
+			hot.scale.set(.6, .6, 1);
+			g.add(glow, hot);
+			g.userData.fire = { flames, glow, seed: p.id * 1.7 };
+			this._trail(g, "fireorb");
 		} else if (p.kind === "gob") {
-			g.add(new Mesh(this.gobGeo, this.gobMat));
-			const s = new Sprite(this.orbGlowMat);
-			s.scale.set(.8, .8, 1);
-			g.add(s);
+			const blob = new Mesh(this.gobGeo, this.gobMat);
+			const shine = new Mesh(this.gobShineGeo, this.gobShineMat);
+			shine.position.set(-.05, .07, .06);
+			blob.add(shine);
+			g.add(blob);
+			for (let i = 0; i < 3; i++) {
+				const d = new Mesh(this.dropGeo, this.gobMat);
+				d.position.set((i - 1) * .1, -.06 + (i % 2) * .1, -.16 - i * .05);
+				d.scale.setScalar(.6 + i * .2);
+				g.add(d);
+			}
+			const glow = new Sprite(this.gobGlowMat);
+			glow.scale.set(.7, .7, 1);
+			g.add(glow);
+			g.userData.gob = { blob, seed: p.id * 2.3 };
+			this._trail(g, "gob");
 		} else if (p.kind === "shard") {
 			g.add(new Mesh(this.shardGeo, this.shardMat));
-			const s = new Sprite(this.shardGlowMat);
-			s.scale.set(.6, .6, 1);
-			g.add(s);
 		} else {
-			g.add(new Mesh(this.boltGeo, this.boltMat));
+			// crossbow bolt: wooden shaft, iron head in front (+z), red fletching at the back
+			g.add(new Mesh(this.shaftGeo, this.shaftMat));
+			const head = new Mesh(this.headGeo, this.headMat);
+			head.position.z = .33;
+			g.add(head);
+			for (let i = 0; i < 3; i++) {
+				const v = new Mesh(this.vaneGeo, this.vaneMat);
+				const a = i / 3 * Math.PI * 2;
+				v.position.set(Math.cos(a) * .03, Math.sin(a) * .03, -.21);
+				v.rotation.z = a + Math.PI / 2;
+				g.add(v);
+			}
 			const s = new Sprite(this.boltGlowMat);
-			s.scale.set(.55, .55, 1);
-			s.position.z = -.25;
+			s.scale.set(.3, .3, 1);
+			s.position.z = .3;
 			g.add(s);
+			this._trail(g, "bolt");
 		}
 		this.group.add(g);
 		this.meshes.set(p.id, g);
@@ -4206,24 +4262,64 @@ var ProjectileView = class {
 		const g = this.meshes.get(id);
 		if (g) {
 			g.removeFromParent();
+			const tr = g.userData.trail;
+			if (tr) for (const s of tr.sprites) {
+				s.removeFromParent();
+				s.material.dispose();
+			}
 			this.meshes.delete(id);
 		}
 	}
 	update(list) {
 		for (const p of list) {
 			const g = this.meshes.get(p.id);
-			if (g) {
-				g.position.set(p.x, p.y, p.z);
-				if (g.userData.tumble) g.rotation.set(p.life * 7, p.life * 5, p.life * 3);
-				else g.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
+			if (!g) continue;
+			g.position.set(p.x, p.y, p.z);
+			if (g.userData.tumble) g.rotation.set(p.life * 7, p.life * 5, p.life * 3);
+			else g.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
+			const t = p.life;
+			const fire = g.userData.fire;
+			if (fire) {
+				// flickering flame tongues and a pulsing glow
+				fire.flames.forEach((f, i) => {
+					const k = .75 + .45 * Math.abs(Math.sin(t * 23 + i * 1.9 + fire.seed));
+					f.scale.set(1, 1, k);
+				});
+				const pulse = 1.4 + .25 * Math.sin(t * 31 + fire.seed);
+				fire.glow.scale.set(pulse, pulse, 1);
+				g.rotateZ(t * 9);
+			}
+			const gob = g.userData.gob;
+			if (gob) {
+				const w = Math.sin(t * 18 + gob.seed) * .12;
+				gob.blob.scale.set(1 + w, 1 - w, 1 + w * .5);
+			}
+			const tr = g.userData.trail;
+			if (tr) {
+				tr.hist.unshift([p.x, p.y, p.z]);
+				if (tr.hist.length > tr.sprites.length + 1) tr.hist.length = tr.sprites.length + 1;
+				tr.sprites.forEach((s, i) => {
+					const h = tr.hist[i + 1];
+					if (!h) {
+						s.visible = false;
+						return;
+					}
+					const k = 1 - i / tr.sprites.length;
+					s.visible = true;
+					s.position.set(h[0], h[1] - (tr.kind === "gob" ? i * .015 : tr.kind === "fireorb" ? -i * .01 : 0), h[2]);
+					const size = tr.kind === "fireorb" ? .25 + .7 * k : tr.kind === "gob" ? .08 + .16 * k : .05 + .1 * k;
+					s.scale.set(size, size, 1);
+					s.material.opacity = (tr.kind === "fireorb" ? .85 : tr.kind === "gob" ? .8 : .3) * k;
+				});
 			}
 		}
 	}
 	clear() {
-		for (const g of this.meshes.values()) g.removeFromParent();
-		this.meshes.clear();
+		for (const id of [...this.meshes.keys()]) this.remove(id);
 	}
 };
+// Shockwaves. The juggernaut's ground slam ("green") bursts up as a ring of bright green spikes.
+var SPIKE_COUNT = 40;
 var ShockwaveView = class {
 	constructor() {
 		this.group = new Group();
@@ -4232,46 +4328,65 @@ var ShockwaveView = class {
 		this.ringGeo.rotateX(-Math.PI / 2);
 		this.torusGeo = new TorusGeometry(.95, .08, 8, 40);
 		this.torusGeo.rotateX(Math.PI / 2);
+		this.spikeGeo = new ConeGeometry(.16, 1, 5);
+		this.spikeGeo.translate(0, .5, 0);
+		this.spikeMat = new MeshBasicMaterial({ color: new Color(.05, .85, .04) });
+		this.spikeTipMat = new MeshBasicMaterial({ color: new Color(.25, 1, .1) });
+		this.spikeGlowMat = new SpriteMaterial({ map: getTextures().glow, color: new Color(.1, .9, .05), blending: 2, depthWrite: false, fog: false, transparent: true });
+	}
+	_addSpikes(sw) {
+		const root = new Group();
+		root.position.set(sw.x, sw.y, sw.z);
+		const spikes = [];
+		for (let ring = 0; ring < 2; ring++) {
+			for (let i = 0; i < SPIKE_COUNT; i++) {
+				const a = (i + ring * .5) / SPIKE_COUNT * Math.PI * 2;
+				const m = new Mesh(this.spikeGeo, (i + ring) % 4 === 0 ? this.spikeTipMat : this.spikeMat);
+				// random-looking but fixed lean and height per spike
+				const j = Math.sin(i * 12.9898 + ring * 78.233 + sw.id) * 43758.5453;
+				const r01 = j - Math.floor(j);
+				m.userData = { a, ring, hMul: .35 + r01 * r01 * 1.4, lean: (r01 - .5) * .9 };
+				m.visible = false;
+				root.add(m);
+				spikes.push(m);
+			}
+		}
+		const flash = new Sprite(this.spikeGlowMat);
+		flash.scale.set(5, 5, 1);
+		flash.position.y = .5;
+		root.add(flash);
+		const glowMat = new MeshBasicMaterial({ color: new Color(.05, .8, .05), transparent: true, opacity: .45, blending: 2, depthWrite: false, side: 2 });
+		const glowRing = new Mesh(this.ringGeo, glowMat);
+		glowRing.position.y = .06;
+		root.add(glowRing);
+		this.group.add(root);
+		this.meshes.set(sw.id, { root, spikes, flash, glowRing, glowMat, spikesKind: true });
 	}
 	add(sw) {
+		if (sw.color === "green") return this._addSpikes(sw);
 		const col = sw.color === "amber" ? new Color(1, .62, .14) : new Color(1, .16, .24);
-		const mat = new MeshBasicMaterial({
-			color: col,
-			transparent: true,
-			opacity: .9,
-			blending: 2,
-			depthWrite: false,
-			side: 2
-		});
-		const outerMat = new MeshBasicMaterial({
-			color: col,
-			transparent: true,
-			opacity: .55,
-			blending: 2,
-			depthWrite: false,
-			side: 2
-		});
+		const mat = new MeshBasicMaterial({ color: col, transparent: true, opacity: .9, blending: 2, depthWrite: false, side: 2 });
+		const outerMat = new MeshBasicMaterial({ color: col, transparent: true, opacity: .55, blending: 2, depthWrite: false, side: 2 });
 		const ring = new Mesh(this.torusGeo, mat);
 		const outer = new Mesh(this.ringGeo, outerMat);
 		ring.position.set(sw.x, sw.y + .16, sw.z);
 		outer.position.set(sw.x, sw.y + .08, sw.z);
 		this.group.add(ring, outer);
-		this.meshes.set(sw.id, {
-			ring,
-			outer,
-			mat,
-			outerMat
-		});
+		this.meshes.set(sw.id, { ring, outer, mat, outerMat });
 	}
 	remove(id) {
 		const entry = this.meshes.get(id);
-		if (entry) {
+		if (!entry) return;
+		if (entry.spikesKind) {
+			entry.root.removeFromParent();
+			entry.glowMat.dispose();
+		} else {
 			entry.ring.removeFromParent();
 			entry.outer.removeFromParent();
 			entry.mat.dispose();
 			entry.outerMat.dispose();
-			this.meshes.delete(id);
 		}
+		this.meshes.delete(id);
 	}
 	update(list) {
 		for (const sw of list) {
@@ -4279,6 +4394,24 @@ var ShockwaveView = class {
 			if (!entry) continue;
 			const r = Math.max(.25, sw.radius);
 			const fade = Math.max(0, 1 - sw.radius / sw.maxRadius);
+			if (entry.spikesKind) {
+				// outer ring = spikes bursting up at the wave front; inner ring = spikes sinking back behind it
+				for (const m of entry.spikes) {
+					const d = m.userData;
+					const rr = d.ring === 0 ? r : Math.max(.2, r - 1.1);
+					const h = (d.ring === 0 ? 1.5 : .8) * d.hMul * (.35 + .65 * fade);
+					m.visible = h > .05;
+					m.position.set(Math.cos(d.a) * rr, 0, Math.sin(d.a) * rr);
+					m.scale.set(1 + r * .03, h, 1 + r * .03);
+					m.rotation.set(Math.sin(d.a) * d.lean, 0, -Math.cos(d.a) * d.lean);
+				}
+				const fl = 5 * fade * fade;
+				entry.flash.scale.set(fl, fl, 1);
+				entry.flash.visible = fl > .1;
+				entry.glowRing.scale.set(r, 1, r);
+				entry.glowMat.opacity = .2 + .5 * fade;
+				continue;
+			}
 			entry.ring.scale.set(r, 1 + fade * .4, r);
 			entry.outer.scale.set(r * 1.06, 1, r * 1.06);
 			entry.mat.opacity = .25 + .72 * fade;

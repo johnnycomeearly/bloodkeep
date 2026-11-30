@@ -1478,13 +1478,14 @@ var ENEMY_AIS = {
 						const impactZ = e.z + fwd[1] * 1.45;
 						const dImpact = Math.hypot(player.x - impactX, player.z - impactZ);
 						if (player.alive && heightClose(e, player) && dImpact < 2.25) ctx.world.hurtPlayer(28, impactX, impactZ, 8, e, "heavy");
-						ctx.world.spawnShockwave(impactX, e.y + .08, impactZ, 12.5, 10.5, 18, e, "amber");
+						ctx.world.spawnShockwave(impactX, e.y + .08, impactZ, 12.5, 10.5, 18, e, "green");
 						ctx.bus.emit("enemy:crash", e);
 						e.stunned = true;
 					}
 					if (e.attackT >= 1) {
 						e.stunned = false;
-						e.cool = ctx.rng.range(1.6, 2.4);
+						// the ground slam is rarer now (was 1.6-2.4 s between slams)
+						e.cool = ctx.rng.range(5.5, 8);
 						e.attackKind = null;
 						setState(e, "march");
 					}

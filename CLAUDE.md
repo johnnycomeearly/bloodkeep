@@ -34,6 +34,13 @@ greybox = flat boxes (shows hitboxes), textured = full look. build.mjs only repl
 - Every run is random: `world.newRun(index)` picks a new seed (new game, retry after death, return to title, level-select). Each level's seed comes from the run seed (`_levelSeed`). Add `?seed=123` to the URL to force a fixed layout for testing.
 - Minimap (line-drawn, only explored areas); no volume/pause icons on screen.
 
+## Enemy model standard (Johnny's rule: every NEW enemy must meet this)
+- All enemy models live in `src/visuals.js` as `PART_BLUEPRINTS.<type> = {legL, legR, torso, armL, armR, head}` (+ `wingL/wingR` for flyers, hinged at shoulder pivot `side*.45, .42, .22`). Knight armor overlay = `KNIGHT_ARMOR_BLUEPRINTS`.
+- Build them in the detailed "DEMON" style, like the existing cast: helpers `lmb` (tapered limb), `bll` (ball), `spk` (spike/claw/tooth), `crv` (curved horn/tail), `flap`, `tri` (thin triangle: wing skin, feathers, cloaks), `tuftRing` (fur/feather tufts), `hArm`/`hLeg` (full arm/leg with joints, claws, toes). Never plain stacked boxes/cylinders.
+- Each enemy needs a clear silhouette and character details: face (eyes in `eye` slot, teeth/fangs, nose/beak), claws/talons, horns/ears/spikes where they fit, clothing/armor/fur detail, and its weapon kept where its attack animation expects it.
+- Use the material slots `skin, cloth, bone, dark, eye, metal, wood` (textures set per type in `SLOT_TEXTURES`). Keep hitboxes (BASE_SKELETON in constants.js) unchanged; models stay roughly inside each part's box.
+- Check it: render front/angled/side screenshots in the built game, plus a fight/dismember/kill test with no console errors.
+
 ## Testing tips
 - Headless logic tests: import `src/game/world.js` (`new GameWorld(seed)`, `w.loadLevel(n)`, `w.update(1/60, idleInput)`) and `src/game/rng.js` (`new Level(index, seed)`) in plain node scripts.
 - Browser tests: playwright + chromium against the built HTML; the page exposes `window.__bloodkeep` (world, renderer).
