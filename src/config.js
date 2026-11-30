@@ -5,6 +5,10 @@
 // Greybox = flat grey boxes with no textures (for testing the layout). The build script sets this for you.
 export const GREYBOX_MODE = false;
 
+// Fog amount everywhere (castle, forest, tower, PS1 look, title screen).
+// 0 = no fog at all (only the lights set the mood), 1 = the normal fog, 0.5 = half as thick.
+export const FOG_AMOUNT = 0;
+
 // ---------------------------------------------------------------------
 //  PS1 LOOK CONTROL PANEL
 // ---------------------------------------------------------------------

@@ -1,5 +1,5 @@
 import { Box3, BoxGeometry, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
-import { GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS } from "./config.js";
+import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS } from "./config.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Level } from "./game/rng.js";
 import { CELL_SIZE, ENEMY_SCALE, FLYERS, HIP_JOINT, PART_NAMES, PIVOT_Y } from "./game/constants.js";
@@ -4389,7 +4389,7 @@ var ParticleView = class {
 				uSoft: { value: soft },
 				uSpec: { value: spec },
 				uFogColor: { value: new Color(394243) },
-				uFogDensity: { value: .044 }
+				uFogDensity: { value: .044 * Math.sqrt(FOG_AMOUNT) }
 			}
 		});
 		const pts = new Points(geo, mat);
@@ -9533,7 +9533,7 @@ var GameRenderer = class {
 			this.skybox.follow(cx, cy, cz);
 			const fog = this.scene.fog;
 			fog.color.copy(this.outdoorFogCol);
-			fog.density = .0044;
+			fog.density = .0044 * FOG_AMOUNT;
 			if (Math.abs(cam.fov - BASE_FOV) > .05) {
 				cam.fov = BASE_FOV;
 				cam.updateProjectionMatrix();
@@ -9580,6 +9580,7 @@ var GameRenderer = class {
 		}
 		// the Moon Tower is one huge open space: thin the fog so you can see across it and up to the top
 		if (world.level.inTowerArea(player.x, player.z) && !GREYBOX_MODE) fog.density = Math.min(fog.density, .0085);
+		fog.density *= FOG_AMOUNT; // fog setting in config.js (0 = no fog)
 		// the forest is a touch brighter than the castle (more exposure, lighter mist)
 		this.renderer.toneMappingExposure = (world.level.index === 2 ? 1.75 : 1.45) + world.slowMoStrength * .08;
 		const deadDrop = player.alive ? 0 : Math.min(1, player.deathT * 1.5);
