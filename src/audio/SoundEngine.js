@@ -5,6 +5,52 @@ import { SFX_URLS, decodeSfxAsset } from "./sfxAssets.js";
 // src/audio/SoundEngine.ts
 var MAX_ACTIVE_VOICES = 28;
 var SCHEDULE_LOOKAHEAD = .005;
+/**
+ * Each enemy's own voice for the growl/grunt it makes when it ATTACKS and the cry it makes when HURT.
+ * Built live (no recordings), so every type sounds different:
+ *   f      = throat pitch (Hz)            form = mouth shape (3 resonances, Hz)   q = how sharp the mouth shape is
+ *   grit   = throat distortion            rasp / raspDepth = growl flutter speed (Hz) / strength (0..1)
+ *   sub    = extra low rumble (0..1)      noise = breath/hiss (0..1)               lp = muffling (Hz)
+ *   dur    = growl length (s)             painPitch / painDur = how much higher / long the hurt cry is
+ *   gain / painGain = loudness trim so every voice sits at the same level
+ *   layer / painLayer = a recorded monster sound mixed quietly underneath, per type
+ */
+var ENEMY_VOICES = {
+	// crypt ghoul: wet, gurgling hiss
+	ghoul: { f: 150, form: [520, 1150, 2600], q: 6, grit: 2.2, rasp: 38, raspDepth: .75, sub: 0, noise: .45, lp: 4200, dur: .42, painPitch: 1.5, painDur: .26,
+		layer: { key: "monster_growl", rate: 1.12, vol: .32 }, painLayer: { key: "monster_pain", rate: 1.1, vol: .3 } },
+	// knight: rotting soldier grunting inside a helmet (muffled, human-like "HUH!")
+	knight: { f: 98, form: [420, 820, 2300], q: 4, grit: 1.4, rasp: 22, raspDepth: .3, sub: .25, noise: .18, lp: 1900, dur: .3, painPitch: 1.35, painDur: .24,
+		painLayer: { key: "monster_pain", rate: .9, vol: .22, lowpass: 1600 } },
+	// demon archer: thin, hissing snarl
+	archer: { f: 185, form: [720, 1750, 3100], q: 7, grit: 2, rasp: 52, raspDepth: .55, sub: 0, noise: .6, lp: 6000, dur: .34, painPitch: 1.55, painDur: .22,
+		layer: { key: "monster_screech", rate: 1.3, vol: .18 } },
+	// fiend: big deep bellow
+	fiend: { f: 60, form: [360, 720, 1800], q: 5, grit: 3, rasp: 26, raspDepth: .8, sub: .8, noise: .25, lp: 3000, dur: .6, painPitch: 1.4, painDur: .34,
+		layer: { key: "monster_roar", rate: .72, vol: .3, dur: .7 }, painLayer: { key: "monster_pain", rate: .7, vol: .3 } },
+	// bone stalker: dry clicking rattle-hiss
+	stalker: { f: 270, form: [950, 2400, 3900], q: 8, grit: 2.6, rasp: 72, raspDepth: .95, sub: 0, noise: .7, lp: 7000, dur: .36, painPitch: 1.3, painDur: .22 },
+	// pyre warlock: low guttural chant-grunt
+	warlock: { f: 84, form: [460, 880, 2500], q: 9, grit: 1.6, rasp: 30, raspDepth: .35, sub: .4, noise: .15, lp: 3200, dur: .5, painPitch: 1.45, painDur: .3,
+		layer: { key: "monster_growl", rate: .62, vol: .22 }, painLayer: { key: "monster_pain", rate: .82, vol: .22 } },
+	// juggernaut: huge, slow rumbling growl
+	juggernaut: { f: 44, form: [300, 620, 1500], q: 5, grit: 3.2, rasp: 18, raspDepth: .9, sub: 1, noise: .2, lp: 2200, dur: .7, painPitch: 1.5, painDur: .38,
+		layer: { key: "monster_roar", rate: .56, vol: .32, dur: .8 }, painLayer: { key: "monster_pain", rate: .58, vol: .3 } },
+	// gargoyle: stony shriek-growl
+	gargoyle: { f: 215, form: [820, 1550, 2900], q: 6, grit: 2.4, rasp: 44, raspDepth: .6, sub: 0, noise: .4, lp: 5200, dur: .4, painPitch: 1.45, painDur: .26,
+		layer: { key: "monster_screech", rate: .92, vol: .24 }, painLayer: { key: "monster_screech", rate: 1.3, vol: .2, dur: .3 } },
+	// wolf: snarl when biting, high yelp when hurt
+	wolf: { f: 125, form: [620, 1350, 2700], q: 6, grit: 2.4, rasp: 58, raspDepth: .85, sub: .1, noise: .55, lp: 5200, dur: .38, painPitch: 3.6, painDur: .3, painRasp: .15, painGain: .42,
+		layer: { key: "monster_growl", rate: .82, vol: .3 } },
+	// owl: harsh screech when striking, squawk when hurt
+	owl: { f: 460, form: [1250, 2700, 4100], q: 7, grit: 1.8, rasp: 0, raspDepth: 0, sub: 0, noise: .65, lp: 8000, dur: .34, painPitch: 1.35, painDur: .2, gain: .6,
+		layer: { key: "monster_screech", rate: 1.6, vol: .22 } },
+	// sasquatch: big ape "HUH!" grunt
+	sasquatch: { f: 76, form: [390, 960, 2300], q: 5, grit: 2.2, rasp: 24, raspDepth: .5, sub: .6, noise: .3, lp: 3000, dur: .44, painPitch: 1.55, painDur: .3,
+		layer: { key: "monster_growl", rate: .6, vol: .26 }, painLayer: { key: "monster_pain", rate: .66, vol: .26 } }
+};
+// quick strikes get a short bark; big swings / charges get a longer, deeper effort growl
+var QUICK_ATTACKS = new Set(["claw", "bite", "peck", "snap", "rake", "sword", "combo", "shoot", "buffet", "blink", "cast", "spit"]);
 var SoundEngine = class {
 	constructor(world) {
 		this.ctx = null;
@@ -1168,31 +1214,13 @@ var SoundEngine = class {
 		});
 		on("enemy:pain", (e) => this.pain(e));
 		on("enemy:attack", ({ enemy, kind }) => this.attack(enemy, kind));
-		on("enemy:lunge", (e) => {
-			const o = this._out(posOf(e), .28, .85);
-			if (!this._play(o, "monster_growl", {
-				vol: .75,
-				rate: 1.25,
-				dur: .55
-			})) this._tone(o, {
-				type: "sawtooth",
-				f0: 420,
-				f1: 880,
-				dur: .34,
-				vol: .22,
-				shape: true
-			});
-		});
+		on("enemy:lunge", (e) => this.vocal(e, "attack", "lunge"));
 		on("enemy:roar", (e) => {
 			if (this._ok("roar", .28)) this.roar(e);
 		});
 		on("enemy:charge", (e) => {
+			this.vocal(e, "attack", "charge");
 			const o = this._out(posOf(e), .35, .92);
-			this._play(o, "monster_roar", {
-				vol: .72,
-				rate: .85,
-				dur: .95
-			});
 			this._play(o, "heavy_stomp", {
 				vol: .65,
 				rate: 1.05,
@@ -1244,6 +1272,7 @@ var SoundEngine = class {
 			if (!this._ok("cast", .12)) return;
 			const src = e && e.enemy ? e.enemy : e;
 			if (!src || !Number.isFinite(src.x) || !Number.isFinite(src.z)) return;
+			this.vocal(src, "attack", "cast");
 			const o = this._out(posOf(src), .45, .9);
 			if (!this._play(o, "fire_cast", {
 				vol: .85,
@@ -1258,6 +1287,7 @@ var SoundEngine = class {
 			});
 		});
 		on("enemy:blink", (e) => {
+			this.vocal(e, "attack", "blink");
 			const o = this._out(posOf(e), .32, .82);
 			if (!this._play(o, "dash_whoosh", {
 				vol: .78,
@@ -1278,9 +1308,10 @@ var SoundEngine = class {
 		on("enemy:spit", (e) => {
 			const o = this._out(posOf(e), .4, .9);
 			this._play(o, "gore_rip", { vol: .85, rate: .7, dur: .5, delay: .35 });
-			this._play(o, "monster_growl", { vol: .6, rate: .7, dur: .6 });
+			this.vocal(e, "attack", "spit");
 		});
 		on("enemy:pound", (e) => {
+			this.vocal(e, "attack", "pound");
 			const o = this._out(posOf(e), .5, 1);
 			this._play(o, "heavy_stomp", { vol: .95, rate: .62 });
 			this._play(o, "blunt_smash", { vol: .55, rate: .6, delay: .02 });
@@ -1804,6 +1835,178 @@ var SoundEngine = class {
 			});
 		}
 	}
+	/** One synthesized creature vocal (growl / grunt / cry) using a voice profile from ENEMY_VOICES. */
+	_voice(bus, p, o = {}) {
+		if (!bus || !this.ctx) return;
+		const ctx = this.ctx;
+		const t0 = ctx.currentTime + SCHEDULE_LOOKAHEAD + Math.max(0, o.delay ?? 0);
+		const slow = .68 + .32 * (this.world?.timeScale ?? 1);
+		const dur = Math.max(.08, (o.dur ?? p.dur) * (.9 + Math.random() * .2)) / slow;
+		const f = p.f * (o.pitch ?? 1) * slow * (.93 + Math.random() * .14);
+		const [c0, c1, c2] = o.contour ?? [.9, 1.12, .72];
+		const peakT = t0 + dur * (o.peakAt ?? .25);
+		const end = t0 + dur;
+		const stop = end + .06;
+		const nodes = [];
+		const mk = (n) => (nodes.push(n), n);
+		const pitchTo = (param, mul) => {
+			param.setValueAtTime(f * c0 * mul, t0);
+			param.linearRampToValueAtTime(f * c1 * mul, peakT);
+			param.exponentialRampToValueAtTime(Math.max(20, f * c2 * mul), end);
+		};
+		// throat: buzzing vocal folds + low rumble + breath, driven into distortion for grit
+		const throat = mk(ctx.createGain());
+		throat.gain.value = p.grit ?? 1.5;
+		const osc = mk(ctx.createOscillator());
+		osc.type = "sawtooth";
+		pitchTo(osc.frequency, 1);
+		osc.connect(throat);
+		let sub = null;
+		if (p.sub) {
+			sub = mk(ctx.createOscillator());
+			sub.type = "square";
+			pitchTo(sub.frequency, .5);
+			const sg = mk(ctx.createGain());
+			sg.gain.value = p.sub * .5;
+			sub.connect(sg);
+			sg.connect(throat);
+		}
+		let breath = null;
+		if (p.noise && this.noiseBuf) {
+			breath = mk(ctx.createBufferSource());
+			breath.buffer = this.noiseBuf;
+			breath.loop = true;
+			const ng = mk(ctx.createGain());
+			ng.gain.value = p.noise * 1.4;
+			breath.connect(ng);
+			ng.connect(throat);
+		}
+		let chain = throat;
+		if (this.shaper) {
+			const ws = mk(ctx.createWaveShaper());
+			ws.curve = this.shaper;
+			throat.connect(ws);
+			chain = ws;
+		}
+		// mouth: three resonances give each creature its own vowel / character
+		const mouth = mk(ctx.createGain());
+		const q = p.q ?? 5;
+		const shift = o.formShift ?? 1;
+		p.form.forEach((ff, i) => {
+			const bp = mk(ctx.createBiquadFilter());
+			bp.type = "bandpass";
+			bp.frequency.value = ff * shift;
+			bp.Q.value = q;
+			const g = mk(ctx.createGain());
+			g.gain.value = [1, .7, .4][i] * Math.sqrt(q) * 1.6;
+			chain.connect(bp);
+			bp.connect(g);
+			g.connect(mouth);
+		});
+		// growl: fast flutter in loudness
+		const depth = (p.raspDepth ?? 0) * (o.raspMul ?? 1);
+		const rasp = mk(ctx.createGain());
+		rasp.gain.value = 1 - depth * .5;
+		mouth.connect(rasp);
+		let lfo = null;
+		if (p.rasp && depth > 0) {
+			lfo = mk(ctx.createOscillator());
+			lfo.type = "triangle";
+			lfo.frequency.value = p.rasp * (.9 + Math.random() * .2);
+			const lg = mk(ctx.createGain());
+			lg.gain.value = depth * .5;
+			lfo.connect(lg);
+			lg.connect(rasp.gain);
+		}
+		const lp = mk(ctx.createBiquadFilter());
+		lp.type = "lowpass";
+		lp.frequency.value = p.lp ?? 5000;
+		rasp.connect(lp);
+		const env = mk(ctx.createGain());
+		// the synth runs hot, so it is scaled down to sit level with the recorded sounds
+		const vol = Math.min(1, o.vol ?? .8) * .5 * (o.gain ?? 1);
+		const atk = Math.min(dur * .4, o.attack ?? .025);
+		env.gain.setValueAtTime(0, t0);
+		env.gain.linearRampToValueAtTime(vol, t0 + atk);
+		env.gain.setValueAtTime(vol, t0 + Math.max(atk + .005, dur * (o.hold ?? .45)));
+		env.gain.exponentialRampToValueAtTime(.001, end);
+		env.gain.linearRampToValueAtTime(0, end + .02);
+		lp.connect(env);
+		env.connect(bus.input);
+		for (const src of [osc, sub, lfo]) if (src) {
+			src.start(t0);
+			src.stop(stop);
+		}
+		if (breath) {
+			breath.start(t0, Math.random() * 1.5);
+			breath.stop(stop);
+		}
+		osc.onended = () => {
+			for (const n of nodes) try {
+				n.disconnect();
+			} catch {}
+		};
+		this._extendBus(bus, stop);
+	}
+	/** An enemy's own growl/grunt as it attacks (mood "attack") or its cry when hurt (mood "pain"). */
+	vocal(enemy, mood, kind = "") {
+		if (!enemy || enemy.parts?.head?.severed) return;
+		const p = ENEMY_VOICES[enemy.type] || ENEMY_VOICES.ghoul;
+		if (!this._ok("vox" + enemy.id, mood === "pain" ? .2 : .32)) return;
+		const big = enemy.type === "fiend" || enemy.type === "juggernaut" || enemy.type === "sasquatch";
+		const o = this._out({
+			x: enemy.x,
+			y: enemy.y + (big ? 2 : 1.5) + (enemy.leapY || 0),
+			z: enemy.z
+		}, .3, .95);
+		if (!o) return;
+		let layer;
+		if (mood === "pain") {
+			this._voice(o, p, {
+				dur: p.painDur ?? .26,
+				pitch: p.painPitch ?? 1.45,
+				contour: [1.2, 1.4, .78],
+				peakAt: .12,
+				attack: .008,
+				hold: .22,
+				raspMul: p.painRasp ?? .6,
+				formShift: 1.08,
+				vol: .78,
+				gain: (p.gain ?? 1) * (p.painGain ?? 1)
+			});
+			layer = p.painLayer;
+		} else if (QUICK_ATTACKS.has(kind)) {
+			this._voice(o, p, {
+				dur: p.dur * .75,
+				contour: [.92, 1.16, .8],
+				peakAt: .3,
+				attack: .02,
+				vol: .72,
+				gain: p.gain
+			});
+			layer = p.layer;
+		} else {
+			this._voice(o, p, {
+				dur: p.dur * 1.35,
+				pitch: .92,
+				contour: [.8, 1.08, .62],
+				peakAt: .35,
+				attack: .05,
+				hold: .55,
+				formShift: .96,
+				vol: .86,
+				gain: p.gain
+			});
+			layer = p.layer;
+		}
+		if (layer) this._play(o, layer.key, {
+			vol: layer.vol,
+			rate: layer.rate,
+			dur: layer.dur ?? (mood === "pain" ? .4 : .6),
+			lowpass: layer.lowpass,
+			jitter: .07
+		});
+	}
 	alert(enemy) {
 		const o = this._out({
 			x: enemy.x,
@@ -1853,35 +2056,23 @@ var SoundEngine = class {
 	}
 	pain(enemy) {
 		if (!this._ok("pain" + enemy.id, .26)) return;
-		const o = this._out({
-			x: enemy.x,
-			y: enemy.y + 1.4,
-			z: enemy.z
-		}, .32, .84);
-		const rate = enemy.type === "fiend" || enemy.type === "juggernaut" || enemy.type === "sasquatch" ? .72 : enemy.type === "knight" ? .88 : enemy.type === "gargoyle" ? 1.24 : 1.04;
-		if (!this._play(o, "monster_pain", {
-			vol: .82,
-			rate,
-			jitter: .08
-		})) {
-			const base = enemy.type === "fiend" || enemy.type === "juggernaut" ? 90 : 220;
-			this._tone(o, {
-				type: "sawtooth",
-				f0: base * 1.5,
-				f1: base * .7,
-				dur: .28,
-				vol: .22,
-				shape: true
+		this.vocal(enemy, "pain");
+		if (enemy.type === "knight" || enemy.type === "juggernaut") {
+			const o = this._out({
+				x: enemy.x,
+				y: enemy.y + 1.4,
+				z: enemy.z
+			}, .32, .84);
+			this._play(o, "shield_parry", {
+				vol: .45,
+				rate: .9,
+				dur: .22
 			});
 		}
-		if (enemy.type === "knight" || enemy.type === "juggernaut") this._play(o, "shield_parry", {
-			vol: .45,
-			rate: .9,
-			dur: .22
-		});
 	}
 	attack(enemy, kind) {
 		if (!this._ok("atk" + enemy.id, .14)) return;
+		this.vocal(enemy, "attack", kind);
 		const o = this._out({
 			x: enemy.x,
 			y: enemy.y + 1.3,

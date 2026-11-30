@@ -72,6 +72,10 @@ Test by opening the HTML in Chrome.
 ## Fire sounds (audio/SoundEngine.js)
 - `_crackleBuffer()`: one synthesized loopable crackle (roar + random pops). Fireball (`fireorb`) throw = cast sample + `_crackleBurst`. `_fireLoops`: the 3 nearest fireballs (<24 m) each carry a looping crackle on a 3D panner, pitch from closing speed (pass-by), louder/brighter up close. `_torchLoops`: faint crackle from the 2 nearest torches/braziers (<9 m, lanterns skipped), re-picked every 0.25 s. All loops stop on title/pause/mute (`_stopFireLoops`).
 
+## Enemy voices (audio/SoundEngine.js)
+- Every enemy type has its own synthesized voice in `ENEMY_VOICES` (throat pitch, 3 mouth resonances, grit, growl flutter, rumble, breath, muffling, loudness trim, plus an optional quiet recorded layer). `_voice()` builds one vocal; `vocal(enemy, "attack"|"pain", kind)` picks the shape: quick bark (`QUICK_ATTACKS`), long effort growl (heavy swings/charges/pounds), or short high hurt cry.
+- Hooked to: `enemy:attack`, `enemy:lunge`, `enemy:charge`, `enemy:cast`, `enemy:spit`, `enemy:pound`, `enemy:blink` (attack) and `enemy:pain` (hurt). No voice once the head is off. A new enemy type needs an `ENEMY_VOICES` entry.
+
 ## Other settings / HUD
 - GOD MODE toggle in Settings > General (row 10; saved as `godMode` in settings.js). `world.godMode`: full health + 8 shells every frame, hits never cost health.
 - Johnny asked for no instruction words on screen: no level intro/objective, key, "gate sealed", chasm, grab/harpoon tips. Only short feedback messages remain (+health, arm torn off, PS1/audio/invert toggles). Don't add new instruction text.
