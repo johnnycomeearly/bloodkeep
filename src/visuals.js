@@ -4982,26 +4982,85 @@ var GibView = class {
 };
 
 /** The neon blue broadsword (flat bright colours, so it looks the same in greybox and full mode). */
-function makeNeonSword() {
+/**
+* Steel longsword (left hand). Same layout as the old sword: grip toward +z, blade along -z, tip at z -.97,
+* so every swing/pose lines up. Hand guard = two blackened horns curving forward toward the tip.
+* mats: { steel, darkIron, leather, black } (lit materials); falls back to plain lit colours.
+*/
+function makeSteelSword(mats) {
 	const g = new Group();
-	const core = new MeshBasicMaterial({ color: 8509695 });
-	const glow = new MeshBasicMaterial({ color: 2058239, transparent: true, opacity: .42, blending: 2, depthWrite: false });
-	const dark = new MeshBasicMaterial({ color: 1711643 });
-	const trim = new MeshBasicMaterial({ color: 3842303 });
-	const add = (geo, mat, x, y, z) => {
+	const M = mats || {
+		steel: new VertexLitMaterial({ color: 0xc4c8d0 }),
+		darkIron: new VertexLitMaterial({ color: 0x3a3c42 }),
+		leather: new VertexLitMaterial({ color: 0x4a2e1c }),
+		black: new VertexLitMaterial({ color: 0x18181c })
+	};
+	const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
 		const m = new Mesh(geo, mat);
 		m.position.set(x, y, z);
+		m.rotation.set(rx, ry, rz);
 		g.add(m);
 		return m;
 	};
-	add(new BoxGeometry(.034, .034, .2), dark, 0, 0, .1);
-	add(new BoxGeometry(.05, .05, .05), trim, 0, 0, .21);
-	add(new BoxGeometry(.2, .03, .04), trim, 0, 0, -.015);
-	add(new BoxGeometry(.07, .014, .86), core, 0, 0, -.46);
-	add(new BoxGeometry(.11, .04, .88), glow, 0, 0, -.46);
-	const tip = add(new ConeGeometry(.036, .12, 4), core, 0, 0, -.95);
-	tip.rotation.x = -Math.PI / 2;
-	tip.scale.set(1, 1, .35);
+	// blade: diamond cross-section, slight taper, then a sharp point
+	{
+		const z0 = -.03, z1 = -.84, zt = -.97, w0 = .034, w1 = .026, t = .008;
+		const ring = (z, w) => [[-w, 0, z], [0, t, z], [w, 0, z], [0, -t, z]];
+		const A = ring(z0, w0), Bq = ring(z1, w1), tip = [0, 0, zt];
+		const pos = [];
+		const tri = (a, b, c) => pos.push(...a, ...b, ...c);
+		for (let i = 0; i < 4; i++) {
+			const j = (i + 1) % 4;
+			tri(A[i], Bq[i], Bq[j]);
+			tri(A[i], Bq[j], A[j]);
+			tri(Bq[i], tip, Bq[j]);
+		}
+		tri(A[0], A[2], A[1]);
+		tri(A[0], A[3], A[2]);
+		const geo = new BufferGeometry();
+		geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
+		const uv = new Float32Array(pos.length / 3 * 2);
+		for (let i = 0; i < pos.length / 3; i++) {
+			uv[i * 2] = pos[i * 3] * 6 + .5;
+			uv[i * 2 + 1] = pos[i * 3 + 2] * 1.5;
+		}
+		geo.setAttribute("uv", new BufferAttribute(uv, 2));
+		geo.computeVertexNormals();
+		add(geo, M.steel, 0, 0, 0);
+		// fuller: a darker groove down both faces
+		add(new BoxGeometry(.012, .0175, .56), M.darkIron, 0, 0, -.36);
+	}
+	// ricasso block just above the guard
+	add(new BoxGeometry(.05, .02, .05), M.steel, 0, 0, -.045);
+	// guard: a centre block with two horns sweeping out and curving forward toward the tip
+	add(new BoxGeometry(.075, .04, .045), M.darkIron, 0, 0, -.012);
+	add(new SphereGeometry(.022, 8, 6), M.darkIron, 0, 0, -.012);
+	for (const s of [-1, 1]) {
+		const pts = [[s * .028, 0, -.012], [s * .058, .003, -.018], [s * .084, .004, -.036], [s * .098, .003, -.064], [s * .1, 0, -.094], [s * .092, -.002, -.12]];
+		for (let i = 0; i < pts.length - 1; i++) {
+			const a = pts[i], b = pts[i + 1];
+			const ra = .014 * (1 - i / (pts.length - 1)) + .0035, rb = .014 * (1 - (i + 1) / (pts.length - 1)) + .0035;
+			const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+			const len = Math.hypot(dx, dy, dz);
+			const seg = new Mesh(new CylinderGeometry(rb, ra, len, 7), M.darkIron);
+			seg.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+			seg.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), new Vector3(dx / len, dy / len, dz / len));
+			g.add(seg);
+			if (i > 0) add(new SphereGeometry(ra, 7, 5), M.darkIron, a[0], a[1], a[2]);
+		}
+		const last = pts[pts.length - 1], prev = pts[pts.length - 2];
+		const tipCone = new Mesh(new ConeGeometry(.0045, .03, 6), M.darkIron);
+		const tdx = last[0] - prev[0], tdy = last[1] - prev[1], tdz = last[2] - prev[2], tl = Math.hypot(tdx, tdy, tdz);
+		tipCone.position.set(last[0] + tdx / tl * .014, last[1] + tdy / tl * .014, last[2] + tdz / tl * .014);
+		tipCone.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), new Vector3(tdx / tl, tdy / tl, tdz / tl));
+		g.add(tipCone);
+	}
+	// grip: leather wrap with raised cord rings
+	add(new CylinderGeometry(.017, .019, .19, 10), M.leather, 0, 0, .1, Math.PI / 2);
+	for (let i = 0; i < 5; i++) add(new TorusGeometry(.0185, .0035, 5, 12), M.black, 0, 0, .025 + i * .036);
+	// pommel
+	add(new SphereGeometry(.03, 10, 8), M.darkIron, 0, 0, .215);
+	add(new ConeGeometry(.012, .03, 6), M.darkIron, 0, 0, .25, Math.PI / 2);
 	return g;
 }
 function swordKeys(t, a) {
@@ -5016,7 +5075,7 @@ function swordKeys(t, a) {
 	return a[a.length - 1];
 }
 /** Places the left-hand sword: idle bob, or one swing (windup, slash across the view, recover). */
-function poseNeonSword(sw, sword, show, swayX, swayY, time) {
+function poseSword(sw, sword, show, swayX, swayY, time) {
 	sw.visible = show;
 	if (!show) return;
 	const t = sword && sword.t >= 0 ? Math.min(1, sword.t / sword.dur) : -1;
@@ -5043,25 +5102,9 @@ var HarpoonView = class {
 			z: 0
 		};
 		const stdOrFlat = (o) => GREYBOX_MODE ? new VertexLitMaterial({ color: o.color }) : new VertexLitMaterial(o);
-		const steelMat = stdOrFlat({
-			color: 13685980,
-			roughness: .25,
-			metalness: .9,
-			emissive: 1711652,
-			emissiveIntensity: .3
-		});
-		const brassMat = stdOrFlat({
-			color: 13146693,
-			roughness: .3,
-			metalness: .85
-		});
-		const chainMat = stdOrFlat({
-			color: 6050636,
-			roughness: .55,
-			metalness: .78,
-			emissive: 2103314,
-			emissiveIntensity: .25
-		});
+		const steelMat = stdOrFlat({ color: 0x9a948c });
+		const brassMat = stdOrFlat({ color: 0x8a4a26 });
+		const chainMat = stdOrFlat({ color: 0x5c4630 });
 		const shaft = new Mesh(new CylinderGeometry(.014, .014, .72, 6), steelMat);
 		shaft.rotation.x = Math.PI / 2;
 		shaft.position.z = -.28;
@@ -7543,9 +7586,6 @@ var Viewmodel = class {
 		this.camera = new PerspectiveCamera(58, 1, .01, 10);
 		this.gun = new Group();
 		this.pump = new Group();
-		this.harpoonGun = new Group();
-		this.harpoonSpear = new Group();
-		this.harpoonReel = new Group();
 		this.wingLeft = new Group();
 		this.wingRight = new Group();
 		this.rig = new Group();
@@ -7555,7 +7595,6 @@ var Viewmodel = class {
 		this.swayX = 0;
 		this.swayY = 0;
 		this.restPos = new Vector3(.21, -.2, -.37);
-		this.harpoonRestPos = new Vector3(-.24, -.22, -.39);
 		// lit only by a point light beside the gun, coloured by the live lights where the player stands
 		this.light = new PointLight(16777215, 0, 4, 2);
 		this.light.position.set(.15, .35, .1);
@@ -7622,6 +7661,26 @@ var Viewmodel = class {
 				.96,
 				.62
 			], .26, .88, .015),
+			blued: makeMat("knight_metal", [
+				.42,
+				.44,
+				.5
+			], .3, .85, .016),
+			black: makeMat("knight_dark", [
+				.42,
+				.4,
+				.4
+			], .7, .1, .012),
+			rust: makeMat("iron", [
+				1.2,
+				.52,
+				.26
+			], .8, .4, .03),
+			rustDark: makeMat("knight_metal", [
+				.95,
+				.5,
+				.32
+			], .78, .5, .03),
 			wingBone: makeMat("knight_dark", [
 				.85,
 				.72,
@@ -7647,9 +7706,39 @@ var Viewmodel = class {
 			m.rotation.set(rx, ry, rz);
 			return m;
 		};
-		const stock = box(.065, .13, .4, "wood", 0, -.05, .36, -.12);
-		this.gun.add(box(.05, .05, .78, "iron", 0, .035, -.3), box(.04, .04, .62, "iron", 0, -.02, -.22), box(.075, .11, .32, "iron", 0, 0, .05), box(.02, .03, .02, "iron", 0, .07, -.66), stock, box(.075, .1, .1, "glove", 0, -.1, .14));
-		this.pump.add(box(.09, .07, .26, "wood", 0, -.03, -.2), box(.1, .07, .1, "glove", 0, -.075, -.2));
+		const cyl = (r0, r1, len, slot, x, y, z, seg = 12) => {
+			const m = new Mesh(new CylinderGeometry(r0, r1, len, seg), this.mats[slot]);
+			m.rotation.x = Math.PI / 2;
+			m.position.set(x, y, z);
+			return m;
+		};
+		// pump-action shotgun: round blued barrel with a vent rib and bead, tube magazine, machined receiver, wood furniture
+		this.gun.add(
+			cyl(.021, .021, .74, "blued", 0, .035, -.41),
+			cyl(.025, .025, .03, "blued", 0, .035, -.765),
+			box(.012, .006, .7, "steel", 0, .058, -.41),
+			new Mesh(new SphereGeometry(.006, 6, 5), this.mats.brass),
+			cyl(.017, .017, .56, "blued", 0, -.012, -.33),
+			cyl(.02, .02, .03, "steel", 0, -.012, -.61),
+			box(.05, .08, .022, "blued", 0, .012, -.58),
+			box(.062, .096, .27, "blued", 0, .006, .04),
+			box(.05, .02, .25, "blued", 0, .056, .04),
+			box(.004, .032, .085, "black", .032, .022, .02),
+			box(.006, .03, .008, "steel", 0, -.06, .085),
+			box(.05, .088, .12, "wood", 0, -.062, .19, -.5),
+			box(.056, .1, .34, "wood", 0, -.066, .38, -.1),
+			box(.05, .03, .27, "wood", 0, -.01, .36, -.08),
+			box(.062, .13, .03, "black", 0, -.088, .56, -.1),
+			box(.075, .1, .1, "glove", 0, -.1, .14)
+		);
+		this.gun.children[3].position.set(0, .064, -.75);
+		const guard = new Mesh(new TorusGeometry(.032, .006, 6, 14, Math.PI), this.mats.steel);
+		guard.rotation.set(0, Math.PI / 2, Math.PI);
+		guard.position.set(0, -.045, .09);
+		this.gun.add(guard);
+		// ribbed wooden pump with the action bars that slide it
+		this.pump.add(box(.064, .056, .24, "wood", 0, -.02, -.2), box(.004, .008, .2, "steel", .028, -.008, -.07), box(.004, .008, .2, "steel", -.028, -.008, -.07), box(.1, .07, .1, "glove", 0, -.075, -.2));
+		for (let i = 0; i < 6; i++) this.pump.add(box(.066, .058, .008, "black", 0, -.02, -.29 + i * .036));
 		this.gun.add(this.pump);
 		this.flash = new Sprite(new SpriteMaterial({
 			map: atlas.flash,
@@ -7671,9 +7760,10 @@ var Viewmodel = class {
 		};
 		this.bloodBlade = box(.026, .056, .13, "blood", 0, 0, -.2);
 		this.bloodBlade.visible = false;
-		this.dagger = hiddenGroup(makeNeonSword());
+		const swordMats = { steel: this.mats.steel, darkIron: this.mats.darkIron, leather: this.mats.leather, black: this.mats.black };
+		this.dagger = hiddenGroup(makeSteelSword(swordMats));
 		this.dagger.scale.setScalar(.85);
-		this.swordIdle = makeNeonSword();
+		this.swordIdle = makeSteelSword(swordMats);
 		this.swordIdle.visible = false;
 		this.scene.add(this.swordIdle);
 		this.leftHand = hiddenGroup(box(.075, .075, .1, "glove", 0, 0, 0), box(.05, .05, .22, "glove", 0, 0, .15));
@@ -7681,13 +7771,12 @@ var Viewmodel = class {
 		this.stompBlood = box(.17, .02, .3, "blood", 0, -.07, -.1);
 		this.stompBlood.visible = false;
 		this.boot.add(this.stompBlood);
-		this._buildHarpoonGun(box);
-		this.harpoonGun.visible = true;
+		this._buildHarpoon(box);
 		this._buildGothicWings(box);
 		this.wingLeft.visible = false;
 		this.wingRight.visible = false;
 		this.scene.add(this.dagger, this.leftHand, this.boot, this.wingLeft, this.wingRight);
-		this.rig.add(this.gun, this.harpoonGun);
+		this.rig.add(this.gun);
 		this.scene.add(this.rig);
 	}
 	_buildGothicWings(box) {
@@ -7755,43 +7844,61 @@ var Viewmodel = class {
 		this.wingLeft.add(buildWing(-1));
 		this.wingRight.add(buildWing(1));
 	}
-	_buildHarpoonGun(box) {
-		const g = this.harpoonGun;
-		g.add(box(.062, .115, .36, "wood", 0, -.055, .32, -.14), box(.072, .095, .095, "glove", 0, -.1, .12), box(.072, .065, .72, "darkIron", 0, .005, -.2), box(.016, .028, .64, "steel", -.028, .044, -.24), box(.016, .028, .64, "steel", .028, .044, -.24), box(.082, .032, .09, "brass", 0, .012, -.02), box(.082, .032, .06, "brass", 0, .012, -.44), box(.24, .022, .048, "steel", -.135, .015, -.5, 0, -.34, .06), box(.24, .022, .048, "steel", .135, .015, -.5, 0, .34, -.06), box(.028, .032, .032, "brass", -.245, .02, -.455), box(.028, .032, .032, "brass", .245, .02, -.455), box(.46, .007, .007, "leather", 0, .036, -.36), box(.084, .056, .14, "wood", 0, -.038, -.22));
-		const drum = new Mesh(new CylinderGeometry(.048, .048, .055, 12), this.mats.brass);
-		drum.rotation.z = Math.PI / 2;
-		const flangeL = new Mesh(new CylinderGeometry(.064, .064, .012, 12), this.mats.darkIron);
-		flangeL.rotation.z = Math.PI / 2;
-		flangeL.position.x = -.03;
-		const flangeR = new Mesh(new CylinderGeometry(.064, .064, .012, 12), this.mats.darkIron);
-		flangeR.rotation.z = Math.PI / 2;
-		flangeR.position.x = .03;
-		const spoke = box(.08, .016, .11, "steel", 0, 0, 0);
-		this.harpoonReel.add(drum, flangeL, flangeR, spoke);
-		this.harpoonReel.position.set(-.072, -.015, -.14);
-		g.add(this.harpoonReel);
-		const shaft = new Mesh(new CylinderGeometry(.01, .01, .86, 8), this.mats.steel);
-		shaft.rotation.x = Math.PI / 2;
-		shaft.position.set(0, .044, -.48);
-		const tip = new Mesh(new ConeGeometry(.03, .17, 4), this.mats.steel);
-		tip.rotation.x = -Math.PI / 2;
-		tip.position.set(0, .044, -.96);
-		const barbL = box(.055, .012, .09, "steel", -.025, .044, -.84, 0, -.5, 0);
-		const barbR = box(.055, .012, .09, "steel", .025, .044, -.84, 0, .5, 0);
-		const collar = box(.034, .034, .038, "brass", 0, .044, -.78);
-		this.harpoonSpear.add(shaft, tip, barbL, barbR, collar);
-		g.add(this.harpoonSpear);
-		// The real harpoon: a launcher tube slung under the shotgun barrel (the left-hand gun above stays hidden).
+	_buildHarpoon(box) {
+		// The harpoon: a rusty launcher tube slung under the shotgun barrel, with an air tank, a rope reel and a barbed spear.
 		const sg = this.gun;
-		sg.add(box(.034, .034, .62, "darkIron", 0, -.082, -.33), box(.046, .042, .05, "brass", 0, -.082, -.04), box(.046, .042, .035, "brass", 0, -.082, -.63));
+		const cyl = (r0, r1, len, slot, x, y, z, seg = 10) => {
+			const m = new Mesh(new CylinderGeometry(r0, r1, len, seg), this.mats[slot]);
+			m.rotation.x = Math.PI / 2;
+			m.position.set(x, y, z);
+			return m;
+		};
+		const Y = -.082;
+		sg.add(
+			cyl(.022, .022, .6, "rustDark", 0, Y, -.34),
+			cyl(.03, .024, .045, "rust", 0, Y, -.655),
+			cyl(.026, .026, .022, "rust", 0, Y, -.12),
+			cyl(.026, .026, .022, "rust", 0, Y, -.3),
+			cyl(.026, .026, .022, "rust", 0, Y, -.5),
+			box(.012, .05, .028, "rustDark", 0, -.048, -.15),
+			box(.012, .05, .028, "rustDark", 0, -.048, -.52),
+			// air tank with a pressure gauge
+			cyl(.03, .03, .15, "rust", 0, Y - .006, -.01),
+			cyl(.034, .034, .012, "rustDark", 0, Y - .006, -.085),
+			cyl(.034, .034, .012, "rustDark", 0, Y - .006, .065)
+		);
+		for (const z of [-.12, -.3, -.5]) for (const s2 of [-1, 1]) {
+			const rv = new Mesh(new SphereGeometry(.005, 5, 4), this.mats.steel);
+			rv.position.set(s2 * .026, Y, z);
+			sg.add(rv);
+		}
+		const gauge = new Mesh(new CylinderGeometry(.014, .014, .008, 12), this.mats.brass);
+		gauge.position.set(0, Y - .04, -.01);
+		const face = new Mesh(new CylinderGeometry(.011, .011, .009, 12), this.mats.steel);
+		face.position.set(0, Y - .041, -.01);
+		sg.add(gauge, face);
+		// rope reel on the side; spins as the line pays out / reels in
+		this.cableReel = new Group();
+		const drum = new Mesh(new CylinderGeometry(.03, .03, .03, 12), this.mats.rust);
+		drum.rotation.z = Math.PI / 2;
+		const rope = new Mesh(new TorusGeometry(.03, .008, 6, 16), this.mats.leather);
+		rope.rotation.y = Math.PI / 2;
+		const fl1 = new Mesh(new CylinderGeometry(.04, .04, .006, 12), this.mats.rustDark);
+		fl1.rotation.z = Math.PI / 2;
+		fl1.position.x = -.018;
+		const fl2 = fl1.clone();
+		fl2.position.x = .018;
+		this.cableReel.add(drum, rope, fl1, fl2, box(.07, .01, .012, "rustDark", 0, 0, 0));
+		this.cableReel.position.set(.05, Y + .005, -.2);
+		sg.add(this.cableReel);
+		// the loaded spear: steel shaft streaked with rust, barbed head
 		this.underSpear = new Group();
-		const us = new Mesh(new CylinderGeometry(.008, .008, .5, 8), this.mats.steel);
-		us.rotation.x = Math.PI / 2;
-		us.position.set(0, -.082, -.5);
-		const ut = new Mesh(new ConeGeometry(.026, .13, 4), this.mats.steel);
-		ut.rotation.x = -Math.PI / 2;
-		ut.position.set(0, -.082, -.82);
-		this.underSpear.add(us, ut, box(.05, .01, .08, "steel", -.02, -.082, -.74, 0, -.5, 0), box(.05, .01, .08, "steel", .02, -.082, -.74, 0, .5, 0));
+		this.underSpear.add(cyl(.008, .008, .5, "steel", 0, Y, -.5, 8));
+		for (const z of [-.36, -.47, -.62]) this.underSpear.add(cyl(.0095, .0095, .03, "rust", 0, Y, z, 8));
+		const head = new Mesh(new ConeGeometry(.024, .13, 4), this.mats.steel);
+		head.rotation.x = -Math.PI / 2;
+		head.position.set(0, Y, -.82);
+		this.underSpear.add(head, cyl(.014, .011, .04, "rust", 0, Y, -.745), box(.05, .008, .085, "rustDark", -.022, Y, -.74, 0, -.5, 0), box(.05, .008, .085, "rustDark", .022, Y, -.74, 0, .5, 0), box(.008, .05, .07, "rustDark", 0, Y - .02, -.73, .5, 0, 0));
 		sg.add(this.underSpear);
 		// A limb / head that has been reeled in and is held on the spear, ready to be thrown.
 		this.carryHolder = new Group();
@@ -7868,47 +7975,18 @@ var Viewmodel = class {
 		const isAiming = harpoon?.phase === "aiming";
 		this.harpoonAim += ((isAiming ? 1 : 0) - this.harpoonAim) * Math.min(1, 14 * dt);
 		const aimEase = 1 - Math.pow(1 - this.harpoonAim, 2.4);
-		let hx = this.harpoonRestPos.x - Math.sin(bobP) * .01 * bobA + sx * .9 + .055 * aimEase;
-		let hy = this.harpoonRestPos.y - Math.abs(Math.cos(bobP + .4)) * .012 * bobA + sy * .9 + Math.sin(time * 1.65) * .0018 - deathDrop - .55 * this.ex + .044 * aimEase;
-		let hz = this.harpoonRestPos.z - .042 * aimEase;
-		let hrx = .032 * aimEase;
-		let hry = .06 - .04 * aimEase;
-		let hrz = .03 - .025 * aimEase;
 		if (harpoon) {
-			const rec = harpoon.recoil;
-			hz += .09 * rec;
-			hrx += .15 * rec;
-			if (harpoon.phase === "aiming") {
-				hx += Math.sin(time * 54) * .0016;
-				hy += Math.cos(time * 62) * .0014;
-			} else if (harpoon.phase === "pulling") {
-				hx += Math.sin(time * 48) * .0045;
-				hy += Math.cos(time * 52) * .0045;
-			} else if (harpoon.phase === "idle" && harpoon.cooldown > 0) {
-				const cdFrac = Math.min(1, harpoon.cooldown / Math.max(.1, harpoon.cooldownMax));
-				const reloadDip = Math.sin(Math.min(1, cdFrac * 1.15) * Math.PI * .85);
-				hy -= .068 * reloadDip;
-				hrx -= .16 * reloadDip;
-				hrz += .14 * reloadDip;
-			}
 			const cdFrac = harpoon.cooldown / Math.max(.1, harpoon.cooldownMax);
 			const spearLoaded = harpoon.phase === "aiming" || harpoon.phase === "idle" && cdFrac < .3;
-			this.harpoonSpear.visible = false;
 			this.underSpear.visible = spearLoaded || !!harpoon.carry && harpoon.phase === "idle";
-			if (spearLoaded && harpoon.phase === "idle" && harpoon.cooldown > 0) {
-				const slideIn = 1 - cdFrac / .3;
-				this.harpoonSpear.position.z = (1 - slideIn) * .24;
-			} else if (harpoon.phase === "aiming") this.harpoonSpear.position.z = .045 * aimEase;
-			else this.harpoonSpear.position.z = 0;
-			this.underSpear.position.z = this.harpoonSpear.position.z;
-			this.harpoonReel.rotation.x = -harpoon.reelSpin;
+			if (spearLoaded && harpoon.phase === "idle" && harpoon.cooldown > 0) this.underSpear.position.z = cdFrac / .3 * .24;
+			else if (harpoon.phase === "aiming") this.underSpear.position.z = .045 * aimEase;
+			else this.underSpear.position.z = 0;
+			this.cableReel.rotation.x = -harpoon.reelSpin;
 		}
-		poseNeonSword(this.swordIdle, sword, this.ex < .5 && player.alive, sx, sy, time);
+		poseSword(this.swordIdle, sword, this.ex < .5 && player.alive, sx, sy, time);
 		const holdingLimb = !!(harpoon && harpoon.carry && harpoon.phase === "idle" && !gunExec);
 		this._showCarry(holdingLimb ? harpoon.carry.part : null);
-		this.harpoonGun.visible = false;
-		this.harpoonGun.position.set(hx, hy, hz);
-		this.harpoonGun.rotation.set(hrx + sy * 1.8, hry - sx * 1.8, hrz);
 		const uf = player.wingUnfurl;
 		const showWings = uf > .015 && player.alive && this.ex < .5;
 		this.wingLeft.visible = showWings;
@@ -8301,11 +8379,7 @@ var GreyViewmodel = class {
 		this.pump = new Mesh(new BoxGeometry(.045, .035, .1), woodMat);
 		this.pump.position.set(0, -.02, -.12);
 		this.gun.add(barrel, stock, this.pump);
-		this.harpoonGun = new Group();
-		const launcher = new Mesh(new BoxGeometry(.03, .03, .25), new VertexLitMaterial({ color: 9143875 }));
-		launcher.position.set(0, 0, -.1);
-		this.harpoonGun.add(launcher);
-		// The harpoon is slung under the shotgun barrel (the separate left-hand launcher stays hidden).
+		// The harpoon is slung under the shotgun barrel.
 		const hm = new VertexLitMaterial({ color: 9143875 });
 		const tube = new Mesh(new BoxGeometry(.022, .022, .34), hm);
 		tube.position.set(0, -.048, -.13);
@@ -8319,12 +8393,11 @@ var GreyViewmodel = class {
 		this.carryKey = null;
 		this.gun.add(this.carryHolder);
 		this.restPos = new Vector3(.21, -.2, -.37);
-		this.harpoonRestPos = new Vector3(-.24, -.22, -.39);
 		this.swayX = 0;
 		this.swayY = 0;
-		this.swordIdle = makeNeonSword();
+		this.swordIdle = makeSteelSword();
 		this.swordIdle.visible = false;
-		this.scene.add(this.gun, this.harpoonGun, this.swordIdle);
+		this.scene.add(this.gun, this.swordIdle);
 	}
 	resize(aspect) {
 		this.camera.aspect = aspect;
@@ -8349,11 +8422,9 @@ var GreyViewmodel = class {
 		this.gun.rotation.x = kick * 2;
 		this.pump.position.z = weapon.phase === "pump" ? -.12 + .06 * Math.sin(Math.min(1, weapon.t / .42) * Math.PI) : -.12;
 		const out = harpoon && harpoon.phase !== "idle" && harpoon.phase !== "aiming";
-		this.harpoonGun.visible = false;
-		poseNeonSword(this.swordIdle, sword, player.alive, sx, sy, time);
+		poseSword(this.swordIdle, sword, player.alive, sx, sy, time);
 		this.underSpear.visible = !out;
 		showCarryLimb(this, harpoon && harpoon.carry && harpoon.phase === "idle" ? harpoon.carry.part : null);
-		this.harpoonGun.position.set(this.harpoonRestPos.x + sx, this.harpoonRestPos.y + sy - drop, this.harpoonRestPos.z);
 	}
 };
 
