@@ -2856,7 +2856,7 @@ function createPrimitiveGeometry(spec) {
 			g = new BoxGeometry(spec.sx, spec.sy, spec.sz);
 			break;
 		case "cyl":
-			g = new CylinderGeometry(.5 * (spec.topScale ?? 1), .5, 1, seg, 1);
+			g = new CylinderGeometry(.5 * (spec.topScale ?? 1), .5, 1, seg, Math.max(1, Math.min(8, Math.round(spec.sy / .07))));
 			g.scale(spec.sx, spec.sy, spec.sz);
 			break;
 		case "cone":
@@ -2877,19 +2877,227 @@ function createPrimitiveGeometry(spec) {
 	}
 	return normalizeForMerge(g);
 }
+
+// ---- "one piece" pass: enemy models are many overlapping shapes; this makes them read as one body ----
+// 1. faces buried inside another shape are dropped (never seen, and they cause flicker at the seams)
+// 2. where two shapes meet, their shading normals blend into each other, so the seam turns into a soft curve
+// 3. one texture projection for the whole body part, so skin / fur / cloth / gore flow across the pieces
+// The shapes themselves (the design) are not moved or resized at all.
+var FUSE_RADIUS = .07;
+var FUSE_UV_SCALE = 1.5;
+var _fuseV = new Vector3();
+/** Is local point q (in the primitive's own unscaled frame) inside the primitive? margin shrinks it a little. */
+function insidePrimitive(spec, q, margin) {
+	const k = 1 - margin;
+	switch (spec.kind) {
+		case "sphere":
+		case "dodec": {
+			const a = q.x / (spec.sx * .5), b = q.y / (spec.sy * .5), c = q.z / (spec.sz * .5);
+			return a * a + b * b + c * c < k * k;
+		}
+		case "box": return Math.abs(q.x) < spec.sx * .5 * k && Math.abs(q.y) < spec.sy * .5 * k && Math.abs(q.z) < spec.sz * .5 * k;
+		case "cyl":
+		case "cone": {
+			const t = q.y / spec.sy + .5;
+			if (t < 0 || t > 1) return false;
+			if (t < margin * .5 || t > 1 - margin * .5) return false;
+			const top = spec.kind === "cone" ? 0 : spec.topScale ?? 1;
+			const rr = .5 * (1 + (top - 1) * t) * k;
+			const a = q.x / (spec.sx * rr || 1e-6), c = q.z / (spec.sz * rr || 1e-6);
+			return a * a + c * c < 1;
+		}
+	}
+	return false;
+}
+/** Rough signed distance from local point q to the primitive's surface (negative = inside). */
+function primitiveDistance(spec, q) {
+	switch (spec.kind) {
+		case "sphere":
+		case "dodec": {
+			const a = spec.sx * .5, b = spec.sy * .5, c = spec.sz * .5;
+			return (Math.hypot(q.x / a, q.y / b, q.z / c) - 1) * Math.min(a, b, c);
+		}
+		case "box": {
+			const dx = Math.abs(q.x) - spec.sx * .5, dy = Math.abs(q.y) - spec.sy * .5, dz = Math.abs(q.z) - spec.sz * .5;
+			return Math.hypot(Math.max(dx, 0), Math.max(dy, 0), Math.max(dz, 0)) + Math.min(Math.max(dx, dy, dz), 0);
+		}
+		case "cyl":
+		case "cone": {
+			const t = Math.max(0, Math.min(1, q.y / spec.sy + .5));
+			const top = spec.kind === "cone" ? 0 : spec.topScale ?? 1;
+			const f = 1 + (top - 1) * t;
+			const dr = (Math.hypot(2 * q.x / spec.sx, 2 * q.z / spec.sz) - f) * Math.min(spec.sx, spec.sz) * .5;
+			const dy = Math.abs(q.y) - spec.sy * .5;
+			return dr > 0 && dy > 0 ? Math.hypot(dr, dy) : Math.max(dr, dy);
+		}
+	}
+	return 1e9;
+}
+var FUSE_WELD = .07;
+function fuseEnemyPrimitives(prims) {
+	const solid = (sp) => sp.slot !== "eye" && sp.kind !== "tri" && sp.kind !== "torus";
+	// --- 1. drop buried faces ---
+	for (let pi = 0; pi < prims.length; pi++) {
+		const pr = prims[pi];
+		const pos = pr.g.getAttribute("position");
+		const n = pos.count;
+		const buried = new Uint8Array(n);
+		for (let qi = 0; qi < prims.length; qi++) {
+			if (qi === pi || !solid(prims[qi].spec)) continue;
+			const other = prims[qi];
+			for (let i = 0; i < n; i++) {
+				if (buried[i]) continue;
+				_fuseV.fromBufferAttribute(pos, i).applyMatrix4(other.inv);
+				if (insidePrimitive(other.spec, _fuseV, .02)) buried[i] = 1;
+			}
+		}
+		let keep = 0;
+		for (let t = 0; t < n; t += 3) if (!(buried[t] && buried[t + 1] && buried[t + 2])) keep += 3;
+		if (keep < n) {
+			const g = new BufferGeometry();
+			for (const name of ["position", "normal", "uv"]) {
+				const src = pr.g.getAttribute(name), sz = src.itemSize, out = new Float32Array(keep * sz);
+				let o = 0;
+				for (let t = 0; t < n; t += 3) {
+					if (buried[t] && buried[t + 1] && buried[t + 2]) continue;
+					for (let v = 0; v < 3 * sz; v++) out[o++] = src.array[t * sz + v];
+				}
+				g.setAttribute(name, new BufferAttribute(out, sz));
+			}
+			pr.g.dispose();
+			pr.g = g;
+		}
+	}
+	// --- 2. blend normals across seams (spatial hash of every visible vertex) ---
+	const R = FUSE_RADIUS, cellOf = (v) => Math.floor(v / R);
+	const grid = new Map();
+	const key = (x, y, z) => (x + 512) * 1048576 + (y + 512) * 1024 + (z + 512);
+	prims.forEach((pr, pi) => {
+		if (!solid(pr.spec)) return;
+		const pos = pr.g.getAttribute("position");
+		for (let i = 0; i < pos.count; i++) {
+			const k = key(cellOf(pos.getX(i)), cellOf(pos.getY(i)), cellOf(pos.getZ(i)));
+			let b = grid.get(k);
+			if (!b) grid.set(k, b = []);
+			b.push(pi, i);
+		}
+	});
+	const newNormals = prims.map((pr) => {
+		const nrm = pr.g.getAttribute("normal");
+		return nrm ? new Float32Array(nrm.array) : null;
+	});
+	prims.forEach((pr, pi) => {
+		if (!solid(pr.spec)) return;
+		const pos = pr.g.getAttribute("position"), nrm = pr.g.getAttribute("normal"), out = newNormals[pi];
+		for (let i = 0; i < pos.count; i++) {
+			const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+			const nx = nrm.getX(i), ny = nrm.getY(i), nz = nrm.getZ(i);
+			const cx = cellOf(x), cy = cellOf(y), cz = cellOf(z);
+			let sx = 0, sy = 0, sz = 0, sw = 0, dMin = R;
+			for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+				const bucket = grid.get(key(cx + a, cy + b, cz + c));
+				if (!bucket) continue;
+				for (let j = 0; j < bucket.length; j += 2) {
+					const qj = bucket[j];
+					if (qj === pi) continue;
+					const op = prims[qj].g.getAttribute("position"), on = prims[qj].g.getAttribute("normal"), vj = bucket[j + 1];
+					const d = Math.hypot(op.getX(vj) - x, op.getY(vj) - y, op.getZ(vj) - z);
+					if (d >= R) continue;
+					const mx = on.getX(vj), my = on.getY(vj), mz = on.getZ(vj);
+					if (mx * nx + my * ny + mz * nz < -.2) continue;
+					const w = (1 - d / R) * (1 - d / R);
+					sx += mx * w;
+					sy += my * w;
+					sz += mz * w;
+					sw += w;
+					if (d < dMin) dMin = d;
+				}
+			}
+			if (sw <= 0) continue;
+			// strongest right at the seam, fading to nothing at FUSE_RADIUS
+			const blend = (1 - dMin / R) * (1 - dMin / R);
+			let ox = nx + sx / sw * blend, oy = ny + sy / sw * blend, oz = nz + sz / sw * blend;
+			const l = Math.hypot(ox, oy, oz) || 1;
+			out[i * 3] = ox / l;
+			out[i * 3 + 1] = oy / l;
+			out[i * 3 + 2] = oz / l;
+		}
+	});
+	prims.forEach((pr, pi) => {
+		if (newNormals[pi]) pr.g.setAttribute("normal", new BufferAttribute(newNormals[pi], 3));
+	});
+	// --- 2b. weld the seams: where a shape's surface runs close past another shape, push it out a little
+	// along the blended normal (a smooth-union fillet), so the crease between them fills in like sculpted clay.
+	// Surface further than the weld size from any other shape does not move.
+	const sizes = prims.map((pr) => solid(pr.spec) ? specRadius(pr.spec) : 0);
+	prims.forEach((pr, pi) => {
+		if (!solid(pr.spec) || sizes[pi] < .03) return;
+		const pos = pr.g.getAttribute("position"), nrm = pr.g.getAttribute("normal");
+		for (let i = 0; i < pos.count; i++) {
+			const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+			let push = 0;
+			for (let qi = 0; qi < prims.length; qi++) {
+				if (qi === pi || sizes[qi] < .03) continue;
+				const k = Math.min(FUSE_WELD, .6 * Math.min(sizes[pi], sizes[qi]));
+				_fuseV.set(x, y, z).applyMatrix4(prims[qi].inv);
+				const d = primitiveDistance(prims[qi].spec, _fuseV);
+				if (d <= 0 || d >= k) continue;
+				const h = (k - d) / k;
+				push = Math.max(push, h * h * k * .25);
+			}
+			if (push > 0) pos.setXYZ(i, x + nrm.getX(i) * push, y + nrm.getY(i) * push, z + nrm.getZ(i) * push);
+		}
+	});
+	// --- 3. one texture projection across the part's main body material (skin / fur / scales), so it flows
+	// over every piece; details in other materials (face discs, horns, cloth, armour) keep their own mapping ---
+	const area = {};
+	for (const pr of prims) if (solid(pr.spec)) area[pr.spec.slot] = (area[pr.spec.slot] || 0) + pr.g.getAttribute("position").count;
+	const mainSlot = Object.keys(area).sort((a, b) => area[b] - area[a])[0];
+	for (const pr of prims) {
+		if (pr.spec.slot !== mainSlot) continue;
+		const pos = pr.g.getAttribute("position"), nrm = pr.g.getAttribute("normal");
+		const uv = new Float32Array(pos.count * 2), S = FUSE_UV_SCALE;
+		for (let t = 0; t < pos.count; t += 3) {
+			// pick the projection plane from the triangle's average normal
+			let ax = 0, ay = 0, az = 0;
+			for (let v = t; v < t + 3; v++) {
+				ax += Math.abs(nrm.getX(v));
+				ay += Math.abs(nrm.getY(v));
+				az += Math.abs(nrm.getZ(v));
+			}
+			for (let v = t; v < t + 3; v++) {
+				const x = pos.getX(v), y = pos.getY(v), z = pos.getZ(v);
+				if (ax >= ay && ax >= az) {
+					uv[v * 2] = z * S;
+					uv[v * 2 + 1] = y * S;
+				} else if (az >= ay) {
+					uv[v * 2] = x * S;
+					uv[v * 2 + 1] = y * S;
+				} else {
+					uv[v * 2] = x * S;
+					uv[v * 2 + 1] = z * S + .37;
+				}
+			}
+		}
+		pr.g.setAttribute("uv", new BufferAttribute(uv, 2));
+	}
+}
 function getMergedSpecsGeometries(cacheKey, specs, bulk) {
 	const cached = partGeoCache.get(cacheKey);
 	if (cached) return cached;
 	scratchBulkMat4.makeScale(bulk, 1, bulk);
-	const groups = {};
+	const prims = [];
 	for (const spec of specs) {
 		const g = createPrimitiveGeometry(spec);
 		scratchQuat.setFromEuler(scratchEuler.set(spec.rx ?? 0, spec.ry ?? 0, spec.rz ?? 0));
 		scratchMat4.compose(scratchPos.set(spec.x, spec.y, spec.z), scratchQuat, scratchScale.set(1, 1, 1));
 		if (bulk !== 1) scratchMat4.premultiply(scratchBulkMat4);
 		g.applyMatrix4(scratchMat4);
-		(groups[spec.slot] ||= []).push(g);
+		prims.push({ g, spec, inv: scratchMat4.clone().invert() });
 	}
+	fuseEnemyPrimitives(prims);
+	const groups = {};
+	for (const pr of prims) if (pr.g.getAttribute("position").count) (groups[pr.spec.slot] ||= []).push(pr.g);
 	const merged = {};
 	for (const slot of Object.keys(groups)) {
 		const out = mergeGeometries(groups[slot], false);
@@ -7709,7 +7917,7 @@ var FINISHER_TRACKS = {
 	// SPINE REND: raise, plunge into the back, twist, then rip the blade up through the spine
 	spine_rip: {
 		sword: [[0, .12, -.5, -.42, -.9, -.15, 0], [.17, .14, -.08, -.38, -.5, -.15, 0], [.28, .1, -.3, -.57, -1.36, -.15, 0], [.42, .1, -.32, -.58, -1.36, -.15, .4],
-			[.6, .1, -.37, -.56, -1.3, -.15, .3], [.68, .07, -.06, -.46, -.1, -.15, -.1], [.78, .05, -.02, -.44, .22, -.15, -.15], [1, .12, -.22, -.42, -.6, -.15, 0]],
+			[.6, .1, -.37, -.56, -1.3, -.15, .3], [.68, .08, -.12, -.5, -1.12, -.15, .05], [.78, .07, -.02, -.46, -.92, -.15, -.1], [1, .12, -.22, -.42, -.6, -.15, 0]],
 		hand: [[0, -.2, -.5, -.42, -.4, .25, 0], [.2, -.13, -.22, -.5, -.4, .25, 0], [.3, -.12, -.3, -.52, -.45, .25, 0], [.6, -.12, -.33, -.52, -.5, .25, 0],
 			[.7, -.11, -.12, -.46, .45, .25, -.2], [.82, -.11, -.1, -.45, .5, .25, -.2], [1, -.18, -.35, -.44, -.2, .25, 0]]
 	},
