@@ -108,6 +108,19 @@ var Physics = class {
 			minY: ob.minY,
 			maxY: ob.maxY
 		});
+		// standing torches (braziers) on the ground are solid: nothing walks or flies through them
+		for (const t of level.torches) {
+			if (!t.brazier) continue;
+			const by = t.baseY ?? level.floorAt(t.x, t.z);
+			this.obstacleBoxes.push({
+				minX: t.x - .42,
+				maxX: t.x + .42,
+				minZ: t.z - .42,
+				maxZ: t.z + .42,
+				minY: by,
+				maxY: by + 1.45
+			});
+		}
 	}
 	_cellBlocksHoriz(cx, cz, feetY, stepHeight, avoidPits) {
 		if (this.level.isSolid(cx, cz)) return true;
