@@ -1,4 +1,4 @@
-import { BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector3, WebGLRenderer } from "three";
+import { BoxGeometry, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
 import { GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS } from "./config.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Level } from "./game/rng.js";
@@ -445,8 +445,10 @@ function makeCanvas(w, h, fn) {
 	ctx.putImageData(img, 0, 0);
 	return canvas;
 }
-function toTexture(canvas, { repeat = true, nearest = true, linear = false } = {}) {
+function toTexture(canvas, { repeat = true, nearest = true, linear = false, worldBlood = false } = {}) {
 	const tex = new CanvasTexture(canvas);
+	// castle "blood" surfaces: the blood is painted on in the shader from world position (never repeats)
+	if (worldBlood) tex.userData.worldBlood = true;
 	tex.colorSpace = linear ? "" : SRGBColorSpace;
 	if (repeat) {
 		tex.wrapS = RepeatWrapping;
@@ -1108,8 +1110,8 @@ function getTextures() {
 				30,
 				28
 			],
-			blood: 1
-		})),
+			blood: 0
+		}), { worldBlood: true }),
 		wall_courtyard: toTexture(makeBrickCanvas(4, {
 			brick: [
 				112,
@@ -1163,8 +1165,8 @@ function getTextures() {
 				26,
 				24
 			],
-			blood: 1
-		})),
+			blood: 0
+		}), { worldBlood: true }),
 		floor_courtyard: toTexture(makeFloorCanvas(14, {
 			base: [
 				96,
@@ -1199,8 +1201,8 @@ function getTextures() {
 				40,
 				32
 			],
-			blood: 1
-		})),
+			blood: 0
+		}), { worldBlood: true }),
 		ceil_courtyard: toTexture(makeWoodCanvas(24, { base: [
 			48,
 			52,
@@ -1467,6 +1469,7 @@ function createRetroMaterial(opts) {
 	];
 	const useLightAttr = !!opts.lightAttr;
 	const useDamage = !!opts.damage;
+	const worldBlood = !!(opts.map && opts.map.userData && opts.map.userData.worldBlood);
 	const bumpScale = opts.bumpScale ?? 0;
 	const retroUniforms = {
 		uLight: { value: new Color(.35, .32, .28) },
@@ -1490,7 +1493,7 @@ function createRetroMaterial(opts) {
 		fog: !opts.noFog
 	});
 	mat.retroUniforms = retroUniforms;
-	const cacheKey = `bloodkeep-retro-v3-${useLightAttr ? 1 : 0}-${useDamage ? 1 : 0}-${opts.noFog ? 1 : 0}`;
+	const cacheKey = `bloodkeep-retro-v3-${useLightAttr ? 1 : 0}-${useDamage ? 1 : 0}-${opts.noFog ? 1 : 0}-${worldBlood ? 1 : 0}`;
 	mat.customProgramCacheKey = () => cacheKey;
 	mat.onBeforeCompile = (shader) => {
 		shader.uniforms.uGoreMap = { value: getTextures().gore };
@@ -1504,6 +1507,9 @@ function createRetroMaterial(opts) {
 		shader.uniforms.uBounceScale = SHARED_UNIFORMS.uBounceScale;
 		shader.uniforms.uWobbleGrid = SHARED_UNIFORMS.uWobbleGrid;
 		// PS1 vertex wobble: snap every vertex to a coarse screen grid (0 = off).
+		if (worldBlood) shader.vertexShader = "varying vec3 vBkW;\nvarying vec3 vBkN;\n" + shader.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>
+      vBkW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      vBkN = normalize(mat3(modelMatrix) * objectNormal);`);
 		shader.vertexShader = "uniform float uWobbleGrid;\n" + shader.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>
       if (uWobbleGrid > 1.0 && gl_Position.w > 0.15) {
         vec2 bkG = vec2(uWobbleGrid, uWobbleGrid * 0.75) * 0.5;
@@ -1521,11 +1527,44 @@ uniform float uLevels;
 uniform float uBounceScale;
 
 float bkM2(vec2 p) { p = mod(p, 2.0); return mod(p.x * 2.0 + p.y * 3.0, 4.0); }
+${worldBlood ? `
+varying vec3 vBkW;
+varying vec3 vBkN;
+float bkHash(vec2 c) { c = mod(c, 4096.0); vec3 q = fract(vec3(c.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float bkNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(bkHash(i), bkHash(i + vec2(1.0, 0.0)), f.x), mix(bkHash(i + vec2(0.0, 1.0)), bkHash(i + vec2(1.0, 1.0)), f.x), f.y); }
+float bkFbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * bkNoise(p); p = p * 2.03 + 17.1; a *= 0.5; } return s / 0.9375; }
+` : ""}
 float bkBayer4(vec2 p) { return (bkM2(p) * 4.0 + bkM2(floor(p * 0.5))) / 16.0; }
 ` + shader.fragmentShader;
 		frag = frag.replace("#include <map_fragment>", `#include <map_fragment>
       vec3 bkRawAlbedo = diffuseColor.rgb;
       float bkWetMask = 0.0;
+      ${worldBlood ? `
+      {
+        // blood from world position: big random patches, drips down walls, never the same twice
+        vec3 bw = floor(vBkW / 0.025) * 0.025; // snapped to the texture's pixel size
+        vec3 bn = normalize(vBkN);
+        float bAmt;
+        vec3 bCol;
+        if (abs(bn.y) > 0.6) {
+          vec2 q = bw.xz;
+          float region = smoothstep(0.38, 0.62, bkFbm(q * 0.06 + 3.7));
+          bAmt = smoothstep(0.54, 0.64, bkFbm(q * 0.42 + 9.1)) * (0.25 + 0.75 * region);
+          bAmt = max(bAmt, smoothstep(0.7, 0.74, bkNoise(q * 2.3 + 5.0)) * region);
+          bCol = bn.y > 0.0 ? vec3(0.09, 0.002, 0.002) : vec3(0.08, 0.0025, 0.0025);
+        } else {
+          float h = bw.x * abs(bn.z) + bw.z * abs(bn.x);
+          float region = smoothstep(0.35, 0.65, bkFbm(vec2(h * 0.09, bw.y * 0.05) + 1.3));
+          float drips = smoothstep(0.52, 0.74, bkNoise(vec2(h * 5.3, bw.y * 0.22 + bkNoise(vec2(h * 1.7, 0.0)) * 3.0)));
+          float fade = smoothstep(0.25, 0.75, bkFbm(vec2(h * 0.6, bw.y * 0.35) + 7.7));
+          float splash = smoothstep(0.62, 0.7, bkFbm(vec2(h, bw.y) * 0.55 + 4.2));
+          bAmt = max(drips * fade, splash) * region;
+          bCol = vec3(0.14, 0.0025, 0.0025);
+        }
+        diffuseColor.rgb = mix(diffuseColor.rgb, bCol, clamp(bAmt, 0.0, 1.0) * 0.92);
+      }
+      ` : ""}
       ${useDamage ? `
       if (uDmg > 0.001) {
         float g = texture2D(uGoreMap, vMapUv * 1.6 + vec2(uSeed, uSeed * 0.7)).r;
@@ -4536,7 +4575,14 @@ var DecalView = class {
 		const t = this.slopeTilt(x, z, fy, size);
 		this._put(pool, x, fy + .016 + this.nextVariant % 9 * 5e-4, z, 0, -Math.PI / 2, Math.random() * 6.28, size * 1.65, this.col.setRGB(1, .95, .95), t.q);
 	}
+	/** Forest clearings have no walls any more (trees stand behind the edge), so no wall marks there. */
+	_forestEdge(x, z, nx, nz) {
+		const L = this.level, cs = L.cell;
+		const fx = Math.floor((x + nx * .3) / cs), fz = Math.floor((z + nz * .3) / cs);
+		return L.inBounds(fx, fz) && !L.isSolid(fx, fz) && L.theme[L.idx(fx, fz)] === "forest" && L.isSolidAt(x - nx * .3, z - nz * .3);
+	}
 	wall(x, y, z, nx, nz, size) {
+		if (this._forestEdge(x, z, nx, nz)) return;
 		const pool = this.wallSets[this.nextWallVariant++ % this.wallSets.length];
 		const slightTilt = (Math.random() - .5) * .24;
 		this._put(pool, x + nx * .018, y, z + nz * .018, Math.atan2(nx, nz), 0, slightTilt, size * 1.65, this.col.setRGB(1, .95, .95));
@@ -4635,6 +4681,7 @@ var DecalView = class {
 		if (dirty) this.pools.mesh.instanceMatrix.needsUpdate = true;
 	}
 	hole(x, y, z, nx, ny, nz, size) {
+		if (Math.abs(ny) <= .5 && this._forestEdge(x, z, nx, nz)) return;
 		const col = this.col.setRGB(1, 1, 1);
 		const eps = .014;
 		if (Math.abs(ny) > .5) this._put(this.holes, x, y + Math.sign(ny) * eps, z, 0, -Math.sign(ny) * Math.PI / 2, Math.random() * 6, size, col);
@@ -6545,6 +6592,7 @@ function buildLevelMesh(level, field) {
 		[0, 1],
 		[0, -1]
 	];
+	const forest = prepareForestEdges(level);
 	for (let cz = 0; cz < level.size; cz++) for (let cx = 0; cx < level.size; cx++) {
 		if (level.isSolid(cx, cz)) continue;
 		const i = level.idx(cx, cz);
@@ -6919,6 +6967,11 @@ function buildLevelMesh(level, field) {
 			}
 			const [curA, curB] = cellEdgeHeights(level, cx, cz, dx, dz);
 			const curFloorMin = Math.min(curA, curB);
+			if (level.isSolid(nxCell, nzCell) && theme === "forest") {
+				// forest: no wall here; a band of trees stands behind this edge instead
+				if (!forest.islandOf.has(level.idx(nxCell, nzCell))) forest.edges.push({ x: sx, z: sz, tx: Math.sign(ux), tz: Math.sign(uz), nx: dx, nz: dz, y0: curFloorMin, y1: wallTop });
+				continue;
+			}
 			if (level.isSolid(nxCell, nzCell)) {
 				const yStart = curFloorMin;
 				const h = wallTop - yStart;
@@ -7007,6 +7060,13 @@ function buildLevelMesh(level, field) {
 	}
 	for (const cw of level.catwalks) emitCatwalk(cw);
 	for (const ob of level.obstacles) emitObstacle(ob);
+	// forest: ground and canopy carry on in among the trees, so the gaps between trunks show more forest
+	const FS = 2, fStep = cs / FS;
+	for (const [i, b] of forest.band) {
+		const bx = i % level.size, bz = Math.floor(i / level.size), wx = bx * cs, wz = bz * cs;
+		emitQuad("floor_forest", wx, b.floor, wz + cs, fStep, 0, 0, 0, 0, -fStep, FS, FS, [0, 1, 0], wx + cs / 2, wz + cs / 2, uvFlat);
+		emitQuad("ceil_forest", wx, b.top, wz, fStep, 0, 0, 0, 0, fStep, FS, FS, [0, -1, 0], wx + cs / 2, wz + cs / 2, uvFlat);
+	}
 	const group = new Group();
 	group.name = "level";
 	const levelMats = /* @__PURE__ */ new Map();
@@ -7042,6 +7102,215 @@ function buildLevelMesh(level, field) {
 		group.add(mesh);
 	}
 	if (level.tower) group.add(buildTowerMesh(level));
+	if (forest.edges.length || forest.islands.length) group.add(buildForestTrees(level, forest));
+	return group;
+}
+// ===== forest: round trees instead of walls =====
+/**
+* Solid cells next to forest clearings: small solid blocks inside a clearing become one giant round trunk
+* ("islands"); everything else becomes a band of tightly packed trees along the clearing's edge.
+* Collision is unchanged: the trees stand behind the line the player already can't cross.
+*/
+function prepareForestEdges(level) {
+	const S = level.size, out = { edges: [], islands: [], islandOf: new Map(), band: new Map() };
+	const isForestOpen = (cx, cz) => level.inBounds(cx, cz) && !level.isSolid(cx, cz) && level.theme[level.idx(cx, cz)] === "forest";
+	const checked = new Uint8Array(S * S);
+	const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+	for (let cz = 0; cz < S; cz++) for (let cx = 0; cx < S; cx++) {
+		if (!isForestOpen(cx, cz)) continue;
+		for (const [dx, dz] of D4) {
+			const sx = cx + dx, sz = cz + dz;
+			if (!level.inBounds(sx, sz) || !level.isSolid(sx, sz) || checked[sz * S + sx]) continue;
+			// flood the solid block; small ones that are walled in by open ground are tree trunks
+			const cells = [[sx, sz]], seen = new Set([sz * S + sx]);
+			let big = false;
+			for (let k = 0; k < cells.length && !big; k++) {
+				const [ax, az] = cells[k];
+				for (const [ex, ez] of D4) {
+					const bx = ax + ex, bz = az + ez;
+					if (!level.inBounds(bx, bz)) {
+						big = true;
+						break;
+					}
+					if (!level.isSolid(bx, bz) || seen.has(bz * S + bx)) continue;
+					seen.add(bz * S + bx);
+					cells.push([bx, bz]);
+					if (cells.length > 12) {
+						big = true;
+						break;
+					}
+				}
+			}
+			for (const k of seen) checked[k] = 1;
+			if (big) continue;
+			let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, floor = 1e9, top = -1e9;
+			for (const [ax, az] of cells) {
+				x0 = Math.min(x0, ax);
+				x1 = Math.max(x1, ax + 1);
+				z0 = Math.min(z0, az);
+				z1 = Math.max(z1, az + 1);
+				for (const [ex, ez] of D4) if (isForestOpen(ax + ex, az + ez)) {
+					floor = Math.min(floor, level.floorAtCell(ax + ex, az + ez));
+					top = Math.max(top, level.wallTopAt(ax + ex, az + ez));
+				}
+			}
+			if (floor > 1e8) continue;
+			const isl = { cx: (x0 + x1) / 2 * level.cell, cz: (z0 + z1) / 2 * level.cell, half: Math.max(x1 - x0, z1 - z0) / 2 * level.cell, floor, top };
+			out.islands.push(isl);
+			for (const k of seen) out.islandOf.set(k, isl);
+		}
+	}
+	// the band: solid ground up to two cells deep around every clearing gets forest floor + canopy
+	for (let cz = 0; cz < S; cz++) for (let cx = 0; cx < S; cx++) {
+		if (!isForestOpen(cx, cz)) continue;
+		const fl = level.floorAtCell(cx, cz), top = level.wallTopAt(cx, cz);
+		for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+			const bx = cx + dx, bz = cz + dz;
+			if (!level.inBounds(bx, bz) || !level.isSolid(bx, bz)) continue;
+			const k = bz * S + bx;
+			let b = out.band.get(k);
+			if (!b) out.band.set(k, b = { floor: fl, top });
+			b.floor = Math.min(b.floor, fl);
+			b.top = Math.max(b.top, top);
+		}
+	}
+	return out;
+}
+function buildForestTrees(level, forest) {
+	const cs = level.cell;
+	let seed = level.seed >>> 0 || 1;
+	const rand = (a, b) => {
+		seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 3266489917 >>> 0;
+		seed ^= seed >>> 13;
+		return a + (b - a) * ((seed >>> 0) / 4294967296);
+	};
+	const solidAt = (x, z) => level.isSolid(Math.floor(x / cs), Math.floor(z / cs));
+	// a tree must stand fully inside solid ground, so nothing you can walk into is ever bark
+	const fits = (x, z, r) => {
+		if (!solidAt(x, z)) return false;
+		for (let k = 0; k < 8; k++) {
+			const a = k * Math.PI / 4;
+			if (!solidAt(x + Math.cos(a) * r, z + Math.sin(a) * r)) return false;
+		}
+		return true;
+	};
+	const trees = [];
+	const hash = new Map();
+	const hk = (x, z) => Math.floor(x / 3) * 100003 + Math.floor(z / 3);
+	const crowded = (x, z, r) => {
+		for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const t of hash.get(hk(x + a * 3, z + b * 3)) || []) if (Math.hypot(t.x - x, t.z - z) < (t.r + r) * .62) return true;
+		return false;
+	};
+	const add = (x, z, r, y0, y1, flare = 1) => {
+		if (!fits(x, z, r * .97) || crowded(x, z, r)) return;
+		const t = { x, z, r, y0: y0 - 1.5, h: y1 - y0 + 3, flare, rot: rand(0, 6.28), lean: [rand(-.035, .035), rand(-.035, .035)], shade: rand(.62, 1.12) };
+		trees.push(t);
+		const k = hk(x, z);
+		(hash.get(k) || hash.set(k, []).get(k)).push(t);
+	};
+	// trunks the torches hang on
+	for (const t of level.torches) {
+		if (t.brazier || t.lantern || !(t.nx || t.nz)) continue;
+		const ocx = Math.floor((t.x + t.nx * .5) / cs), ocz = Math.floor((t.z + t.nz * .5) / cs);
+		if (!level.inBounds(ocx, ocz) || level.theme[level.idx(ocx, ocz)] !== "forest") continue;
+		const r = .85, line = cs * .06;
+		add(t.x - t.nx * (line + r + .02), t.z - t.nz * (line + r + .02), r, t.y - 2.9, t.y + 30);
+	}
+	for (const e of forest.edges) {
+		const along = (t, depth) => [e.x + e.tx * t + e.nx * depth, e.z + e.tz * t + e.nz * depth];
+		// front row: shoulder to shoulder, right behind the edge (too tight to slip between)
+		for (let t = rand(0, .5); t < cs; ) {
+			const r = rand(.5, 1.05);
+			const [x, z] = along(t, r + rand(.02, .45));
+			add(x, z, r, e.y0, e.y1);
+			t += r * rand(1.9, 2.25) + rand(.05, .3);
+		}
+		// rows behind, bigger and further apart, to hide what's beyond
+		for (let t = rand(0, 1.5); t < cs; t += rand(1.7, 2.8)) {
+			const r = rand(.65, 1.35);
+			const [x, z] = along(t, rand(2, 3.4) + r * .3);
+			add(x, z, r, e.y0, e.y1);
+		}
+		for (let t = rand(0, 2); t < cs; t += rand(2.4, 3.8)) {
+			const r = rand(.8, 1.6);
+			const [x, z] = along(t, rand(4.2, 6.5));
+			add(x, z, r, e.y0, e.y1);
+		}
+	}
+	// giant trunks: one round tree per solid block; roots spread out over its corners
+	const giants = forest.islands.map((g) => ({ x: g.cx, z: g.cz, r: g.half, y0: g.floor - 1.5, h: g.top - g.floor + 3, flare: 1.12, rot: rand(0, 6.28), lean: [0, 0], shade: rand(.85, 1.05) }));
+	// low bushes along the foot of the tree line, so the edge of the clearing isn't a straight line
+	const bushes = [];
+	for (const e of forest.edges) for (let t = rand(0, 1); t < cs; t += rand(1.1, 2.4)) {
+		const sz = rand(.55, 1.1), depth = sz * rand(.35, .7);
+		const x = e.x + e.tx * t + e.nx * depth, z = e.z + e.tz * t + e.nz * depth;
+		if (!solidAt(x, z)) continue;
+		bushes.push({ x, z, y: e.y0 - .1, sx: sz * rand(1, 1.6), sy: sz * rand(.55, .9), sz: sz * rand(1, 1.6), rot: rand(0, 6.28), shade: rand(.7, 1.15) });
+	}
+	// unit trunk: wide rooty foot, gentle taper; rings packed low where the torchlight lands
+	const prof = [[0, 1.5], [.012, 1.32], [.03, 1.17], [.055, 1.08], [.09, 1.02], [.14, .98], [.22, .95], [.34, .92], [.5, .88], [.7, .84], [1, .8]];
+	const makeGeo = (flareBoost) => {
+		const pts = prof.map(([y, k]) => new Vector2(k > 1 ? 1 + (k - 1) * flareBoost : k, y));
+		const geo = new LatheGeometry(pts, 11);
+		const uv = geo.attributes.uv;
+		for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 4, uv.getY(i) * 11);
+		geo.computeVertexNormals();
+		return geo;
+	};
+	const mat = createRetroMaterial({ map: getTextures().wall_forest, roughness: .92, metalness: .03, bumpScale: .045 });
+	const group = new Group();
+	group.name = "forest_trees";
+	const dummy = new Object3D();
+	const emit = (list, geo) => {
+		// chunks of ~40 m so trees out of view are skipped
+		const chunks = new Map();
+		for (const t of list) {
+			const k = Math.floor(t.x / 40) + "," + Math.floor(t.z / 40);
+			(chunks.get(k) || chunks.set(k, []).get(k)).push(t);
+		}
+		for (const ts of chunks.values()) {
+			const mesh = new InstancedMesh(geo, mat, ts.length);
+			const shade = new Float32Array(ts.length * 3);
+			ts.forEach((t, i) => {
+				dummy.position.set(t.x, t.y0, t.z);
+				dummy.rotation.set(t.lean[0], t.rot, t.lean[1]);
+				dummy.scale.set(t.r, t.h, t.r);
+				dummy.updateMatrix();
+				mesh.setMatrixAt(i, dummy.matrix);
+				// each tree's bark a slightly different shade, so neighbouring trunks stand apart
+				shade[i * 3] = t.shade;
+				shade[i * 3 + 1] = t.shade * .97;
+				shade[i * 3 + 2] = t.shade * .94;
+			});
+			mesh.instanceColor = new InstancedBufferAttribute(shade, 3);
+			mesh.instanceMatrix.needsUpdate = true;
+			mesh.computeBoundingSphere();
+			group.add(mesh);
+		}
+	};
+	emit(trees, makeGeo(1));
+	if (giants.length) emit(giants, makeGeo(1.25));
+	if (bushes.length) {
+		const bgeo = new IcosahedronGeometry(1, 1);
+		const bmat = createRetroMaterial({ map: getTextures().ceil_forest, roughness: .95, metalness: .02, bumpScale: .03 });
+		const mesh = new InstancedMesh(bgeo, bmat, bushes.length);
+		const shade = new Float32Array(bushes.length * 3);
+		bushes.forEach((b, i) => {
+			dummy.position.set(b.x, b.y, b.z);
+			dummy.rotation.set(0, b.rot, 0);
+			dummy.scale.set(b.sx, b.sy, b.sz);
+			dummy.updateMatrix();
+			mesh.setMatrixAt(i, dummy.matrix);
+			shade[i * 3] = b.shade * .85;
+			shade[i * 3 + 1] = b.shade;
+			shade[i * 3 + 2] = b.shade * .85;
+		});
+		mesh.instanceColor = new InstancedBufferAttribute(shade, 3);
+		mesh.instanceMatrix.needsUpdate = true;
+		mesh.computeBoundingSphere();
+		group.add(mesh);
+	}
+	group.userData.treeCount = trees.length + giants.length;
 	return group;
 }
 
@@ -8916,7 +9185,7 @@ var GameRenderer = class {
 		this.views = /* @__PURE__ */ new Map();
 		this.indoorFogCol = new Color(394243);
 		this.outdoorFogCol = new Color(659744);
-		this.forestFogCol = new Color(0x0a1c14);
+		this.forestFogCol = new Color(0x112a1f);
 		this.fogBlend = 0;
 		this.shadowsEnabled = true;
 		this.shake = 0;
@@ -9252,7 +9521,8 @@ var GameRenderer = class {
 		}
 		// the Moon Tower is one huge open space: thin the fog so you can see across it and up to the top
 		if (world.level.inTowerArea(player.x, player.z) && !GREYBOX_MODE) fog.density = Math.min(fog.density, .0085);
-		this.renderer.toneMappingExposure = 1.45 + world.slowMoStrength * .08;
+		// the forest is a touch brighter than the castle (more exposure, lighter mist)
+		this.renderer.toneMappingExposure = (world.level.index === 2 ? 1.75 : 1.45) + world.slowMoStrength * .08;
 		const deadDrop = player.alive ? 0 : Math.min(1, player.deathT * 1.5);
 		this.dip *= Math.max(0, 1 - 7 * simDt);
 		cam.rotation.order = "YXZ";

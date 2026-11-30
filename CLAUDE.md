@@ -59,6 +59,11 @@ greybox = flat boxes (shows hitboxes), textured = full look. build.mjs only repl
 - World: `newRun(index)`/`loadLevel(index)` build the whole world and spawn at subs[index].start (earlier gates pre-opened). `_trackLevel` switches `levelIndex`, `level.index/info/exit/playerStart` from the room the player stands in. No more level transitions. Enemies more than ~110 m away (x+z distance) skip their AI.
 - Per-level checks: `level.inTowerArea(x,z)` (fog, cull range, ledgeGuard); forest fog via `level.index === 2` (kept current). ExteriorWorld uses keep-out boxes per level + passage (`this.rects`) and pushes the forest ring/mountains out with `this.spread`. Title-screen camera and catwalk railing skip add the L1/L2 offsets; bone piles use `level.boneSpots`.
 
+## Castle blood marks / forest trees
+- Castle "blood" textures (wall_blood, floor_blood, ceil_blood) have NO baked blood any more (it tiled every 3.2 m). Textures tagged `worldBlood` get blood painted in the retro shader from world position (non-repeating noise, snapped to texel size; drips on walls, blotches on floors/ceilings).
+- Forest (theme "forest" open cells): no wall faces against solid cells. `prepareForestEdges` + `buildForestTrees` in visuals.js: 3 rows of round Lathe trunks (instanced, chunked, per-tree bark shade + slight lean) standing fully inside solid ground behind each edge, bushes at the foot, giant round trunk (big root flare) for each small solid block inside a clearing, forest floor + canopy over solid cells up to 2 deep. Collision/nav/shots unchanged; wall decals are skipped on forest edges (`DecalView._forestEdge`).
+- Forest is a little brighter: exposure 1.75 (castle/tower 1.45), forest fog colour 0x112a1f.
+
 ## Castle blood pits
 - Level 1 only (`Level._bloodPits` in rng.js, own Rng from the seed): every pit region (drawbridge moat, key chasm) gets `bloodPits` {x0,z0,x1,z1,y = floor-1.6}, `pitSpikes` (2-4 per pit cell, tips stay below the rim, visual only) and 1-2 `impaled` skeletons on the tallest spikes. Copied/offset in buildWorld.
 - Falling in: player.js triggers the pitfall when sinking 0.3 m into the blood (`level.pitKillY`), world adds a blood splash; damage/respawn unchanged.
