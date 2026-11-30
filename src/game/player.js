@@ -90,7 +90,8 @@ var Player = class {
 			this.vx *= .9;
 			this.vz *= .9;
 			this._move(dt);
-			const fl = this.level.floorAt(this.x, this.z);
+			// a body falls onto whatever is under it (ramp, catwalk, platform), not straight to the ground below
+			const fl = this.level.floorAtForY(this.x, this.z, this.y + .05, .3);
 			if (this.y > fl) {
 				this.vy -= 24 * dt;
 				this.y = Math.max(fl, this.y + this.vy * dt);

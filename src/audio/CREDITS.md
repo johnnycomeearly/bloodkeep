@@ -16,3 +16,6 @@ All CC0, from OpenGameArt:
 - "Dog Snarl Grunt Grumble" by qubodup — https://opengameart.org/content/dog-snarl-grunt-grumble
 - "Zombie noises and moans" by ianzazz — https://opengameart.org/content/zombie-noises-and-moans
 - "Bear Growls" by antumdeluge — https://opengameart.org/node/132772
+
+## Fight music
+- "Scary Music" by Allergic to People (album "Music To Annoy Marcy By", 2008), supplied by Johnny for the game. NOT CC0: check you have permission before sharing or selling the game. Loop made from `assets_src/music/fight_original.mp3`.

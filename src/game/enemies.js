@@ -120,6 +120,27 @@ function stepEnemyBody(e, ctx, dt, allowAir = false) {
 			sz += dz / d * f * 6;
 		}
 	}
+	if (FLYERS[e.type] && (e.leapY || 0) > .25) {
+		// Flying: collide at the body's REAL height, so raised ramps, catwalks and platforms are solid too.
+		const total = e.y + e.leapY;
+		const nf = ctx.physics.moveCircle(e.x, e.z, (e.vx + sx) * dt, (e.vz + sz) * dt, e.radius, total, .3, false);
+		const movedF = Math.hypot(nf.x - e.x, nf.z - e.z);
+		e.x = nf.x;
+		e.z = nf.z;
+		resolveEnemyOverlap(e, ctx);
+		// what is directly under the body (ground, or the top of a ramp/platform it is flying over)
+		const sup = ctx.level.floorAtForY(e.x, e.z, total, .05);
+		let tot = Math.max(total, sup);
+		// never rise up through the underside of a ramp/platform above
+		const ceil = ctx.level.ceilAtForY(e.x, e.z, sup);
+		const bodyH = 1.75 * ENEMY_SCALE[e.type].scale;
+		if (tot + bodyH > ceil) tot = Math.max(sup, ceil - bodyH);
+		e.y = sup;
+		e.leapY = tot - sup;
+		e.speedNow = movedF / Math.max(dt, 1e-4);
+		if (e.alive) e.walkPhase += movedF * 2.6;
+		return;
+	}
 	const avoidPits = !allowAir;
 	const next = ctx.physics.moveCircle(e.x, e.z, (e.vx + sx) * dt, (e.vz + sz) * dt, e.radius, e.y, allowAir ? 2.5 : 1.15, avoidPits);
 	const moved = Math.hypot(next.x - e.x, next.z - e.z);

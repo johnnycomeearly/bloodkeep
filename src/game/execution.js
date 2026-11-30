@@ -188,7 +188,9 @@ var ExecutionSystem = class {
 		player.vx = 0;
 		player.vz = 0;
 		player.vy = 0;
-		player.y = world.level.floorAt(tx, tz);
+		// stay on whatever the player stands on (ramp, catwalk, platform) instead of dropping to the ground below
+		this.active.startY = player.y;
+		player.y = world.level.floorAtForY(tx, tz, player.y + .1, .5);
 		world.bus.emit("exec:start", {
 			enemy,
 			kind
@@ -219,7 +221,7 @@ var ExecutionSystem = class {
 		const cam = camSpline(EXEC_CAM[ex.kind] || [[0, 0, 0, 0], [1, 0, 0, 0]], p);
 		player.x = ex.startX + (ex.targetX - ex.startX) * s;
 		player.z = ex.startZ + (ex.targetZ - ex.startZ) * s;
-		player.y = world.level.floorAt(player.x, player.z);
+		player.y = world.level.floorAtForY(player.x, player.z, ex.startY + .1, .5);
 		player.yaw = ex.startYaw + angleDiff(ex.startYaw, ex.targetYaw) * s;
 		player.pitch = ex.startPitch + (ex.targetPitch - ex.startPitch) * s + cam[0] * s;
 		player.execRoll = cam[1] * s;
