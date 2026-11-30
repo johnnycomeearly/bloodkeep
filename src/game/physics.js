@@ -189,6 +189,11 @@ var Physics = class {
 				rx = out.x;
 				rz = out.z;
 			}
+			if (this.level.tower) {
+				const out = this._towerPush(rx, rz, radius, feetY);
+				rx = out.x;
+				rz = out.z;
+			}
 			const catwalks = this.level.catwalks;
 			for (let i = 0; i < catwalks.length; i++) {
 				const cw = catwalks[i];
@@ -208,6 +213,29 @@ var Physics = class {
 			x: rx,
 			z: rz
 		};
+	}
+	/** Level 3: push a body out of the round tower wall. Inside a doorway tunnel it is kept between the tunnel's sides. */
+	_towerPush(x, z, radius, feetY) {
+		const level = this.level, T = level.tower;
+		const dx = x - T.cx, dz = z - T.cz;
+		const d = Math.hypot(dx, dz) || 1e-6;
+		if (d < T.R - radius) return { x, z };
+		// in (or entering) a doorway tunnel: stay between its side walls
+		for (const dr of T.doors) {
+			const rel = dr.ax === "x" ? dz : dx;
+			const out = dr.ax === "x" ? dx * dr.sgn : dz * dr.sgn;
+			if (out < 0 || Math.abs(rel - dr.t) > dr.half || feetY < dr.y0 - .25 || feetY > dr.y1 - 1) continue;
+			if (d > dr.dEnd + radius) return { x, z };
+			const lim = dr.half - radius;
+			const cl = Math.max(dr.t - lim, Math.min(dr.t + lim, rel));
+			if (d < T.R) return { x, z };
+			return dr.ax === "x" ? { x, z: T.cz + cl } : { x: T.cx + cl, z };
+		}
+		if (d < T.R + 1.5) {
+			const k = (T.R - radius) / d;
+			return { x: T.cx + dx * k, z: T.cz + dz * k };
+		}
+		return { x, z };
 	}
 	moveCircle(x, z, dx, dz, radius, feetY = 0, stepHeight = .95, avoidPits = false) {
 		const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (radius * .5)));
@@ -235,7 +263,7 @@ var Physics = class {
 		const dist = Math.hypot(dx, dy, dz);
 		const horiz = Math.hypot(dx, dz);
 		if (horiz < 1e-5) return true;
-		const wall = this.level.castGrid(x1, z1, dx, dz, horiz);
+		const wall = this.level.castGrid(x1, z1, dx, dz, horiz, y1, dy / horiz);
 		if (wall && wall.t < horiz - .1) return false;
 		const invD = 1 / (dist || 1);
 		const rdx = dx * invD;
@@ -283,7 +311,7 @@ var Physics = class {
 		const horiz = Math.hypot(dx, dz);
 		let best = null;
 		if (horiz > 1e-6) {
-			const wHit = this.level.castGrid(ox, oz, dx, dz, maxDist * horiz);
+			const wHit = this.level.castGrid(ox, oz, dx, dz, maxDist * horiz, oy, dy / horiz);
 			if (wHit) {
 				const t = wHit.t / horiz;
 				if (t <= maxDist) {

@@ -55,6 +55,7 @@ var Level = class {
 		this.regions = [];
 		this.boneSpots = [];
 		this.forest = index === 2;
+		this.tower = null;
 		this.catwalks = [];
 		this.obstacles = [];
 		this.torches = [];
@@ -112,7 +113,60 @@ var Level = class {
 		return this.isPit(cx, cz);
 	}
 	isSolidAt(x, z) {
+		if (this.tower && this.inTowerShell(x, z)) return true;
 		return this.isSolid(Math.floor(x / this.cell), Math.floor(z / this.cell));
+	}
+	// ---------------- level 3: the round tower wall (not grid cells) ----------------
+	/** Is (x, z[, feet y]) inside one of the doorway tunnels through the tower wall? */
+	towerOpenAt(x, z, y) {
+		const T = this.tower;
+		for (const d of T.doors) {
+			const rel = d.ax === "x" ? z - T.cz : x - T.cx;
+			if (Math.abs(rel - d.t) > d.half) continue;
+			const out = d.ax === "x" ? (x - T.cx) * d.sgn : (z - T.cz) * d.sgn;
+			if (out < 0) continue;
+			if (y !== undefined && (y < d.y0 - .25 || y > d.y1 - 1)) continue;
+			return true;
+		}
+		return false;
+	}
+	/** Solid tower masonry: the wall ring itself, plus the open grid cells left between the wall and the side rooms. */
+	inTowerShell(x, z, y, pad = 0) {
+		const T = this.tower;
+		const d = Math.hypot(x - T.cx, z - T.cz);
+		if (d <= T.R - pad) return false;
+		if (d >= T.ROUT + pad) {
+			const cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell);
+			const r = this.inBounds(cx, cz) ? this.regionOf[this.idx(cx, cz)] : null;
+			if (!r || !this._towerCellIds.has(r)) return false;
+		}
+		return !this.towerOpenAt(x, z, y);
+	}
+	/** First hit of a horizontal ray with the round wall (null if none before maxT). dx/dz must be normalised. */
+	towerRayHit(ox, oz, dx, dz, maxT, oy, dyh) {
+		const T = this.tower;
+		const px = ox - T.cx, pz = oz - T.cz;
+		let best = null;
+		for (const R of [T.R, T.ROUT]) {
+			const b = px * dx + pz * dz;
+			const c = px * px + pz * pz - R * R;
+			const disc = b * b - c;
+			if (disc < 0) continue;
+			const sq = Math.sqrt(disc);
+			for (const t of [-b - sq, -b + sq]) {
+				if (t <= 1e-4 || t > maxT || best && t >= best.t) continue;
+				const hx = px + dx * t, hz = pz + dz * t;
+				const y = oy === undefined ? undefined : oy + dyh * t;
+				if (this.towerOpenAt(hx + T.cx, hz + T.cz, y)) continue;
+				let nx = hx / R, nz = hz / R;
+				if (dx * nx + dz * nz > 0) {
+					nx = -nx;
+					nz = -nz;
+				}
+				best = { t, x: hx + T.cx, z: hz + T.cz, nx, nz, cx: Math.floor((hx + T.cx) / this.cell), cz: Math.floor((hz + T.cz) / this.cell), tower: true };
+			}
+		}
+		return best;
 	}
 	cellCenter(cx, cz) {
 		return {
@@ -301,6 +355,8 @@ var Level = class {
 		this.gen = g;
 		this.regions = g.regions;
 		this.forest = g.forest;
+		this.tower = g.tower || null;
+		this._towerCellIds = new Set(g.regions.filter((r) => r.noWalls).map((r) => r.id));
 		for (const r of this.regions) this._carveRegion(r);
 		const cs = this.cell;
 		for (const spec of g.catwalks) this.catwalks.push({
@@ -360,6 +416,8 @@ var Level = class {
 			const fy = b.y ?? this.floorAt(wx, wz);
 			this.torches.push({ x: wx, y: fy + 1.35, z: wz, nx: 0, nz: 0, color: g.forest ? [.8, .95, .55] : [1, .62, .25], intensity: 1.3, brazier: true, baseY: fy });
 		}
+		// hanging lanterns (tower landings): a light with no stand, nothing to bump into
+		for (const ln of g.lanterns || []) this.torches.push({ x: ln.x, y: ln.y, z: ln.z, nx: 0, nz: 0, color: [1, .7, .38], intensity: 1, lantern: true, baseY: ln.y - 3.1 });
 		for (const p of g.props) this.props.push({ kind: p.kind, x: p.cx * cs, z: p.cz * cs, y: this.floorAt(p.cx * cs, p.cz * cs), rot: p.rot, solid: p.solid, w: p.w, d: p.d });
 		for (const e of g.spawns) this.enemySpawns.push({ type: e.type, x: e.cx * cs, y: e.y, z: e.cz * cs, yaw: e.yaw });
 		for (const k of g.pickups) this.pickupSpawns.push({ kind: k.kind, x: k.cx * cs, y: k.y, z: k.cz * cs });
@@ -372,7 +430,7 @@ var Level = class {
 			[0, -1]
 		];
 		for (const r of this.regions) {
-			if (r.pit) continue;
+			if (r.pit || r.noTorches) continue;
 			const step = r.outdoor ? 6 : 4;
 			const color = r.theme === "forest" ? [.8, .95, .55] : r.theme === "crypt" ? [
 				.7,
@@ -413,11 +471,19 @@ var Level = class {
 	/**
 	* 2D DDA raycast against solid walls (grid === 1).
 	*/
-	castGrid(ox, oz, dx, dz, maxDist) {
+	castGrid(ox, oz, dx, dz, maxDist, oy, dyh = 0) {
 		const len = Math.hypot(dx, dz);
 		if (len < 1e-8) return null;
 		dx /= len;
 		dz /= len;
+		if (this.tower) {
+			const tw = this.towerRayHit(ox, oz, dx, dz, maxDist, oy, dyh);
+			const gr = this._castGridCells(ox, oz, dx, dz, tw ? tw.t : maxDist);
+			return gr || tw;
+		}
+		return this._castGridCells(ox, oz, dx, dz, maxDist);
+	}
+	_castGridCells(ox, oz, dx, dz, maxDist) {
 		const cs = this.cell;
 		let cx = Math.floor(ox / cs);
 		let cz = Math.floor(oz / cs);

@@ -292,7 +292,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			}
 			if (p.mode === "title") {
 				const step = dir === "left" || dir === "up" ? -1 : 1;
-				setFocus((cur + step + 4) % 4, true, true);
+				setFocus((cur + step + 5) % 5, true, true);
 				return;
 			}
 			if (p.mode === "paused") {
@@ -358,6 +358,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				if (cur === 0) p.onStart();
 				else if (cur === 2) p.onStart(1);
 				else if (cur === 3) p.onStart(2);
+				else if (cur === 4) p.onStart(3);
 				else openSettings();
 				return;
 			}
@@ -908,6 +909,17 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					},
 					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === 3 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
 					children: "Test: Forest"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					tabIndex: -1,
+					onMouseDown: preventNativeFocus,
+					onMouseEnter: () => setFocus(4, true),
+					onClick: () => {
+						onUiSelect?.();
+						onStart(3);
+					},
+					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === 4 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
+					children: "Test: Tower"
 				})]
 			})]
 		})

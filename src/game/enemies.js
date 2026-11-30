@@ -854,9 +854,12 @@ function runThrow(e, ctx, dt) {
 }
 /** The one entry point the world calls each frame for every living, free enemy. */
 function runEnemyAI(e, ctx, dt) {
+	// in the tower, walking enemies never step off the platform they stand on (archers do this themselves)
+	const guard = ctx.level.tower && !FLYERS[e.type] && e.type !== "archer";
+	const px = e.x, pz = e.z, py = e.y;
 	if (runThrow(e, ctx, dt)) return;
-	if (runTactics(e, ctx, dt)) return;
-	e.ai.update(e, ctx, dt);
+	if (!runTactics(e, ctx, dt)) e.ai.update(e, ctx, dt);
+	if (guard) ledgeGuard(e, ctx, px, pz, py);
 }
 
 // ---------------------------------------------------------------------------------------

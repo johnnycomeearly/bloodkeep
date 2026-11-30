@@ -41,6 +41,7 @@ export function generateLevel(index, rng) {
 }
 
 function tryGenerate(index, rng) {
+	if (index === 3) return generateTower(rng);
 	const forest = index === 2;
 	const g = {
 		forest,
@@ -649,4 +650,278 @@ function placeItems(g, rng, rooms, h) {
 	const { forest } = h;
 	// The key is the only pickup in a level: no ammo or health lying around.
 	g.pickups.push({ kind: "key", cx: g.keyPos.cx, cz: g.keyPos.cz });
+}
+
+// =====================================================================================
+// LEVEL 3: THE MOON TOWER — one huge round stone tower climbed from the bottom entrance
+// to the exit at the very top. Wooden ramps spiral up around the inside (four sides per
+// lap, small landings at the corners), balconies jut toward the walls, platforms hang on
+// chains in the middle, small side rooms sit behind the wall, moonlight pours through
+// deep window slots. Enemies: demon archers and knights.
+// The round wall itself is NOT grid cells: Level.tower describes it and physics/visuals
+// use it directly (grid cells inside the wall ring are open and drawn without walls).
+// =====================================================================================
+var TOWER = {
+	cell: 4.5,
+	c: 41,          // centre on the corner of cell (41,41) -> world 184.5
+	R: 36,          // inner wall radius (m)
+	ROUT: 41,       // outer wall radius (m) -> walls 5 m thick
+	RISE: 6,        // height gained per ramp
+	RAMPS: 12,      // 3 laps
+	BAND: 23,       // distance of the spiral path from the centre
+	HW: 1.9,        // half width of the path
+	CEIL: 88
+};
+function generateTower(rng) {
+	const T = TOWER;
+	const cs = T.cell;
+	const C = T.c * cs;
+	const TOP = T.RISE * T.RAMPS;
+	const g = {
+		forest: false,
+		tower: true,
+		regions: [],
+		catwalks: [],
+		obstacles: [],
+		pillars: [],
+		braziers: [],
+		lanterns: [],
+		props: [],
+		spawns: [],
+		pickups: [],
+		bones: [],
+		startId: "tower_gate",
+		exitId: "exit_room",
+		keyRoom: null
+	};
+	const m2c = (m) => m / cs;
+	const occ = new Uint8Array(SIZE * SIZE);
+	const cellDist = (cx, cz) => {
+		const nx = Math.max(cx * cs, Math.min(C, (cx + 1) * cs));
+		const nz = Math.max(cz * cs, Math.min(C, (cz + 1) * cs));
+		return Math.hypot(nx - C, nz - C);
+	};
+	// ---- the tower interior + wall ring: open cells, no grid walls, no auto torches ----
+	for (let cz = 0; cz < SIZE; cz++) {
+		let x0 = -1;
+		for (let cx = 0; cx <= SIZE; cx++) {
+			const inside = cx < SIZE && cellDist(cx, cz) < T.ROUT + .01;
+			if (inside && x0 < 0) x0 = cx;
+			if (!inside && x0 >= 0) {
+				g.regions.push({ id: "tower_" + cz + "_" + x0, x: x0, z: cz, w: cx - x0, h: 1, floor: 0, ceil: T.CEIL, theme: "stone", name: "The Moon Tower", noWalls: true, noTorches: true });
+				for (let k = x0; k < cx; k++) occ[cz * SIZE + k] = 1;
+				x0 = -1;
+			}
+		}
+	}
+	const addRegion = (r) => {
+		for (let cz = r.z; cz < r.z + r.h; cz++) for (let cx = r.x; cx < r.x + r.w; cx++) {
+			if (occ[cz * SIZE + cx]) throw new Error("tower region overlap " + r.id);
+			occ[cz * SIZE + cx] = 1;
+		}
+		g.regions.push(r);
+		return r;
+	};
+	const tower = { cx: C, cz: C, R: T.R, ROUT: T.ROUT, top: TOP, ceil: T.CEIL, doors: [], windows: [], hangers: [] };
+	g.tower = tower;
+	const mk = (o) => ({ thickness: .5, railings: true, pillars: false, theme: "wood", ...o });
+	const cw = (x0, z0, x1, z1, o) => g.catwalks.push(mk({ id: "tw_" + g.catwalks.length, cx0: m2c(x0), cz0: m2c(z0), cx1: m2c(x1), cz1: m2c(z1), ...o }));
+	const B = T.BAND, HW = T.HW, IN = B - HW, OUT = B + HW;
+	const L = Math.sqrt(T.R * T.R - OUT * OUT) - .3; // half length of a straight run before the wall
+	// ---- spiral: ramp k runs along side k%4 (N, E, S, W), rising RISE; corner landings between ----
+	const sides = ["N", "E", "S", "W"];
+	const rampHeightAt = (k, t) => {
+		// t = position along the side (m from the side's middle, in world axis terms)
+		const s = sides[k % 4];
+		const f = s === "N" ? (t + IN) / (2 * IN) : s === "E" ? (t + IN) / (2 * IN) : s === "S" ? (IN - t) / (2 * IN) : (IN - t) / (2 * IN);
+		return k * T.RISE + T.RISE * Math.max(0, Math.min(1, f));
+	};
+	for (let k = 0; k < T.RAMPS; k++) {
+		const s = sides[k % 4];
+		const y0 = k * T.RISE, y1 = y0 + T.RISE;
+		const o = { y0, y1, thickness: .55, pillars: k < 4 };
+		if (s === "N") cw(C - IN, C - OUT, C + IN, C - IN, { ...o, slope: "E" });
+		else if (s === "E") cw(C + IN, C - IN, C + OUT, C + IN, { ...o, slope: "S" });
+		else if (s === "S") cw(C - IN, C + IN, C + IN, C + OUT, { ...o, slope: "W" });
+		else cw(C - OUT, C - IN, C - IN, C + IN, { ...o, slope: "N" });
+		// landing at the corner the ramp ends on (flat, at y1)
+		if (s === "N") cw(C + IN, C - OUT, C + OUT, C - IN, { y0: y1, railings: false });
+		else if (s === "E") cw(C + IN, C + IN, C + OUT, C + OUT, { y0: y1, railings: false });
+		else if (s === "S") cw(C - OUT, C + IN, C - IN, C + OUT, { y0: y1, railings: false });
+		else cw(C - OUT, C - OUT, C - IN, C - IN, { y0: y1, railings: false });
+		g.lanterns.push({ x: s === "N" ? C + B : s === "E" ? C + B : s === "S" ? C - B : C - B, z: s === "N" ? C - B : s === "E" ? C + B : s === "S" ? C + B : C - B, y: y1 + 3.1 });
+		// and one hanging over the middle of every run
+		g.lanterns.push({ x: s === "N" || s === "S" ? C : s === "E" ? C + B : C - B, z: s === "E" || s === "W" ? C : s === "N" ? C - B : C + B, y: y0 + T.RISE / 2 + 3.1 });
+	}
+	// ---- summit deck at the top (leaves the last ramp's band free so it can arrive underneath) ----
+	cw(C - IN, C - OUT, C + OUT, C + OUT, { y0: TOP, thickness: .8, railings: false });
+	// ---- doorways: an axis-aligned tunnel through the wall at a given height ----
+	// dir: "N"/"E"/"S"/"W" side of the tower, t: offset along that side (m), returns corridor info
+	const doorway = (dir, t, y, half, tall) => {
+		const ax = dir === "E" || dir === "W" ? "x" : "z";
+		const sgn = dir === "E" || dir === "S" ? 1 : -1;
+		// centre the doorway on a cell row/column so the corridor lines up with the grid
+		const lineCell = Math.floor((C + t) / cs);
+		const line = (lineCell + .5) * cs;
+		const tt = line - C;
+		// first cell (along the outward axis) that is fully outside the wall
+		let k = 0;
+		const cellAt = (n) => (ax === "x" ? [T.c + (sgn > 0 ? n : -n - 1), lineCell] : [lineCell, T.c + (sgn > 0 ? n : -n - 1)]);
+		while (k < 30) {
+			const [cx, cz] = cellAt(k);
+			if (cellDist(cx, cz) >= T.ROUT) break;
+			k++;
+		}
+		const startDist = k * cs; // distance from the centre where the corridor begins
+		tower.doors.push({ ax, sgn, t: tt, half, y0: y - .35, y1: y + tall, dEnd: startDist + .2 });
+		return { ax, sgn, t: tt, line, lineCell, k, startDist, cellAt };
+	};
+	// a side room: doorway + 2-cell corridor + room, plus a wooden bridge from the spiral out to it
+	const rooms = [];
+	const sideRoom = (k, t, name, theme) => {
+		const s = sides[k % 4];
+		const y = Math.round(rampHeightAt(k, t) * 10) / 10;
+		const d = doorway(s, t, y, 1.9, 4.1);
+		const corr = [], cells = [];
+		for (let n = d.k; n < d.k + 2; n++) corr.push(d.cellAt(n));
+		const rw = 5, rh = 5;
+		let rx, rz;
+		const [ax0, az0] = d.cellAt(d.k + 2);
+		const [ax1, az1] = d.cellAt(d.k + 2 + rw - 1);
+		if (d.ax === "x") {
+			rx = Math.min(ax0, ax1);
+			rz = d.lineCell - 2;
+		} else {
+			rz = Math.min(az0, az1);
+			rx = d.lineCell - 2;
+		}
+		const ccx = Math.min(...corr.map((c) => c[0])), ccz = Math.min(...corr.map((c) => c[1]));
+		addRegion({ id: "tw_corr_" + rooms.length, x: ccx, z: ccz, w: d.ax === "x" ? 2 : 1, h: d.ax === "x" ? 1 : 2, floor: y, ceil: y + 4.4, theme: "stone", corridor: true });
+		const r = addRegion({ id: "tw_room_" + rooms.length, x: rx, z: rz, w: rw, h: rh, floor: y, ceil: y + 7.5, theme, name, banner: theme !== "crypt", chains: theme === "crypt" });
+		// bridge: from the outer edge of the spiral path, through the wall, into the corridor
+		const bw = 1.7;
+		const reach = d.startDist + 1.2;
+		if (d.ax === "x") {
+			if (d.sgn > 0) cw(C + OUT - .2, d.line - bw, C + reach, d.line + bw, { y0: y });
+			else cw(C - reach, d.line - bw, C - OUT + .2, d.line + bw, { y0: y });
+		} else {
+			if (d.sgn > 0) cw(d.line - bw, C + OUT - .2, d.line + bw, C + reach, { y0: y });
+			else cw(d.line - bw, C - reach, d.line + bw, C - OUT + .2, { y0: y });
+		}
+		const room = { region: r, y, k };
+		rooms.push(room);
+		return room;
+	};
+	// ---- bottom entrance (south) and the start corridor ----
+	{
+		const d = doorway("S", 0, 0, 4.2, 7);
+		addRegion({ id: "tower_gate", x: d.lineCell - 1, z: T.c + d.k, w: 3, h: 4, floor: 0, ceil: 8, theme: "stone", name: "Tower Gate" });
+	}
+	// ---- side rooms behind the wall, at different heights ----
+	const roomE1 = sideRoom(1, -14, "Guard Loft", "stone");
+	const roomW1 = sideRoom(3, 14, "Bone Pantry", "crypt");
+	const roomW2 = sideRoom(7, -14, "Moon Armory", "blood");
+	const roomE2 = sideRoom(9, 14, "Bell Keepers' Hall", "stone");
+	const roomS1 = sideRoom(10, -16, "Starlit Chapel", "blood");
+	// ---- the exit at the very top (north) ----
+	{
+		const d = doorway("N", 0, TOP, 2.2, 5);
+		const lineCell = d.lineCell;
+		const [, cz0] = d.cellAt(d.k);
+		addRegion({ id: "tw_exit_corr", x: lineCell - 1, z: cz0 - 1, w: 2, h: 2, floor: TOP, ceil: TOP + 5, theme: "stone", corridor: true });
+		addRegion({ id: "exit_room", x: lineCell - 4, z: cz0 - 10, w: 8, h: 9, floor: TOP, ceil: TOP + 9, theme: "blood", name: "Moon Throne", banner: true, carpet: 3 });
+		cw(d.line - 1.9, C - d.startDist - 1.6, d.line + 1.9, C - OUT + .2, { y0: TOP });
+	}
+	// ---- balconies toward the wall (on runs without a side-room door) and hanging centre platforms ----
+	const roomRamps = new Set(rooms.map((r) => r.k));
+	const balconies = [];
+	for (let k = 1; k < T.RAMPS; k++) {
+		if (roomRamps.has(k) || k < 2) continue;
+		const s = sides[k % 4];
+		const y = Math.round(rampHeightAt(k, 0) * 10) / 10;
+		const depth = 6.5, half = 2.6;
+		let bx, bz;
+		if (s === "N") { cw(C - half, C - OUT - depth, C + half, C - OUT + .2, { y0: y }); bx = C; bz = C - OUT - depth + 1.2; }
+		else if (s === "E") { cw(C + OUT - .2, C - half, C + OUT + depth, C + half, { y0: y }); bx = C + OUT + depth - 1.2; bz = C; }
+		else if (s === "S") { cw(C - half, C + OUT - .2, C + half, C + OUT + depth, { y0: y }); bx = C; bz = C + OUT + depth - 1.2; }
+		else { cw(C - OUT - depth, C - half, C - OUT + .2, C + half, { y0: y }); bx = C - OUT - depth + 1.2; bz = C; }
+		g.braziers.push({ cx: m2c(bx), cz: m2c(bz), y });
+		balconies.push({ x: (bx + (s === "E" ? C + OUT : s === "W" ? C - OUT : bx)) / 2, z: (bz + (s === "S" ? C + OUT : s === "N" ? C - OUT : bz)) / 2, y });
+	}
+	const hangY = [15, 33, 51];
+	for (const y of hangY) {
+		const h = 4.6;
+		cw(C - h, C - h, C + h, C + h, { y0: y, thickness: .6, railings: false });
+		tower.hangers.push({ x: C, z: C, half: h, y });
+		g.braziers.push({ cx: m2c(C), cz: m2c(C), y });
+	}
+	// ---- light: braziers on the ground floor and the summit deck, windows full of moonlight ----
+	for (const [dx, dz] of [[20, 20], [20, -20], [-17, 20], [-6, -21], [10, -21]]) g.braziers.push({ cx: m2c(C + dx), cz: m2c(C + dz), y: TOP });
+	for (const [dx, dz] of [[-10, 10], [10, 10], [-10, -10], [10, -10]]) g.braziers.push({ cx: m2c(C + dx), cz: m2c(C + dz) });
+	const doorAngles = tower.doors.map((d) => (d.ax === "x" ? (d.sgn > 0 ? 0 : Math.PI) : (d.sgn > 0 ? Math.PI / 2 : -Math.PI / 2)));
+	for (let i = 0; i < 12; i++) {
+		const a = (i + .5) / 12 * Math.PI * 2;
+		for (let y = 9; y < T.CEIL - 6; y += 12) {
+			const yy = y + (i % 2) * 6;
+			if (yy + 4.2 > T.CEIL - 1.5) continue;
+			// keep windows clear of doorways
+			const nearDoor = tower.doors.some((d, j) => {
+				const da = Math.abs(Math.atan2(Math.sin(a - doorAngles[j]), Math.cos(a - doorAngles[j])));
+				return da < .3 && yy + 4 > d.y0 - 2 && yy < d.y1 + 2;
+			});
+			if (!nearDoor) tower.windows.push({ a, y0: yy, y1: yy + 4.2, half: 1.15 });
+		}
+	}
+	// ---- enemies: knights hold the spiral, demon archers the balconies, hanging platforms and rooms ----
+	const sp = (type, x, z, y) => g.spawns.push({ type, cx: m2c(x), cz: m2c(z), y, yaw: rng.range(0, Math.PI * 2) });
+	const onRamp = (k, t) => {
+		const s = sides[k % 4];
+		const y = rampHeightAt(k, t);
+		if (s === "N") return [C + t, C - B, y];
+		if (s === "E") return [C + B, C + t, y];
+		if (s === "S") return [C + t, C + B, y];
+		return [C - B, C + t, y];
+	};
+	for (let k = 0; k < T.RAMPS; k++) {
+		const t = rng.range(-14, 14);
+		const [x, z, y] = onRamp(k, t);
+		sp("knight", x, z, y);
+		if (k >= 4 && rng.next() < .45) {
+			const [x2, z2, y2] = onRamp(k, t > 0 ? t - 12 : t + 12);
+			sp(rng.next() < .5 ? "archer" : "knight", x2, z2, y2);
+		}
+	}
+	for (const b of balconies) sp("archer", b.x, b.z, b.y);
+	for (const y of hangY) {
+		sp("archer", C - 2.2, C + 1.5, y);
+		sp("archer", C + 2.2, C - 1.5, y);
+	}
+	const inRoom = (room, type, fx, fz) => {
+		const r = room.region;
+		sp(type, (r.x + r.w * fx) * cs, (r.z + r.h * fz) * cs, room.y);
+	};
+	inRoom(roomE1, "knight", .35, .35); inRoom(roomE1, "knight", .7, .7);
+	inRoom(roomW1, "archer", .3, .5); inRoom(roomW1, "archer", .7, .3);
+	inRoom(roomW2, "knight", .5, .3); inRoom(roomW2, "archer", .25, .75); inRoom(roomW2, "archer", .75, .75);
+	inRoom(roomE2, "knight", .3, .6); inRoom(roomE2, "knight", .7, .4); inRoom(roomE2, "archer", .5, .8);
+	inRoom(roomS1, "archer", .3, .3); inRoom(roomS1, "archer", .7, .5); inRoom(roomS1, "archer", .4, .8);
+	const ex = g.regions.find((r) => r.id === "exit_room");
+	sp("knight", (ex.x + ex.w * .3) * cs, (ex.z + ex.h * .45) * cs, TOP);
+	sp("knight", (ex.x + ex.w * .7) * cs, (ex.z + ex.h * .45) * cs, TOP);
+	sp("knight", C + 6, C - 14, 0);
+	sp("knight", C - 8, C - 6, 0);
+	// ---- the key waits in the Moon Armory ----
+	{
+		const r = roomW2.region;
+		g.keyPos = { cx: r.x + r.w / 2, cz: r.z + r.h / 2 };
+		g.pickups.push({ kind: "key", cx: g.keyPos.cx, cz: g.keyPos.cz, y: roomW2.y });
+	}
+	// a few crates and barrels in the rooms and on the ground floor
+	for (const room of [roomE1, roomW1, roomE2]) {
+		const r = room.region;
+		g.props.push({ kind: rng.next() < .5 ? "crate" : "barrel", cx: r.x + .8, cz: r.z + .8, rot: rng.range(0, 6.28), solid: true });
+	}
+	g.rooms = rooms;
+	g.exitRoom = { region: ex };
+	return g;
 }

@@ -483,6 +483,12 @@ var LEVEL_INFO = {
 		intro: "Level 2: The Demon Forest. Cross the Black Ravine for the Bone Key, then open the Heartwood gate.",
 		keyText: "You claimed the Bone Key! Return to the Heartwood gate.",
 		sealed: "The gate is sealed. Cross the Black Ravine for the Bone Key."
+	},
+	3: {
+		title: "The Moon Tower",
+		intro: "Level 3: The Moon Tower. Climb to the very top. The Moon Key waits in the armory behind the wall.",
+		keyText: "You claimed the Moon Key! Climb to the gate at the top of the tower.",
+		sealed: "The gate is sealed. Find the Moon Key in the armory partway up the tower."
 	}
 };
 var REGIONS_L2 = [
@@ -1235,7 +1241,7 @@ var SHOTGUN_CFG = {
 	pumpTime: .42,
 	kick: .075
 };
-var MAX_LEVEL = 2;
+var MAX_LEVEL = 3;
 var HARPOON_CFG = {
 	speed: 58,
 	retractSpeed: 64,

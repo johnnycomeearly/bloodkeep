@@ -270,9 +270,21 @@ var LightRig = class {
 		const braz = [];
 		const wall = [];
 		for (const t of level.torches) {
-			const d = Math.hypot(t.x - px, t.z - pz);
+			const d = Math.hypot(t.x - px, t.z - pz) + (t.lantern ? Math.abs(t.y - py) * .6 : 0);
 			if (d > 45) continue;
-			(t.brazier ? braz : wall).push({ t, d });
+			(t.brazier || t.lantern ? braz : wall).push({ t, d });
+		}
+		if (level.tower) {
+			if (this._moonFor !== level) {
+				this._moonFor = level;
+				const T = level.tower;
+				this._moon = T.windows.map((w) => ({ x: T.cx + Math.cos(w.a) * (T.R - .3), y: (w.y0 + w.y1) / 2 - .35, z: T.cz + Math.sin(w.a) * (T.R - .3), nx: -Math.cos(w.a), nz: -Math.sin(w.a), color: [.55, .66, 1], intensity: 1, moon: true }));
+			}
+			// windows count as close when they are near in height too
+			for (const t of this._moon) {
+				const d = Math.hypot(t.x - px, t.z - pz) * .5 + Math.abs(t.y - py) * 1.4;
+				if (d < 40) wall.push({ t, d });
+			}
 		}
 		braz.sort((a, b) => a.d - b.d);
 		wall.sort((a, b) => a.d - b.d);
@@ -294,12 +306,13 @@ var LightRig = class {
 		for (let k = 0; k < nb; k++) {
 			const { t } = braz[k], l = this.points[pi++];
 			const fl = torchFlicker(time, t.x * .37 + t.z * .71);
-			const it = 26 * t.intensity * fl * fadeAt(braz, nb, k);
-			l.position.set(t.x, (t.baseY ?? t.y - 1.35) + 1.7, t.z);
+			const it = (t.lantern ? 20 : 26) * t.intensity * fl * fadeAt(braz, nb, k);
+			const ly = t.lantern ? t.y : (t.baseY ?? t.y - 1.35) + 1.7;
+			l.position.set(t.x, ly, t.z);
 			l.color.setRGB(t.color[0], t.color[1], t.color[2]);
 			l.intensity = it;
 			l.distance = TORCH_RANGE;
-			this.active.push({ x: t.x, y: (t.baseY ?? t.y - 1.35) + 1.7, z: t.z, r: t.color[0], g: t.color[1], b: t.color[2], i: it, range: TORCH_RANGE });
+			this.active.push({ x: t.x, y: ly, z: t.z, r: t.color[0], g: t.color[1], b: t.color[2], i: it, range: TORCH_RANGE });
 		}
 		for (; pi < POINT_POOL; pi++) this.points[pi].intensity = 0;
 		const ns = Math.min(wall.length, SPOT_POOL);
@@ -310,11 +323,15 @@ var LightRig = class {
 				continue;
 			}
 			const { t } = wall[k];
-			const fl = torchFlicker(time, t.x * .37 + t.z * .71);
-			const it = 30 * t.intensity * fl * fadeAt(wall, ns, k);
+			const fl = t.moon ? 1 : torchFlicker(time, t.x * .37 + t.z * .71);
+			const it = (t.moon ? 140 : 30) * t.intensity * fl * fadeAt(wall, ns, k);
 			const sx = t.x + t.nx * .45, sy = t.y + .35, sz = t.z + t.nz * .45;
 			l.position.set(sx, sy, sz);
-			l.target.position.set(sx + t.nx * 1.6, sy - 2.6, sz + t.nz * 1.6);
+			// moonlight falls in a narrower, longer beam angled down into the tower
+			if (t.moon) l.target.position.set(sx + t.nx * 3, sy - 1.8, sz + t.nz * 3);
+			else l.target.position.set(sx + t.nx * 1.6, sy - 2.6, sz + t.nz * 1.6);
+			l.angle = t.moon ? .55 : 1.05;
+			l.distance = t.moon ? 34 : TORCH_RANGE;
 			l.color.setRGB(t.color[0], t.color[1], t.color[2]);
 			l.intensity = it;
 			this.active.push({ x: sx, y: sy, z: sz, r: t.color[0], g: t.color[1], b: t.color[2], i: it * .55, range: TORCH_RANGE });
@@ -5195,14 +5212,22 @@ var ExteriorWorld = class {
 			minCz = Math.min(minCz, r.z);
 			maxCz = Math.max(maxCz, r.z + r.h);
 		}
-		const castleMinX = (minCx - 1.2) * level.cell;
-		const castleMaxX = (maxCx + 1.2) * level.cell;
-		const castleMinZ = (minCz - 1.2) * level.cell;
-		const castleMaxZ = (maxCz + 1.2) * level.cell;
+		let castleMinX = (minCx - 1.2) * level.cell;
+		let castleMaxX = (maxCx + 1.2) * level.cell;
+		let castleMinZ = (minCz - 1.2) * level.cell;
+		let castleMaxZ = (maxCz + 1.2) * level.cell;
+		if (level.tower) {
+			// the Moon Tower stands alone in the forest: the grounds are just the tower, trees grow up close
+			const T = level.tower, r = T.ROUT + 2;
+			castleMinX = T.cx - r;
+			castleMaxX = T.cx + r;
+			castleMinZ = T.cz - r;
+			castleMaxZ = T.cz + r;
+		}
 		this._buildValleyTerrain(centerX, centerZ, castleMinX, castleMaxX, castleMinZ, castleMaxZ);
 		this._buildPineForest(centerX, centerZ, castleMinX, castleMaxX, castleMinZ, castleMaxZ);
 		this._buildMountainRing(centerX, centerZ);
-		this._buildOuterWatchtowers(castleMinX, castleMaxX, castleMinZ, castleMaxZ);
+		if (!level.tower) this._buildOuterWatchtowers(castleMinX, castleMaxX, castleMinZ, castleMaxZ);
 	}
 	_terrainHeightAt(x, z, centerX, centerZ, minX, maxX, minZ, maxZ) {
 		const dx = Math.max(minX - x, 0, x - maxX);
@@ -6508,7 +6533,10 @@ function buildLevelMesh(level, field) {
 			-1,
 			0
 		], midX, midZ, uvFlat);
+		// level 3: the round tower wall replaces grid walls inside the wall ring
+		const towerCell = level._towerCellIds && level._towerCellIds.has(level.regionOf[i]);
 		for (const [dx, dz] of dirs) {
+			if (towerCell) continue;
 			const nxCell = cx + dx;
 			const nzCell = cz + dz;
 			const nx = -dx;
@@ -6655,6 +6683,160 @@ function buildLevelMesh(level, field) {
 		mesh.castShadow = false;
 		mesh.frustumCulled = true;
 		group.add(mesh);
+	}
+	if (level.tower) group.add(buildTowerMesh(level));
+	return group;
+}
+
+// ===== level 3: the round tower wall (smooth cylinder with deep window slots and doorway tunnels) =====
+function buildTowerMesh(level) {
+	const T = level.tower;
+	const atlas = getTextures();
+	const group = new Group();
+	group.name = "tower";
+	const SEG = 128;
+	const uvS = 3.2;
+	const ROWH = 1.6; // vertex spacing up the wall so torch/moon light shades smoothly
+	const stone = { pos: [], norm: [], uv: [], idx: [] };
+	const quad = (m, a, b, c, d, na, nb, nc, nd, ua, ub, uc, ud) => {
+		const base = m.pos.length / 3;
+		for (const [p, n, u] of [[a, na, ua], [b, nb, ub], [c, nc, uc], [d, nd, ud]]) {
+			m.pos.push(p[0], p[1], p[2]);
+			m.norm.push(n[0], n[1], n[2]);
+			m.uv.push(u[0], u[1]);
+		}
+		m.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+	};
+	const ang = (j) => j / SEG * Math.PI * 2;
+	const P = (a, r, y) => [T.cx + Math.cos(a) * r, y, T.cz + Math.sin(a) * r];
+	// which heights are open at angle a (windows + doorways)
+	const opensAt = (a) => {
+		const out = [];
+		for (const w of T.windows) {
+			const da = Math.abs(Math.atan2(Math.sin(a - w.a), Math.cos(a - w.a)));
+			if (da * T.R < w.half) out.push([w.y0, w.y1, "w"]);
+		}
+		for (const d of T.doors) {
+			const x = Math.cos(a) * T.R, z = Math.sin(a) * T.R;
+			const rel = d.ax === "x" ? z : x;
+			const side = (d.ax === "x" ? x : z) * d.sgn;
+			if (side > 0 && Math.abs(rel - d.t) < d.half) out.push([Math.max(0, d.y0 + .3), d.y1, "d"]);
+		}
+		return out.sort((p, q) => p[0] - q[0]);
+	};
+	const cols = [];
+	for (let j = 0; j < SEG; j++) cols.push(opensAt(ang(j + .5)));
+	const sameOpen = (o, list) => list.some((q) => Math.abs(q[0] - o[0]) < .01 && Math.abs(q[1] - o[1]) < .01);
+	for (let j = 0; j < SEG; j++) {
+		const a0 = ang(j), a1 = ang(j + 1);
+		const opens = cols[j];
+		// solid spans = [0, ceil] minus openings
+		const spans = [];
+		let y = 0;
+		for (const o of opens) {
+			if (o[0] > y) spans.push([y, o[0]]);
+			y = Math.max(y, o[1]);
+		}
+		if (y < T.ceil) spans.push([y, T.ceil]);
+		const nIn0 = [-Math.cos(a0), 0, -Math.sin(a0)], nIn1 = [-Math.cos(a1), 0, -Math.sin(a1)];
+		const nOut0 = [Math.cos(a0), 0, Math.sin(a0)], nOut1 = [Math.cos(a1), 0, Math.sin(a1)];
+		const u0 = a0 * T.R / uvS, u1 = a1 * T.R / uvS;
+		const uo0 = a0 * T.ROUT / uvS, uo1 = a1 * T.ROUT / uvS;
+		for (const [s0, s1] of spans) {
+			const rows = Math.max(1, Math.round((s1 - s0) / ROWH));
+			for (let r = 0; r < rows; r++) {
+				const ya = s0 + (s1 - s0) * r / rows, yb = s0 + (s1 - s0) * (r + 1) / rows;
+				// inner face (seen from inside the tower)
+				quad(stone, P(a0, T.R, ya), P(a1, T.R, ya), P(a1, T.R, yb), P(a0, T.R, yb), nIn0, nIn1, nIn1, nIn0, [u0, ya / uvS], [u1, ya / uvS], [u1, yb / uvS], [u0, yb / uvS]);
+				// outer face (seen through the windows)
+				quad(stone, P(a1, T.ROUT, ya), P(a0, T.ROUT, ya), P(a0, T.ROUT, yb), P(a1, T.ROUT, yb), nOut1, nOut0, nOut0, nOut1, [uo1, ya / uvS], [uo0, ya / uvS], [uo0, yb / uvS], [uo1, yb / uvS]);
+			}
+		}
+		// reveals of each opening: sill, lintel, and side faces where the neighbouring column is closed
+		for (const o of opens) {
+			const [y0, y1] = o;
+			const up = [0, 1, 0], dn = [0, -1, 0];
+			const ru0 = T.R / uvS, ru1 = T.ROUT / uvS;
+			quad(stone, P(a0, T.R, y0), P(a0, T.ROUT, y0), P(a1, T.ROUT, y0), P(a1, T.R, y0), up, up, up, up, [u0, ru0], [u0, ru1], [u1, ru1], [u1, ru0]);
+			quad(stone, P(a1, T.R, y1), P(a1, T.ROUT, y1), P(a0, T.ROUT, y1), P(a0, T.R, y1), dn, dn, dn, dn, [u1, ru0], [u1, ru1], [u0, ru1], [u0, ru0]);
+			const prev = cols[(j - 1 + SEG) % SEG], next = cols[(j + 1) % SEG];
+			if (!sameOpen(o, prev)) {
+				const t = [-Math.sin(a0), 0, Math.cos(a0)];
+				quad(stone, P(a0, T.R, y0), P(a0, T.R, y1), P(a0, T.ROUT, y1), P(a0, T.ROUT, y0), t, t, t, t, [ru0, y0 / uvS], [ru0, y1 / uvS], [ru1, y1 / uvS], [ru1, y0 / uvS]);
+			}
+			if (!sameOpen(o, next)) {
+				const t = [Math.sin(a1), 0, -Math.cos(a1)];
+				quad(stone, P(a1, T.ROUT, y0), P(a1, T.ROUT, y1), P(a1, T.R, y1), P(a1, T.R, y0), t, t, t, t, [ru1, y0 / uvS], [ru1, y1 / uvS], [ru0, y1 / uvS], [ru0, y0 / uvS]);
+			}
+		}
+	}
+	// doorway tunnels continue from the outer face to where the corridor begins
+	for (const d of T.doors) {
+		const y0 = Math.max(0, d.y0 + .3), y1 = d.y1;
+		const startOut = Math.sqrt(Math.max(0, T.ROUT * T.ROUT - (Math.abs(d.t) + d.half) ** 2)) - .4;
+		const s0 = startOut, s1 = d.dEnd;
+		const pt = (s, rel, y) => (d.ax === "x" ? [T.cx + s * d.sgn, y, T.cz + rel] : [T.cx + rel, y, T.cz + s * d.sgn]);
+		for (const side of [-1, 1]) {
+			const rel = d.t + side * d.half;
+			const n = d.ax === "x" ? [0, 0, -side] : [-side, 0, 0];
+			quad(stone, pt(s0, rel, y0), pt(s1, rel, y0), pt(s1, rel, y1), pt(s0, rel, y1), n, n, n, n, [s0 / uvS, y0 / uvS], [s1 / uvS, y0 / uvS], [s1 / uvS, y1 / uvS], [s0 / uvS, y1 / uvS]);
+		}
+		const dn = [0, -1, 0];
+		quad(stone, pt(s0, d.t - d.half, y1), pt(s0, d.t + d.half, y1), pt(s1, d.t + d.half, y1), pt(s1, d.t - d.half, y1), dn, dn, dn, dn, [0, 0], [1, 0], [1, 1], [0, 1]);
+	}
+	const mk = (m, mat) => {
+		const geo = new BufferGeometry();
+		geo.setAttribute("position", new Float32BufferAttribute(m.pos, 3));
+		geo.setAttribute("normal", new Float32BufferAttribute(m.norm, 3));
+		geo.setAttribute("uv", new Float32BufferAttribute(m.uv, 2));
+		geo.setIndex(m.idx);
+		geo.computeBoundingSphere();
+		const mesh = new Mesh(geo, mat);
+		mesh.frustumCulled = false;
+		group.add(mesh);
+	};
+	mk(stone, createRetroMaterial({ map: atlas.wall_stone, side: 2 }));
+	// iron bars across each window, and a pale shaft of moonlight falling in through it
+	const ironMat = createRetroMaterial({ map: atlas.iron });
+	const barGeo = new BoxGeometry(.09, 1, .09);
+	const shaftMat = new MeshBasicMaterial({ color: new Color(.42, .52, .85), transparent: true, opacity: .022, blending: 2, depthWrite: false, side: 2, fog: true });
+	for (const w of T.windows) {
+		const c = Math.cos(w.a), s = Math.sin(w.a), tx = -s, tz = c;
+		const mid = (T.R + T.ROUT) / 2;
+		for (const off of [-.45, 0, .45]) {
+			const bar = new Mesh(barGeo, ironMat);
+			bar.scale.y = w.y1 - w.y0;
+			bar.position.set(T.cx + c * mid + tx * off, (w.y0 + w.y1) / 2, T.cz + s * mid + tz * off);
+			group.add(bar);
+		}
+		// light shaft: a tapered beam from the window, angled down into the tower
+		const len = 22, drop = 13;
+		const wx = T.cx + c * T.R, wz = T.cz + s * T.R, wy = (w.y0 + w.y1) / 2;
+		const ex = wx - c * len, ez = wz - s * len, ey = wy - drop;
+		const hw0 = w.half * .9, hh0 = (w.y1 - w.y0) * .45, hw1 = hw0 * 2.3, hh1 = hh0 * 2.3;
+		const v = [];
+		for (const [px, py, pz, hw, hh] of [[wx, wy, wz, hw0, hh0], [ex, ey, ez, hw1, hh1]]) {
+			v.push([px - tx * hw, py - hh, pz - tz * hw], [px + tx * hw, py - hh, pz + tz * hw], [px + tx * hw, py + hh, pz + tz * hw], [px - tx * hw, py + hh, pz - tz * hw]);
+		}
+		const faces = [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+		const pos = [];
+		for (const f of faces) for (const k of [0, 1, 2, 0, 2, 3]) pos.push(...v[f[k]]);
+		const geo = new BufferGeometry();
+		geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
+		const shaft = new Mesh(geo, shaftMat);
+		shaft.frustumCulled = false;
+		group.add(shaft);
+	}
+	// chains holding the hanging platforms, up to the summit deck
+	const chainGeo = new CylinderGeometry(.07, .07, 1, 6);
+	for (const h of T.hangers) {
+		const topY = T.top - .85;
+		for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+			const ch = new Mesh(chainGeo, ironMat);
+			ch.scale.y = topY - h.y;
+			ch.position.set(h.x + sx * (h.half - .3), (topY + h.y) / 2, h.z + sz * (h.half - .3));
+			group.add(ch);
+		}
 	}
 	return group;
 }
@@ -6818,7 +7000,13 @@ var PropsView = class {
 			let fx = t.x;
 			let fy = t.y;
 			let fz = t.z;
-			if (t.brazier) {
+			if (t.lantern) {
+				// iron lantern hanging on a chain
+				this.box(.36, .46, .36, "iron", t.x, t.y, t.z, sample, { castShadow: false });
+				this.box(.44, .06, .44, "iron", t.x, t.y + .26, t.z, sample, { castShadow: false });
+				this.box(.05, 3, .05, "iron", t.x, t.y + 1.75, t.z, sample, { castShadow: false });
+				fy = t.y - .02;
+			} else if (t.brazier) {
 				const floorY = t.baseY ?? this.level.floorAt(t.x, t.z);
 				this.box(.82, .24, .82, "wall_courtyard", t.x, floorY + .12, t.z, sample, { tint: [
 					.85,
@@ -8519,6 +8707,8 @@ var GameRenderer = class {
 			fog.color.copy(this.ps1FogCol);
 			fog.density = 1.6 / Math.max(5, PS1_SETTINGS.FogDistance);
 		}
+		// the Moon Tower is one huge open space: thin the fog so you can see across it and up to the top
+		if (world.level.tower && !GREYBOX_MODE) fog.density = Math.min(fog.density, .0085);
 		this.renderer.toneMappingExposure = 1.18 + world.slowMoStrength * .08;
 		const deadDrop = player.alive ? 0 : Math.min(1, player.deathT * 1.5);
 		this.dip *= Math.max(0, 1 - 7 * simDt);
@@ -8543,7 +8733,7 @@ var GameRenderer = class {
 		}
 		this.particles.setLight(this.playerLight[0] + flashStrength * .38, this.playerLight[1] + flashStrength * .26, this.playerLight[2] + flashStrength * .14);
 		this.decals.update(simDt);
-		const cullRange = world.level.isOutdoorAt(player.x, player.z) ? 95 : 46;
+		const cullRange = world.level.isOutdoorAt(player.x, player.z) || world.level.tower ? 95 : 46;
 		this.props.update(this.simElapsed, player.x, player.z, cullRange);
 		if (world.state === "won") this.props.open(simDt);
 		for (const [id, view] of this.views) {

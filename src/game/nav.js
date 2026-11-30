@@ -23,6 +23,11 @@ var NavGrid = class {
 		this.dist = new Int16Array(this.size * this.size);
 		this.queue = new Int32Array(this.size * this.size);
 		for (let z = 0; z < this.size; z++) for (let x = 0; x < this.size; x++) this.blocked[z * this.size + x] = level.isSolid(x, z) || level.isPit(x, z) ? 1 : 0;
+		// level 3: the round tower wall is not grid cells; keep paths out of it (doorway tunnels stay open)
+		if (level.tower) for (let z = 0; z < this.size; z++) for (let x = 0; x < this.size; x++) {
+			const wx = (x + .5) * this.cell, wz = (z + .5) * this.cell;
+			if (level.inTowerShell(wx, wz)) this.blocked[z * this.size + x] = 1;
+		}
 		for (const ob of level.obstacles) {
 			if (!ob.cover) continue;
 			for (let cz = Math.floor(ob.z0 / this.cell); cz <= Math.floor((ob.z1 - .01) / this.cell); cz++) for (let cx = Math.floor(ob.x0 / this.cell); cx <= Math.floor((ob.x1 - .01) / this.cell); cx++) if (level.inBounds(cx, cz)) this.blocked[cz * this.size + cx] = 1;
