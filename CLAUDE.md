@@ -72,10 +72,11 @@ Test by opening the HTML in Chrome.
 ## Fire sounds (audio/SoundEngine.js)
 - `_crackleBuffer()`: one synthesized loopable crackle (roar + random pops). Fireball (`fireorb`) throw = cast sample + `_crackleBurst`. `_fireLoops`: the 3 nearest fireballs (<24 m) each carry a looping crackle on a 3D panner, pitch from closing speed (pass-by), louder/brighter up close. `_torchLoops`: faint crackle from the 2 nearest torches/braziers (<9 m, lanterns skipped), re-picked every 0.25 s. All loops stop on title/pause/mute (`_stopFireLoops`).
 
-## Enemy voices (audio/SoundEngine.js)
-- Every enemy type has its own synthesized voice in `ENEMY_VOICES` (throat pitch, 3 mouth resonances, grit, growl flutter, rumble, breath, muffling, loudness trim, plus an optional quiet recorded layer). `_voice()` builds one vocal; `vocal(enemy, "attack"|"pain", kind)` picks the shape: quick bark (`QUICK_ATTACKS`), long effort growl (heavy swings/charges/pounds), or short high hurt cry.
-- Hooked to: `enemy:attack`, `enemy:lunge`, `enemy:charge`, `enemy:cast`, `enemy:spit`, `enemy:pound`, `enemy:blink` (attack) and `enemy:pain` (hurt). No voice once the head is off. A new enemy type needs an `ENEMY_VOICES` entry.
-- Player pain grunts: `PLAYER_GRUNTS` (8 male grunts built with the same `_voice`; 2 long ones `big` only for hits of 15+ damage). `playerGrunt(dmg)` on `player:hurt` picks one at random, never the same twice in a row.
+## Voices: REAL recordings (audio/voiceAssets.js)
+- Johnny wants real recorded voices, not synthesized ones. All are CC0 from OpenGameArt (sources: `src/audio/CREDITS.md`; originals in `assets_src/voices/`).
+- `tools/voice_list.txt` lists key + source file (+ max seconds); `python3 tools/make_voice_assets.py` trims silence, evens loudness, cuts long clips, and writes `src/audio/voiceAssets.js` (embedded mp3s, loaded with the other samples). Run it after changing the list, then build.
+- Enemies: keys `v_<type>_a<n>` (attack growl) / `v_<type>_p<n>` (hurt cry), 3-4 each; `ENEMY_VOICE_TUNING` sets per-type speed/loudness/muffling. `vocal(enemy, "attack"|"pain", kind)` plays a random one (not the same twice in a row); heavy attacks (not in `QUICK_ATTACKS`) play a bit deeper and longer. Hooked to `enemy:attack/lunge/charge/cast/spit/pound/blink` and `enemy:pain`. No voice once the head is off. A new enemy type needs its own clips in the list.
+- Player: `pgrunt1..10` (normal) + `pgrunt_hard1..4` (hits of 15+), male voice actors; `playerGrunt(dmg)` on `player:hurt`, random, never twice in a row.
 
 ## Other settings / HUD
 - GOD MODE toggle in Settings > General (row 10; saved as `godMode` in settings.js). `world.godMode`: full health + 8 shells every frame, hits never cost health.

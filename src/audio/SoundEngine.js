@@ -2,76 +2,38 @@ import { AudioContext } from "three";
 import { loadSettingsSync, saveSettings } from "../game/settings.js";
 import { MusicDirector } from "./MusicDirector.js";
 import { SFX_URLS, decodeSfxAsset } from "./sfxAssets.js";
+import { VOICE_URLS } from "./voiceAssets.js";
 // src/audio/SoundEngine.ts
 var MAX_ACTIVE_VOICES = 28;
 var SCHEDULE_LOOKAHEAD = .005;
 /**
- * Each enemy's own voice for the growl/grunt it makes when it ATTACKS and the cry it makes when HURT.
- * Built live (no recordings), so every type sounds different:
- *   f      = throat pitch (Hz)            form = mouth shape (3 resonances, Hz)   q = how sharp the mouth shape is
- *   grit   = throat distortion            rasp / raspDepth = growl flutter speed (Hz) / strength (0..1)
- *   sub    = extra low rumble (0..1)      noise = breath/hiss (0..1)               lp = muffling (Hz)
- *   dur    = growl length (s)             painPitch / painDur = how much higher / long the hurt cry is
- *   gain / painGain = loudness trim so every voice sits at the same level
- *   layer / painLayer = a recorded monster sound mixed quietly underneath, per type
+ * Each enemy's own voice: real creature recordings (CC0, see CREDITS.md) for the growl/grunt when it
+ * ATTACKS and the cry when HURT. The clips are in voiceAssets.js as v_<type>_a<n> (attack) / v_<type>_p<n> (hurt).
+ * rate = playback speed (below 1 = deeper/bigger), lowpass = muffling (knight's helmet), vol = loudness.
  */
-var ENEMY_VOICES = {
-	// crypt ghoul: wet, gurgling hiss
-	ghoul: { f: 150, form: [520, 1150, 2600], q: 6, grit: 2.2, rasp: 38, raspDepth: .75, sub: 0, noise: .45, lp: 4200, dur: .42, painPitch: 1.5, painDur: .26,
-		layer: { key: "monster_growl", rate: 1.12, vol: .32 }, painLayer: { key: "monster_pain", rate: 1.1, vol: .3 } },
-	// knight: rotting soldier grunting inside a helmet (muffled, human-like "HUH!")
-	knight: { f: 98, form: [420, 820, 2300], q: 4, grit: 1.4, rasp: 22, raspDepth: .3, sub: .25, noise: .18, lp: 1900, dur: .3, painPitch: 1.35, painDur: .24,
-		painLayer: { key: "monster_pain", rate: .9, vol: .22, lowpass: 1600 } },
-	// demon archer: thin, hissing snarl
-	archer: { f: 185, form: [720, 1750, 3100], q: 7, grit: 2, rasp: 52, raspDepth: .55, sub: 0, noise: .6, lp: 6000, dur: .34, painPitch: 1.55, painDur: .22,
-		layer: { key: "monster_screech", rate: 1.3, vol: .18 } },
-	// fiend: big deep bellow
-	fiend: { f: 60, form: [360, 720, 1800], q: 5, grit: 3, rasp: 26, raspDepth: .8, sub: .8, noise: .25, lp: 3000, dur: .6, painPitch: 1.4, painDur: .34,
-		layer: { key: "monster_roar", rate: .72, vol: .3, dur: .7 }, painLayer: { key: "monster_pain", rate: .7, vol: .3 } },
-	// bone stalker: dry clicking rattle-hiss
-	stalker: { f: 270, form: [950, 2400, 3900], q: 8, grit: 2.6, rasp: 72, raspDepth: .95, sub: 0, noise: .7, lp: 7000, dur: .36, painPitch: 1.3, painDur: .22 },
-	// pyre warlock: low guttural chant-grunt
-	warlock: { f: 84, form: [460, 880, 2500], q: 9, grit: 1.6, rasp: 30, raspDepth: .35, sub: .4, noise: .15, lp: 3200, dur: .5, painPitch: 1.45, painDur: .3,
-		layer: { key: "monster_growl", rate: .62, vol: .22 }, painLayer: { key: "monster_pain", rate: .82, vol: .22 } },
-	// juggernaut: huge, slow rumbling growl
-	juggernaut: { f: 44, form: [300, 620, 1500], q: 5, grit: 3.2, rasp: 18, raspDepth: .9, sub: 1, noise: .2, lp: 2200, dur: .7, painPitch: 1.5, painDur: .38,
-		layer: { key: "monster_roar", rate: .56, vol: .32, dur: .8 }, painLayer: { key: "monster_pain", rate: .58, vol: .3 } },
-	// gargoyle: stony shriek-growl
-	gargoyle: { f: 215, form: [820, 1550, 2900], q: 6, grit: 2.4, rasp: 44, raspDepth: .6, sub: 0, noise: .4, lp: 5200, dur: .4, painPitch: 1.45, painDur: .26,
-		layer: { key: "monster_screech", rate: .92, vol: .24 }, painLayer: { key: "monster_screech", rate: 1.3, vol: .2, dur: .3 } },
-	// wolf: snarl when biting, high yelp when hurt
-	wolf: { f: 125, form: [620, 1350, 2700], q: 6, grit: 2.4, rasp: 58, raspDepth: .85, sub: .1, noise: .55, lp: 5200, dur: .38, painPitch: 3.6, painDur: .3, painRasp: .15, painGain: .42,
-		layer: { key: "monster_growl", rate: .82, vol: .3 } },
-	// owl: harsh screech when striking, squawk when hurt
-	owl: { f: 460, form: [1250, 2700, 4100], q: 7, grit: 1.8, rasp: 0, raspDepth: 0, sub: 0, noise: .65, lp: 8000, dur: .34, painPitch: 1.35, painDur: .2, gain: .6,
-		layer: { key: "monster_screech", rate: 1.6, vol: .22 } },
-	// sasquatch: big ape "HUH!" grunt
-	sasquatch: { f: 76, form: [390, 960, 2300], q: 5, grit: 2.2, rasp: 24, raspDepth: .5, sub: .6, noise: .3, lp: 3000, dur: .44, painPitch: 1.55, painDur: .3,
-		layer: { key: "monster_growl", rate: .6, vol: .26 }, painLayer: { key: "monster_pain", rate: .66, vol: .26 } }
+var ENEMY_VOICE_TUNING = {
+	ghoul: { rate: 1, vol: .8 },
+	knight: { rate: .92, vol: .8, lowpass: 2200 },
+	archer: { rate: 1.08, vol: .75 },
+	fiend: { rate: .85, vol: .9 },
+	stalker: { rate: 1, vol: .75 },
+	warlock: { rate: .95, vol: .8 },
+	juggernaut: { rate: .78, vol: .95 },
+	gargoyle: { rate: .95, vol: .8 },
+	wolf: { rate: 1, vol: .85 },
+	owl: { rate: 1.05, vol: .7 },
+	sasquatch: { rate: .9, vol: .9 }
 };
-/**
- * The player's own pain grunts (a man's voice), one picked at random each time he is hit, never the same twice in a row.
- * Same voice builder as the enemies: f = voice pitch, form = mouth shape (the vowel), o = length / pitch movement / loudness.
- * big = only for hard hits (15+ damage); breath = a short exhale after the grunt.
- */
-var PLAYER_GRUNTS = [
-	// "UGH!" short and punchy
-	{ v: { f: 118, form: [640, 1190, 2390], q: 5, grit: 1.3, rasp: 32, raspDepth: .18, sub: .15, noise: .12, lp: 3400 }, o: { dur: .2, contour: [1.1, 1.25, .78], peakAt: .18, attack: .006, hold: .3 } },
-	// "OOF" winded, breathy drop
-	{ v: { f: 108, form: [450, 800, 2830], q: 4, grit: 1.1, rasp: 0, raspDepth: 0, sub: .1, noise: .35, lp: 2800 }, o: { dur: .24, contour: [1.2, 1.15, .7], peakAt: .08, attack: .005, hold: .2 }, breath: .3 },
-	// "HNNGH" teeth-gritted, through the nose
-	{ v: { f: 128, form: [280, 2100, 2700], q: 6, grit: 1.5, rasp: 28, raspDepth: .3, sub: .1, noise: .1, lp: 2200 }, o: { dur: .3, contour: [.95, 1.1, .9], peakAt: .5, attack: .03, hold: .6 } },
-	// "GAH!" sharp, open mouth
-	{ v: { f: 132, form: [760, 1150, 2500], q: 5, grit: 1.4, rasp: 36, raspDepth: .2, sub: .1, noise: .15, lp: 4000 }, o: { dur: .2, contour: [1.15, 1.35, .85], peakAt: .2, attack: .006, hold: .3 } },
-	// "UNH" low, chesty
-	{ v: { f: 96, form: [560, 1000, 2300], q: 5, grit: 1.3, rasp: 24, raspDepth: .22, sub: .3, noise: .12, lp: 2600 }, o: { dur: .18, contour: [1.05, 1.1, .75], peakAt: .2, attack: .006, hold: .3 } },
-	// "EHH!" tight, higher
-	{ v: { f: 145, form: [530, 1840, 2480], q: 6, grit: 1.3, rasp: 34, raspDepth: .15, sub: 0, noise: .12, lp: 4200 }, o: { dur: .19, contour: [1.1, 1.3, .8], peakAt: .22, attack: .006, hold: .3 } },
-	// "AARGH" hard hit, longer and raspy
-	{ big: true, v: { f: 112, form: [700, 1100, 2450], q: 5, grit: 1.8, rasp: 30, raspDepth: .45, sub: .2, noise: .2, lp: 3600 }, o: { dur: .5, contour: [1, 1.3, .7], peakAt: .3, attack: .015, hold: .55 }, breath: .25 },
-	// "URRGH" hard hit, through gritted teeth
-	{ big: true, v: { f: 104, form: [500, 1350, 2400], q: 5, grit: 1.7, rasp: 26, raspDepth: .5, sub: .25, noise: .18, lp: 3000 }, o: { dur: .45, contour: [.95, 1.2, .72], peakAt: .4, attack: .02, hold: .6 } }
-];
+var ENEMY_VOICES = {};
+for (const key of Object.keys(VOICE_URLS)) {
+	const m = /^v_([a-z]+)_(a|p)\d+$/.exec(key);
+	if (!m) continue;
+	const v = ENEMY_VOICES[m[1]] ||= { attack: [], pain: [] };
+	v[m[2] === "a" ? "attack" : "pain"].push(key);
+}
+// The player's pain grunts: real recordings of male voice actors (CC0, see CREDITS.md), keys in voiceAssets.js.
+// "hard" ones are longer and only used for hits of 15+ damage.
+var PLAYER_GRUNTS = Object.keys(VOICE_URLS).filter((k) => k.startsWith("pgrunt")).map((key) => ({ key, big: key.includes("hard") }));
 // quick strikes get a short bark; big swings / charges get a longer, deeper effort growl
 var QUICK_ATTACKS = new Set(["claw", "bite", "peck", "snap", "rake", "sword", "combo", "shoot", "buffet", "blink", "cast", "spit"]);
 var SoundEngine = class {
@@ -236,7 +198,7 @@ var SoundEngine = class {
 	_loadSamples(ctx) {
 		if (this.loadingSamples) return;
 		this.loadingSamples = true;
-		const entries = Object.entries(SFX_URLS);
+		const entries = Object.entries({ ...SFX_URLS, ...VOICE_URLS });
 		for (const [key, url] of entries) decodeSfxAsset(ctx, url).then((buf) => {
 			if (this.ctx === ctx) this.samples.set(key, buf);
 		}).catch(() => {});
@@ -1859,202 +1821,33 @@ var SoundEngine = class {
 			});
 		}
 	}
-	/** One synthesized creature vocal (growl / grunt / cry) using a voice profile from ENEMY_VOICES. */
-	_voice(bus, p, o = {}) {
-		if (!bus || !this.ctx) return;
-		const ctx = this.ctx;
-		const t0 = ctx.currentTime + SCHEDULE_LOOKAHEAD + Math.max(0, o.delay ?? 0);
-		const slow = .68 + .32 * (this.world?.timeScale ?? 1);
-		const dur = Math.max(.08, (o.dur ?? p.dur) * (.9 + Math.random() * .2)) / slow;
-		const f = p.f * (o.pitch ?? 1) * slow * (.93 + Math.random() * .14);
-		const [c0, c1, c2] = o.contour ?? [.9, 1.12, .72];
-		const peakT = t0 + dur * (o.peakAt ?? .25);
-		const end = t0 + dur;
-		const stop = end + .06;
-		const nodes = [];
-		const mk = (n) => (nodes.push(n), n);
-		const pitchTo = (param, mul) => {
-			param.setValueAtTime(f * c0 * mul, t0);
-			param.linearRampToValueAtTime(f * c1 * mul, peakT);
-			param.exponentialRampToValueAtTime(Math.max(20, f * c2 * mul), end);
-		};
-		// throat: buzzing vocal folds + low rumble + breath, driven into distortion for grit
-		const throat = mk(ctx.createGain());
-		throat.gain.value = p.grit ?? 1.5;
-		const osc = mk(ctx.createOscillator());
-		osc.type = "sawtooth";
-		pitchTo(osc.frequency, 1);
-		osc.connect(throat);
-		let sub = null;
-		if (p.sub) {
-			sub = mk(ctx.createOscillator());
-			sub.type = "square";
-			pitchTo(sub.frequency, .5);
-			const sg = mk(ctx.createGain());
-			sg.gain.value = p.sub * .5;
-			sub.connect(sg);
-			sg.connect(throat);
-		}
-		let breath = null;
-		if (p.noise && this.noiseBuf) {
-			breath = mk(ctx.createBufferSource());
-			breath.buffer = this.noiseBuf;
-			breath.loop = true;
-			const ng = mk(ctx.createGain());
-			ng.gain.value = p.noise * 1.4;
-			breath.connect(ng);
-			ng.connect(throat);
-		}
-		let chain = throat;
-		if (this.shaper) {
-			const ws = mk(ctx.createWaveShaper());
-			ws.curve = this.shaper;
-			throat.connect(ws);
-			chain = ws;
-		}
-		// mouth: three resonances give each creature its own vowel / character
-		const mouth = mk(ctx.createGain());
-		const q = p.q ?? 5;
-		const shift = o.formShift ?? 1;
-		p.form.forEach((ff, i) => {
-			const bp = mk(ctx.createBiquadFilter());
-			bp.type = "bandpass";
-			bp.frequency.value = ff * shift;
-			bp.Q.value = q;
-			const g = mk(ctx.createGain());
-			g.gain.value = [1, .7, .4][i] * Math.sqrt(q) * 1.6;
-			chain.connect(bp);
-			bp.connect(g);
-			g.connect(mouth);
-		});
-		// growl: fast flutter in loudness
-		const depth = (p.raspDepth ?? 0) * (o.raspMul ?? 1);
-		const rasp = mk(ctx.createGain());
-		rasp.gain.value = 1 - depth * .5;
-		mouth.connect(rasp);
-		let lfo = null;
-		if (p.rasp && depth > 0) {
-			lfo = mk(ctx.createOscillator());
-			lfo.type = "triangle";
-			lfo.frequency.value = p.rasp * (.9 + Math.random() * .2);
-			const lg = mk(ctx.createGain());
-			lg.gain.value = depth * .5;
-			lfo.connect(lg);
-			lg.connect(rasp.gain);
-		}
-		const lp = mk(ctx.createBiquadFilter());
-		lp.type = "lowpass";
-		lp.frequency.value = p.lp ?? 5000;
-		rasp.connect(lp);
-		const env = mk(ctx.createGain());
-		// the synth runs hot, so it is scaled down to sit level with the recorded sounds
-		const vol = Math.min(1, o.vol ?? .8) * .5 * (o.gain ?? 1);
-		const atk = Math.min(dur * .4, o.attack ?? .025);
-		env.gain.setValueAtTime(0, t0);
-		env.gain.linearRampToValueAtTime(vol, t0 + atk);
-		env.gain.setValueAtTime(vol, t0 + Math.max(atk + .005, dur * (o.hold ?? .45)));
-		env.gain.exponentialRampToValueAtTime(.001, end);
-		env.gain.linearRampToValueAtTime(0, end + .02);
-		lp.connect(env);
-		env.connect(bus.input);
-		for (const src of [osc, sub, lfo]) if (src) {
-			src.start(t0);
-			src.stop(stop);
-		}
-		if (breath) {
-			breath.start(t0, Math.random() * 1.5);
-			breath.stop(stop);
-		}
-		osc.onended = () => {
-			for (const n of nodes) try {
-				n.disconnect();
-			} catch {}
-		};
-		this._extendBus(bus, stop);
-	}
-	/** The player's pain grunt: a random one of PLAYER_GRUNTS (hard hits can use the long ones), never the same twice in a row. */
-	playerGrunt(dmg = 10) {
-		if (!this._ok("grunt", .35)) return;
-		const pool = PLAYER_GRUNTS.map((g, i) => i).filter((i) => i !== this._lastGrunt && (!PLAYER_GRUNTS[i].big || dmg >= 15));
-		const i = pool[Math.floor(Math.random() * pool.length)];
-		this._lastGrunt = i;
-		const g = PLAYER_GRUNTS[i];
-		const o = this._out(null, .12, 1);
-		if (!o) return;
-		this._voice(o, g.v, {
-			...g.o,
-			pitch: .96 + Math.random() * .08,
-			vol: Math.min(1, .62 + dmg * .012),
-			delay: .02
-		});
-		if (g.breath) this._noise(o, {
-			dur: .28,
-			ftype: "bandpass",
-			f0: 1400,
-			f1: 700,
-			q: .8,
-			vol: g.breath * .5,
-			attack: .04,
-			delay: .02 + g.o.dur * .85
-		});
-	}
-	/** An enemy's own growl/grunt as it attacks (mood "attack") or its cry when hurt (mood "pain"). */
+	/** An enemy's own growl/grunt as it attacks (mood "attack") or its cry when hurt (mood "pain"): a random real recording. */
 	vocal(enemy, mood, kind = "") {
 		if (!enemy || enemy.parts?.head?.severed) return;
-		const p = ENEMY_VOICES[enemy.type] || ENEMY_VOICES.ghoul;
+		const v = ENEMY_VOICES[enemy.type] || ENEMY_VOICES.ghoul;
+		const pool = v && (mood === "pain" ? v.pain : v.attack);
+		if (!pool || !pool.length) return;
 		if (!this._ok("vox" + enemy.id, mood === "pain" ? .2 : .32)) return;
+		// random clip, but not the one this type just used
+		const last = (this._lastVox ||= {})[enemy.type + mood];
+		const choices = pool.length > 1 ? pool.filter((k) => k !== last) : pool;
+		const key = choices[Math.floor(Math.random() * choices.length)];
+		this._lastVox[enemy.type + mood] = key;
+		const t = ENEMY_VOICE_TUNING[enemy.type] || {};
 		const big = enemy.type === "fiend" || enemy.type === "juggernaut" || enemy.type === "sasquatch";
+		const heavy = mood === "attack" && !QUICK_ATTACKS.has(kind);
 		const o = this._out({
 			x: enemy.x,
 			y: enemy.y + (big ? 2 : 1.5) + (enemy.leapY || 0),
 			z: enemy.z
 		}, .3, .95);
-		if (!o) return;
-		let layer;
-		if (mood === "pain") {
-			this._voice(o, p, {
-				dur: p.painDur ?? .26,
-				pitch: p.painPitch ?? 1.45,
-				contour: [1.2, 1.4, .78],
-				peakAt: .12,
-				attack: .008,
-				hold: .22,
-				raspMul: p.painRasp ?? .6,
-				formShift: 1.08,
-				vol: .78,
-				gain: (p.gain ?? 1) * (p.painGain ?? 1)
-			});
-			layer = p.painLayer;
-		} else if (QUICK_ATTACKS.has(kind)) {
-			this._voice(o, p, {
-				dur: p.dur * .75,
-				contour: [.92, 1.16, .8],
-				peakAt: .3,
-				attack: .02,
-				vol: .72,
-				gain: p.gain
-			});
-			layer = p.layer;
-		} else {
-			this._voice(o, p, {
-				dur: p.dur * 1.35,
-				pitch: .92,
-				contour: [.8, 1.08, .62],
-				peakAt: .35,
-				attack: .05,
-				hold: .55,
-				formShift: .96,
-				vol: .86,
-				gain: p.gain
-			});
-			layer = p.layer;
-		}
-		if (layer) this._play(o, layer.key, {
-			vol: layer.vol,
-			rate: layer.rate,
-			dur: layer.dur ?? (mood === "pain" ? .4 : .6),
-			lowpass: layer.lowpass,
-			jitter: .07
+		this._play(o, key, {
+			vol: (t.vol ?? .8) * (heavy ? 1.08 : 1),
+			// heavy swings / charges sound a bit deeper and longer; quick strikes are cut short
+			rate: (t.rate ?? 1) * (heavy ? .93 : 1),
+			dur: mood === "pain" ? .7 : heavy ? 1.1 : .75,
+			lowpass: t.lowpass,
+			jitter: .06
 		});
 	}
 	alert(enemy) {

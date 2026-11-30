@@ -1,0 +1,85 @@
+# key<TAB>file   (sources + licenses: src/audio/CREDITS.md)
+pgrunt1	assets_src/voices/player/grunt1.wav
+pgrunt2	assets_src/voices/player/grunt2.wav
+pgrunt3	assets_src/voices/player/grunt3.wav
+pgrunt4	assets_src/voices/player/grunt4.wav
+pgrunt5	assets_src/voices/player/grunt5.wav
+pgrunt6	assets_src/voices/player/grunt6.wav
+pgrunt7	assets_src/voices/player/grunt7.wav
+pgrunt8	assets_src/voices/player/grunt8.wav
+pgrunt9	assets_src/voices/player/grunt9.wav
+pgrunt10	assets_src/voices/player/grunt10.wav
+pgrunt_hard1	assets_src/voices/player/hard1.wav
+pgrunt_hard2	assets_src/voices/player/hard2.wav
+pgrunt_hard3	assets_src/voices/player/hard3.wav
+pgrunt_hard4	assets_src/voices/player/hard4.wav
+# enemies: v_<type>_a<n> = attack growl, v_<type>_p<n> = hurt cry (3rd column = max seconds)
+v_ghoul_a1	assets_src/voices/enemies/ghoul_a1.wav	1.1
+v_ghoul_a2	assets_src/voices/enemies/ghoul_a2.wav	1.1
+v_ghoul_a3	assets_src/voices/enemies/ghoul_a3.wav	1.1
+v_ghoul_a4	assets_src/voices/enemies/ghoul_a4.wav	1.1
+v_ghoul_p1	assets_src/voices/enemies/ghoul_p1.wav	1.1
+v_ghoul_p2	assets_src/voices/enemies/ghoul_p2.wav	1.1
+v_ghoul_p3	assets_src/voices/enemies/ghoul_p3.wav	1.1
+v_knight_a1	assets_src/voices/enemies/knight_a1.wav	1.1
+v_knight_a2	assets_src/voices/enemies/knight_a2.wav	1.1
+v_knight_a3	assets_src/voices/enemies/knight_a3.wav	1.1
+v_knight_p1	assets_src/voices/enemies/knight_p1.wav	1.1
+v_knight_p2	assets_src/voices/enemies/knight_p2.wav	1.1
+v_knight_p3	assets_src/voices/enemies/knight_p3.wav	1.1
+v_archer_a1	assets_src/voices/enemies/archer_a1.wav	1.1
+v_archer_a2	assets_src/voices/enemies/archer_a2.wav	1.1
+v_archer_a3	assets_src/voices/enemies/archer_a3.wav	1.1
+v_archer_p1	assets_src/voices/enemies/archer_p1.wav	1.1
+v_archer_p2	assets_src/voices/enemies/archer_p2.wav	1.1
+v_archer_p3	assets_src/voices/enemies/archer_p3.wav	1.1
+v_fiend_a1	assets_src/voices/enemies/fiend_a1.wav	1.1
+v_fiend_a2	assets_src/voices/enemies/fiend_a2.wav	1.1
+v_fiend_a3	assets_src/voices/enemies/fiend_a3.wav	1.1
+v_fiend_p1	assets_src/voices/enemies/fiend_p1.wav	1.1
+v_fiend_p2	assets_src/voices/enemies/fiend_p2.wav	1.1
+v_fiend_p3	assets_src/voices/enemies/fiend_p3.wav	1.1
+v_stalker_a1	assets_src/voices/enemies/stalker_a1.wav	1.1
+v_stalker_a2	assets_src/voices/enemies/stalker_a2.wav	1.1
+v_stalker_a3	assets_src/voices/enemies/stalker_a3.wav	1.1
+v_stalker_a4	assets_src/voices/enemies/stalker_a4.wav	1.1
+v_stalker_p1	assets_src/voices/enemies/stalker_p1.wav	1.1
+v_stalker_p2	assets_src/voices/enemies/stalker_p2.wav	1.1
+v_stalker_p3	assets_src/voices/enemies/stalker_p3.wav	1.1
+v_warlock_a1	assets_src/voices/enemies/warlock_a1.wav	1.1
+v_warlock_a2	assets_src/voices/enemies/warlock_a2.wav	1.1
+v_warlock_a3	assets_src/voices/enemies/warlock_a3.wav	1.1
+v_warlock_p1	assets_src/voices/enemies/warlock_p1.wav	1.1
+v_warlock_p2	assets_src/voices/enemies/warlock_p2.wav	1.1
+v_warlock_p3	assets_src/voices/enemies/warlock_p3.wav	1.1
+v_juggernaut_a1	assets_src/voices/enemies/juggernaut_a1.wav	1.1
+v_juggernaut_a2	assets_src/voices/enemies/juggernaut_a2.wav	1.1
+v_juggernaut_a3	assets_src/voices/enemies/juggernaut_a3.wav	1.1
+v_juggernaut_p1	assets_src/voices/enemies/juggernaut_p1.wav	1.1
+v_juggernaut_p2	assets_src/voices/enemies/juggernaut_p2.wav	1.1
+v_juggernaut_p3	assets_src/voices/enemies/juggernaut_p3.wav	1.1
+v_gargoyle_a1	assets_src/voices/enemies/gargoyle_a1.wav	1.1
+v_gargoyle_a2	assets_src/voices/enemies/gargoyle_a2.wav	1.1
+v_gargoyle_a3	assets_src/voices/enemies/gargoyle_a3.wav	1.1
+v_gargoyle_p1	assets_src/voices/enemies/gargoyle_p1.wav	1.1
+v_gargoyle_p2	assets_src/voices/enemies/gargoyle_p2.wav	1.1
+v_gargoyle_p3	assets_src/voices/enemies/gargoyle_p3.wav	1.1
+v_wolf_a1	assets_src/voices/enemies/wolf_a1.wav	1.1
+v_wolf_a2	assets_src/voices/enemies/wolf_a2.wav	1.1
+v_wolf_a3	assets_src/voices/enemies/wolf_a3.wav	1.1
+v_wolf_p1	assets_src/voices/enemies/wolf_p1.wav	1.1
+v_wolf_p2	assets_src/voices/enemies/wolf_p2.wav	1.1
+v_wolf_p3	assets_src/voices/enemies/wolf_p3.wav	1.1
+v_owl_a1	assets_src/voices/enemies/owl_a1.wav	1.1
+v_owl_a2	assets_src/voices/enemies/owl_a2.wav	1.1
+v_owl_a3	assets_src/voices/enemies/owl_a3.wav	1.1
+v_owl_p1	assets_src/voices/enemies/owl_p1.wav	1.1
+v_owl_p2	assets_src/voices/enemies/owl_p2.wav	1.1
+v_owl_p3	assets_src/voices/enemies/owl_p3.wav	1.1
+v_sasquatch_a1	assets_src/voices/enemies/sasquatch_a1.wav	1.1
+v_sasquatch_a2	assets_src/voices/enemies/sasquatch_a2.wav	1.1
+v_sasquatch_a3	assets_src/voices/enemies/sasquatch_a3.wav	1.1
+v_sasquatch_a4	assets_src/voices/enemies/sasquatch_a4.wav	1.1
+v_sasquatch_p1	assets_src/voices/enemies/sasquatch_p1.wav	1.1
+v_sasquatch_p2	assets_src/voices/enemies/sasquatch_p2.wav	1.1
+v_sasquatch_p3	assets_src/voices/enemies/sasquatch_p3.wav	1.1
