@@ -1,0 +1,38 @@
+# Bloodkeep — project notes for Claude Code
+
+Browser 3D first-person shooter (Three.js + React for menus, custom physics — no game engine).
+Owner: Johnny. **He has no coding experience.** Give complete working code, make safe edits, explain in plain words, no jargon.
+
+## Rules
+- Work in small milestones: build one feature, check it works, then move on.
+- Keep it lean: do NOT add features, menus or abstractions that were not asked for.
+- Never break working controls, movement, shooting, enemies, physics or level layout.
+- Make a backup copy of `src/` before any big change.
+- Final output is ONE double-clickable HTML file (no server needed).
+
+## Build
+```
+npm install              # once
+node build.mjs --both    # writes bloodkeep.html, bloodkeep-greybox.html, bloodkeep-textured.html
+```
+Test by opening the HTML in Chrome. `GREYBOX_MODE` (src/config.js) is switched per build by `--both`:
+greybox = flat boxes (shows hitboxes), textured = full look. build.mjs only replaces that one line in config.js, so the PS1 panel in config.js is preserved.
+
+## Architecture (see ARCHITECTURE.md)
+- `src/game/*` = gameplay only (positions, hitboxes, states). `src/visuals.js` = the ONLY file with textures/meshes/shaders/effects. Game talks to visuals through `world.bus` events (`enemy:die`, `blood:splat`, ...). Only `App.js` imports visuals.js.
+- Key files: `game/world.js` (main loop, harpoon, shotgun, splats), `game/enemies.js` (per-type AI in ENEMY_AIS), `game/generator.js` (procedural levels), `game/rng.js` (Level class: grid, floor queries, obstacles, catwalks), `game/physics.js` (collision, raycast, LOS), `game/nav.js` (enemy pathing grid), `game/constants.js` (enemy defs, levels, shotgun config), `input/InputManager.js` (keyboard/mouse/controller), `components/*` (React menus/HUD), `audio/*`.
+- Floor queries: `floorAt` (ground only), `floorAtForY(x,z,feetY,step)` (includes catwalks/obstacle tops), `ceilAtForY`. Cell size = 4.5 m. Levels are built with `new Level(index, seed)`.
+
+## What exists
+- Level 1 castle ("Bloodkeep"), Level 2 "The Demon Forest" (huge trunks, canopy ceiling, wood walkways/ramps). Both procedurally generated (rooms/enemy placement mixed per run), key + gate flow.
+- Forest extras: huge walkable tree branches off the walkways; stumps/logs as cover. Castle: broken-wall cover chunks in big rooms. Cover = `obstacles` with `cover:true` (also blocked in nav grid; never block doors/walkways).
+- Enemies, each with a unique attack: castle (fiend, juggernaut, gargoyle, bone stalker [hides behind cover and sneaks], pyre warlock [stays put, doesn't chase], crypt ghoul [wanders until player is very close], etc.) and forest (wolf, owl, sasquatch). Large = fiend, juggernaut, sasquatch (gargoyle is flying/big-ish).
+- Shotgun holds max 8 shells; no ammo/health pickups (only the key). Harpoon: if an enemy arm is torn off, shotgun is refilled.
+- Harpoon: tether/swing/fling enemies; slam into wall/floor splats them; swinging an enemy into another kills both unless a large enemy is involved. Support-height handling keeps swung enemies on slopes/platforms (`_supportUnder` in world.js). Blood decals follow real surface height and tilt on slopes.
+- Level-select test buttons (mouse + controller), controller aim friction, controller button remapping in settings, scrollable menus.
+- PS1 look: control panel at top of `src/config.js` (PS1_STYLE, PixelSize, WobbleAmount, ColorBanding, FogDistance=65, FogColor); press **O** in game to toggle.
+- Minimap (line-drawn, only explored areas); no volume/pause icons on screen.
+
+## Testing tips
+- Headless logic tests: import `src/game/world.js` (`new GameWorld(seed)`, `w.loadLevel(n)`, `w.update(1/60, idleInput)`) and `src/game/rng.js` (`new Level(index, seed)`) in plain node scripts.
+- Browser tests: playwright + chromium against the built HTML; the page exposes `window.__bloodkeep` (world, renderer).

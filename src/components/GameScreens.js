@@ -1,0 +1,1150 @@
+import * as import_react from "react";
+import * as import_jsx_runtime from "react/jsx-runtime";
+import { MOUSE } from "three";
+import { ACTION_LABELS, ACTION_ORDER, PAD_ACTIONS, formatBindLabel } from "../game/settings.js";
+import { TitleLogo } from "./TitleLogo.js";
+// src/components/GameScreens.tsx
+function formatTime(sec) {
+	const total = Math.max(0, Math.floor(sec));
+	const m = Math.floor(total / 60);
+	const s = total % 60;
+	return `${m}:${String(s).padStart(2, "0")}`;
+}
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, muted, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, shadowsEnabled, summary, onStart, onResume, onRestart, onReturnTitle, onToggleMute, onAdjustMusicVolume, onToggleInvertY, onAdjustSens, onAdjustSensX, onAdjustSensY, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleShadows, onUiMove, onUiSelect }, ref) {
+	const showDownload = typeof window !== "undefined" && window.location.protocol !== "file:";
+	const downloadRef = (0, import_react.useRef)(null);
+	const settingsScrollRef = (0, import_react.useRef)(null);
+	const [settingsOpen, setSettingsOpen] = (0, import_react.useState)(false);
+	const [settingsTab, setSettingsTab] = (0, import_react.useState)("general");
+	const [capturingAction, setCapturingAction] = (0, import_react.useState)(null);
+	const [focusIdx, setFocusIdx] = (0, import_react.useState)(0);
+	const settingsOpenRef = (0, import_react.useRef)(settingsOpen);
+	settingsOpenRef.current = settingsOpen;
+	const settingsTabRef = (0, import_react.useRef)(settingsTab);
+	settingsTabRef.current = settingsTab;
+	const [padCol, setPadColState] = (0, import_react.useState)(false);
+	const padColRef = (0, import_react.useRef)(false);
+	const setPadCol = (v) => {
+		padColRef.current = v;
+		setPadColState(v);
+	};
+	const capturingRef = (0, import_react.useRef)(capturingAction);
+	capturingRef.current = capturingAction;
+	const focusRef = (0, import_react.useRef)(focusIdx);
+	const focusFromNavRef = (0, import_react.useRef)(false);
+	const setFocus = (0, import_react.useCallback)((next, playSound = false, fromNav = false) => {
+		if (next === focusRef.current) return;
+		focusFromNavRef.current = fromNav;
+		focusRef.current = next;
+		setFocusIdx(next);
+		if (playSound) onUiMove?.();
+	}, [onUiMove]);
+	(0, import_react.useEffect)(() => {
+		if (!settingsOpen || !focusFromNavRef.current) return;
+		focusFromNavRef.current = false;
+		const container = settingsScrollRef.current;
+		if (!container) return;
+		const row = container.querySelector(`[data-menu-row="${focusIdx}"]`);
+		if (row) row.scrollIntoView({
+			block: "nearest",
+			behavior: "smooth"
+		});
+		else if (focusIdx === 0) container.scrollTo({
+			top: 0,
+			behavior: "smooth"
+		});
+	}, [
+		focusIdx,
+		settingsOpen,
+		settingsTab
+	]);
+	const closeSettings = (0, import_react.useCallback)(() => {
+		setCapturingAction(null);
+		capturingRef.current = null;
+		onCapturingChange(false);
+		padColRef.current = false;
+		setPadColState(false);
+		setSettingsOpen(false);
+		settingsOpenRef.current = false;
+		focusRef.current = 0;
+		setFocusIdx(0);
+	}, [onCapturingChange]);
+	const openSettings = (0, import_react.useCallback)(() => {
+		setSettingsTab("general");
+		settingsTabRef.current = "general";
+		setSettingsOpen(true);
+		settingsOpenRef.current = true;
+		focusRef.current = 1;
+		setFocusIdx(1);
+	}, []);
+	const beginCapture = (0, import_react.useCallback)((action) => {
+		setCapturingAction(action);
+		capturingRef.current = action;
+		onCapturingChange(true);
+	}, [onCapturingChange]);
+	const endCapture = (0, import_react.useCallback)(() => {
+		setCapturingAction(null);
+		capturingRef.current = null;
+		onCapturingChange(false);
+	}, [onCapturingChange]);
+	(0, import_react.useEffect)(() => {
+		if (mode === "playing") {
+			if (settingsOpenRef.current) closeSettings();
+			return;
+		}
+		if ((mode === "dead" || mode === "won") && !showEndModal) return;
+		if (settingsOpenRef.current) closeSettings();
+		focusRef.current = 0;
+		setFocusIdx(0);
+		document.activeElement?.blur?.();
+	}, [
+		mode,
+		showEndModal,
+		closeSettings
+	]);
+	(0, import_react.useEffect)(() => {
+		if (!capturingAction) return;
+		const isPadCapture = capturingAction.startsWith("pad_");
+		let padTimer = 0;
+		let padCancel = 0;
+		if (isPadCapture) {
+			padCancel = window.setTimeout(() => endCapture(), 8000);
+			const held0 = /* @__PURE__ */ new Set();
+			const readPad = () => (navigator.getGamepads ? Array.from(navigator.getGamepads()).find((p) => p && p.connected) : null) || null;
+			const p0 = readPad();
+			if (p0) p0.buttons.forEach((b, i) => {
+				if (b.pressed) held0.add(i);
+			});
+			padTimer = window.setInterval(() => {
+				const p = readPad();
+				if (!p) return;
+				for (let i = 0; i < p.buttons.length; i++) {
+					const down = p.buttons[i].pressed || p.buttons[i].value > .5;
+					if (!down) held0.delete(i);
+					else if (!held0.has(i)) {
+						onSetBinding(capturingAction, "Pad" + i);
+						endCapture();
+						onUiSelect?.();
+						return;
+					}
+				}
+			}, 40);
+		}
+		const onKey = (ev) => {
+			ev.preventDefault();
+			ev.stopPropagation();
+			if (ev.code === "Escape") {
+				endCapture();
+				onUiMove?.();
+				return;
+			}
+			if (isPadCapture) return;
+			onSetBinding(capturingAction, ev.code);
+			endCapture();
+			onUiSelect?.();
+		};
+		const onMouse = (ev) => {
+			ev.preventDefault();
+			ev.stopPropagation();
+			if (isPadCapture) return;
+			if (ev.button >= 0 && ev.button <= 4) {
+				onSetBinding(capturingAction, `Mouse${ev.button}`);
+				endCapture();
+				onUiSelect?.();
+			}
+		};
+		const onCtx = (ev) => {
+			ev.preventDefault();
+		};
+		const timer = window.setTimeout(() => {
+			window.addEventListener("mousedown", onMouse, true);
+			window.addEventListener("contextmenu", onCtx, true);
+		}, 60);
+		window.addEventListener("keydown", onKey, true);
+		return () => {
+			window.clearTimeout(timer);
+			window.clearInterval(padTimer);
+			window.clearTimeout(padCancel);
+			window.removeEventListener("keydown", onKey, true);
+			window.removeEventListener("mousedown", onMouse, true);
+			window.removeEventListener("contextmenu", onCtx, true);
+		};
+	}, [
+		capturingAction,
+		endCapture,
+		onSetBinding,
+		onUiMove,
+		onUiSelect
+	]);
+	const propsRef = (0, import_react.useRef)({
+		mode,
+		showEndModal,
+		showDownload,
+		onStart,
+		onResume,
+		onRestart,
+		onReturnTitle,
+		onToggleMute,
+		onAdjustMusicVolume,
+		onToggleInvertY,
+		onAdjustSens,
+		onAdjustSensX,
+		onAdjustSensY,
+		onAdjustPadSens,
+		onResetBindings,
+		onToggleFullscreen,
+		onToggleShadows,
+		onUiMove,
+		onUiSelect
+	});
+	propsRef.current = {
+		mode,
+		showEndModal,
+		showDownload,
+		onStart,
+		onResume,
+		onRestart,
+		onReturnTitle,
+		onToggleMute,
+		onAdjustMusicVolume,
+		onToggleInvertY,
+		onAdjustSens,
+		onAdjustSensX,
+		onAdjustSensY,
+		onAdjustPadSens,
+		onResetBindings,
+		onToggleFullscreen,
+		onToggleShadows,
+		onUiMove,
+		onUiSelect
+	};
+	const generalBackIdx = showDownload ? 11 : 10;
+	const controlsResetIdx = ACTION_ORDER.length + 1;
+	const controlsBackIdx = ACTION_ORDER.length + 2;
+	(0, import_react.useImperativeHandle)(ref, () => ({
+		nav(dir) {
+			const p = propsRef.current;
+			if (p.mode === "playing") return;
+			if ((p.mode === "dead" || p.mode === "won") && !p.showEndModal) return;
+			if (capturingRef.current) return;
+			const cur = focusRef.current;
+			if (settingsOpenRef.current) {
+				const tab = settingsTabRef.current;
+				const maxIdx = tab === "general" ? p.showDownload ? 11 : 10 : ACTION_ORDER.length + 2;
+				if (dir === "left" || dir === "right") {
+					if (cur === 0) {
+						const nextTab = tab === "general" ? "controls" : "general";
+						setSettingsTab(nextTab);
+						settingsTabRef.current = nextTab;
+						padColRef.current = false;
+						setPadColState(false);
+						p.onUiMove?.();
+						return;
+					}
+					if (tab === "controls" && cur >= 1 && cur <= ACTION_ORDER.length) {
+						// controller / keyboard: switch between the key column and the gamepad column
+						const canPad = PAD_ACTIONS.includes(ACTION_ORDER[cur - 1]);
+						const want = dir === "right" && canPad;
+						if (want !== padColRef.current) {
+							setPadCol(want);
+							p.onUiMove?.();
+						}
+					}
+					if (tab === "general") {
+						const stepDir = dir === "right" ? 1 : -1;
+						if (cur === 1) {
+							p.onAdjustSens(stepDir > 0 ? 1.15 : .85);
+							p.onUiSelect?.();
+						} else if (cur === 2) {
+							p.onAdjustSensX(stepDir * .1);
+							p.onUiSelect?.();
+						} else if (cur === 3) {
+							p.onAdjustSensY(stepDir * .1);
+							p.onUiSelect?.();
+						} else if (cur === 4) {
+							p.onAdjustPadSens(stepDir * .1);
+							p.onUiSelect?.();
+						} else if (cur === 5) {
+							p.onToggleInvertY();
+							p.onUiSelect?.();
+						} else if (cur === 6) {
+							p.onToggleMute();
+							p.onUiSelect?.();
+						} else if (cur === 7) {
+							p.onAdjustMusicVolume(stepDir * .1);
+							p.onUiSelect?.();
+						} else if (cur === 8) {
+							p.onToggleShadows();
+							p.onUiSelect?.();
+						} else if (cur === 9) {
+							p.onToggleFullscreen();
+							p.onUiSelect?.();
+						}
+					}
+					return;
+				}
+				{
+					const nf = (cur + (dir === "down" ? 1 : -1) + (maxIdx + 1)) % (maxIdx + 1);
+					if (tab === "controls" && padColRef.current && !(nf >= 1 && nf <= ACTION_ORDER.length && PAD_ACTIONS.includes(ACTION_ORDER[nf - 1]))) setPadCol(false);
+					setFocus(nf, true, true);
+				}
+				return;
+			}
+			if (p.mode === "title") {
+				const step = dir === "left" || dir === "up" ? -1 : 1;
+				setFocus((cur + step + 4) % 4, true, true);
+				return;
+			}
+			if (p.mode === "paused") {
+				if (dir === "left" || dir === "right") {
+					if (cur === 2) setFocus(3, true);
+					else if (cur === 3) setFocus(2, true);
+					return;
+				}
+				if (dir === "up") {
+					if (cur === 0) setFocus(2, true);
+					else if (cur === 3) setFocus(1, true);
+					else setFocus(cur - 1, true);
+					return;
+				}
+				if (cur === 2 || cur === 3) setFocus(0, true);
+				else setFocus(cur + 1, true);
+				return;
+			}
+			setFocus(cur === 0 ? 1 : 0, true);
+		},
+		confirm() {
+			const p = propsRef.current;
+			if (p.mode === "playing") return;
+			if ((p.mode === "dead" || p.mode === "won") && !p.showEndModal) return;
+			if (capturingRef.current) return;
+			const cur = focusRef.current;
+			p.onUiSelect?.();
+			if (settingsOpenRef.current) {
+				const tab = settingsTabRef.current;
+				if (cur === 0) {
+					const nextTab = tab === "general" ? "controls" : "general";
+					setSettingsTab(nextTab);
+					settingsTabRef.current = nextTab;
+					return;
+				}
+				if (tab === "general") {
+					if (cur === 1) p.onAdjustSens(1.15);
+					else if (cur === 2) p.onAdjustSensX(.1);
+					else if (cur === 3) p.onAdjustSensY(.1);
+					else if (cur === 4) p.onAdjustPadSens(.1);
+					else if (cur === 5) p.onToggleInvertY();
+					else if (cur === 6) p.onToggleMute();
+					else if (cur === 7) p.onAdjustMusicVolume(.1);
+					else if (cur === 8) p.onToggleShadows();
+					else if (cur === 9) p.onToggleFullscreen();
+					else if (p.showDownload && cur === 10) downloadRef.current?.click();
+					else closeSettings();
+					return;
+				}
+				if (cur >= 1 && cur <= ACTION_ORDER.length) {
+					const act = ACTION_ORDER[cur - 1];
+					beginCapture(padColRef.current && PAD_ACTIONS.includes(act) ? "pad_" + act : act);
+					return;
+				}
+				if (cur === ACTION_ORDER.length + 1) {
+					p.onResetBindings();
+					return;
+				}
+				closeSettings();
+				return;
+			}
+			if (p.mode === "title") {
+				if (cur === 0) p.onStart();
+				else if (cur === 2) p.onStart(1);
+				else if (cur === 3) p.onStart(2);
+				else openSettings();
+				return;
+			}
+			if (p.mode === "paused") {
+				if (cur === 0) p.onResume();
+				else if (cur === 1) openSettings();
+				else if (cur === 2) p.onRestart();
+				else p.onReturnTitle();
+				return;
+			}
+			if (cur === 0) p.onRestart();
+			else p.onReturnTitle();
+		},
+		back() {
+			if (capturingRef.current) {
+				endCapture();
+				return true;
+			}
+			if (settingsOpenRef.current) {
+				propsRef.current.onUiSelect?.();
+				closeSettings();
+				return true;
+			}
+			return false;
+		}
+	}), [
+		beginCapture,
+		closeSettings,
+		endCapture,
+		openSettings,
+		setFocus
+	]);
+	if (mode === "playing") return null;
+	const preventNativeFocus = (e) => e.preventDefault();
+	if (settingsOpen && (mode === "title" || mode === "paused")) {
+		const sensPct = Math.round(sens / .0021 * 100);
+		const sensXPct = Math.round(sensX * 100);
+		const sensYPct = Math.round(sensY * 100);
+		const padPct = Math.round(padSensMult * 100);
+		const musicPct = Math.round(musicVolume * 100);
+		const rowCls = (idx, hasBorder = true) => `flex items-center justify-between py-2 px-3 transition-colors border ${focusIdx === idx ? "bg-[#261a14] border-[#e6b368]/80 text-[#f8e1b6]" : hasBorder ? "bg-transparent border-transparent border-b-[#251a14] text-[#cbb08b]" : "bg-transparent border-transparent text-[#cbb08b]"}`;
+		const stepBtnCls = (idx) => `cursor-pointer w-7 h-7 border font-bold transition-colors ${focusIdx === idx ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`;
+		const toggleBtnCls = (idx) => `cursor-pointer px-3 py-1 border tracking-[0.14em] transition-colors ${focusIdx === idx ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`;
+		return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+			className: "fixed inset-0 z-30 menu-scroll flex items-start sm:items-center justify-center bg-[#060403]/82 px-3 py-4 sm:px-4 sm:py-6 select-none",
+			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "my-auto w-full max-w-lg max-h-[calc(100dvh-2rem)] sm:max-h-[90dvh] flex flex-col bg-[#130d0b] border-2 border-[#594232] shadow-[0_20px_54px_rgba(0,0,0,0.95)] p-5 sm:p-6",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "shrink-0 flex items-center justify-between border-b border-[#34251c] pb-3 mb-4",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+							className: "font-display text-2xl font-bold tracking-[0.22em] text-[#f2d6a6]",
+							children: "SETTINGS"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "font-mono text-[10px] tracking-[0.16em] text-[#9b8068] uppercase",
+							children: mode === "title" ? "Main Menu" : "Paused"
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: `shrink-0 grid grid-cols-2 gap-2 mb-4 p-1 border transition-colors ${focusIdx === 0 ? "border-[#e6b368] bg-[#1e1511]" : "border-[#33241c] bg-[#0e0908]"}`,
+						onMouseEnter: () => setFocus(0, true),
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onClick: () => {
+								onUiSelect?.();
+								setSettingsTab("general");
+								settingsTabRef.current = "general";
+							},
+							className: `cursor-pointer py-2 font-mono text-[11px] font-bold tracking-[0.16em] uppercase transition-colors ${settingsTab === "general" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
+							children: "Sensitivity & General"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onClick: () => {
+								onUiSelect?.();
+								setSettingsTab("controls");
+								settingsTabRef.current = "controls";
+							},
+							className: `cursor-pointer py-2 font-mono text-[11px] font-bold tracking-[0.16em] uppercase transition-colors ${settingsTab === "controls" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
+							children: "Button Mapping"
+						})]
+					}),
+					settingsTab === "general" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						ref: settingsScrollRef,
+						className: "min-h-0 flex-1 space-y-1 menu-scroll pr-1.5 font-mono text-xs",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 1,
+								className: rowCls(1),
+								onMouseEnter: () => setFocus(1, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 1 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "MOUSE SENSITIVITY"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onClick: () => {
+												onUiSelect?.();
+												onAdjustSens(.85);
+											},
+											className: stepBtnCls(1),
+											children: "-"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "w-12 text-center tabular-nums",
+											children: [sensPct, "%"]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onClick: () => {
+												onUiSelect?.();
+												onAdjustSens(1.15);
+											},
+											className: stepBtnCls(1),
+											children: "+"
+										})
+									]
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 2,
+								className: rowCls(2),
+								onMouseEnter: () => setFocus(2, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 2 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "HORIZONTAL X SENS"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onClick: () => {
+												onUiSelect?.();
+												onAdjustSensX(-.1);
+											},
+											className: stepBtnCls(2),
+											children: "-"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "w-12 text-center tabular-nums",
+											children: [sensXPct, "%"]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onClick: () => {
+												onUiSelect?.();
+												onAdjustSensX(.1);
+											},
+											className: stepBtnCls(2),
+											children: "+"
+										})
+									]
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 3,
+								className: rowCls(3),
+								onMouseEnter: () => setFocus(3, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 3 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "VERTICAL Y SENS"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onClick: () => {
+												onUiSelect?.();
+												onAdjustSensY(-.1);
+											},
+											className: stepBtnCls(3),
+											children: "-"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "w-12 text-center tabular-nums",
+											children: [sensYPct, "%"]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onClick: () => {
+												onUiSelect?.();
+												onAdjustSensY(.1);
+											},
+											className: stepBtnCls(3),
+											children: "+"
+										})
+									]
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 4,
+								className: rowCls(4),
+								onMouseEnter: () => setFocus(4, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 4 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "GAMEPAD SENSITIVITY"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onClick: () => {
+												onUiSelect?.();
+												onAdjustPadSens(-.1);
+											},
+											className: stepBtnCls(4),
+											children: "-"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "w-12 text-center tabular-nums",
+											children: [padPct, "%"]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onClick: () => {
+												onUiSelect?.();
+												onAdjustPadSens(.1);
+											},
+											className: stepBtnCls(4),
+											children: "+"
+										})
+									]
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 5,
+								className: rowCls(5),
+								onMouseEnter: () => setFocus(5, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 5 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "INVERT Y AXIS"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									tabIndex: -1,
+									onMouseDown: preventNativeFocus,
+									onClick: () => {
+										onUiSelect?.();
+										onToggleInvertY();
+									},
+									className: toggleBtnCls(5),
+									children: invertY ? "ON" : "OFF"
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 6,
+								className: rowCls(6),
+								onMouseEnter: () => setFocus(6, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 6 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "AUDIO"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									tabIndex: -1,
+									onMouseDown: preventNativeFocus,
+									onClick: () => {
+										onUiSelect?.();
+										onToggleMute();
+									},
+									className: toggleBtnCls(6),
+									children: muted ? "MUTED" : "ON"
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 7,
+								className: rowCls(7),
+								onMouseEnter: () => setFocus(7, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 7 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "MUSIC VOLUME"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onClick: () => {
+												onUiSelect?.();
+												onAdjustMusicVolume(-.1);
+											},
+											className: stepBtnCls(7),
+											children: "-"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "w-12 text-center tabular-nums",
+											children: musicPct === 0 ? "OFF" : `${musicPct}%`
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onClick: () => {
+												onUiSelect?.();
+												onAdjustMusicVolume(.1);
+											},
+											className: stepBtnCls(7),
+											children: "+"
+										})
+									]
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 8,
+								className: rowCls(8),
+								onMouseEnter: () => setFocus(8, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 8 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "SHADOWS"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									tabIndex: -1,
+									onMouseDown: preventNativeFocus,
+									onClick: () => {
+										onUiSelect?.();
+										onToggleShadows();
+									},
+									className: toggleBtnCls(8),
+									children: shadowsEnabled ? "ON" : "OFF"
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 9,
+								className: rowCls(9, showDownload),
+								onMouseEnter: () => setFocus(9, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 9 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "FULLSCREEN"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									tabIndex: -1,
+									onMouseDown: preventNativeFocus,
+									onClick: () => {
+										onUiSelect?.();
+										onToggleFullscreen();
+									},
+									className: toggleBtnCls(9),
+									children: isFullscreen ? "ON" : "OFF"
+								})]
+							}),
+							showDownload && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 10,
+								className: rowCls(10, false),
+								onMouseEnter: () => setFocus(10, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 10 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "STANDALONE BUILD"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("a", {
+									ref: downloadRef,
+									tabIndex: -1,
+									href: "/bloodkeep.html",
+									download: "bloodkeep.html",
+									onMouseDown: preventNativeFocus,
+									onClick: () => onUiSelect?.(),
+									className: toggleBtnCls(10),
+									children: "DOWNLOAD HTML"
+								})]
+							})
+						]
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						ref: settingsScrollRef,
+						className: "min-h-0 flex-1 space-y-1 menu-scroll pr-1.5 font-mono text-xs",
+						children: [ACTION_ORDER.map((action, idx) => {
+							const rowIndex = idx + 1;
+							const isCapturing = capturingAction === action;
+							return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": rowIndex,
+								className: rowCls(rowIndex, idx < ACTION_ORDER.length - 1),
+								onMouseEnter: () => setFocus(rowIndex, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.1em] uppercase flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === rowIndex ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), ACTION_LABELS[action]]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "flex gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										tabIndex: -1,
+										onMouseDown: preventNativeFocus,
+										onClick: () => {
+											onUiSelect?.();
+											beginCapture(action);
+										},
+										className: `cursor-pointer min-w-[96px] px-3 py-1 border tracking-[0.14em] text-center transition-colors ${isCapturing ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : focusIdx === rowIndex && !padCol ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`,
+										children: isCapturing ? "PRESS KEY..." : formatBindLabel(bindings[action])
+									}), PAD_ACTIONS.includes(action) ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										tabIndex: -1,
+										onMouseDown: preventNativeFocus,
+										onClick: () => {
+											onUiSelect?.();
+											beginCapture("pad_" + action);
+										},
+										className: `cursor-pointer min-w-[96px] px-3 py-1 border tracking-[0.14em] text-center transition-colors ${capturingAction === "pad_" + action ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : focusIdx === rowIndex && padCol ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#1b1613] hover:bg-[#32231c] border-[#543e2f] text-[#c9b08a]"}`,
+										children: capturingAction === "pad_" + action ? "PRESS PAD..." : formatBindLabel(bindings["pad_" + action] || "")
+									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "min-w-[96px]" })]
+								})]
+							}, action);
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							"data-menu-row": controlsResetIdx,
+							className: "pt-2",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								tabIndex: -1,
+								onMouseDown: preventNativeFocus,
+								onMouseEnter: () => setFocus(controlsResetIdx, true),
+								onClick: () => {
+									onUiSelect?.();
+									onResetBindings();
+								},
+								className: `cursor-pointer w-full py-2 font-mono text-xs uppercase tracking-[0.18em] border transition-colors ${focusIdx === controlsResetIdx ? "bg-[#33221a] border-[#e6b368] text-[#f8e1b6]" : "bg-[#1c1410] hover:bg-[#2a1e18] border-[#4e3a2c] text-[#cbb08b]"}`,
+								children: [focusIdx === controlsResetIdx ? "▸ " : "", "Reset Default Bindings"]
+							})
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "shrink-0 mt-4 pt-3 border-t border-[#34251c]",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onMouseEnter: () => setFocus(settingsTab === "general" ? generalBackIdx : controlsBackIdx, true),
+							onClick: () => {
+								onUiSelect?.();
+								closeSettings();
+							},
+							className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.22em] uppercase border transition-all flex items-center justify-center gap-2 ${focusIdx === (settingsTab === "general" ? generalBackIdx : controlsBackIdx) ? "bg-[#991d17] text-[#f8e1b6] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] text-[#f8e1b6] border-[#c68f56]"}`,
+							children: [focusIdx === (settingsTab === "general" ? generalBackIdx : controlsBackIdx) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[#f3cb74]",
+								children: "▸"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Back" })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "mt-3 font-mono text-[10px] tracking-[0.12em] text-[#8d745d] text-center uppercase",
+							children: capturingAction ? capturingAction.startsWith("pad_") ? "Press a gamepad button · Esc or wait 8s to cancel" : "Press any key or mouse button · Esc to cancel" : "Arrows / WASD Navigate · Left/Right Adjust · Enter Select · Esc Back"
+						})]
+					})
+				]
+			})
+		});
+	}
+	if (mode === "title") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "fixed inset-0 z-20 menu-scroll flex flex-col items-center px-6 py-8 select-none",
+		style: { background: "radial-gradient(ellipse at 50% 46%, rgba(8, 5, 4, 0.06) 0%, rgba(7, 4, 3, 0.44) 68%, rgba(4, 2, 2, 0.78) 100%)" },
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "my-auto flex flex-col items-center",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TitleLogo, {}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "mt-10 flex flex-col sm:flex-row items-center gap-3.5",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					tabIndex: -1,
+					"data-start": "true",
+					onMouseDown: preventNativeFocus,
+					onMouseEnter: () => setFocus(0, true),
+					onClick: () => {
+						onUiSelect?.();
+						onStart();
+					},
+					className: `cursor-pointer font-display font-bold tracking-[0.24em] uppercase text-sm sm:text-base px-10 py-3.5 active:translate-y-px text-[#f8e1b6] border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === 0 ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#c68f56]"}`,
+					children: [focusIdx === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-[#f3cb74] text-xs",
+						children: "▸"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Enter Keep" })]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					tabIndex: -1,
+					onMouseDown: preventNativeFocus,
+					onMouseEnter: () => setFocus(1, true),
+					onClick: () => {
+						onUiSelect?.();
+						openSettings();
+					},
+					className: `cursor-pointer font-display font-bold tracking-[0.22em] uppercase text-sm sm:text-base px-8 py-3.5 active:translate-y-px border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === 1 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
+					children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-[#e6b368] text-xs",
+						children: "▸"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Settings" })]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					tabIndex: -1,
+					onMouseDown: preventNativeFocus,
+					onMouseEnter: () => setFocus(2, true),
+					onClick: () => {
+						onUiSelect?.();
+						onStart(1);
+					},
+					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === 2 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
+					children: "Test: Castle"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					tabIndex: -1,
+					onMouseDown: preventNativeFocus,
+					onMouseEnter: () => setFocus(3, true),
+					onClick: () => {
+						onUiSelect?.();
+						onStart(2);
+					},
+					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === 3 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
+					children: "Test: Forest"
+				})]
+			})]
+		})
+	});
+	if (mode === "paused") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "fixed inset-0 z-20 menu-scroll flex justify-center bg-[#060403]/72 px-4 py-6 select-none",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "my-auto w-full max-w-sm bg-[#130d0b] border-2 border-[#594232] shadow-[0_18px_48px_rgba(0,0,0,0.92)] p-7",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex items-center justify-between border-b border-[#34251c] pb-3.5 mb-5",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+					className: "font-display text-2xl font-bold tracking-[0.22em] text-[#f2d6a6]",
+					children: "PAUSED"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+					className: "font-mono text-[11px] tracking-[0.14em] text-[#9b8068] uppercase",
+					children: summary.chamber
+				})]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex flex-col gap-2.5",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						tabIndex: -1,
+						onMouseDown: preventNativeFocus,
+						onMouseEnter: () => setFocus(0, true),
+						onClick: () => {
+							onUiSelect?.();
+							onResume();
+						},
+						className: `cursor-pointer w-full py-3 text-[#f8e1b6] font-display font-bold text-sm tracking-[0.22em] uppercase border transition-all flex items-center justify-center gap-2 ${focusIdx === 0 ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#c68f56]"}`,
+						children: [focusIdx === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[#f3cb74] text-xs",
+							children: "▸"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Resume" })]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						tabIndex: -1,
+						onMouseDown: preventNativeFocus,
+						onMouseEnter: () => setFocus(1, true),
+						onClick: () => {
+							onUiSelect?.();
+							openSettings();
+						},
+						className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.22em] uppercase border transition-all flex items-center justify-center gap-2 ${focusIdx === 1 ? "bg-[#31221a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1f1612] hover:bg-[#2d201a] text-[#d9bc8c] border-[#4e3a2c]"}`,
+						children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[#e6b368]",
+							children: "▸"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Settings" })]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "grid grid-cols-2 gap-2.5",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onMouseEnter: () => setFocus(2, true),
+							onClick: () => {
+								onUiSelect?.();
+								onRestart();
+							},
+							className: `cursor-pointer py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 2 ? "bg-[#31221a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1f1612] hover:bg-[#2d201a] text-[#d9bc8c] border-[#4e3a2c]"}`,
+							children: [focusIdx === 2 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[#e6b368]",
+								children: "▸"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Restart" })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onMouseEnter: () => setFocus(3, true),
+							onClick: () => {
+								onUiSelect?.();
+								onReturnTitle();
+							},
+							className: `cursor-pointer py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 3 ? "bg-[#31221a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1f1612] hover:bg-[#2d201a] text-[#b89b74] border-[#4e3a2c]"}`,
+							children: [focusIdx === 3 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[#e6b368]",
+								children: "▸"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Title" })]
+						})]
+					})
+				]
+			})]
+		})
+	});
+	if (!showEndModal) return null;
+	if (mode === "dead") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "fixed inset-0 z-20 menu-scroll flex justify-center bg-[#180404]/78 px-4 py-6 select-none",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "my-auto w-full max-w-md bg-[#120909] border-2 border-[#781b16] shadow-[0_18px_50px_rgba(0,0,0,0.94)] p-8 text-center",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+					className: "font-display text-3xl sm:text-4xl font-black tracking-[0.22em] text-[#df362b]",
+					style: { textShadow: "0 3px 0 #260706" },
+					children: "YOU DIED"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+					className: "mt-2 font-mono text-xs tracking-[0.14em] text-[#9b786c] uppercase",
+					children: ["Fallen in ", summary.chamber]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "grid grid-cols-2 gap-3 my-6 py-4 border-y border-[#361715]",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "font-mono text-[10px] tracking-[0.18em] text-[#8d6d62]",
+						children: "SLAIN"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "font-display text-2xl font-bold tabular-nums text-[#f1d4a4] mt-0.5",
+						children: [
+							summary.kills,
+							" / ",
+							summary.total
+						]
+					})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "font-mono text-[10px] tracking-[0.18em] text-[#8d6d62]",
+						children: "TIME"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "font-display text-2xl font-bold tabular-nums text-[#f1d4a4] mt-0.5",
+						children: formatTime(summary.time)
+					})] })]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex flex-col gap-2.5",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						tabIndex: -1,
+						"data-start": "true",
+						onMouseDown: preventNativeFocus,
+						onMouseEnter: () => setFocus(0, true),
+						onClick: () => {
+							onUiSelect?.();
+							onRestart();
+						},
+						className: `cursor-pointer w-full py-3 text-[#f8e1b6] font-display font-bold text-sm tracking-[0.22em] uppercase border transition-all flex items-center justify-center gap-2 ${focusIdx === 0 ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#120909]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#c68f56]"}`,
+						children: [focusIdx === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[#f3cb74] text-xs",
+							children: "▸"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Rise Again" })]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						tabIndex: -1,
+						onMouseDown: preventNativeFocus,
+						onMouseEnter: () => setFocus(1, true),
+						onClick: () => {
+							onUiSelect?.();
+							onReturnTitle();
+						},
+						className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 1 ? "bg-[#2e1e1a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#120909]" : "bg-[#1b1210] hover:bg-[#2a1c19] text-[#b89b74] border-[#4a3428]"}`,
+						children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[#e6b368]",
+							children: "▸"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Title" })]
+					})]
+				})
+			]
+		})
+	});
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "fixed inset-0 z-20 menu-scroll flex justify-center bg-[#090705]/76 px-4 py-6 select-none",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "my-auto w-full max-w-md bg-[#140f0b] border-2 border-[#b48948] shadow-[0_18px_50px_rgba(0,0,0,0.94)] p-8 text-center",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+					className: "font-display text-3xl sm:text-4xl font-black tracking-[0.2em] text-[#f3cb74]",
+					style: { textShadow: "0 3px 0 #33210b" },
+					children: "THE GATE OPENS"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "mt-2 font-mono text-xs tracking-[0.14em] text-[#b89c74] uppercase",
+					children: "You escaped the Bloodkeep"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "grid grid-cols-3 gap-2 my-6 py-4 border-y border-[#3b2c1d]",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "font-mono text-[10px] tracking-[0.16em] text-[#9b8062]",
+							children: "TIME"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "font-display text-xl font-bold tabular-nums text-[#f5ddb1] mt-0.5",
+							children: formatTime(summary.time)
+						})] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "font-mono text-[10px] tracking-[0.16em] text-[#9b8062]",
+							children: "SLAIN"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "font-display text-xl font-bold tabular-nums text-[#f5ddb1] mt-0.5",
+							children: [
+								summary.kills,
+								"/",
+								summary.total
+							]
+						})] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "font-mono text-[10px] tracking-[0.16em] text-[#9b8062]",
+							children: "HEALTH"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "font-display text-xl font-bold tabular-nums text-[#f5ddb1] mt-0.5",
+							children: [Math.ceil(summary.health), "%"]
+						})] })
+					]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex flex-col gap-2.5",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						tabIndex: -1,
+						"data-start": "true",
+						onMouseDown: preventNativeFocus,
+						onMouseEnter: () => setFocus(0, true),
+						onClick: () => {
+							onUiSelect?.();
+							onRestart();
+						},
+						className: `cursor-pointer w-full py-3 text-[#f8e1b6] font-display font-bold text-sm tracking-[0.22em] uppercase border transition-all flex items-center justify-center gap-2 ${focusIdx === 0 ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#140f0b]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#c68f56]"}`,
+						children: [focusIdx === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[#f3cb74] text-xs",
+							children: "▸"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Play Again" })]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						tabIndex: -1,
+						onMouseDown: preventNativeFocus,
+						onMouseEnter: () => setFocus(1, true),
+						onClick: () => {
+							onUiSelect?.();
+							onReturnTitle();
+						},
+						className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 1 ? "bg-[#312319] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#140f0b]" : "bg-[#1c140f] hover:bg-[#2c2017] text-[#c2a47a] border-[#543f2d]"}`,
+						children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[#e6b368]",
+							children: "▸"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Title" })]
+					})]
+				})
+			]
+		})
+	});
+});
+
+export { formatTime, GameScreens };

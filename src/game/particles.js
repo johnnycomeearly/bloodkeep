@@ -1,0 +1,139 @@
+
+// src/game/particles.ts
+var MAX_PARTICLES = 1500;
+var ParticleSim = class {
+	constructor(level, bus, rng) {
+		this.count = 0;
+		this.x = new Float32Array(MAX_PARTICLES);
+		this.y = new Float32Array(MAX_PARTICLES);
+		this.z = new Float32Array(MAX_PARTICLES);
+		this.vx = new Float32Array(MAX_PARTICLES);
+		this.vy = new Float32Array(MAX_PARTICLES);
+		this.vz = new Float32Array(MAX_PARTICLES);
+		this.life = new Float32Array(MAX_PARTICLES);
+		this.maxLife = new Float32Array(MAX_PARTICLES);
+		this.size = new Float32Array(MAX_PARTICLES);
+		this.kind = new Uint8Array(MAX_PARTICLES);
+		this.level = level;
+		this.bus = bus;
+		this.rng = rng;
+	}
+	spawn(kind, x, y, z, vx, vy, vz, life, size) {
+		let idx = this.count;
+		if (idx >= 1500) idx = Math.floor(this.rng.float() * MAX_PARTICLES);
+		else this.count++;
+		this.x[idx] = x;
+		this.y[idx] = y;
+		this.z[idx] = z;
+		this.vx[idx] = vx;
+		this.vy[idx] = vy;
+		this.vz[idx] = vz;
+		this.life[idx] = life;
+		this.maxLife[idx] = life;
+		this.size[idx] = size;
+		this.kind[idx] = kind;
+	}
+	blood(x, y, z, dx, dy, dz, count, speed, spread) {
+		const rng = this.rng;
+		for (let i = 0; i < count; i++) {
+			const s = speed * rng.range(.42, 1.25);
+			this.spawn(0, x + rng.range(-.04, .04), y + rng.range(-.04, .04), z + rng.range(-.04, .04), dx * s + rng.range(-spread, spread), dy * s + rng.range(-spread * .25, spread * 1.25), dz * s + rng.range(-spread, spread), rng.range(.75, 2), rng.range(.065, .165));
+		}
+	}
+	bloodMist(x, y, z, dx, dy, dz, count, speed = 2, spread = 1.4) {
+		const rng = this.rng;
+		for (let i = 0; i < count; i++) {
+			const s = speed * rng.range(.3, 1);
+			this.spawn(3, x + rng.range(-.08, .08), y + rng.range(-.08, .08), z + rng.range(-.08, .08), dx * s + rng.range(-spread, spread), dy * s + rng.range(-.2, spread * .8), dz * s + rng.range(-spread, spread), rng.range(.35, .72), rng.range(.18, .34));
+		}
+	}
+	bloodClots(x, y, z, dx, dy, dz, count, speed = 4.6, spread = 2) {
+		const rng = this.rng;
+		for (let i = 0; i < count; i++) {
+			const s = speed * rng.range(.5, 1.2);
+			this.spawn(4, x + rng.range(-.05, .05), y + rng.range(-.05, .05), z + rng.range(-.05, .05), dx * s + rng.range(-spread, spread), dy * s + rng.range(.2, spread * 1.15), dz * s + rng.range(-spread, spread), rng.range(.9, 2.2), rng.range(.13, .24));
+		}
+	}
+	dust(x, y, z, nx, ny, nz, count) {
+		const rng = this.rng;
+		for (let i = 0; i < count; i++) this.spawn(1, x, y, z, nx * 1.2 + rng.range(-.8, .8), ny * 1.2 + rng.range(0, 1.2), nz * 1.2 + rng.range(-.8, .8), rng.range(.4, .9), rng.range(.15, .3));
+	}
+	sparks(x, y, z, nx, ny, nz, count) {
+		const rng = this.rng;
+		for (let i = 0; i < count; i++) this.spawn(2, x, y, z, nx * 3 + rng.range(-2, 2), ny * 3 + rng.range(0, 2), nz * 3 + rng.range(-2, 2), rng.range(.2, .5), .07);
+	}
+	update(dt) {
+		const level = this.level;
+		const rng = this.rng;
+		for (let i = 0; i < this.count;) {
+			let remove = false;
+			this.life[i] -= dt;
+			if (this.life[i] <= 0) remove = true;
+			else {
+				const k = this.kind[i];
+				if (k === 0) this.vy[i] -= 14.5 * dt;
+				else if (k === 4) this.vy[i] -= 18 * dt;
+				else if (k === 2) this.vy[i] -= 9 * dt;
+				else if (k === 3) {
+					const damp = Math.max(0, 1 - 4.2 * dt);
+					this.vx[i] *= damp;
+					this.vy[i] = this.vy[i] * damp - 1.2 * dt;
+					this.vz[i] *= damp;
+				} else {
+					const damp = Math.max(0, 1 - 2.5 * dt);
+					this.vx[i] *= damp;
+					this.vy[i] = this.vy[i] * damp + .4 * dt;
+					this.vz[i] *= damp;
+				}
+				const ox = this.x[i];
+				const oz = this.z[i];
+				const nx = ox + this.vx[i] * dt;
+				const ny = this.y[i] + this.vy[i] * dt;
+				const nz = oz + this.vz[i] * dt;
+				if (k === 0 || k === 4) {
+					const wall = level.castGrid(ox, oz, nx - ox, nz - oz, Math.hypot(nx - ox, nz - oz));
+					const floorH = level.floorAt(nx, nz);
+					if (wall) {
+						if (rng.float() < (k === 4 ? .82 : .58)) this.bus.emit("blood:wallsplat", {
+							x: ox + (nx - ox) * .98,
+							y: ny,
+							z: oz + (nz - oz) * .98,
+							nx: wall.nx,
+							nz: wall.nz,
+							size: this.size[i] * (k === 4 ? 6.8 : 5.4)
+						});
+						remove = true;
+					} else if (ny <= floorH) {
+						if (!level.isPitAt(nx, nz) && rng.float() < (k === 4 ? .85 : .52)) this.bus.emit("blood:splat", {
+							x: nx,
+							z: nz,
+							size: this.size[i] * rng.range(k === 4 ? 5.2 : 3.4, k === 4 ? 9.2 : 7.4)
+						});
+						remove = true;
+					} else if (ny >= level.ceilAt(nx, nz)) remove = true;
+				} else if (ny <= level.floorAt(nx, nz)) remove = true;
+				this.x[i] = nx;
+				this.y[i] = ny;
+				this.z[i] = nz;
+			}
+			if (remove) this._remove(i);
+			else i++;
+		}
+	}
+	_remove(idx) {
+		const last = --this.count;
+		if (idx === last) return;
+		this.x[idx] = this.x[last];
+		this.y[idx] = this.y[last];
+		this.z[idx] = this.z[last];
+		this.vx[idx] = this.vx[last];
+		this.vy[idx] = this.vy[last];
+		this.vz[idx] = this.vz[last];
+		this.life[idx] = this.life[last];
+		this.maxLife[idx] = this.maxLife[last];
+		this.size[idx] = this.size[last];
+		this.kind[idx] = this.kind[last];
+	}
+};
+
+export { MAX_PARTICLES, ParticleSim };

@@ -1,0 +1,469 @@
+import { CELL_SIZE, LEVEL_INFO } from "./constants.js";
+import { generateLevel } from "./generator.js";
+// src/game/rng.ts
+var Rng = class {
+	constructor(seed = 1) {
+		this.s = seed >>> 0;
+	}
+	next() {
+		let t = this.s += 1831565813;
+		t = Math.imul(t ^ t >>> 15, t | 1);
+		t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+		return ((t ^ t >>> 14) >>> 0) / 4294967296;
+	}
+	float() {
+		return this.next();
+	}
+	range(min, max) {
+		return min + (max - min) * this.next();
+	}
+	int(min, max) {
+		return Math.floor(this.range(min, max + 1));
+	}
+	sign() {
+		return this.next() < .5 ? -1 : 1;
+	}
+	pick(items) {
+		return items[Math.floor(this.next() * items.length)];
+	}
+};
+function slopeCode(dir) {
+	if (dir === "N") return 1;
+	if (dir === "S") return 2;
+	if (dir === "E") return 3;
+	if (dir === "W") return 4;
+	return 0;
+}
+var Level = class {
+	constructor(index = 1, seed = 1) {
+		this.index = index;
+		this.seed = seed;
+		this.info = LEVEL_INFO[index] || LEVEL_INFO[1];
+		this.size = 82;
+		this.cell = CELL_SIZE;
+		this.grid = /* @__PURE__ */ new Uint8Array(6724);
+		this.floorY = /* @__PURE__ */ new Float32Array(6724);
+		this.floorStartY = /* @__PURE__ */ new Float32Array(6724);
+		this.floorEndY = /* @__PURE__ */ new Float32Array(6724);
+		this.slopeDir = /* @__PURE__ */ new Uint8Array(6724);
+		this.isStairsCell = /* @__PURE__ */ new Uint8Array(6724);
+		this.ceil = /* @__PURE__ */ new Float32Array(6724);
+		this.outdoor = /* @__PURE__ */ new Uint8Array(6724);
+		this.pit = /* @__PURE__ */ new Uint8Array(6724);
+		this.theme = new Array(6724).fill("stone");
+		this.regionOf = new Array(6724).fill(null);
+		this.regions = [];
+		this.boneSpots = [];
+		this.forest = index === 2;
+		this.catwalks = [];
+		this.obstacles = [];
+		this.torches = [];
+		this.props = [];
+		this.enemySpawns = [];
+		this.pickupSpawns = [];
+		this.playerStart = {
+			x: 0,
+			y: 0,
+			z: 0,
+			yaw: 0
+		};
+		this.exit = {
+			x: 0,
+			y: 0,
+			z: 0,
+			cx: 0,
+			cz: 0,
+			nx: 0,
+			nz: 1
+		};
+		this.grid.fill(1);
+		this.ceil.fill(6);
+		this.floorY.fill(0);
+		this.floorStartY.fill(0);
+		this.floorEndY.fill(0);
+		this._build();
+	}
+	idx(cx, cz) {
+		return cz * this.size + cx;
+	}
+	inBounds(cx, cz) {
+		return cx >= 0 && cz >= 0 && cx < this.size && cz < this.size;
+	}
+	isSolid(cx, cz) {
+		if (!this.inBounds(cx, cz)) return true;
+		return this.grid[this.idx(cx, cz)] === 1;
+	}
+	isPit(cx, cz) {
+		if (!this.inBounds(cx, cz)) return false;
+		return this.pit[this.idx(cx, cz)] === 1;
+	}
+	isOutdoor(cx, cz) {
+		if (!this.inBounds(cx, cz)) return false;
+		return this.outdoor[this.idx(cx, cz)] === 1;
+	}
+	isOutdoorAt(x, z) {
+		const cx = Math.floor(x / this.cell);
+		const cz = Math.floor(z / this.cell);
+		return this.isOutdoor(cx, cz);
+	}
+	isPitAt(x, z) {
+		const cx = Math.floor(x / this.cell);
+		const cz = Math.floor(z / this.cell);
+		return this.isPit(cx, cz);
+	}
+	isSolidAt(x, z) {
+		return this.isSolid(Math.floor(x / this.cell), Math.floor(z / this.cell));
+	}
+	cellCenter(cx, cz) {
+		return {
+			x: (cx + .5) * this.cell,
+			z: (cz + .5) * this.cell
+		};
+	}
+	floorAtCell(cx, cz) {
+		if (!this.inBounds(cx, cz)) return 0;
+		return this.floorY[this.idx(cx, cz)];
+	}
+	floorAt(x, z) {
+		const cx = Math.floor(x / this.cell);
+		const cz = Math.floor(z / this.cell);
+		if (!this.inBounds(cx, cz)) return 0;
+		const i = this.idx(cx, cz);
+		const s = this.slopeDir[i];
+		if (s === 0) return this.floorY[i];
+		const y0 = this.floorStartY[i];
+		const y1 = this.floorEndY[i];
+		const fx = Math.max(0, Math.min(1, (x - cx * this.cell) / this.cell));
+		const fz = Math.max(0, Math.min(1, (z - cz * this.cell) / this.cell));
+		if (s === 1) return y0 + (y1 - y0) * (1 - fz);
+		if (s === 2) return y0 + (y1 - y0) * fz;
+		if (s === 3) return y0 + (y1 - y0) * fx;
+		if (s === 4) return y0 + (y1 - y0) * (1 - fx);
+		return this.floorY[i];
+	}
+	/**
+	* Top surface Y of a specific overhead catwalk / ramp at (x, z), or null if outside its footprint.
+	*/
+	catwalkTopAt(cw, x, z, pad = 0) {
+		if (x < cw.x0 - pad || x > cw.x1 + pad || z < cw.z0 - pad || z > cw.z1 + pad) return null;
+		if (cw.slope === 0) return cw.y0;
+		const fx = Math.max(0, Math.min(1, (x - cw.x0) / Math.max(.01, cw.x1 - cw.x0)));
+		const fz = Math.max(0, Math.min(1, (z - cw.z0) / Math.max(.01, cw.z1 - cw.z0)));
+		if (cw.slope === 1) return cw.y0 + (cw.y1 - cw.y0) * (1 - fz);
+		if (cw.slope === 2) return cw.y0 + (cw.y1 - cw.y0) * fz;
+		if (cw.slope === 3) return cw.y0 + (cw.y1 - cw.y0) * fx;
+		if (cw.slope === 4) return cw.y0 + (cw.y1 - cw.y0) * (1 - fx);
+		return cw.y0;
+	}
+	/**
+	* Height-aware walkable floor query supporting multi-story overhead catwalks, ramps, stairs, and obstacle tops.
+	*/
+	floorAtForY(x, z, feetY, stepHeight = .95) {
+		let best = this.floorAt(x, z);
+		for (let i = 0; i < this.catwalks.length; i++) {
+			const cw = this.catwalks[i];
+			const topY = this.catwalkTopAt(cw, x, z, .16);
+			if (topY !== null && topY <= feetY + stepHeight && topY > best) best = topY;
+		}
+		for (let i = 0; i < this.obstacles.length; i++) {
+			const ob = this.obstacles[i];
+			if (x >= ob.x0 - .15 && x <= ob.x1 + .15 && z >= ob.z0 - .15 && z <= ob.z1 + .15) {
+				if (ob.maxY <= feetY + stepHeight && ob.maxY > best) best = ob.maxY;
+			}
+		}
+		return best;
+	}
+	ceilAt(x, z) {
+		const cx = Math.floor(x / this.cell);
+		const cz = Math.floor(z / this.cell);
+		if (!this.inBounds(cx, cz)) return 6;
+		const i = this.idx(cx, cz);
+		if (this.outdoor[i] === 1) return 80;
+		return this.ceil[i];
+	}
+	/**
+	* Height-aware ceiling query that also checks undersides of overhead catwalks and aerial arch beams above feetY.
+	*/
+	ceilAtForY(x, z, feetY) {
+		let best = this.ceilAt(x, z);
+		for (let i = 0; i < this.catwalks.length; i++) {
+			const cw = this.catwalks[i];
+			const topY = this.catwalkTopAt(cw, x, z, .05);
+			if (topY === null) continue;
+			const botY = topY - cw.thickness;
+			if (botY >= feetY + .5 && botY < best) best = botY;
+		}
+		for (let i = 0; i < this.obstacles.length; i++) {
+			const ob = this.obstacles[i];
+			if (x >= ob.x0 - .05 && x <= ob.x1 + .05 && z >= ob.z0 - .05 && z <= ob.z1 + .05) {
+				if (ob.minY >= feetY + .5 && ob.minY < best) best = ob.minY;
+			}
+		}
+		return best;
+	}
+	wallTopAt(cx, cz) {
+		if (!this.inBounds(cx, cz)) return 6;
+		return this.ceil[this.idx(cx, cz)];
+	}
+	themeAt(cx, cz) {
+		if (!this.inBounds(cx, cz)) return "stone";
+		return this.theme[this.idx(cx, cz)];
+	}
+	regionAt(x, z) {
+		const cx = Math.floor(x / this.cell);
+		const cz = Math.floor(z / this.cell);
+		if (!this.inBounds(cx, cz)) return null;
+		const id = this.regionOf[this.idx(cx, cz)];
+		return this.regions.find((r) => r.id === id) || null;
+	}
+	getRegion(id) {
+		const found = this.regions.find((r) => r.id === id);
+		if (!found) throw new Error(`Unknown region: ${id}`);
+		return found;
+	}
+	_carveRegion(r) {
+		const baseFloor = r.floor ?? 0;
+		const endFloor = r.floorEnd ?? baseFloor;
+		const sCode = slopeCode(r.slope);
+		const isPitRegion = !!r.pit;
+		const pitY = r.pitFloor ?? -6;
+		for (let cz = r.z; cz < r.z + r.h; cz++) for (let cx = r.x; cx < r.x + r.w; cx++) {
+			if (!this.inBounds(cx, cz)) continue;
+			const i = this.idx(cx, cz);
+			this.grid[i] = 0;
+			this.ceil[i] = r.ceil;
+			this.theme[i] = r.theme;
+			this.regionOf[i] = r.id;
+			this.outdoor[i] = r.outdoor ? 1 : 0;
+			this.pit[i] = isPitRegion ? 1 : 0;
+			this.slopeDir[i] = sCode;
+			this.isStairsCell[i] = r.stairs ? 1 : 0;
+			if (isPitRegion) {
+				this.floorY[i] = pitY;
+				this.floorStartY[i] = pitY;
+				this.floorEndY[i] = pitY;
+			} else if (sCode === 1) {
+				const t0 = (r.z + r.h - (cz + 1)) / r.h;
+				const t1 = (r.z + r.h - cz) / r.h;
+				const y0 = baseFloor + (endFloor - baseFloor) * t0;
+				const y1 = baseFloor + (endFloor - baseFloor) * t1;
+				this.floorStartY[i] = y0;
+				this.floorEndY[i] = y1;
+				this.floorY[i] = (y0 + y1) * .5;
+			} else if (sCode === 2) {
+				const t0 = (cz - r.z) / r.h;
+				const t1 = (cz + 1 - r.z) / r.h;
+				const y0 = baseFloor + (endFloor - baseFloor) * t0;
+				const y1 = baseFloor + (endFloor - baseFloor) * t1;
+				this.floorStartY[i] = y0;
+				this.floorEndY[i] = y1;
+				this.floorY[i] = (y0 + y1) * .5;
+			} else if (sCode === 3) {
+				const t0 = (cx - r.x) / r.w;
+				const t1 = (cx + 1 - r.x) / r.w;
+				const y0 = baseFloor + (endFloor - baseFloor) * t0;
+				const y1 = baseFloor + (endFloor - baseFloor) * t1;
+				this.floorStartY[i] = y0;
+				this.floorEndY[i] = y1;
+				this.floorY[i] = (y0 + y1) * .5;
+			} else if (sCode === 4) {
+				const t0 = (r.x + r.w - (cx + 1)) / r.w;
+				const t1 = (r.x + r.w - cx) / r.w;
+				const y0 = baseFloor + (endFloor - baseFloor) * t0;
+				const y1 = baseFloor + (endFloor - baseFloor) * t1;
+				this.floorStartY[i] = y0;
+				this.floorEndY[i] = y1;
+				this.floorY[i] = (y0 + y1) * .5;
+			} else {
+				this.floorY[i] = baseFloor;
+				this.floorStartY[i] = baseFloor;
+				this.floorEndY[i] = baseFloor;
+			}
+		}
+		if (r.platforms) for (const plat of r.platforms) for (let cz = plat.z; cz < plat.z + plat.h; cz++) for (let cx = plat.x; cx < plat.x + plat.w; cx++) {
+			if (!this.inBounds(cx, cz)) continue;
+			const i = this.idx(cx, cz);
+			this.grid[i] = 0;
+			this.pit[i] = 0;
+			this.slopeDir[i] = 0;
+			this.isStairsCell[i] = 0;
+			this.floorY[i] = plat.y;
+			this.floorStartY[i] = plat.y;
+			this.floorEndY[i] = plat.y;
+			if (plat.theme) this.theme[i] = plat.theme;
+		}
+	}
+	_pillar(cx, cz) {
+		if (this.inBounds(cx, cz)) this.grid[this.idx(cx, cz)] = 1;
+	}
+	_build() {
+		const g = generateLevel(this.index, new Rng(this.seed));
+		this.gen = g;
+		this.regions = g.regions;
+		this.forest = g.forest;
+		for (const r of this.regions) this._carveRegion(r);
+		const cs = this.cell;
+		for (const spec of g.catwalks) this.catwalks.push({
+			id: spec.id,
+			x0: spec.cx0 * cs,
+			z0: spec.cz0 * cs,
+			x1: spec.cx1 * cs,
+			z1: spec.cz1 * cs,
+			y0: spec.y0,
+			y1: spec.y1 ?? spec.y0,
+			slope: slopeCode(spec.slope),
+			stairs: !!spec.stairs,
+			thickness: spec.thickness ?? .6,
+			railings: spec.railings !== false,
+			pillars: !!spec.pillars,
+			theme: spec.theme ?? "stone"
+		});
+		for (const ob of g.obstacles) this.obstacles.push({
+			id: ob.id,
+			kind: ob.kind,
+			cover: !!ob.cover,
+			x0: ob.cx0 * cs,
+			z0: ob.cz0 * cs,
+			x1: ob.cx1 * cs,
+			z1: ob.cz1 * cs,
+			minY: ob.minY,
+			maxY: ob.maxY,
+			theme: ob.theme ?? "stone"
+		});
+		for (const [px, pz] of g.pillars) this._pillar(px, pz);
+		const db = this.getRegion(g.startId);
+		const sx = (db.x + db.w * .5) * this.cell;
+		const sz = (db.z + db.h - .65) * this.cell;
+		this.playerStart = {
+			x: sx,
+			y: this.floorAt(sx, sz),
+			z: sz,
+			yaw: 0
+		};
+		const tr = this.getRegion(g.exitId);
+		const ex = (tr.x + tr.w * .5) * this.cell;
+		const ez = (tr.z + .15) * this.cell;
+		this.exit = {
+			x: ex,
+			y: this.floorAt(ex, ez),
+			z: ez,
+			cx: Math.floor(tr.x + tr.w * .5),
+			cz: tr.z,
+			nx: 0,
+			nz: 1
+		};
+		this.boneSpots = g.bones.map((b) => ({ x: b.cx * cs, z: b.cz * cs }));
+		this._placeTorches();
+		for (const b of g.braziers) {
+			const wx = b.cx * cs;
+			const wz = b.cz * cs;
+			const fy = b.y ?? this.floorAt(wx, wz);
+			this.torches.push({ x: wx, y: fy + 1.35, z: wz, nx: 0, nz: 0, color: g.forest ? [.8, .95, .55] : [1, .62, .25], intensity: 1.3, brazier: true, baseY: fy });
+		}
+		for (const p of g.props) this.props.push({ kind: p.kind, x: p.cx * cs, z: p.cz * cs, y: this.floorAt(p.cx * cs, p.cz * cs), rot: p.rot, solid: p.solid, w: p.w, d: p.d });
+		for (const e of g.spawns) this.enemySpawns.push({ type: e.type, x: e.cx * cs, y: e.y, z: e.cz * cs, yaw: e.yaw });
+		for (const k of g.pickups) this.pickupSpawns.push({ kind: k.kind, x: k.cx * cs, y: k.y, z: k.cz * cs });
+	}
+	_placeTorches() {
+		const dirs = [
+			[1, 0],
+			[-1, 0],
+			[0, 1],
+			[0, -1]
+		];
+		for (const r of this.regions) {
+			if (r.pit) continue;
+			const step = r.outdoor ? 6 : 4;
+			const color = r.theme === "forest" ? [.8, .95, .55] : r.theme === "crypt" ? [
+				.7,
+				.95,
+				.72
+			] : r.theme === "blood" ? [
+				1,
+				.52,
+				.24
+			] : [
+				1,
+				.65,
+				.3
+			];
+			for (let cz = r.z; cz < r.z + r.h; cz++) for (let cx = r.x; cx < r.x + r.w; cx++) {
+				if (this.isSolid(cx, cz) || this.isPit(cx, cz)) continue;
+				if ((cx + cz) % step !== 0) continue;
+				const floor = this.floorAtCell(cx, cz);
+				for (const [dx, dz] of dirs) {
+					if (!this.isSolid(cx + dx, cz + dz)) continue;
+					const tx = (cx + .5 + dx * .44) * this.cell;
+					const tz = (cz + .5 + dz * .44) * this.cell;
+					const ty = floor + (r.outdoor ? 2.9 : 2.45);
+					if (!this.torches.some((t) => Math.hypot(t.x - tx, t.z - tz) < 11.5)) this.torches.push({
+						x: tx,
+						y: ty,
+						z: tz,
+						nx: -dx,
+						nz: -dz,
+						color,
+						intensity: r.outdoor ? 1.2 : 1
+					});
+					break;
+				}
+			}
+		}
+	}
+	/**
+	* 2D DDA raycast against solid walls (grid === 1).
+	*/
+	castGrid(ox, oz, dx, dz, maxDist) {
+		const len = Math.hypot(dx, dz);
+		if (len < 1e-8) return null;
+		dx /= len;
+		dz /= len;
+		const cs = this.cell;
+		let cx = Math.floor(ox / cs);
+		let cz = Math.floor(oz / cs);
+		const stepX = dx > 0 ? 1 : -1;
+		const stepZ = dz > 0 ? 1 : -1;
+		const tDeltaX = dx !== 0 ? Math.abs(cs / dx) : 1e9;
+		const tDeltaZ = dz !== 0 ? Math.abs(cs / dz) : 1e9;
+		let tMaxX = dx !== 0 ? ((cx + (dx > 0 ? 1 : 0)) * cs - ox) / dx : 1e9;
+		let tMaxZ = dz !== 0 ? ((cz + (dz > 0 ? 1 : 0)) * cs - oz) / dz : 1e9;
+		let t = 0;
+		let nx = 0;
+		let nz = 0;
+		for (let i = 0; i < 160; i++) {
+			if (tMaxX < tMaxZ) {
+				t = tMaxX;
+				tMaxX += tDeltaX;
+				cx += stepX;
+				nx = -stepX;
+				nz = 0;
+			} else {
+				t = tMaxZ;
+				tMaxZ += tDeltaZ;
+				cz += stepZ;
+				nx = 0;
+				nz = -stepZ;
+			}
+			if (t > maxDist) return null;
+			if (this.isSolid(cx, cz)) return {
+				t,
+				x: ox + dx * t,
+				z: oz + dz * t,
+				nx,
+				nz,
+				cx,
+				cz
+			};
+		}
+		return null;
+	}
+	lineClear(x1, z1, x2, z2) {
+		const dx = x2 - x1;
+		const dz = z2 - z1;
+		const d = Math.hypot(dx, dz);
+		if (d < .05) return true;
+		return !this.castGrid(x1, z1, dx, dz, d - .15);
+	}
+};
+
+export { Rng, slopeCode, Level };

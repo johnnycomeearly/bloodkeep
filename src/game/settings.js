@@ -1,0 +1,385 @@
+import { Audio } from "three";
+import { Shotgun } from "./weapon.js";
+// src/game/settings.ts
+var ACTION_ORDER = [
+	"forward",
+	"backward",
+	"left",
+	"right",
+	"fire",
+	"harpoon",
+	"fly",
+	"execute",
+	"sword",
+	"disengage",
+	"pause",
+	"mute"
+];
+var PAD_ACTIONS = [
+	"fire",
+	"harpoon",
+	"fly",
+	"execute",
+	"sword",
+	"disengage",
+	"pause",
+	"mute"
+];
+var PAD_KEYS = PAD_ACTIONS.map((a) => "pad_" + a);
+var ALL_BIND_KEYS = [...ACTION_ORDER, ...PAD_KEYS];
+var ACTION_LABELS = {
+	forward: "Move Forward",
+	backward: "Move Backward",
+	left: "Strafe Left",
+	right: "Strafe Right",
+	fire: "Fire Shotgun",
+	harpoon: "Fire Harpoon",
+	fly: "Fly (Hold)",
+	execute: "Execute / Assassinate",
+	sword: "Sword Swing / Block",
+	disengage: "Release Harpoon",
+	pause: "Pause",
+	mute: "Toggle Audio"
+};
+var DEFAULT_BINDINGS = {
+	forward: "KeyW",
+	backward: "KeyS",
+	left: "KeyA",
+	right: "KeyD",
+	fire: "Mouse0",
+	harpoon: "Mouse2",
+	fly: "ShiftLeft",
+	execute: "KeyQ",
+	sword: "KeyE",
+	disengage: "KeyB",
+	pause: "KeyP",
+	mute: "KeyM",
+	pad_fire: "Pad7",
+	pad_harpoon: "Pad5",
+	pad_fly: "Pad6",
+	pad_execute: "Pad11",
+	pad_sword: "Pad4",
+	pad_disengage: "Pad1",
+	pad_pause: "Pad9",
+	pad_mute: "Pad10"
+};
+function padIndexOf(code) {
+	const n = typeof code === "string" && code.startsWith("Pad") ? Number(code.slice(3)) : -1;
+	return Number.isInteger(n) ? n : -1;
+}
+var PAD_NAMES = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "BACK", "START", "L3", "R3", "D-UP", "D-DOWN", "D-LEFT", "D-RIGHT", "HOME"];
+function formatBindLabel(code) {
+	if (code.startsWith("Pad")) return "PAD " + (PAD_NAMES[padIndexOf(code)] ?? code.slice(3));
+	if (code === "Mouse0") return "LMB";
+	if (code === "Mouse1") return "MMB";
+	if (code === "Mouse2") return "RMB";
+	if (code === "Mouse3") return "MB4";
+	if (code === "Mouse4") return "MB5";
+	if (code === "Space") return "SPACE";
+	if (code === "ShiftLeft" || code === "ShiftRight") return "SHIFT";
+	if (code === "ControlLeft" || code === "ControlRight") return "CTRL";
+	if (code === "AltLeft" || code === "AltRight") return "ALT";
+	if (code === "Escape") return "ESC";
+	if (code === "Tab") return "TAB";
+	if (code === "Enter") return "ENTER";
+	if (code === "Backspace") return "BKSP";
+	if (code.startsWith("Key")) return code.slice(3).toUpperCase();
+	if (code.startsWith("Digit")) return code.slice(5);
+	if (code.startsWith("Arrow")) return code.slice(5).toUpperCase();
+	return code.toUpperCase();
+}
+var STORAGE_KEY = "bloodkeep.settings.v1";
+var WINDOW_NAME_PREFIX = "__bloodkeep_settings__:";
+var COOKIE_NAME = "bloodkeep_settings";
+var IDB_NAME = "bloodkeep-settings-db";
+var IDB_STORE = "settings";
+var IDB_KEY = "player";
+function defaultSettings() {
+	return {
+		sens: .0021,
+		sensX: 1,
+		sensY: 1,
+		padSensMult: 1,
+		invertY: false,
+		muted: false,
+		musicVolume: .75,
+		shadowsEnabled: true,
+		bindings: { ...DEFAULT_BINDINGS }
+	};
+}
+function clamp$1(v, lo, hi) {
+	return Math.max(lo, Math.min(hi, v));
+}
+function sanitize(raw, base = defaultSettings()) {
+	if (!raw || typeof raw !== "object") return base;
+	const obj = raw;
+	const out = {
+		...base,
+		bindings: { ...base.bindings }
+	};
+	if (typeof obj.sens === "number" && Number.isFinite(obj.sens)) out.sens = clamp$1(obj.sens, 5e-4, .008);
+	if (typeof obj.sensX === "number" && Number.isFinite(obj.sensX)) out.sensX = clamp$1(Math.round(obj.sensX * 20) / 20, .4, 2);
+	if (typeof obj.sensY === "number" && Number.isFinite(obj.sensY)) out.sensY = clamp$1(Math.round(obj.sensY * 20) / 20, .4, 2);
+	if (typeof obj.padSensMult === "number" && Number.isFinite(obj.padSensMult)) out.padSensMult = clamp$1(Math.round(obj.padSensMult * 20) / 20, .4, 2.2);
+	if (typeof obj.invertY === "boolean") out.invertY = obj.invertY;
+	if (typeof obj.muted === "boolean") out.muted = obj.muted;
+	if (typeof obj.musicVolume === "number" && Number.isFinite(obj.musicVolume)) out.musicVolume = clamp$1(Math.round(obj.musicVolume * 20) / 20, 0, 1);
+	if (typeof obj.shadowsEnabled === "boolean") out.shadowsEnabled = obj.shadowsEnabled;
+	if (obj.bindings && typeof obj.bindings === "object") {
+		const rawB = obj.bindings;
+		for (const action of ALL_BIND_KEYS) {
+			const val = rawB[action] ?? (action === "harpoon" ? rawB.shield : void 0);
+			if (typeof val === "string" && val.length > 0 && val.length <= 24) out.bindings[action] = val;
+		}
+	}
+	return out;
+}
+function readLegacyLocalStorage(base) {
+	if (typeof localStorage === "undefined") return {
+		found: false,
+		settings: base
+	};
+	try {
+		let found = false;
+		const out = {
+			...base,
+			bindings: { ...base.bindings }
+		};
+		const inv = localStorage.getItem("bloodkeep.invertY");
+		if (inv === "0" || inv === "1") {
+			out.invertY = inv === "1";
+			found = true;
+		}
+		const sens = Number(localStorage.getItem("bloodkeep.sens"));
+		if (Number.isFinite(sens) && sens >= 5e-4 && sens <= .008) {
+			out.sens = sens;
+			found = true;
+		}
+		const sensX = Number(localStorage.getItem("bloodkeep.sensX"));
+		if (Number.isFinite(sensX) && sensX >= .4 && sensX <= 2) {
+			out.sensX = sensX;
+			found = true;
+		}
+		const sensY = Number(localStorage.getItem("bloodkeep.sensY"));
+		if (Number.isFinite(sensY) && sensY >= .4 && sensY <= 2) {
+			out.sensY = sensY;
+			found = true;
+		}
+		const padSens = Number(localStorage.getItem("bloodkeep.padSensMult"));
+		if (Number.isFinite(padSens) && padSens >= .4 && padSens <= 2.2) {
+			out.padSensMult = padSens;
+			found = true;
+		}
+		const muted = localStorage.getItem("bloodkeep.muted");
+		if (muted === "0" || muted === "1") {
+			out.muted = muted === "1";
+			found = true;
+		}
+		const shadows = localStorage.getItem("bloodkeep.shadows");
+		if (shadows === "0" || shadows === "1") {
+			out.shadowsEnabled = shadows !== "0";
+			found = true;
+		}
+		const rawBinds = localStorage.getItem("bloodkeep.bindings");
+		if (rawBinds) {
+			const parsed = JSON.parse(rawBinds);
+			for (const action of ALL_BIND_KEYS) {
+				const val = parsed[action];
+				if (typeof val === "string" && val.length > 0 && val.length <= 24) {
+					out.bindings[action] = val;
+					found = true;
+				}
+			}
+		}
+		return {
+			found,
+			settings: out
+		};
+	} catch {
+		return {
+			found: false,
+			settings: base
+		};
+	}
+}
+function readCookie() {
+	if (typeof document === "undefined" || !document.cookie) return null;
+	try {
+		const parts = document.cookie.split(";");
+		for (const part of parts) {
+			const idx = part.indexOf("=");
+			if (idx === -1) continue;
+			if (part.slice(0, idx).trim() === COOKIE_NAME) return JSON.parse(decodeURIComponent(part.slice(idx + 1).trim()));
+		}
+	} catch {}
+	return null;
+}
+function writeCookie(settings) {
+	if (typeof document === "undefined" || typeof window === "undefined") return;
+	if (window.location.protocol === "file:") return;
+	try {
+		const encoded = encodeURIComponent(JSON.stringify(settings));
+		document.cookie = `${COOKIE_NAME}=${encoded}; max-age=31536000; path=/; SameSite=Lax`;
+	} catch {}
+}
+function readWindowName() {
+	if (typeof window === "undefined") return null;
+	try {
+		if (typeof window.name === "string" && window.name.startsWith(WINDOW_NAME_PREFIX)) return JSON.parse(window.name.slice(23));
+	} catch {}
+	return null;
+}
+function writeWindowName(settings) {
+	if (typeof window === "undefined") return;
+	try {
+		window.name = WINDOW_NAME_PREFIX + JSON.stringify(settings);
+	} catch {}
+}
+function openSettingsDb() {
+	if (typeof indexedDB === "undefined") return Promise.resolve(null);
+	return new Promise((resolve) => {
+		try {
+			const req = indexedDB.open(IDB_NAME, 1);
+			req.onupgradeneeded = () => {
+				const db = req.result;
+				if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+			};
+			req.onsuccess = () => resolve(req.result);
+			req.onerror = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+}
+async function readIndexedDb() {
+	const db = await openSettingsDb();
+	if (!db) return null;
+	return new Promise((resolve) => {
+		try {
+			const req = db.transaction(IDB_STORE, "readonly").objectStore(IDB_STORE).get(IDB_KEY);
+			req.onsuccess = () => {
+				db.close();
+				resolve(req.result ?? null);
+			};
+			req.onerror = () => {
+				db.close();
+				resolve(null);
+			};
+		} catch {
+			db.close();
+			resolve(null);
+		}
+	});
+}
+async function writeIndexedDb(settings) {
+	const db = await openSettingsDb();
+	if (!db) return;
+	return new Promise((resolve) => {
+		try {
+			const tx = db.transaction(IDB_STORE, "readwrite");
+			tx.objectStore(IDB_STORE).put(settings, IDB_KEY);
+			tx.oncomplete = () => {
+				db.close();
+				resolve();
+			};
+			tx.onerror = () => {
+				db.close();
+				resolve();
+			};
+		} catch {
+			db.close();
+			resolve();
+		}
+	});
+}
+var cachedSettings = null;
+var loadedFromSyncStore = false;
+function loadSettingsSync() {
+	if (cachedSettings) return {
+		...cachedSettings,
+		bindings: { ...cachedSettings.bindings }
+	};
+	let settings = defaultSettings();
+	let found = false;
+	if (typeof localStorage !== "undefined") try {
+		const raw = localStorage.getItem(STORAGE_KEY);
+		if (raw) {
+			settings = sanitize(JSON.parse(raw), settings);
+			found = true;
+		}
+	} catch {}
+	if (!found) {
+		const legacy = readLegacyLocalStorage(settings);
+		if (legacy.found) {
+			settings = legacy.settings;
+			found = true;
+		}
+	}
+	if (!found) {
+		const ck = readCookie();
+		if (ck) {
+			settings = sanitize(ck, settings);
+			found = true;
+		}
+	}
+	if (!found) {
+		const wn = readWindowName();
+		if (wn) {
+			settings = sanitize(wn, settings);
+			found = true;
+		}
+	}
+	loadedFromSyncStore = found;
+	cachedSettings = settings;
+	return {
+		...settings,
+		bindings: { ...settings.bindings }
+	};
+}
+async function hydrateSettingsFromIndexedDb() {
+	if (loadedFromSyncStore) return null;
+	const raw = await readIndexedDb();
+	if (!raw) return null;
+	const restored = sanitize(raw, defaultSettings());
+	cachedSettings = restored;
+	loadedFromSyncStore = true;
+	saveSettings(restored);
+	return {
+		...restored,
+		bindings: { ...restored.bindings }
+	};
+}
+function saveSettings(partial) {
+	const current = loadSettingsSync();
+	const next = sanitize({
+		...current,
+		...partial,
+		bindings: partial.bindings ? {
+			...current.bindings,
+			...partial.bindings
+		} : current.bindings
+	}, current);
+	cachedSettings = next;
+	loadedFromSyncStore = true;
+	if (typeof localStorage !== "undefined") try {
+		localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+		localStorage.setItem("bloodkeep.sens", String(next.sens));
+		localStorage.setItem("bloodkeep.sensX", String(next.sensX));
+		localStorage.setItem("bloodkeep.sensY", String(next.sensY));
+		localStorage.setItem("bloodkeep.padSensMult", String(next.padSensMult));
+		localStorage.setItem("bloodkeep.invertY", next.invertY ? "1" : "0");
+		localStorage.setItem("bloodkeep.muted", next.muted ? "1" : "0");
+		localStorage.setItem("bloodkeep.musicVolume", String(next.musicVolume));
+		localStorage.setItem("bloodkeep.shadows", next.shadowsEnabled ? "1" : "0");
+		localStorage.setItem("bloodkeep.bindings", JSON.stringify(next.bindings));
+	} catch {}
+	writeCookie(next);
+	writeWindowName(next);
+	writeIndexedDb(next);
+	return {
+		...next,
+		bindings: { ...next.bindings }
+	};
+}
+
+export { ACTION_ORDER, PAD_ACTIONS, PAD_KEYS, ALL_BIND_KEYS, ACTION_LABELS, DEFAULT_BINDINGS, padIndexOf, PAD_NAMES, formatBindLabel, STORAGE_KEY, WINDOW_NAME_PREFIX, COOKIE_NAME, IDB_NAME, IDB_STORE, IDB_KEY, defaultSettings, clamp$1, sanitize, readLegacyLocalStorage, readCookie, writeCookie, readWindowName, writeWindowName, openSettingsDb, readIndexedDb, writeIndexedDb, cachedSettings, loadedFromSyncStore, loadSettingsSync, hydrateSettingsFromIndexedDb, saveSettings };

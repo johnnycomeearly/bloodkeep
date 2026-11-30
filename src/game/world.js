@@ -1,0 +1,2099 @@
+import { ENEMY_SCALE, FLYERS, HARPOON_CFG, MAX_LEVEL, PAIN_THRESHOLD, PART_NAMES, PLAYER_CFG, SHOTGUN_CFG } from "./constants.js";
+import { EventBus } from "./events.js";
+import { Level, Rng } from "./rng.js";
+import { Physics } from "./physics.js";
+import { NavGrid } from "./nav.js";
+import { ParticleSim } from "./particles.js";
+import { GibSim } from "./gibs.js";
+import { Player } from "./player.js";
+import { Shotgun } from "./weapon.js";
+import { ProjectileSim } from "./projectiles.js";
+import { PropSim } from "./props.js";
+import { ExecutionSystem } from "./execution.js";
+import { applyPartDamage, countLegs, createEnemy, getSkeleton, jointWorldPos, partWorldCenter, raycastEnemyParts } from "./damage.js";
+import { ENEMY_AIS, runEnemyAI, angleDiff, dampVelocity, enemyBlockerAt, stepEnemyBody, yawToward } from "./enemies.js";
+// src/game/world.ts
+var EMPTY_INPUT = {
+	moveX: 0,
+	moveZ: 0,
+	lookYaw: 0,
+	lookPitch: 0,
+	fire: false,
+	fly: false,
+	disengage: false,
+	harpoon: false,
+	execute: false,
+	sword: false
+};
+var GameWorld = class {
+	constructor(seed = 1337) {
+		this.harpoon = {
+			phase: "idle",
+			x: 0,
+			y: 0,
+			z: 0,
+			vx: 0,
+			vy: 0,
+			vz: 0,
+			dx: 0,
+			dy: 0,
+			dz: -1,
+			traveled: 0,
+			cooldown: 0,
+			cooldownMax: HARPOON_CFG.cooldown,
+			recoil: 0,
+			reelSpin: 0,
+			reelTick: 0,
+			target: null,
+			targetPart: "torso",
+			aimedUnaware: false,
+			firedAirborne: false,
+			carry: null,
+			thrown: null
+		};
+		this.enemies = [];
+		this.pickups = [];
+		this.bloodPools = [];
+		this.bloodPoolCursor = 0;
+		this.state = "playing";
+		this.time = 0;
+		this.msgCool = 0;
+		this.totalEnemies = 0;
+		this.hitstop = 0;
+		this.timeScale = 1;
+		this.slowMoStrength = 0;
+		this.slowMoEnemy = null;
+		this.slowMoHeld = false;
+		this.seed = seed;
+		this.bus = new EventBus();
+		this.rng = new Rng(seed);
+		this.levelIndex = 1;
+		this.transitionT = 0;
+		this.level = new Level(1);
+		this.physics = new Physics(this.level);
+		this.nav = new NavGrid(this.level, this.physics);
+		this.particles = new ParticleSim(this.level, this.bus, this.rng);
+		this.gibs = new GibSim(this.level, this.particles, this.bus, this.rng);
+		this.gibs.physics = this.physics;
+		this.player = new Player(this.level, this.physics, this.bus);
+		this.weapon = new Shotgun(this.bus);
+		this.projectiles = new ProjectileSim(this);
+		this.props = new PropSim(this);
+		this.explored = new Uint8Array(82 * 82);
+		this.aimFriction = 1;
+		this.sword = { t: -1, dur: .46, cool: 0, hit: new Set() };
+		this.exec = new ExecutionSystem(this);
+		this.ctx = {
+			level: this.level,
+			physics: this.physics,
+			nav: this.nav,
+			player: this.player,
+			rng: this.rng,
+			bus: this.bus,
+			enemies: this.enemies,
+			world: this
+		};
+		this.bus.on("projectile:impact", (p) => {
+			if (p.kind === "crate" || p.kind === "barrel") {
+				this.particles.sparks(p.x, p.y, p.z, p.nx * .6, .5, p.nz * .6, 12);
+				this.bus.emit("crate:smash", { x: p.x, y: p.y, z: p.z });
+			}
+		});
+		this.bus.on("player:pitfall", () => {
+			if (!this.player.alive || this.state !== "playing") return;
+			this.player.health = Math.max(1, this.player.health - 12);
+			this.bus.emit("player:hurt", {
+				dmg: 12,
+				rel: 0,
+				health: this.player.health,
+				src: null
+			});
+			if (this.levelIndex === 1) this.bus.emit("hud:message", {
+				text: "Hold Fly [Shift / LT] to cross the chasm.",
+				time: 3
+			});
+		});
+		this.bus.on("player:step", () => {
+			this._emitFootprint(false);
+		});
+		this.bus.on("player:land", () => {
+			if (this.player.bloodyBoots > .14) this._emitFootprint(true);
+		});
+		this.bus.on("player:wingStart", () => {
+			this._blowBloodPoolsFromWings(true);
+		});
+		this.bus.on("player:wingFlap", () => {
+			this._blowBloodPoolsFromWings(false);
+		});
+	}
+	/** Highest walkable surface under a body (centre + 4 points around it) so slopes/platform edges never swallow it. */
+	_supportUnder(x, z, refY, r, step) {
+		let best = this.level.floorAtForY(x, z, refY, step);
+		for (let i = 0; i < 4; i++) {
+			const a = i * Math.PI / 2 + Math.PI / 4;
+			const sx = x + Math.cos(a) * r;
+			const sz = z + Math.sin(a) * r;
+			if (this.level.isSolidAt(sx, sz)) continue;
+			const f = this.level.floorAtForY(sx, sz, refY, step);
+			if (f > best) best = f;
+		}
+		return best;
+	}
+	addHitstop(duration) {
+		this.hitstop = Math.max(this.hitstop, duration);
+	}
+	addBloodPool(x, y, z, diameter = 1.9) {
+		if (this.level.isPitAt(x, z)) return null;
+		const pool = {
+			x,
+			y: this.level.floorAtForY(x, z, y, .5),
+			z,
+			radius: Math.max(.28, diameter * .16),
+			targetRadius: Math.max(.55, diameter * .46),
+			age: 0,
+			dur: 2
+		};
+		const MAX_POOLS = 80;
+		if (this.bloodPools.length < MAX_POOLS) this.bloodPools.push(pool);
+		else {
+			this.bloodPools[this.bloodPoolCursor] = pool;
+			this.bloodPoolCursor = (this.bloodPoolCursor + 1) % MAX_POOLS;
+		}
+		return pool;
+	}
+	isPlayerInBloodPool() {
+		const p = this.player;
+		if (!p.alive || !p.onGround) return false;
+		for (let i = 0; i < this.bloodPools.length; i++) {
+			const pool = this.bloodPools[i];
+			if (Math.abs(p.y - pool.y) > .75) continue;
+			if (Math.hypot(p.x - pool.x, p.z - pool.z) <= pool.radius + p.radius * .5) return true;
+		}
+		return false;
+	}
+	_emitFootprint(bothFeet) {
+		const p = this.player;
+		if (!p.alive || p.bloodyBoots <= .08 || this.level.isPitAt(p.x, p.z)) return;
+		const inPool = this.isPlayerInBloodPool();
+		const footYaw = Math.hypot(p.vx, p.vz) > .75 ? Math.atan2(-p.vx, -p.vz) : p.yaw;
+		const rightX = Math.cos(footYaw);
+		const rightZ = -Math.sin(footYaw);
+		const fy = this.level.floorAtForY(p.x, p.z, p.y, PLAYER_CFG.stepHeight);
+		const stamp = (side, alpha) => {
+			const fx = p.x + rightX * (side * .155);
+			const fz = p.z + rightZ * (side * .155);
+			if (this.level.isSolidAt(fx, fz) || this.level.isPitAt(fx, fz)) return;
+			this.bus.emit("blood:footprint", {
+				x: fx,
+				y: fy,
+				z: fz,
+				yaw: footYaw,
+				side,
+				alpha
+			});
+		};
+		if (bothFeet) {
+			const alpha = Math.min(1, p.bloodyBoots);
+			stamp(-1, alpha);
+			stamp(1, alpha);
+			if (!inPool) p.bloodyBoots = Math.max(0, p.bloodyBoots - .14);
+		} else {
+			const side = p.bloodyFootSide;
+			p.bloodyFootSide = side === -1 ? 1 : -1;
+			stamp(side, Math.min(1, p.bloodyBoots));
+			if (!inPool) p.bloodyBoots = Math.max(0, p.bloodyBoots - .102);
+		}
+	}
+	_blowBloodPoolsFromWings(isStart) {
+		const p = this.player;
+		if (!p.alive || this.state !== "playing") return;
+		const rng = this.rng;
+		for (let i = 0; i < this.bloodPools.length; i++) {
+			const pool = this.bloodPools[i];
+			const heightAbove = p.y - pool.y;
+			if (heightAbove < -.8 || heightAbove > 11.5) continue;
+			const dx = pool.x - p.x;
+			const dz = pool.z - p.z;
+			const horizDist = Math.hypot(dx, dz);
+			const maxReach = 8.5 + pool.radius;
+			if (horizDist > maxReach) continue;
+			const gust = Math.max(.22, 1 - horizDist / maxReach) * Math.max(.22, 1 - Math.max(0, heightAbove) / 11.5) * (isStart ? 1.25 : 1);
+			const overhead = horizDist < .45;
+			const dirX = overhead ? 0 : dx / horizDist;
+			const dirZ = overhead ? 0 : dz / horizDist;
+			const droplets = Math.max(8, Math.round((isStart ? 24 : 16) * gust));
+			for (let k = 0; k < droplets; k++) {
+				const ang = overhead ? rng.float() * Math.PI * 2 : Math.atan2(dirZ, dirX) + rng.range(-.95, .95);
+				const rOff = rng.float() * Math.max(.35, pool.radius * .92);
+				const sx = pool.x + Math.cos(ang) * rOff;
+				const sz = pool.z + Math.sin(ang) * rOff;
+				const outSpd = rng.range(4.2, 9.4) * gust;
+				const upSpd = rng.range(1.6, 4.4) * gust;
+				this.particles.spawn(0, sx, pool.y + .06, sz, Math.cos(ang) * outSpd + rng.range(-1, 1), upSpd, Math.sin(ang) * outSpd + rng.range(-1, 1), rng.range(.65, 1.45), rng.range(.075, .165));
+			}
+			const mistCount = Math.max(4, Math.round((isStart ? 12 : 8) * gust));
+			for (let k = 0; k < mistCount; k++) {
+				const ang = overhead ? rng.float() * Math.PI * 2 : Math.atan2(dirZ, dirX) + rng.range(-1.1, 1.1);
+				const outSpd = rng.range(2.6, 6.2) * gust;
+				this.particles.spawn(3, pool.x + rng.range(-pool.radius * .7, pool.radius * .7), pool.y + rng.range(.08, .35), pool.z + rng.range(-pool.radius * .7, pool.radius * .7), Math.cos(ang) * outSpd, rng.range(.8, 2.2) * gust, Math.sin(ang) * outSpd, rng.range(.42, .85), rng.range(.22, .4));
+			}
+			const clotCount = Math.max(2, Math.round((isStart ? 7 : 4) * gust));
+			for (let k = 0; k < clotCount; k++) {
+				const ang = overhead ? rng.float() * Math.PI * 2 : Math.atan2(dirZ, dirX) + rng.range(-.85, .85);
+				const outSpd = rng.range(3.8, 7.8) * gust;
+				this.particles.spawn(4, pool.x + Math.cos(ang) * pool.radius * .55, pool.y + .08, pool.z + Math.sin(ang) * pool.radius * .55, Math.cos(ang) * outSpd, rng.range(1.4, 3.4) * gust, Math.sin(ang) * outSpd, rng.range(.75, 1.5), rng.range(.11, .19));
+			}
+			const smears = isStart ? 3 : 2;
+			for (let k = 0; k < smears; k++) {
+				const ang = overhead ? rng.float() * Math.PI * 2 : Math.atan2(dirZ, dirX) + rng.range(-.75, .75);
+				const push = pool.radius * rng.range(.85, 1.55) + gust * rng.range(.4, 1.35);
+				const bx = pool.x + Math.cos(ang) * push;
+				const bz = pool.z + Math.sin(ang) * push;
+				if (!this.level.isSolidAt(bx, bz) && !this.level.isPitAt(bx, bz)) this.bus.emit("blood:splat", {
+					x: bx,
+					z: bz,
+					size: rng.range(.45, .95) * Math.min(1.25, gust + .3)
+				});
+			}
+			pool.targetRadius = Math.min(2.35, pool.targetRadius + .08 * gust);
+			pool.radius = Math.min(pool.targetRadius, pool.radius + .05 * gust);
+			this.bus.emit("blood:winggust", {
+				x: pool.x,
+				y: pool.y,
+				z: pool.z,
+				dirX,
+				dirZ,
+				strength: gust,
+				isStart
+			});
+		}
+		const ps = this.particles;
+		for (let i = 0; i < ps.count; i++) {
+			const k = ps.kind[i];
+			if (k !== 0 && k !== 3 && k !== 4) continue;
+			const dx = ps.x[i] - p.x;
+			const dy = ps.y[i] - p.y;
+			const dz = ps.z[i] - p.z;
+			const hDist = Math.hypot(dx, dz);
+			if (hDist > 8.5 || Math.abs(dy) > 9) continue;
+			const falloff = Math.max(.25, 1 - hDist / 8.5);
+			const nx = hDist > .15 ? dx / hDist : rng.range(-1, 1);
+			const nz = hDist > .15 ? dz / hDist : rng.range(-1, 1);
+			const push = (isStart ? 6.2 : 4.4) * falloff;
+			ps.vx[i] += nx * push;
+			ps.vy[i] += rng.range(.8, 2.6) * falloff;
+			ps.vz[i] += nz * push;
+		}
+	}
+	start() {
+		this.bus.emit("world:reset");
+		this.enemies.length = 0;
+		this.pickups.length = 0;
+		this.bloodPools.length = 0;
+		this.bloodPoolCursor = 0;
+		this.projectiles.list.length = 0;
+		this.projectiles.shockwaves.length = 0;
+		this.gibs.bodies.length = 0;
+		this.particles.count = 0;
+		this.rng = new Rng(this.seed);
+		this.particles.rng = this.rng;
+		this.gibs.rng = this.rng;
+		this.ctx.rng = this.rng;
+		this.player.reset();
+		this.exec.reset();
+		this.weapon.phase = "ready";
+		this.weapon.t = 0;
+		this.releaseHarpoon();
+		this.harpoon.carry = null;
+		this.harpoon.thrown = null;
+		this.harpoon.cooldown = 0;
+		this.harpoon.cooldownMax = HARPOON_CFG.cooldown;
+		this.harpoon.recoil = 0;
+		this.harpoon.aimedUnaware = false;
+		this.state = "playing";
+		this.time = 0;
+		this.msgCool = 0;
+		this.hitstop = 0;
+		this.timeScale = 1;
+		this.slowMoStrength = 0;
+		this.slowMoEnemy = null;
+		this.slowMoHeld = false;
+		for (const spec of this.level.enemySpawns) {
+			const enemy = createEnemy(spec.type, spec.x, spec.z, spec.yaw);
+			enemy.y = spec.y ?? this.level.floorAt(spec.x, spec.z);
+			enemy.leapY = 0;
+			enemy.ai = ENEMY_AIS[spec.type];
+			enemy.ai.init(enemy, this.ctx);
+			this.enemies.push(enemy);
+			this.bus.emit("enemy:spawn", enemy);
+		}
+		this.totalEnemies = this.enemies.length;
+		this.sword.t = -1;
+		this.sword.cool = 0;
+		this.explored.fill(0);
+		this.props.reset();
+		this.props.scatter(this.level, this.nav, this.level.enemySpawns);
+		let pickupId = 1;
+		for (const spec of this.level.pickupSpawns) {
+			const item = {
+				id: pickupId++,
+				kind: spec.kind,
+				x: spec.x,
+				y: spec.y ?? this.level.floorAt(spec.x, spec.z),
+				z: spec.z,
+				taken: false
+			};
+			this.pickups.push(item);
+			this.bus.emit("pickup:spawn", item);
+		}
+		this.bus.emit("hud:message", {
+			text: this.level.info.intro,
+			time: 6.5
+		});
+	}
+	/** Swap to another level in place, carrying health and ammo over. */
+	loadLevel(index, carryOver = true) {
+		const prev = this.player;
+		const carry = {
+			health: prev.health,
+			shells: prev.shells
+		};
+		this.levelIndex = index;
+		this.level = new Level(index);
+		this.physics = new Physics(this.level);
+		this.nav = new NavGrid(this.level, this.physics);
+		this.particles.level = this.level;
+		this.gibs.level = this.level;
+		prev.level = this.level;
+		prev.physics = this.physics;
+		this.ctx.level = this.level;
+		this.ctx.physics = this.physics;
+		this.ctx.nav = this.nav;
+		this.bus.emit("level:loaded", { index });
+		this.start();
+		if (carryOver) {
+			this.player.health = Math.max(carry.health, 40);
+			this.player.shells = PLAYER_CFG.maxShells;
+		}
+	}
+	update(dt, input) {
+		if (this.state === "transition") {
+			this.transitionT += dt;
+			if (this.transitionT >= 2.6) this.loadLevel(this.levelIndex + 1);
+			return;
+		}
+		if (this.hitstop > 0) {
+			this.hitstop = Math.max(0, this.hitstop - dt);
+			for (const enemy of this.enemies) enemy.hurtFlash = Math.max(0, enemy.hurtFlash - dt);
+			return;
+		}
+		const canAimHarpoon = this.state === "playing" && !this.exec.active && this.player.alive;
+		const rawHeld = !!input.harpoon;
+		const harpoonHeld = canAimHarpoon && rawHeld;
+		const harpoonPressed = harpoonHeld && !this._hpPrevHeld;
+		const harpoonReleased = canAimHarpoon && !rawHeld && !!this._hpPrevHeld;
+		this._hpPrevHeld = harpoonHeld;
+		const hp = this.harpoon;
+		if (!harpoonHeld) hp.reeling = false;
+		if (canAimHarpoon) {
+			if (harpoonPressed) {
+				if (hp.phase === "idle") {
+					hp.aimHold = true;
+					hp.aimT = 0;
+				} else if (hp.phase === "pulling") {
+					// Fully reeled in? A second press shoots the enemy back out. Otherwise keep reeling.
+					if (this._reeledIn()) this._flingReeled();
+					else hp.reeling = true;
+				}
+			}
+			if (harpoonReleased && hp.aimHold) {
+				hp.aimHold = false;
+				if (hp.phase === "idle") this.fireHarpoon();
+			}
+			if (input.disengage) {
+				if (hp.phase === "pulling") this._releaseTether();
+				else if (hp.phase === "flying") hp.phase = "retracting";
+			}
+		} else hp.aimHold = false;
+		if (hp.phase !== "idle" || !rawHeld) hp.aimHold = false;
+		this.slowMoEnemy = null;
+		const execSlow = !!this.exec.active;
+		if (hp.aimHold) hp.aimT = (hp.aimT || 0) + dt;
+		const aimSlow = !!hp.aimHold && hp.aimT < HARPOON_CFG.slowMoMaxSeconds;
+		const wantSlowMo = this.player.alive && this.state === "playing" && (execSlow || aimSlow);
+		const targetScale = execSlow ? HARPOON_CFG.slowMoExecScale : HARPOON_CFG.slowMoAimScale;
+		if (wantSlowMo && !this.slowMoHeld) this.bus.emit("world:slowmo", {
+			active: true,
+			scale: targetScale
+		});
+		this.slowMoHeld = wantSlowMo;
+		if (wantSlowMo) this.timeScale += (targetScale - this.timeScale) * Math.min(1, dt * HARPOON_CFG.slowMoEaseIn);
+		else {
+			this.timeScale += (1 - this.timeScale) * Math.min(1, dt * HARPOON_CFG.slowMoEaseOut);
+			if (this.timeScale >= .995) this.timeScale = 1;
+		}
+		this.slowMoStrength = Math.max(0, Math.min(1, (1 - this.timeScale) / .72));
+		const simDt = dt * this.timeScale;
+		this.time += simDt;
+		const effectiveInput = this.state === "playing" && !this.exec.active ? input : EMPTY_INPUT;
+		this.player.update(simDt, effectiveInput);
+		for (let i = 0; i < this.bloodPools.length; i++) {
+			const pool = this.bloodPools[i];
+			if (pool.age < pool.dur) {
+				pool.age = Math.min(pool.dur, pool.age + simDt);
+				const p = pool.age / pool.dur;
+				const eased = 1 - Math.pow(1 - p, 3);
+				pool.radius = Math.max(pool.radius, .24 + (pool.targetRadius - .24) * eased);
+			}
+		}
+		if (this.isPlayerInBloodPool()) this.player.bloodyBoots = 1;
+		else if (this.player.bloodyBoots > 0) this.player.bloodyBoots = Math.max(0, this.player.bloodyBoots - simDt * .032);
+		if (this.state === "playing") this.exec.update(simDt, !!input.execute);
+		this._markExplored();
+		this.aimFriction = this._calcAimFriction();
+		this._updateSword(simDt, !!input.sword);
+		this.props.update(simDt);
+		if (this.state === "playing" && !this.exec.active && this.weapon.update(simDt, effectiveInput.fire, this.player)) this.fireShotgun();
+		this._updateHarpoon(simDt, dt);
+		this._updateRope(simDt);
+		this._updateHarpoonAim();
+		this.nav.tick(simDt);
+		this.msgCool -= dt;
+		for (const enemy of this.enemies) {
+			if (enemy.alive && this.exec.active && this.exec.active.enemy !== enemy) {
+				// assassination in progress: everyone else is frozen
+			} else if (enemy.alive) {
+				if (enemy.flung) this._updateFlungEnemy(enemy, simDt);
+				else {
+					if ((enemy.harpoonedT ?? 0) > 0 && !enemy.harpooned) {
+						enemy.harpoonedT = Math.max(0, (enemy.harpoonedT ?? 0) - simDt);
+						if (enemy.harpoonedT <= 0 && !enemy.exec) {
+							enemy.alert = true;
+							enemy.stunned = false;
+							enemy.lastKnown = {
+								x: this.player.x,
+								z: this.player.z
+							};
+						}
+					}
+					if (!enemy.exec && !enemy.harpooned && enemy.ai) runEnemyAI(enemy, this.ctx, simDt);
+					if (FLYERS[enemy.type]) {
+						// Wing beat: faster when taking off / landing (low or moving vertically), slower when cruising.
+						const ly = enemy.leapY || 0;
+						const vy = Math.abs(ly - (enemy.prevLeapY ?? ly)) / Math.max(simDt, 1e-4);
+						enemy.prevLeapY = ly;
+						if (ly > .3) {
+							const busy = ly < 1.6 || vy > .8;
+							const target = busy ? 27 : 14;
+							enemy.flapRate = (enemy.flapRate || 14) + (target - (enemy.flapRate || 14)) * Math.min(1, 6 * simDt);
+							const before = enemy.flapPhase || 0;
+							enemy.flapPhase = before + enemy.flapRate * simDt;
+							if (Math.floor(enemy.flapPhase / (Math.PI * 2)) > Math.floor(before / (Math.PI * 2))) {
+								this.bus.emit("enemy:wingFlap", { id: enemy.id, x: enemy.x, y: enemy.y + ly, z: enemy.z });
+							}
+						} else enemy.flapRate = 14;
+					}
+				}
+			} else {
+				if (enemy.flung) enemy.flung = false;
+				if (enemy.harpooned) {
+					enemy.harpooned = false;
+					if (this.harpoon.target === enemy) this.releaseHarpoon();
+				}
+				this._updateCorpse(enemy, simDt);
+			}
+			enemy.hurtFlash = Math.max(0, enemy.hurtFlash - simDt);
+			enemy.flinch = Math.max(0, enemy.flinch - simDt);
+			this._updateStumps(enemy, simDt);
+		}
+		for (let i = this.enemies.length - 1; i >= 0; i--) if (this.enemies[i].removed) this.enemies.splice(i, 1);
+		if (this.slowMoEnemy && (!this.slowMoEnemy.alive || this.slowMoEnemy.removed)) this.slowMoEnemy = null;
+		if (!this.exec.active) this.projectiles.update(simDt);
+		this.particles.update(simDt);
+		this.gibs.update(simDt);
+		this._pickups();
+		this._exit();
+	}
+	/** Neon broadsword (left hand): one swing per press. It cuts enemies in front of you and shatters / blocks projectiles. */
+	/** Remember every cell the player has been close to (the minimap only draws these). */
+	/** 1 = normal look speed. Less than 1 when the crosshair is on / near a living enemy (used only for controller look). */
+	_calcAimFriction() {
+		const pl = this.player;
+		if (!pl.alive || this.state !== "playing") return 1;
+		const cp = Math.cos(pl.pitch);
+		const fx = -Math.sin(pl.yaw) * cp;
+		const fy = Math.sin(pl.pitch);
+		const fz = -Math.cos(pl.yaw) * cp;
+		const ey = pl.eyeY;
+		let best = 1;
+		for (const e of this.enemies) {
+			if (!e.alive || e.removed) continue;
+			const sc = ENEMY_SCALE[e.type].scale;
+			const tx = e.x - pl.x;
+			const ty = e.y + (e.leapY || 0) + 1.05 * sc - ey;
+			const tz = e.z - pl.z;
+			const d = Math.hypot(tx, ty, tz);
+			if (d < 1.5 || d > 38) continue;
+			const dot = (tx * fx + ty * fy + tz * fz) / d;
+			if (dot < .9) continue;
+			const ang = Math.acos(Math.min(1, dot));
+			// wider "sticky" cone for bigger / closer targets, never below ~3 degrees
+			const cone = Math.max(.052, Math.atan2(e.radius + .35, d));
+			if (ang > cone) continue;
+			if (!this.physics.hasLOS(pl.x, ey, pl.z, e.x, e.y + (e.leapY || 0) + 1.05 * sc, e.z)) continue;
+			const f = .5 + .5 * (ang / cone);
+			if (f < best) best = f;
+		}
+		return best;
+	}
+	_markExplored() {
+		const lvl = this.level;
+		const cx = Math.floor(this.player.x / lvl.cell);
+		const cz = Math.floor(this.player.z / lvl.cell);
+		const r = 4;
+		for (let z = cz - r; z <= cz + r; z++) for (let x = cx - r; x <= cx + r; x++) {
+			if (!lvl.inBounds(x, z) || (x - cx) * (x - cx) + (z - cz) * (z - cz) > r * r + 1) continue;
+			this.explored[lvl.idx(x, z)] = 1;
+		}
+	}
+	_updateSword(dt, pressed) {
+		const s = this.sword;
+		const player = this.player;
+		if (s.cool > 0) s.cool -= dt;
+		if (this.state !== "playing" || this.exec.active || !player.alive) {
+			s.t = -1;
+			return;
+		}
+		if (pressed && s.t < 0 && s.cool <= 0) {
+			s.t = 0;
+			s.hit.clear();
+			this.bus.emit("sword:swing", {});
+		}
+		if (s.t < 0) return;
+		s.t += dt;
+		const p = s.t / s.dur;
+		if (p >= .2 && p <= .75) this._swordStrike();
+		if (p >= .05 && p <= .85) this._swordBlock();
+		if (s.t >= s.dur) {
+			s.t = -1;
+			s.cool = .1;
+		}
+	}
+	_swordStrike() {
+		const player = this.player;
+		const s = this.sword;
+		const fwd = player.forward();
+		const fl = Math.hypot(fwd.x, fwd.z) || 1;
+		const fx = fwd.x / fl;
+		const fz = fwd.z / fl;
+		const tip = { x: player.x + fx * 1.7, y: player.eyeY - .5, z: player.z + fz * 1.7 };
+		for (const enemy of this.enemies) {
+			if (!enemy.alive || enemy.gibbed || s.hit.has(enemy) || enemy.exec) continue;
+			const dx = enemy.x - player.x;
+			const dz = enemy.z - player.z;
+			const dist = Math.hypot(dx, dz);
+			const reach = 2.9 + enemy.radius;
+			if (dist > reach || dist < 1e-3) continue;
+			if ((dx * fx + dz * fz) / dist < .35) continue;
+			const by = enemy.y + (enemy.leapY || 0);
+			if (by > player.y + 2.4 || by + 2.2 * ENEMY_SCALE[enemy.type].scale < player.y - .2) continue;
+			if (!this.physics.hasLOS(player.x, player.eyeY, player.z, enemy.x, by + 1, enemy.z)) continue;
+			// the part of the body closest to the blade
+			let bestPart = "torso";
+			let bestD = Infinity;
+			for (const part of PART_NAMES) {
+				if (enemy.parts[part].severed) continue;
+				const c = partWorldCenter(enemy, part);
+				const d = Math.hypot(c.x - tip.x, c.y - tip.y, c.z - tip.z);
+				if (d < bestD) {
+					bestD = d;
+					bestPart = part;
+				}
+			}
+			const c = partWorldCenter(enemy, bestPart);
+			s.hit.add(enemy);
+			const hit = { part: bestPart, px: c.x, py: c.y, pz: c.z, nx: -fx, ny: 0, nz: -fz, t: dist };
+			this.bus.emit("sword:hit", { x: c.x, y: c.y, z: c.z });
+			this._hitEnemy(enemy, hit, { x: fx, y: 0, z: fz }, 48);
+			if (enemy.alive) {
+				enemy.stagger = Math.max(enemy.stagger || 0, .45);
+				enemy.vx += fx * 4;
+				enemy.vz += fz * 4;
+			}
+			this.addHitstop(.04);
+		}
+	}
+	_swordBlock() {
+		const player = this.player;
+		const fwd = player.forward();
+		const list = this.projectiles.list;
+		for (let i = list.length - 1; i >= 0; i--) {
+			const p = list[i];
+			const dx = p.x - player.x;
+			const dy = p.y - (player.eyeY - .3);
+			const dz = p.z - player.z;
+			const d = Math.hypot(dx, dy, dz);
+			if (d > 3.1 || d < 1e-3) continue;
+			if ((dx * fwd.x + dy * fwd.y + dz * fwd.z) / d < .2) continue;
+			this.particles.sparks(p.x, p.y, p.z, -fwd.x, .4, -fwd.z, 14);
+			this.bus.emit("sword:block", { x: p.x, y: p.y, z: p.z });
+			this.bus.emit("projectile:remove", p.id);
+			list.splice(i, 1);
+		}
+	}
+	/** Harpoon muzzle, under the shotgun barrel. Pulled back if a wall / platform is in the way so the rope never starts inside geometry. */
+	_muzzle(player, fwd, reach) {
+		const rightX = Math.cos(player.yaw);
+		const rightZ = -Math.sin(player.yaw);
+		const out = this._muzzleOut || (this._muzzleOut = { x: 0, y: 0, z: 0 });
+		let x = player.x + fwd.x * reach + rightX * .2;
+		let y = player.eyeY - .21 + fwd.y * reach;
+		let z = player.z + fwd.z * reach + rightZ * .2;
+		const ox = player.x;
+		const oy = player.eyeY - .1;
+		const oz = player.z;
+		const dx = x - ox;
+		const dy = y - oy;
+		const dz = z - oz;
+		const len = Math.hypot(dx, dy, dz) || 1;
+		const hit = this.physics.raycast(ox, oy, oz, dx / len, dy / len, dz / len, len + .1);
+		if (hit && hit.t < len + .08) {
+			const t = Math.max(0, hit.t - .1);
+			x = ox + dx / len * t;
+			y = oy + dy / len * t;
+			z = oz + dz / len * t;
+		}
+		out.x = x; out.y = y; out.z = z;
+		return out;
+	}
+	_updateRope(dt) {
+		const h = this.harpoon;
+		const player = this.player;
+		const N = 22;
+		let R = h.rope;
+		if (!R) R = h.rope = {
+			n: N,
+			x: new Float32Array(N * 3),
+			p: new Float32Array(N * 3),
+			v: new Float32Array(N * 3),
+			active: false
+		};
+		if (h.phase === "idle" || h.phase === "aiming" || !player.alive) {
+			R.active = false;
+			return;
+		}
+		const fwd = player.forward();
+		const rightX = Math.cos(player.yaw);
+		const rightZ = -Math.sin(player.yaw);
+		const mu = this._muzzle(player, fwd, .56);
+		const mx = mu.x;
+		const my = mu.y;
+		const mz = mu.z;
+		const X = R.x;
+		const P = R.p;
+		if (!R.active) {
+			for (let i = 0; i < N; i++) {
+				const t = i / (N - 1);
+				X[i * 3] = P[i * 3] = mx + (h.x - mx) * t;
+				X[i * 3 + 1] = P[i * 3 + 1] = my + (h.y - my) * t;
+				X[i * 3 + 2] = P[i * 3 + 2] = mz + (h.z - mz) * t;
+			}
+			R.v.set(X);
+			R.active = true;
+		}
+		dt = Math.min(dt, 1 / 30);
+		if (dt <= 0) return;
+		const dist = Math.hypot(h.x - mx, h.y - my, h.z - mz);
+		let slack = 1.01;
+		if (h.phase === "pulling") {
+			const spd = Math.hypot(h.tVx || 0, h.tVz || 0);
+			slack = h.reeling ? 1.005 : 1.03 + .1 * (1 - Math.min(1, spd / 9));
+		} else if (h.phase === "retracting") slack = 1.18;
+		const rest = dist * slack / (N - 1);
+		const damp = .985;
+		const grav = 17 * dt * dt;
+		X[0] = mx; X[1] = my; X[2] = mz;
+		X[(N - 1) * 3] = h.x; X[(N - 1) * 3 + 1] = h.y; X[(N - 1) * 3 + 2] = h.z;
+		for (let i = 1; i < N - 1; i++) {
+			const k = i * 3;
+			for (let a = 0; a < 3; a++) {
+				const v = (X[k + a] - P[k + a]) * damp;
+				P[k + a] = X[k + a];
+				X[k + a] += v;
+			}
+			X[k + 1] -= grav;
+		}
+		const phys = this.physics;
+		const solve = () => {
+			for (let it = 0; it < 6; it++) {
+				X[0] = mx; X[1] = my; X[2] = mz;
+				X[(N - 1) * 3] = h.x; X[(N - 1) * 3 + 1] = h.y; X[(N - 1) * 3 + 2] = h.z;
+				for (let i = 0; i < N - 1; i++) {
+					const a = i * 3;
+					const b = a + 3;
+					let dx = X[b] - X[a];
+					let dy = X[b + 1] - X[a + 1];
+					let dz = X[b + 2] - X[a + 2];
+					const d = Math.hypot(dx, dy, dz) || 1e-6;
+					const diff = (d - rest) / d;
+					const wa = i === 0 ? 0 : .5;
+					const wb = i === N - 2 ? 0 : .5;
+					const tw = wa + wb;
+					if (tw === 0) continue;
+					const fa = wa / tw;
+					const fb = wb / tw;
+					X[a] += dx * diff * fa; X[a + 1] += dy * diff * fa; X[a + 2] += dz * diff * fa;
+					X[b] -= dx * diff * fb; X[b + 1] -= dy * diff * fb; X[b + 2] -= dz * diff * fb;
+				}
+			}
+		};
+		const V = R.v;
+		const collide = () => {
+			for (let i = 1; i < N - 1; i++) {
+				const k = i * 3;
+				let dx = X[k] - V[k];
+				let dy = X[k + 1] - V[k + 1];
+				let dz = X[k + 2] - V[k + 2];
+				const len = Math.hypot(dx, dy, dz);
+				if (len > 1e-4) {
+					dx /= len; dy /= len; dz /= len;
+					const hit = phys.raycast(V[k], V[k + 1], V[k + 2], dx, dy, dz, len + .05);
+					if (hit) {
+						X[k] = hit.x + hit.nx * .06;
+						X[k + 1] = hit.y + hit.ny * .06;
+						X[k + 2] = hit.z + hit.nz * .06;
+						P[k] = X[k]; P[k + 1] = X[k + 1]; P[k + 2] = X[k + 2];
+					}
+				}
+				V[k] = X[k]; V[k + 1] = X[k + 1]; V[k + 2] = X[k + 2];
+			}
+		};
+		for (let pass = 0; pass < 3; pass++) {
+			solve();
+			collide();
+		}
+		// final clip: no span may cross geometry; the far particle is pinned to the surface that blocks it
+		for (let i = 0; i < N - 1; i++) {
+			const a = i * 3;
+			const b = a + 3;
+			let dx = X[b] - X[a];
+			let dy = X[b + 1] - X[a + 1];
+			let dz = X[b + 2] - X[a + 2];
+			const len = Math.hypot(dx, dy, dz);
+			if (len < 1e-4) continue;
+			dx /= len; dy /= len; dz /= len;
+			const hit = phys.raycast(X[a], X[a + 1], X[a + 2], dx, dy, dz, len);
+			if (hit && hit.t < len - .01) {
+				X[b] = hit.x + hit.nx * .06;
+				X[b + 1] = hit.y + hit.ny * .06;
+				X[b + 2] = hit.z + hit.nz * .06;
+				V[b] = X[b]; V[b + 1] = X[b + 1]; V[b + 2] = X[b + 2];
+				P[b] = X[b]; P[b + 1] = X[b + 1]; P[b + 2] = X[b + 2];
+			}
+		}
+	}
+	releaseHarpoon() {
+		this.harpoon.thrown = null;
+		this.harpoon.tetherFor = null;
+		this.harpoon.reeling = false;
+		if (this.harpoon.target) {
+			this.harpoon.target.harpooned = false;
+			this.harpoon.target = null;
+		}
+		this.harpoon.phase = "idle";
+		this.harpoon.traveled = 0;
+	}
+	fireHarpoon() {
+		const player = this.player;
+		const h = this.harpoon;
+		const fwd = player.forward();
+		const rightX = Math.cos(player.yaw);
+		const rightZ = -Math.sin(player.yaw);
+		const ox = player.x;
+		const oy = player.eyeY;
+		const oz = player.z;
+		const wallHit = this.physics.raycast(ox, oy, oz, fwd.x, fwd.y, fwd.z, HARPOON_CFG.maxRange);
+		let aimDist = wallHit ? wallHit.t : HARPOON_CFG.maxRange;
+		for (const enemy of this.enemies) {
+			if (!enemy.alive || enemy.gibbed) continue;
+			if (Math.hypot(enemy.x - ox, enemy.z - oz) > aimDist + 2.5) continue;
+			const eHit = raycastEnemyParts(enemy, ox, oy, oz, fwd.x, fwd.y, fwd.z, aimDist);
+			if (eHit && eHit.t < aimDist) aimDist = eHit.t;
+		}
+		const targetDist = Math.max(1.8, aimDist);
+		const aimX = ox + fwd.x * targetDist;
+		const aimY = oy + fwd.y * targetDist;
+		const aimZ = oz + fwd.z * targetDist;
+		h.phase = "flying";
+		const mu0 = this._muzzle(player, fwd, .68);
+		h.x = mu0.x;
+		h.y = mu0.y;
+		h.z = mu0.z;
+		const adx = aimX - h.x;
+		const ady = aimY - h.y;
+		const adz = aimZ - h.z;
+		const alen = Math.hypot(adx, ady, adz) || 1;
+		h.dx = adx / alen;
+		h.dy = ady / alen;
+		h.dz = adz / alen;
+		h.vx = h.dx * HARPOON_CFG.speed;
+		h.vy = h.dy * HARPOON_CFG.speed;
+		h.vz = h.dz * HARPOON_CFG.speed;
+		h.traveled = 0;
+		h.cooldown = 0;
+		h.target = null;
+		h.targetPart = "torso";
+		h.recoil = 1;
+		h.reelTick = 0;
+		if (h.carry) {
+			// A caught limb/head is loaded: this shot hurls it instead of hooking.
+			h.thrown = h.carry;
+			h.carry = null;
+			this.bus.emit("harpoon:throw", {
+				part: h.thrown.part,
+				x: h.x,
+				y: h.y,
+				z: h.z
+			});
+		} else h.thrown = null;
+		const floorUnder = this.level.floorAtForY(player.x, player.z, player.y, PLAYER_CFG.stepHeight);
+		h.firedAirborne = player.wingFlying || !player.onGround && player.y - floorUnder > .35;
+		player.kickPitch += HARPOON_CFG.kick;
+		this.bus.emit("harpoon:fire", {
+			x: h.x,
+			y: h.y,
+			z: h.z
+		});
+	}
+	_updateHarpoonAim() {
+		const h = this.harpoon;
+		const player = this.player;
+		const canLock = h.phase === "idle" || h.phase === "aiming";
+		if (this.state !== "playing" || !player.alive || !canLock) {
+			h.aimedUnaware = false;
+			return;
+		}
+		const fwd = player.forward();
+		const ox = player.x;
+		const oy = player.eyeY;
+		const oz = player.z;
+		const wall = this.physics.raycast(ox, oy, oz, fwd.x, fwd.y, fwd.z, HARPOON_CFG.maxRange);
+		const maxT = wall ? wall.t : HARPOON_CFG.maxRange;
+		let bestHit = null;
+		let bestEnemy = null;
+		for (const enemy of this.enemies) {
+			if (!enemy.alive || enemy.gibbed || Math.hypot(enemy.x - ox, enemy.z - oz) > maxT + 2.5) continue;
+			const hit = raycastEnemyParts(enemy, ox, oy, oz, fwd.x, fwd.y, fwd.z, maxT);
+			if (hit && (!bestHit || hit.t < bestHit.t)) {
+				bestHit = hit;
+				bestEnemy = enemy;
+			}
+		}
+		const floorUnder = this.level.floorAtForY(player.x, player.z, player.y, PLAYER_CFG.stepHeight);
+		const airborne = player.wingFlying || !player.onGround && player.y - floorUnder > .35;
+		h.aimedUnaware = !!bestEnemy;
+	}
+	_updateHarpoon(dt, realDt = dt) {
+		const h = this.harpoon;
+		const player = this.player;
+		const prevCd = h.cooldown;
+		h.cooldown = Math.max(0, h.cooldown - realDt);
+		h.recoil = Math.max(0, h.recoil - dt * 5.2);
+		if (h.phase === "idle" || h.phase === "aiming") {
+			if (prevCd > 0 && h.cooldown <= 0) this.bus.emit("harpoon:ready");
+			return;
+		}
+		if (!player.alive) {
+			this.releaseHarpoon();
+			return;
+		}
+		const fwd = player.forward();
+		const rightX = Math.cos(player.yaw);
+		const rightZ = -Math.sin(player.yaw);
+		const mu1 = this._muzzle(player, fwd, .56);
+		const muzzleX = mu1.x;
+		const muzzleY = mu1.y;
+		const muzzleZ = mu1.z;
+		if (h.phase === "flying") {
+			const stepDist = HARPOON_CFG.speed * dt;
+			const wall = this.physics.raycast(h.x, h.y, h.z, h.dx, h.dy, h.dz, stepDist);
+			const maxT = wall ? wall.t : stepDist;
+			let bestHit = null;
+			let bestEnemy = null;
+			for (const enemy of this.enemies) {
+				if (!enemy.alive || enemy.gibbed) continue;
+				if (Math.hypot(enemy.x - h.x, enemy.z - h.z) > maxT + 2.5) continue;
+				const hit = raycastEnemyParts(enemy, h.x, h.y, h.z, h.dx, h.dy, h.dz, maxT);
+				if (hit && (!bestHit || hit.t < bestHit.t)) {
+					bestHit = hit;
+					bestEnemy = enemy;
+				}
+			}
+			if (bestHit && bestEnemy) {
+				h.x = bestHit.px;
+				h.y = bestHit.py;
+				h.z = bestHit.pz;
+				const floorUnder = this.level.floorAtForY(player.x, player.z, player.y, PLAYER_CFG.stepHeight);
+				if (h.thrown) {
+					this._throwHit(bestEnemy, bestHit);
+					return;
+				}
+				if (bestHit.part !== "torso") {
+					const dir = {
+						x: -h.dx,
+						y: .2,
+						z: -h.dz
+					};
+					let caught = null;
+					for (const out of applyPartDamage(bestEnemy, bestHit.part, 99999)) {
+						if (out.kind === "armorBreak") this.breakArmor(bestEnemy, out.part, dir);
+						else if (out.kind === "sever") {
+							// The severed part stays on the harpoon and is reeled back to the player.
+							caught = out.part;
+							this.severPart(bestEnemy, out.part, dir, true);
+							if (out.part === "armL" || out.part === "armR") {
+								// Ripping an arm off with the harpoon reloads the shotgun completely.
+								this.player.shells = PLAYER_CFG.maxShells;
+								this.bus.emit("hud:message", { text: "Arm torn off! Shotgun fully loaded.", time: 2.2 });
+							}
+						} else if (out.kind === "die") this.killEnemy(bestEnemy, out.cause, dir);
+					}
+					if (caught) {
+						h.carry = {
+							part: caught,
+							type: bestEnemy.type
+						};
+						this.bus.emit("hud:message", {
+							text: "Caught a " + (caught === "head" ? "head" : "limb") + "! Press Harpoon to hurl it at an enemy.",
+							time: 2.8
+						});
+					}
+					bestEnemy.flinch = .25;
+					bestEnemy.hurtFlash = .2;
+					this.bus.emit("player:hitconfirm", { critical: true });
+					this.slowMoEnemy = null;
+					h.phase = "retracting";
+					return;
+				}
+				{
+					h.phase = "pulling";
+					h.tetherFor = null;
+					h.target = bestEnemy;
+					h.targetPart = bestHit.part;
+					bestEnemy.harpooned = true;
+					bestEnemy.harpoonedT = HARPOON_CFG.stunDur;
+					bestEnemy.stunned = true;
+					bestEnemy.stagger = HARPOON_CFG.stunDur;
+					bestEnemy.parriedT = HARPOON_CFG.stunDur;
+					bestEnemy.attackKind = null;
+					bestEnemy.charging = false;
+					bestEnemy.flinch = .25;
+					bestEnemy.hurtFlash = .18;
+					bestEnemy.parts.torso.hp = Math.max(10, bestEnemy.parts.torso.hp - HARPOON_CFG.unawareDmg);
+					this.particles.blood(bestHit.px, bestHit.py, bestHit.pz, -h.dx * .5, .45, -h.dz * .5, 10, 4.2, 1.6);
+					this.particles.sparks(bestHit.px, bestHit.py, bestHit.pz, -h.dx, .35, -h.dz, 6);
+					this.bus.emit("player:hitconfirm", { critical: true });
+					this.bus.emit("harpoon:hook", {
+						enemy: bestEnemy,
+						x: bestHit.px,
+						y: bestHit.py,
+						z: bestHit.pz
+					});
+					if (this.msgCool <= 0) {
+						this.msgCool = 2.6;
+						this.bus.emit("hud:message", {
+							text: "Turn and move to whip them into walls. Hold Harpoon to reel in; when fully reeled, press Harpoon again to launch them. B releases.",
+							time: 2.6
+						});
+					}
+					return;
+				}
+			}
+			if (wall) {
+				h.x = wall.x;
+				h.y = wall.y;
+				h.z = wall.z;
+				this.particles.sparks(wall.x, wall.y, wall.z, wall.nx, wall.ny, wall.nz, 10);
+				this.particles.dust(wall.x, wall.y, wall.z, wall.nx, wall.ny, wall.nz, 3);
+				this._dropThrown(wall.x, wall.y, wall.z, wall.nx, wall.ny, wall.nz);
+				this.bus.emit("harpoon:wall", {
+					x: wall.x,
+					y: wall.y,
+					z: wall.z,
+					kind: wall.kind
+				});
+				this.slowMoEnemy = null;
+				h.phase = "retracting";
+				return;
+			}
+			h.x += h.dx * stepDist;
+			h.y += h.dy * stepDist;
+			h.z += h.dz * stepDist;
+			h.traveled += stepDist;
+			if (h.traveled >= HARPOON_CFG.maxRange) {
+				this.slowMoEnemy = null;
+				this._dropThrown(h.x, h.y, h.z, -h.dx, 0, -h.dz);
+				h.phase = "retracting";
+			}
+			return;
+		}
+		if (h.phase === "pulling") {
+			const target = h.target;
+			if (!target || !target.alive || target.gibbed) {
+				h.target = null;
+				h.phase = "retracting";
+				return;
+			}
+			h.reelSpin += dt * 26;
+			h.reelTick -= dt;
+			if (h.reelTick <= 0) {
+				h.reelTick = .085;
+				this.bus.emit("harpoon:reel", {
+					x: target.x,
+					y: target.y + 1.1,
+					z: target.z
+				});
+			}
+			if (h.tetherFor !== target) {
+				h.tetherFor = target;
+				h.tAngle = Math.atan2(target.z - player.z, target.x - player.x);
+				h.tOmega = 0;
+				h.tLen = Math.hypot(target.x - player.x, target.z - player.z);
+				h.tTime = 0;
+				h.slowT = 0;
+				h.tVx = 0;
+				h.tVz = 0;
+				h.tLeap = target.leapY || 0;
+			}
+			h.tTime += dt;
+			const holdLen = target.radius + HARPOON_CFG.stopDist + .45;
+			if (h.reeling) h.tLen = Math.max(holdLen, h.tLen - HARPOON_CFG.pullSpeed * dt);
+			const wantAng = Math.atan2(-Math.cos(player.yaw), -Math.sin(player.yaw));
+			let dAng = wantAng - h.tAngle;
+			dAng = Math.atan2(Math.sin(dAng), Math.cos(dAng));
+			h.tOmega += (HARPOON_CFG.tetherSpring * dAng - HARPOON_CFG.tetherDamp * h.tOmega) * dt;
+			h.tOmega = Math.max(-16, Math.min(16, h.tOmega));
+			h.tAngle += h.tOmega * dt;
+			const wantX = player.x + Math.cos(h.tAngle) * h.tLen;
+			const wantZ = player.z + Math.sin(h.tAngle) * h.tLen;
+			let mvx = wantX - target.x;
+			let mvz = wantZ - target.z;
+			const mvLen = Math.hypot(mvx, mvz);
+			const maxStep = HARPOON_CFG.tetherMaxSpeed * dt;
+			const stepLen = Math.min(mvLen, maxStep);
+			if (mvLen > maxStep) {
+				mvx *= maxStep / mvLen;
+				mvz *= maxStep / mvLen;
+			}
+			const tSpeed = dt > 0 ? stepLen / dt : 0;
+			const prevX = target.x;
+			const prevZ = target.z;
+			if (stepLen > 1e-4) {
+				const chestY = target.y + (target.leapY || 0) + 1;
+				const rayHit = this.physics.raycast(target.x, chestY, target.z, mvx / stepLen, 0, mvz / stepLen, stepLen + target.radius + .12);
+				const armed = h.tTime > .12 && tSpeed >= 2.5;
+				let slam = null;
+				if (armed && rayHit && (rayHit.kind === "wall" || rayHit.kind === "obstacle" || rayHit.kind === "prop")) slam = {
+					nx: rayHit.nx,
+					nz: rayHit.nz,
+					x: rayHit.x,
+					z: rayHit.z
+				};
+				const blocker = armed ? enemyBlockerAt(this.enemies, target, target.x + mvx, target.z + mvz, target.y, target.radius) : null;
+				if (!slam && blocker) {
+					const bx = target.x - blocker.x;
+					const bz = target.z - blocker.z;
+					const bl = Math.hypot(bx, bz) || 1;
+					slam = {
+						nx: bx / bl,
+						nz: bz / bl,
+						x: target.x,
+						z: target.z,
+						other: blocker
+					};
+				}
+				const next = this.physics.moveCircle(target.x, target.z, mvx, mvz, target.radius, target.y, 1.4, false);
+				if (!slam && armed && Math.hypot(next.x - target.x, next.z - target.z) < stepLen * .45) {
+					const bl = Math.hypot(mvx, mvz) || 1;
+					slam = {
+						nx: -mvx / bl,
+						nz: -mvz / bl,
+						x: target.x,
+						z: target.z
+					};
+				}
+				if (slam) {
+					if (!slam.other) {
+						target.x = (slam.x ?? target.x) + slam.nx * (target.radius + .05);
+						target.z = (slam.z ?? target.z) + slam.nz * (target.radius + .05);
+					}
+					target.harpooned = false;
+					h.target = null;
+					h.tetherFor = null;
+					h.phase = "retracting";
+					this.slowMoEnemy = null;
+					if (slam.other) this._enemyCollide(target, slam.other, tSpeed);
+					this._splatEnemy(target, "wall", slam.nx, 0, slam.nz, tSpeed);
+					return;
+				}
+				target.x = next.x;
+				target.z = next.z;
+			}
+			h.tVx = dt > 0 ? (target.x - prevX) / dt : 0;
+			h.tVz = dt > 0 ? (target.z - prevZ) / dt : 0;
+			const floorUnder = this.level.floorAtForY(player.x, player.z, player.y, PLAYER_CFG.stepHeight);
+			const airborne = player.wingFlying || !player.onGround && player.y - floorUnder > .35;
+			const supportY = this._supportUnder(target.x, target.z, target.y + .3, target.radius * .8, 1.4);
+			const wantLeap = airborne ? Math.max(0, player.y - 1 - supportY) : 0;
+			h.tLeap += (wantLeap - h.tLeap) * Math.min(1, dt * 9);
+			target.y = supportY;
+			target.leapY = Math.max(0, h.tLeap);
+			target.vx = h.tVx * .3;
+			target.vz = h.tVz * .3;
+			target.harpoonedT = HARPOON_CFG.stunDur;
+			target.stagger = HARPOON_CFG.stunDur;
+			target.parriedT = HARPOON_CFG.stunDur;
+			target.stunned = true;
+			target.yaw = yawToward(target.x - player.x, target.z - player.z);
+			const center = partWorldCenter(target, target.parts[h.targetPart].severed ? "torso" : h.targetPart);
+			h.x = center.x;
+			h.y = center.y;
+			h.z = center.z;
+			h.dx = -Math.cos(h.tAngle);
+			h.dy = 0;
+			h.dz = -Math.sin(h.tAngle);
+			return;
+		}
+		h.reelSpin += dt * 32;
+		if (h.thrown) this._dropThrown(h.x, h.y, h.z, -h.dx, 0, -h.dz);
+		const rx = muzzleX - h.x;
+		const ry = muzzleY - h.y;
+		const rz = muzzleZ - h.z;
+		const dist = Math.hypot(rx, ry, rz);
+		const step = HARPOON_CFG.retractSpeed * dt;
+		if (dist <= step + .35) {
+			h.phase = "idle";
+			if (h.cooldown <= 0) this.bus.emit("harpoon:ready");
+		} else {
+			h.x += rx / dist * step;
+			h.y += ry / dist * step;
+			h.z += rz / dist * step;
+		}
+	}
+	/** True when the harpooned enemy has been reeled all the way in. */
+	_reeledIn() {
+		const h = this.harpoon;
+		const t = h.target;
+		if (h.phase !== "pulling" || !t || h.tetherFor !== t) return false;
+		return h.tLen <= t.radius + HARPOON_CFG.stopDist + .45 + .2;
+	}
+	/** Shoot a fully reeled-in enemy back out the way the player is looking. */
+	_flingReeled() {
+		const h = this.harpoon;
+		const e = h.target;
+		const f = this.player.forward();
+		h.dx = f.x;
+		h.dy = f.y;
+		h.dz = f.z;
+		const c = partWorldCenter(e, e.parts[h.targetPart].severed ? "torso" : h.targetPart);
+		e.harpooned = false;
+		h.target = null;
+		h.tetherFor = null;
+		h.reeling = false;
+		h.phase = "retracting";
+		this.slowMoEnemy = null;
+		this._flingEnemy(e, {
+			px: c.x,
+			py: c.y,
+			pz: c.z
+		});
+	}
+	/** A thrown limb/head struck an enemy: injure them, then the harpoon returns empty. */
+	_throwHit(enemy, hit) {
+		const h = this.harpoon;
+		const thrown = h.thrown;
+		const dir = {
+			x: h.dx,
+			y: .25,
+			z: h.dz
+		};
+		for (const out of applyPartDamage(enemy, hit.part, HARPOON_CFG.throwDmg)) {
+			if (out.kind === "armorBreak") this.breakArmor(enemy, out.part, dir);
+			else if (out.kind === "sever") this.severPart(enemy, out.part, dir);
+			else if (out.kind === "die") this.killEnemy(enemy, out.cause, dir);
+			else if (out.kind === "gib") this.gibEnemy(enemy, dir);
+		}
+		enemy.alert = true;
+		enemy.flinch = .35;
+		enemy.hurtFlash = .2;
+		enemy.stagger = Math.max(enemy.stagger || 0, .45);
+		this.particles.blood(hit.px, hit.py, hit.pz, h.dx * .4, .6, h.dz * .4, 16, 5, 2);
+		this.addHitstop(.03);
+		this.bus.emit("player:hitconfirm", { critical: true });
+		this._dropThrown(hit.px, hit.py, hit.pz, -h.dx, 0, -h.dz, thrown);
+		this.slowMoEnemy = null;
+		h.phase = "retracting";
+	}
+	/** The thrown part is spent: let it fall as an ordinary gib at this spot. */
+	_dropThrown(x, y, z, nx, ny, nz, thrown = this.harpoon.thrown) {
+		const h = this.harpoon;
+		if (!thrown) return;
+		h.thrown = null;
+		const box = getSkeleton(thrown.type)[thrown.part];
+		const scale = ENEMY_SCALE[thrown.type].scale;
+		this.gibs.spawn({
+			part: thrown.part,
+			type: thrown.type,
+			x: x + nx * .15,
+			y: y + ny * .15,
+			z: z + nz * .15,
+			vx: nx * 2 + this.rng.range(-1.5, 1.5),
+			vy: 2 + this.rng.range(0, 2),
+			vz: nz * 2 + this.rng.range(-1.5, 1.5),
+			radius: Math.max(.13, box.h[0] * scale * 1.4)
+		});
+	}
+	_releaseTether() {
+		const h = this.harpoon;
+		const e = h.target;
+		h.target = null;
+		h.tetherFor = null;
+		h.phase = "retracting";
+		this.slowMoEnemy = null;
+		if (!e || !e.alive || e.gibbed) return;
+		const total = e.y + (e.leapY || 0);
+		const support = this.level.floorAtForY(e.x, e.z, total, .35);
+		e.harpooned = false;
+		e.stunned = true;
+		e.attackKind = null;
+		e.charging = false;
+		if (total - support > .6) {
+			const sp = Math.hypot(h.tVx || 0, h.tVz || 0);
+			const k = sp > 30 ? 30 / sp : 1;
+			e.flung = true;
+			e.flungT = 0;
+			e.flungVy = 0;
+			e.flungRoll = 0;
+			e.flungPitchRate = 6 + this.rng.range(-1.5, 2.5);
+			e.vx = (h.tVx || 0) * k;
+			e.vz = (h.tVz || 0) * k;
+			e.dropRelease = true;
+			e.dropFrom = total;
+			e.alert = true;
+			e.stagger = 2.6;
+			e.parriedT = 2.6;
+			e.harpoonedT = 0;
+			e.hurtFlash = .12;
+		} else {
+			e.vx = 0;
+			e.vz = 0;
+			e.harpoonedT = HARPOON_CFG.stunDur;
+			e.stagger = HARPOON_CFG.stunDur;
+			e.parriedT = HARPOON_CFG.stunDur;
+		}
+	}
+	_dropDamage(enemy, fallH) {
+		enemy.flung = false;
+		enemy.flungVy = 0;
+		enemy.flungRoll = 0;
+		enemy.pitch = 0;
+		enemy.dropRelease = false;
+		const dmg = 14 + fallH * 18;
+		enemy.parts.torso.hp -= dmg;
+		if (enemy.parts.torso.hp <= 0) {
+			this._splatEnemy(enemy, "floor", 0, 1, 0, Math.max(14, fallH * 4));
+			return;
+		}
+		enemy.vx = 0;
+		enemy.vz = 0;
+		enemy.stunned = true;
+		enemy.stagger = 2.4;
+		enemy.parriedT = 2.4;
+		enemy.harpoonedT = 2.4;
+		enemy.hurtFlash = .25;
+		enemy.flinch = .35;
+		this.particles.blood(enemy.x, enemy.y + .6, enemy.z, 0, .6, 0, 14, 3.4, 1.8);
+		this.particles.dust(enemy.x, enemy.y + .2, enemy.z, 0, 1, 0, 6);
+		this.addBloodPool(enemy.x, enemy.y, enemy.z, .9);
+		this.addHitstop(.03);
+		this.bus.emit("enemy:pain", enemy);
+	}
+	_flingEnemy(enemy, hit) {
+		const h = this.harpoon;
+		const player = this.player;
+		let fx = h.dx + player.vx * .045;
+		let fz = h.dz + player.vz * .045;
+		let hLen = Math.hypot(fx, fz);
+		if (hLen < .25) {
+			fx = -Math.sin(player.yaw);
+			fz = -Math.cos(player.yaw);
+			hLen = Math.hypot(fx, fz) || 1;
+		}
+		fx /= hLen;
+		fz /= hLen;
+		const massScale = enemy.type === "fiend" || enemy.type === "juggernaut" ? .76 : 1;
+		const horizSpeed = HARPOON_CFG.flingHorizSpeed * massScale;
+		const upVy = (HARPOON_CFG.flingUpVy + Math.max(0, player.vy * .35)) * massScale;
+		enemy.flung = true;
+		enemy.flungT = 0;
+		enemy.flungVy = upVy;
+		enemy.flungRoll = 0;
+		enemy.flungPitchRate = 9.5 + this.rng.range(-2.2, 2.8);
+		enemy.vx = fx * horizSpeed;
+		enemy.vz = fz * horizSpeed;
+		enemy.leapY = Math.max(enemy.leapY || 0, .35);
+		enemy.alert = true;
+		enemy.harpooned = false;
+		enemy.stunned = true;
+		enemy.stagger = 2.6;
+		enemy.parriedT = 2.6;
+		enemy.attackKind = null;
+		enemy.charging = false;
+		enemy.flinch = .3;
+		enemy.hurtFlash = .22;
+		enemy.parts.torso.hp = Math.max(1, enemy.parts.torso.hp - HARPOON_CFG.unawareDmg);
+		this.particles.blood(hit.px, hit.py, hit.pz, fx * .5, .85, fz * .5, 18, 6.2, 2.2);
+		this.particles.bloodMist(hit.px, hit.py, hit.pz, fx * .3, .5, fz * .3, 8, 2.8, 1.5);
+		this.particles.sparks(hit.px, hit.py, hit.pz, -h.dx, .4, -h.dz, 10);
+		this.addHitstop(.024);
+		this.bus.emit("player:hitconfirm", { critical: true });
+		this.bus.emit("harpoon:hook", {
+			enemy,
+			x: hit.px,
+			y: hit.py,
+			z: hit.pz
+		});
+		this.bus.emit("harpoon:fling", {
+			enemy,
+			x: hit.px,
+			y: hit.py,
+			z: hit.pz,
+			vx: enemy.vx,
+			vy: upVy,
+			vz: enemy.vz
+		});
+	}
+	_updateFlungEnemy(enemy, dt) {
+		const prevT = enemy.flungT ?? 0;
+		enemy.flungT = prevT + dt;
+		enemy.pitch += (enemy.flungPitchRate ?? 10) * dt;
+		enemy.yaw += 7.2 * dt;
+		enemy.flungRoll = (enemy.flungRoll ?? 0) + 8.8 * dt;
+		const vy = (enemy.flungVy ?? 0) - 24 * .92 * dt;
+		enemy.flungVy = vy;
+		const totalY = enemy.y + (enemy.leapY || 0);
+		const stepX = enemy.vx * dt;
+		const stepZ = enemy.vz * dt;
+		const stepY = vy * dt;
+		const speed3d = Math.hypot(enemy.vx, vy, enemy.vz);
+		if (Math.floor(enemy.flungT * 24) !== Math.floor(prevT * 24)) this.particles.blood(enemy.x, totalY + 1, enemy.z, -enemy.vx * .08, .3, -enemy.vz * .08, 3, 2.8, 1.2);
+		const horizStep = Math.hypot(stepX, stepZ);
+		if (horizStep > 1e-4) {
+			const hdx = stepX / horizStep;
+			const hdz = stepZ / horizStep;
+			// test at knee, chest and head height so platform sides / overhangs stop the body too
+			let rayHit = null;
+			const reach = Math.max(enemy.radius + .22, 1.15 * ENEMY_SCALE[enemy.type].scale);
+			for (const oy of [.5, 1.3, 1.95]) {
+				const r = this.physics.raycast(enemy.x, totalY + oy, enemy.z, hdx, 0, hdz, horizStep + reach);
+				if (r && r.kind === "wall" && (!rayHit || r.t < rayHit.t)) rayHit = r;
+			}
+			if (rayHit) {
+				enemy.x = rayHit.x + rayHit.nx * Math.max(enemy.radius + .05, reach - .1);
+				enemy.z = rayHit.z + rayHit.nz * Math.max(enemy.radius + .05, reach - .1);
+				this._splatEnemy(enemy, "wall", rayHit.nx, 0, rayHit.nz, speed3d);
+				return;
+			}
+			const blocker = enemyBlockerAt(this.enemies, enemy, enemy.x + stepX, enemy.z + stepZ, enemy.y, enemy.radius);
+			if (blocker) {
+				const bx = enemy.x - blocker.x;
+				const bz = enemy.z - blocker.z;
+				const bl = Math.hypot(bx, bz) || 1;
+				this._enemyCollide(enemy, blocker, speed3d);
+				this._splatEnemy(enemy, "wall", bx / bl, 0, bz / bl, speed3d);
+				return;
+			}
+			const next = this.physics.moveCircle(enemy.x, enemy.z, stepX, stepZ, enemy.radius, totalY, .35, false);
+			const moved = Math.hypot(next.x - enemy.x, next.z - enemy.z);
+			enemy.x = next.x;
+			enemy.z = next.z;
+			if (moved < horizStep * .45 && speed3d >= HARPOON_CFG.splatMinSpeed) {
+				this._splatEnemy(enemy, "wall", -hdx, 0, -hdz, speed3d);
+				return;
+			}
+		}
+		const nextTotalY = totalY + stepY;
+		const ceilY = this.level.ceilAtForY(enemy.x, enemy.z, totalY);
+		if (nextTotalY + 2 >= ceilY && vy > 0) {
+			enemy.leapY = Math.max(0, ceilY - 2 - enemy.y);
+			this._splatEnemy(enemy, "wall", 0, -1, 0, speed3d);
+			return;
+		}
+		const supportY = this._supportUnder(enemy.x, enemy.z, totalY, enemy.radius * .8, .35);
+		if (nextTotalY <= supportY && enemy.flungT > .1) {
+			enemy.y = supportY;
+			enemy.leapY = 0;
+			if (enemy.dropRelease) {
+				const fallH = Math.max(0, (enemy.dropFrom ?? supportY) - supportY);
+				if (fallH < HARPOON_CFG.dropSplatHeight) {
+					this._dropDamage(enemy, fallH);
+					return;
+				}
+			}
+			this._splatEnemy(enemy, "floor", 0, 1, 0, Math.max(speed3d, Math.abs(vy) * 1.25));
+			return;
+		}
+		enemy.y = supportY;
+		enemy.leapY = Math.max(.05, nextTotalY - supportY);
+		if (enemy.flungT > 3.2) this._splatEnemy(enemy, "floor", 0, 1, 0, Math.max(speed3d, 16));
+	}
+	_splatEnemy(enemy, surface, nx, ny, nz, speed) {
+		enemy.flung = false;
+		enemy.flungVy = 0;
+		enemy.flungRoll = 0;
+		const splatDmg = speed >= HARPOON_CFG.splatMinSpeed || surface === "floor" ? 72 + speed * 4.2 : 10 + speed * 3.2;
+		const lethal = enemy._forceSplat || enemy.parts.torso.hp - splatDmg <= 0;
+		enemy._forceSplat = false;
+		if (!lethal) return this._bumpEnemy(enemy, surface, nx, ny, nz, splatDmg);
+		const ex = enemy.x;
+		const ey = enemy.y + (enemy.leapY || 0);
+		const ez = enemy.z;
+		const scale = ENEMY_SCALE[enemy.type].scale;
+		if (surface === "wall" && (Math.abs(nx) > .1 || Math.abs(nz) > .1)) for (let i = 0; i < 4; i++) this._wallDecal(ex, ey + .9 + this.rng.range(-.55, .65), ez, nx, nz, this.rng.range(1.6, 2.9) * scale, .45);
+		if ((enemy.leapY || 0) < 1.2) for (let i = 0; i < 6; i++) this._floorDecal(ex + this.rng.range(-1.8, 1.8), ez + this.rng.range(-1.8, 1.8), enemy.y, this.rng.range(1.3, 2.6) * scale);
+		this.particles.blood(ex, ey + 1, ez, nx * .7, .75, nz * .7, 52, 7.6, 4.2);
+		this.particles.bloodMist(ex, ey + 1, ez, nx * .4, .45, nz * .4, 22, 3.4, 2.6);
+		this.particles.bloodClots(ex, ey + .95, ez, nx * .65, .85, nz * .65, 16, 6.2, 3.2);
+		this.particles.dust(ex, ey + .8, ez, nx, ny, nz, 8);
+		if (enemy.type === "knight") {
+			for (const part of PART_NAMES) if (!enemy.parts[part].armorBroken && enemy.parts[part].armor > 0) {
+				enemy.parts[part].armor = 0;
+				enemy.parts[part].armorBroken = true;
+				this.breakArmor(enemy, part, {
+					x: nx,
+					y: .45,
+					z: nz
+				});
+			}
+		}
+		this.addHitstop(.045);
+		this.addBloodPool(ex, ey, ez, 2.4 * scale);
+		this.bus.emit("enemy:splat", {
+			enemy,
+			surface,
+			x: ex,
+			y: ey + 1,
+			z: ez,
+			nx,
+			ny,
+			nz,
+			speed
+		});
+		enemy.parts.torso.hp -= splatDmg;
+		this.gibEnemy(enemy, {
+			x: nx * .9,
+			y: .35,
+			z: nz * .9
+		});
+	}
+	/** Blood on a wall: only if a real wall is right behind the impact (never in mid-air). */
+	_wallDecal(ex, ey, ez, nx, nz, size, spread) {
+		const j = spread ? this.rng.range(-spread, spread) : 0;
+		const ox = ex - nz * j;
+		const oz = ez + nx * j;
+		const r = this.physics.raycast(ox, ey, oz, -nx, 0, -nz, 2.6);
+		if (!r || r.kind !== "wall") return;
+		this.bus.emit("blood:wallsplat", { x: r.x, y: ey, z: r.z, nx: r.nx, nz: r.nz, size });
+	}
+	/** Blood on a floor: only where there is solid floor at about the enemy's own level. */
+	_floorDecal(x, z, refY, size) {
+		if (this.level.isSolidAt(x, z) || this.level.isPitAt(x, z)) return;
+		const fy = this.level.floorAtForY(x, z, refY + .1, .6);
+		if (Math.abs(fy - refY) > .9) return;
+		this.bus.emit("blood:splat", { x, y: fy, z, size });
+	}
+	_bumpEnemy(enemy, surface, nx, ny, nz, dmg) {
+		const ex = enemy.x;
+		const ey = enemy.y + (enemy.leapY || 0);
+		const ez = enemy.z;
+		const scale = ENEMY_SCALE[enemy.type].scale;
+		enemy.parts.torso.hp -= dmg;
+		if (surface === "wall" && (Math.abs(nx) > .1 || Math.abs(nz) > .1)) this._wallDecal(ex, ey + 1 + this.rng.range(-.4, .5), ez, nx, nz, this.rng.range(1.2, 2) * scale, 0);
+		this.particles.blood(ex, ey + 1, ez, nx * .7, .6, nz * .7, 26, 6.4, 3.4);
+		this.particles.dust(ex, ey + .8, ez, nx, ny, nz, 6);
+		this.addHitstop(.05);
+		this.bus.emit("enemy:splat", {
+			enemy,
+			surface,
+			x: ex,
+			y: ey + 1,
+			z: ez,
+			nx,
+			ny,
+			nz,
+			speed: 8
+		});
+		enemy.vx = nx * 4.5;
+		enemy.vz = nz * 4.5;
+		enemy.leapVy = 2;
+		enemy.stagger = 1.6;
+		enemy.parriedT = 2.2;
+		enemy.stunned = true;
+		enemy.hurtFlash = .28;
+		this.bus.emit("enemy:pain", enemy);
+		if (surface === "wall") {
+			enemy.y = this.level.floorAtForY(enemy.x, enemy.z, ey, .35);
+			enemy.leapY = Math.max(0, ey - enemy.y);
+		} else if (surface === "floor") enemy.leapY = 0;
+	}
+	/** A swung/flung enemy hits another one: both die, unless either is a large enemy (then the big one is only hurt). */
+	_enemyCollide(a, b, speed) {
+		if (!b.alive) return;
+		const big = (e) => e.type === "fiend" || e.type === "juggernaut" || e.type === "sasquatch";
+		const dir = { x: b.x - a.x, y: .35, z: b.z - a.z };
+		if (!big(a) && !big(b)) {
+			b.parts.torso.hp = 0;
+			this.addBloodPool(b.x, b.y, b.z, 1.9);
+			this.gibEnemy(b, dir);
+			a.parts.torso.hp = 0;
+			a._forceSplat = true;
+			return;
+		}
+		b.parts.torso.hp -= 6 + speed * 2.2;
+		b.stagger = Math.max(b.stagger || 0, .8);
+		b.hurtFlash = .22;
+		this.bus.emit("enemy:pain", b);
+		if (b.parts.torso.hp <= 0) this.gibEnemy(b, dir);
+	}
+	fireShotgun() {
+		const player = this.player;
+		const cfg = SHOTGUN_CFG;
+		const fwd = player.forward();
+		const rightX = Math.cos(player.yaw);
+		const rightZ = -Math.sin(player.yaw);
+		const upX = -rightZ * fwd.y;
+		const upY = rightZ * fwd.x - rightX * fwd.z;
+		const upZ = rightX * fwd.y;
+		const ox = player.x;
+		const oy = player.eyeY;
+		const oz = player.z;
+		const rng = this.rng;
+		this.bus.emit("weapon:fire", {
+			x: ox + fwd.x * .8,
+			y: oy - .15 + fwd.y * .8,
+			z: oz + fwd.z * .8,
+			dx: fwd.x,
+			dy: fwd.y,
+			dz: fwd.z
+		});
+		this.bus.emit("player:shot", {
+			x: player.x,
+			z: player.z
+		});
+		player.kickPitch += cfg.kick;
+		player.vx -= fwd.x * 1.2;
+		player.vz -= fwd.z * 1.2;
+		let hitAnyFlesh = false;
+		let criticalHit = false;
+		for (let p = 0; p < cfg.pellets; p++) {
+			const sx = (rng.float() + rng.float() - 1) * cfg.spreadX * 1.6;
+			const sy = (rng.float() + rng.float() - 1) * cfg.spreadY * 1.6;
+			let dx = fwd.x + rightX * sx + upX * sy;
+			let dy = fwd.y + upY * sy;
+			let dz = fwd.z + rightZ * sx + upZ * sy;
+			const len = Math.hypot(dx, dy, dz);
+			dx /= len;
+			dy /= len;
+			dz /= len;
+			const worldHit = this.physics.raycast(ox, oy, oz, dx, dy, dz, cfg.range);
+			const maxT = worldHit ? worldHit.t : cfg.range;
+			let bestHit = null;
+			let bestEnemy = null;
+			for (const enemy of this.enemies) {
+				if (enemy.gibbed || Math.hypot(enemy.x - ox, enemy.z - oz) > maxT + 3.5) continue;
+				const hit = raycastEnemyParts(enemy, ox, oy, oz, dx, dy, dz, maxT, true);
+				if (hit && (!bestHit || hit.t < bestHit.t)) {
+					bestHit = hit;
+					bestEnemy = enemy;
+				}
+			}
+			if (bestHit && bestEnemy) {
+				hitAnyFlesh = true;
+				const dist = bestHit.t;
+				const falloff = dist <= cfg.nearDist ? 0 : dist >= cfg.farDist ? 1 : (dist - cfg.nearDist) / (cfg.farDist - cfg.nearDist);
+				const dmg = cfg.dmgNear + (cfg.dmgFar - cfg.dmgNear) * falloff;
+				if (this._hitEnemy(bestEnemy, bestHit, {
+					x: dx,
+					y: dy,
+					z: dz
+				}, dmg)) criticalHit = true;
+			} else if (worldHit) {
+				this.bus.emit("pellet:wall", {
+					x: worldHit.x,
+					y: worldHit.y,
+					z: worldHit.z,
+					nx: worldHit.nx,
+					ny: worldHit.ny,
+					nz: worldHit.nz,
+					kind: worldHit.kind
+				});
+				this.particles.dust(worldHit.x, worldHit.y, worldHit.z, worldHit.nx, worldHit.ny, worldHit.nz, 1);
+				if (rng.float() < .5) this.particles.sparks(worldHit.x, worldHit.y, worldHit.z, worldHit.nx, worldHit.ny, worldHit.nz, 2);
+			}
+		}
+		if (hitAnyFlesh) this.bus.emit("player:hitconfirm", { critical: criticalHit });
+	}
+	_hitWing(enemy, hit, dir, dmg) {
+		const side = hit.part === "wingL" ? "L" : "R";
+		enemy.wingHp[side] -= dmg;
+		enemy.hurtFlash = .15;
+		if (!enemy.alert) {
+			enemy.alert = true;
+			enemy.lastKnown = { x: this.player.x, z: this.player.z };
+		}
+		this.bus.emit("pellet:flesh", { enemy, part: "torso", x: hit.px, y: hit.py, z: hit.pz, nx: hit.nx, ny: hit.ny, nz: hit.nz });
+		this.particles.blood(hit.px, hit.py, hit.pz, hit.nx * .65 - dir.x * .25, hit.ny * .6 + .32, hit.nz * .65 - dir.z * .25, 3 + Math.floor(dmg / 2.5), 4.5, 1.8);
+		if (enemy.wingHp[side] <= 0 && !enemy.wingLost[side]) {
+			enemy.wingLost[side] = true;
+			this.particles.blood(hit.px, hit.py, hit.pz, -dir.x * .3, .6, -dir.z * .3, 22, 5.5, 2.2);
+			this.particles.bloodClots(hit.px, hit.py, hit.pz, hit.nx * .4, .7, hit.nz * .4, 4, 4.5, 1.8);
+			this.bus.emit("enemy:wingLost", { enemy, side, x: hit.px, y: hit.py, z: hit.pz });
+			enemy.stagger = Math.max(enemy.stagger || 0, .6);
+		}
+		return false;
+	}
+	_hitEnemy(enemy, hit, dir, dmg) {
+		if (hit.part === "wingL" || hit.part === "wingR") return this._hitWing(enemy, hit, dir, dmg);
+		const wasAlive = enemy.alive;
+		if (enemy.stunned || (enemy.parriedT ?? 0) > 0) dmg *= 1.5;
+		const outcomes = applyPartDamage(enemy, hit.part, dmg);
+		const hitOut = outcomes.find((o) => o.kind === "hit");
+		const struckArmor = hitOut && hitOut.kind === "hit" && !!hitOut.armored;
+		const brokeArmor = outcomes.some((o) => o.kind === "armorBreak");
+		if (wasAlive && !enemy.alert) {
+			enemy.alert = true;
+			enemy.lastKnown = {
+				x: this.player.x,
+				z: this.player.z
+			};
+		}
+		if (struckArmor) this.particles.sparks(hit.px, hit.py, hit.pz, hit.nx * .7 - dir.x * .3, hit.ny * .6 + .45, hit.nz * .7 - dir.z * .3, brokeArmor ? 16 : 8);
+		if (!struckArmor || brokeArmor) {
+			this.bus.emit("pellet:flesh", {
+				enemy,
+				part: hit.part,
+				x: hit.px,
+				y: hit.py,
+				z: hit.pz,
+				nx: hit.nx,
+				ny: hit.ny,
+				nz: hit.nz
+			});
+			this.particles.blood(hit.px, hit.py, hit.pz, hit.nx * .65 - dir.x * .25, hit.ny * .6 + .32, hit.nz * .65 - dir.z * .25, 3 + Math.floor(dmg / 2.5), 4.5, 1.8);
+			this.particles.bloodMist(hit.px, hit.py, hit.pz, hit.nx * .4 - dir.x * .35, .28, hit.nz * .4 - dir.z * .35, 2, 2.2, 1.2);
+			if (dmg >= 6) this.particles.bloodClots(hit.px, hit.py, hit.pz, dir.x * .6 + hit.nx * .3, .55, dir.z * .6 + hit.nz * .3, 2, 4.2, 1.7);
+			if (enemy.wounds.length < 18) {
+				const wound = {
+					part: hit.part,
+					lx: hit.lx,
+					ly: hit.ly,
+					lz: hit.lz,
+					size: .035 + dmg * .004
+				};
+				enemy.wounds.push(wound);
+				this.bus.emit("enemy:wound", {
+					enemy,
+					wound
+				});
+			}
+		}
+		if (wasAlive) {
+			const scale = ENEMY_SCALE[enemy.type].scale;
+			enemy.vx += dir.x * dmg * .04 / (enemy.radius * 2 * scale);
+			enemy.vz += dir.z * dmg * .04 / (enemy.radius * 2 * scale);
+			enemy.flinch = .2;
+			enemy.painAcc = (enemy.painAcc || 0) + dmg;
+			if (enemy.painAcc >= PAIN_THRESHOLD[enemy.type] && enemy.painCool <= 0) {
+				enemy.painAcc = 0;
+				enemy.painCool = .7;
+				enemy.stagger = enemy.type === "fiend" || enemy.type === "juggernaut" ? .18 : .35;
+				if (FLYERS[enemy.type] && (enemy.state === "dive" || enemy.state === "swoop") && (enemy.leapY ?? 0) > .5) {
+					enemy.state = "fly";
+					enemy.attackKind = null;
+					enemy.stagger = .9;
+					enemy.stunned = true;
+				}
+				this.bus.emit("enemy:pain", enemy);
+			}
+		}
+		let critical = hit.part === "head" || brokeArmor;
+		for (const out of outcomes) if (out.kind === "armorBreak") {
+			critical = true;
+			this.breakArmor(enemy, out.part, dir);
+		} else if (out.kind === "sever") {
+			critical = true;
+			this.severPart(enemy, out.part, dir);
+		} else if (out.kind === "die") {
+			critical = true;
+			this.killEnemy(enemy, out.cause, dir);
+		} else if (out.kind === "gib") {
+			critical = true;
+			this.gibEnemy(enemy, dir);
+		}
+		return critical;
+	}
+	breakArmor(enemy, part, dir) {
+		const center = partWorldCenter(enemy, part);
+		const rng = this.rng;
+		const box = getSkeleton(enemy.type)[part];
+		const scale = ENEMY_SCALE[enemy.type].scale;
+		const radius = Math.max(.14, box.h[0] * scale * 1.35);
+		const speed = 4.8 + rng.range(0, 3.6);
+		this.gibs.spawn({
+			kind: "armor",
+			part,
+			armorPart: part,
+			type: enemy.type,
+			x: center.x,
+			y: Math.max(center.y, enemy.y + .25),
+			z: center.z,
+			vx: dir.x * speed + rng.range(-2.6, 2.6),
+			vy: 3.4 + rng.range(0, 3.2) + Math.max(0, dir.y) * 2.5,
+			vz: dir.z * speed + rng.range(-2.6, 2.6),
+			radius
+		});
+		const shards = part === "torso" ? 3 : 2;
+		for (let i = 0; i < shards; i++) this.gibs.spawn({
+			kind: "armor",
+			part: "chunk",
+			armorPart: part,
+			type: enemy.type,
+			x: center.x + rng.range(-.15, .15),
+			y: Math.max(center.y + rng.range(-.1, .15), enemy.y + .2),
+			z: center.z + rng.range(-.15, .15),
+			vx: dir.x * (speed * .85) + rng.range(-4.5, 4.5),
+			vy: 2.8 + rng.range(0, 4.2),
+			vz: dir.z * (speed * .85) + rng.range(-4.5, 4.5),
+			radius: rng.range(.08, .13) * scale,
+			size: .85
+		});
+		this.particles.sparks(center.x, center.y, center.z, -dir.x * .6, .65, -dir.z * .6, 20);
+		this.addHitstop(.024);
+		this.bus.emit("enemy:armorBreak", {
+			enemy,
+			part,
+			x: center.x,
+			y: center.y,
+			z: center.z
+		});
+	}
+	severPart(enemy, part, dir, noGib = false) {
+		const center = partWorldCenter(enemy, part);
+		const joint = jointWorldPos(enemy, part);
+		const rng = this.rng;
+		const box = getSkeleton(enemy.type)[part];
+		const scale = ENEMY_SCALE[enemy.type].scale;
+		const radius = Math.max(.13, box.h[0] * scale * 1.4);
+		const speed = 4 + rng.range(0, 4);
+		if (!noGib) this.gibs.spawn({
+			part,
+			type: enemy.type,
+			x: center.x,
+			y: Math.max(center.y, enemy.y + .2),
+			z: center.z,
+			vx: dir.x * speed + rng.range(-2, 2),
+			vy: 3 + rng.range(0, 3.5) + Math.max(0, dir.y) * 3,
+			vz: dir.z * speed + rng.range(-2, 2),
+			radius
+		});
+		this.particles.blood(joint.x, joint.y, joint.z, dir.x * .45, .9, dir.z * .45, 28, 6.2, 2.8);
+		this.particles.bloodMist(joint.x, joint.y, joint.z, dir.x * .3, .5, dir.z * .3, 12, 2.8, 1.9);
+		this.particles.bloodClots(joint.x, joint.y, joint.z, dir.x * .5, 1, dir.z * .5, 9, 5.2, 2.4);
+		enemy.stumps.push({
+			part,
+			t: part === "head" ? 5.2 : 4,
+			next: 0
+		});
+		this.addHitstop(.032);
+		this.bus.emit("enemy:sever", {
+			enemy,
+			part,
+			x: joint.x,
+			y: joint.y,
+			z: joint.z
+		});
+		if (enemy.alive) {
+			const legs = countLegs(enemy);
+			if (part.startsWith("leg")) {
+				enemy.stagger = legs === 0 ? .7 : .5;
+				enemy.painCool = .3;
+			} else if (part.startsWith("arm")) enemy.stagger = Math.max(enemy.stagger, .25);
+			enemy.attackKind = null;
+			enemy.charging = false;
+			enemy.windup = 0;
+			if (enemy.state !== "idle" && enemy.state !== "flee" && enemy.state !== "stunned" && enemy.ai) {
+				enemy.state = enemy.ai.base;
+				enemy.stateT = 0;
+			}
+			enemy.leapY = 0;
+		}
+	}
+	/** Slide a body away from nearby walls / platform sides so it can fall and lie flat without clipping into them. */
+	_clearFromWalls(enemy) {
+		const L = 1.35 * ENEMY_SCALE[enemy.type].scale;
+		for (let pass = 0; pass < 2; pass++) {
+			for (let k = 0; k < 8; k++) {
+				const a = k * Math.PI / 4;
+				const dx = Math.cos(a);
+				const dz = Math.sin(a);
+				const y = enemy.y + (enemy.leapY || 0) + .6;
+				const r = this.physics.raycast(enemy.x, y, enemy.z, dx, 0, dz, L);
+				if (r && r.kind === "wall" && r.t < L) {
+					const push = L - r.t;
+					const next = this.physics.moveCircle(enemy.x, enemy.z, -dx * push, -dz * push, enemy.radius, enemy.y + (enemy.leapY || 0), .35, false);
+					enemy.x = next.x;
+					enemy.z = next.z;
+				}
+			}
+		}
+	}
+	killEnemy(enemy, cause, dir) {
+		if (!enemy.alive) return;
+		this.props.dropHeld(enemy);
+		enemy.alive = false;
+		if ((enemy.leapY || 0) < .3) this._clearFromWalls(enemy);
+		enemy.deathT = 0;
+		enemy.attackKind = null;
+		enemy.charging = false;
+		enemy.windup = 0;
+		enemy.leapVy = Math.min(0, enemy.leapVy ?? 0);
+		const fx = -Math.sin(enemy.yaw);
+		const fz = -Math.cos(enemy.yaw);
+		enemy.deathDir = dir.x * fx + dir.z * fz < 0 ? 1 : -1;
+		enemy.state = cause === "decapitated" ? "headless" : "dead";
+		enemy.headlessT = cause === "decapitated" ? .7 + this.rng.range(0, .7) : 0;
+		enemy.stumbleYaw = enemy.yaw + this.rng.range(-1.2, 1.2);
+		this.player.kills++;
+		if (!enemy.gibbed) this.addBloodPool(enemy.x, enemy.y, enemy.z, enemy.type === "fiend" || enemy.type === "juggernaut" ? 2.5 : 1.9);
+		this.bus.emit("enemy:die", {
+			enemy,
+			cause
+		});
+	}
+	gibEnemy(enemy, dir) {
+		if (enemy.gibbed) return;
+		this.props.dropHeld(enemy);
+		const wasAlive = enemy.alive;
+		if (wasAlive) {
+			enemy.alive = false;
+			this.player.kills++;
+		}
+		enemy.gibbed = true;
+		enemy.removed = true;
+		enemy.attackKind = null;
+		const rng = this.rng;
+		const scale = ENEMY_SCALE[enemy.type].scale;
+		const ex = enemy.x;
+		const ey = enemy.y + (enemy.leapY || 0);
+		const ez = enemy.z;
+		for (const part of PART_NAMES) {
+			const pState = enemy.parts[part];
+			if (pState.severed || part === "torso") continue;
+			pState.severed = true;
+			const center = partWorldCenter(enemy, part);
+			const box = getSkeleton(enemy.type)[part];
+			this.gibs.spawn({
+				part,
+				type: enemy.type,
+				x: center.x,
+				y: Math.max(center.y, ey + .25),
+				z: center.z,
+				vx: dir.x * 3 + (center.x - ex) * 6 + rng.range(-3, 3),
+				vy: 4 + rng.range(0, 5),
+				vz: dir.z * 3 + (center.z - ez) * 6 + rng.range(-3, 3),
+				radius: Math.max(.13, box.h[0] * scale * 1.4)
+			});
+		}
+		const chunkCount = 13 + Math.floor(scale * 5);
+		for (let i = 0; i < chunkCount; i++) this.gibs.spawn({
+			part: "chunk",
+			type: enemy.type,
+			x: ex + rng.range(-.35, .35),
+			y: ey + .55 + rng.range(0, 1.15),
+			z: ez + rng.range(-.35, .35),
+			vx: dir.x * 3.2 + rng.range(-7.5, 7.5),
+			vy: 3.2 + rng.range(0, 8.5),
+			vz: dir.z * 3.2 + rng.range(-7.5, 7.5),
+			radius: rng.range(.09, .19) * scale,
+			size: .9
+		});
+		this.particles.blood(ex, ey + 1.1, ez, 0, .7, 0, 75, 8.6, 5);
+		this.particles.bloodMist(ex, ey + 1.15, ez, 0, .4, 0, 28, 3.6, 2.9);
+		this.particles.bloodClots(ex, ey + 1.05, ez, dir.x * .35, .85, dir.z * .35, 22, 6.8, 3.8);
+		for (let i = 0; i < 9; i++) this.bus.emit("blood:splat", {
+			x: ex + rng.range(-1.9, 1.9),
+			y: enemy.y,
+			z: ez + rng.range(-1.9, 1.9),
+			size: rng.range(1.3, 2.8) * scale
+		});
+		this.addHitstop(.052);
+		this.addBloodPool(ex, ey, ez, 2.75);
+		this.bus.emit("enemy:gib", {
+			enemy,
+			x: ex,
+			y: ey + 1.1,
+			z: ez
+		});
+		if (wasAlive) this.bus.emit("enemy:die", {
+			enemy,
+			cause: "gib"
+		});
+	}
+	_updateCorpse(enemy, dt) {
+		enemy.deathT += dt;
+		if ((enemy.leapY || 0) > 0) {
+			enemy.leapVy = (enemy.leapVy ?? 0) - 24 * dt;
+			enemy.leapY = (enemy.leapY || 0) + enemy.leapVy * dt;
+			if (enemy.leapY <= 0) {
+				enemy.leapY = 0;
+				enemy.leapVy = 0;
+				this.bus.emit("blood:splat", {
+					x: enemy.x,
+					y: enemy.y,
+					z: enemy.z,
+					size: 1.4
+				});
+			}
+		}
+		if (enemy.state === "headless" && enemy.deathT < (enemy.headlessT || 0)) {
+			const yaw = enemy.stumbleYaw ?? enemy.yaw;
+			enemy.vx += (-Math.sin(yaw) * 1.6 - enemy.vx) * Math.min(1, 6 * dt);
+			enemy.vz += (-Math.cos(yaw) * 1.6 - enemy.vz) * Math.min(1, 6 * dt);
+			stepEnemyBody(enemy, this.ctx, dt);
+			enemy.yaw += Math.sin(enemy.deathT * 9) * dt * 2.5;
+			return;
+		}
+		dampVelocity(enemy, dt);
+		stepEnemyBody(enemy, this.ctx, dt);
+		enemy.speedNow *= .5;
+		const targetPitch = countLegs(enemy) === 0 ? -1.56 : enemy.deathDir * 1.56;
+		enemy.pitch += (targetPitch - enemy.pitch) * Math.min(1, 7.5 * dt);
+	}
+	_updateStumps(enemy, dt) {
+		if (!enemy.stumps.length || enemy.gibbed) return;
+		for (let i = enemy.stumps.length - 1; i >= 0; i--) {
+			const stump = enemy.stumps[i];
+			stump.t -= dt;
+			stump.next -= dt;
+			if (stump.next <= 0) {
+				stump.next = .05;
+				const pos = jointWorldPos(enemy, stump.part);
+				const pulse = Math.pow(Math.max(0, Math.sin(stump.t * 14)), 2);
+				const pressure = Math.min(1, stump.t / 3.5) * (.45 + .95 * pulse);
+				const vy = (stump.part === "head" ? 1.25 : .65) * (.7 + .7 * pulse);
+				this.particles.blood(pos.x, pos.y, pos.z, 0, vy, 0, pulse > .65 ? 3 : 1, (stump.part === "head" ? 4.4 : 2.8) * pressure, 1.4);
+				if (pulse > .75) this.particles.bloodMist(pos.x, pos.y, pos.z, 0, .45, 0, 1, 1.4, .85);
+			}
+			if (stump.t <= 0) enemy.stumps.splice(i, 1);
+		}
+	}
+	spawnProjectile(kind, x, y, z, vx, vy, vz, dmg, owner, gravity = 0) {
+		return this.projectiles.spawn(kind, x, y, z, vx, vy, vz, dmg, owner, gravity);
+	}
+	spawnShockwave(x, y, z, maxRadius, speed, dmg, owner, color = "crimson") {
+		return this.projectiles.spawnShockwave(x, y, z, maxRadius, speed, dmg, owner, color);
+	}
+	hurtPlayer(dmg, sx, sz, knock = 0, src = null, kind = "melee") {
+		const player = this.player;
+		if (!player.alive || this.state !== "playing") return;
+		if (this.exec.active) return;
+		const dx = player.x - sx;
+		const dz = player.z - sz;
+		const dist = Math.hypot(dx, dz) || 1;
+		const rel = angleDiff(player.yaw, yawToward(sx - player.x, sz - player.z));
+		player.health -= dmg;
+		player.vx += dx / dist * knock;
+		player.vz += dz / dist * knock;
+		player.kickPitch += .04 + dmg * .002;
+		player.kickRoll += (this.rng.float() - .5) * .12;
+		this.bus.emit("player:hurt", {
+			dmg,
+			rel,
+			health: Math.max(0, player.health),
+			src
+		});
+		if (player.health <= 0) {
+			player.health = 0;
+			player.alive = false;
+			this.state = "dead";
+			this.bus.emit("player:die");
+		}
+	}
+	_pickups() {
+		const player = this.player;
+		if (!player.alive) return;
+		for (const item of this.pickups) {
+			if (item.taken || Math.hypot(item.x - player.x, item.z - player.z) > 1.3 || Math.abs(item.y - player.y) > 1.6) continue;
+			let took = false;
+			let text = "";
+			if (item.kind === "health") {
+				if (player.health < PLAYER_CFG.maxHealth) {
+					player.health = Math.min(PLAYER_CFG.maxHealth, player.health + 25);
+					took = true;
+					text = "Healing salve +25";
+				}
+			} else if (item.kind === "shells") {
+				if (player.shells < PLAYER_CFG.maxShells) {
+					player.shells = Math.min(PLAYER_CFG.maxShells, player.shells + 8);
+					took = true;
+					text = "Shotgun shells +8";
+				}
+			} else if (item.kind === "key") {
+				player.hasKey = true;
+				took = true;
+				text = this.level.info.keyText;
+			}
+			if (took) {
+				item.taken = true;
+				this.bus.emit("pickup:take", item);
+				this.bus.emit("hud:message", {
+					text,
+					time: 3.5
+				});
+			}
+		}
+	}
+	_exit() {
+		const player = this.player;
+		const exit = this.level.exit;
+		if (!player.alive || this.state !== "playing") return;
+		if (Math.hypot(player.x - exit.x, player.z - exit.z) < 3.2 && Math.abs(player.y - exit.y) < 2) {
+			if (player.hasKey) {
+				if (this.levelIndex < MAX_LEVEL) {
+					this.state = "transition";
+					this.transitionT = 0;
+					this.bus.emit("level:complete", {
+						level: this.levelIndex,
+						kills: player.kills,
+						total: this.totalEnemies
+					});
+				} else {
+					this.state = "won";
+					this.bus.emit("game:won", {
+						kills: player.kills,
+						total: this.totalEnemies,
+						time: this.time
+					});
+				}
+			} else if (this.msgCool <= 0) {
+				this.msgCool = 4;
+				this.bus.emit("hud:message", {
+					text: this.level.info.sealed,
+					time: 3.8
+				});
+			}
+		}
+	}
+};
+
+export { EMPTY_INPUT, GameWorld };

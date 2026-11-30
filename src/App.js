@@ -1,0 +1,637 @@
+import * as import_react from "react";
+import * as import_jsx_runtime from "react/jsx-runtime";
+import { Audio, error } from "three";
+import { hydrateSettingsFromIndexedDb, loadSettingsSync } from "./game/settings.js";
+import { GameWorld } from "./game/world.js";
+import { createVisuals } from "./visuals.js";
+import { PS1_TOGGLE_KEY } from "./config.js";
+import { SoundEngine } from "./audio/SoundEngine.js";
+import { InputManager, bindRumble } from "./input/InputManager.js";
+import { Level } from "./game/rng.js";
+import { LEVEL_INFO } from "./game/constants.js";
+import { Hud } from "./components/Hud.js";
+import { GameScreens } from "./components/GameScreens.js";
+// src/App.tsx
+/**
+* @license
+* SPDX-License-Identifier: Apache-2.0
+*/
+var FIXED_DT = 1 / 120;
+function datasetStateFor(mode) {
+	if (mode === "dead" || mode === "won") return "gameover";
+	return mode;
+}
+function App() {
+	const canvasWrapRef = (0, import_react.useRef)(null);
+	const canvasRef = (0, import_react.useRef)(null);
+	const hudRef = (0, import_react.useRef)(null);
+	const screensRef = (0, import_react.useRef)(null);
+	const initialSettings = (0, import_react.useRef)(loadSettingsSync()).current;
+	const [mode, setMode] = (0, import_react.useState)("title");
+	const [showEndModal, setShowEndModal] = (0, import_react.useState)(false);
+	const [muted, setMuted] = (0, import_react.useState)(initialSettings.muted);
+	const [musicVolume, setMusicVolume] = (0, import_react.useState)(initialSettings.musicVolume);
+	const [invertY, setInvertY] = (0, import_react.useState)(initialSettings.invertY);
+	const [sens, setSens] = (0, import_react.useState)(initialSettings.sens);
+	const [sensX, setSensX] = (0, import_react.useState)(initialSettings.sensX);
+	const [sensY, setSensY] = (0, import_react.useState)(initialSettings.sensY);
+	const [padSensMult, setPadSensMult] = (0, import_react.useState)(initialSettings.padSensMult);
+	const [bindings, setBindings] = (0, import_react.useState)({ ...initialSettings.bindings });
+	const [isFullscreen, setIsFullscreen] = (0, import_react.useState)(false);
+	const [shadowsEnabled, setShadowsEnabled] = (0, import_react.useState)(initialSettings.shadowsEnabled);
+	const [summary, setSummary] = (0, import_react.useState)({
+		kills: 0,
+		total: 29,
+		time: 0,
+		health: 100,
+		chamber: "Castle Drawbridge"
+	});
+	const modeRef = (0, import_react.useRef)("title");
+	const engineRef = (0, import_react.useRef)(null);
+	const endTimerRef = (0, import_react.useRef)(null);
+	const autoFsDoneRef = (0, import_react.useRef)(false);
+	const applyMode = (0, import_react.useCallback)((next) => {
+		modeRef.current = next;
+		document.body.dataset.state = datasetStateFor(next);
+		setMode(next);
+	}, []);
+	const captureSummary = (0, import_react.useCallback)((world) => {
+		const region = world.level.regionAt(world.player.x, world.player.z);
+		setSummary({
+			kills: world.player.kills,
+			total: world.totalEnemies,
+			time: world.time,
+			health: world.player.health,
+			chamber: region?.name || "Castle Drawbridge"
+		});
+	}, []);
+	const beginGame = (0, import_react.useCallback)((lvl) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		if (endTimerRef.current !== null) {
+			window.clearTimeout(endTimerRef.current);
+			endTimerRef.current = null;
+		}
+		setShowEndModal(false);
+		eng.audio.resume();
+		eng.input.clearInputs();
+		if (typeof lvl === "number") eng.world.loadLevel(lvl, false);
+		else if (eng.world.state === "won") eng.world.loadLevel(1, false);
+		else eng.world.start();
+		hudRef.current?.reset(eng.world);
+		applyMode("playing");
+		if (!autoFsDoneRef.current && !eng.input.isFullscreen) eng.input.enterFullscreen().then((entered) => {
+			if (entered) autoFsDoneRef.current = true;
+		});
+		if (eng.input.lastDevice !== "pad") eng.input.requestLock();
+	}, [applyMode]);
+	const pauseGame = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng || modeRef.current !== "playing") return;
+		captureSummary(eng.world);
+		setSens(eng.input.sens);
+		setSensX(eng.input.sensX);
+		setSensY(eng.input.sensY);
+		setPadSensMult(eng.input.padSensMult);
+		eng.input.clearInputs();
+		eng.input.releaseLock();
+		applyMode("paused");
+	}, [applyMode, captureSummary]);
+	const resumeGame = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng || modeRef.current !== "paused") return;
+		eng.audio.resume();
+		eng.input.clearInputs();
+		applyMode("playing");
+		if (eng.input.lastDevice !== "pad") eng.input.requestLock();
+	}, [applyMode]);
+	const returnToTitle = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		if (endTimerRef.current !== null) {
+			window.clearTimeout(endTimerRef.current);
+			endTimerRef.current = null;
+		}
+		setShowEndModal(false);
+		eng.input.clearInputs();
+		eng.input.releaseLock();
+		if (eng.world.levelIndex !== 1) eng.world.loadLevel(1, false);
+		else eng.world.start();
+		hudRef.current?.reset(eng.world);
+		applyMode("title");
+	}, [applyMode]);
+	const handleToggleMute = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const nextMuted = eng.audio.toggleMute();
+		setMuted(nextMuted);
+		if (modeRef.current === "playing") hudRef.current?.flashMessage(nextMuted ? "Audio muted" : "Audio restored", 1.8);
+	}, []);
+	const handleAdjustMusicVolume = (0, import_react.useCallback)((delta) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.audio.resume();
+		const nextVol = eng.audio.setMusicVolume(eng.audio.musicVolume + delta);
+		setMusicVolume(nextVol);
+	}, []);
+	const handleToggleInvertY = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const next = !eng.input.invertY;
+		eng.input.setInvertY(next);
+		setInvertY(next);
+		if (modeRef.current === "playing") hudRef.current?.flashMessage(next ? "Y axis inverted" : "Y axis normal", 1.8);
+	}, []);
+	const handleAdjustSens = (0, import_react.useCallback)((factor) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.input.setSensitivity(eng.input.sens * factor);
+		setSens(eng.input.sens);
+	}, []);
+	const handleAdjustSensX = (0, import_react.useCallback)((delta) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.input.setSensX(eng.input.sensX + delta);
+		setSensX(eng.input.sensX);
+	}, []);
+	const handleAdjustSensY = (0, import_react.useCallback)((delta) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.input.setSensY(eng.input.sensY + delta);
+		setSensY(eng.input.sensY);
+	}, []);
+	const handleAdjustPadSens = (0, import_react.useCallback)((delta) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.input.setPadSensMult(eng.input.padSensMult + delta);
+		setPadSensMult(eng.input.padSensMult);
+	}, []);
+	const handleSetBinding = (0, import_react.useCallback)((action, code) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const updated = eng.input.setBinding(action, code);
+		setBindings(updated);
+	}, []);
+	const handleResetBindings = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const updated = eng.input.resetBindings();
+		setBindings(updated);
+	}, []);
+	const handleCapturingChange = (0, import_react.useCallback)((capturing) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.input.capturingBinding = capturing;
+		if (!capturing) eng.input.clearInputs();
+	}, []);
+	const handleToggleFullscreen = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		autoFsDoneRef.current = true;
+		eng.input.toggleFullscreen();
+		setIsFullscreen(eng.input.isFullscreen);
+	}, []);
+	const handleToggleShadows = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const next = eng.renderer.toggleShadows();
+		setShadowsEnabled(next);
+	}, []);
+	const handleUiMove = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.audio.resume();
+		eng.audio.uiMove();
+	}, []);
+	const handleUiSelect = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.audio.resume();
+		eng.audio.uiSelect();
+	}, []);
+	(0, import_react.useEffect)(() => {
+		const canvas = canvasRef.current;
+		const wrap = canvasWrapRef.current;
+		if (!canvas || !wrap) return;
+		const params = new URLSearchParams(window.location.search);
+		const seedParam = Number(params.get("seed"));
+		const seed = Number.isFinite(seedParam) && seedParam > 0 ? Math.floor(seedParam) : 1337;
+		const resParam = Number(params.get("res"));
+		const renderHeight = Number.isFinite(resParam) && resParam >= 180 && resParam <= 900 ? Math.floor(resParam) : void 0;
+		const autostart = params.get("autostart") === "1";
+		const world = new GameWorld(seed);
+		const renderer = createVisuals(canvas, world, { renderHeight });
+		const audio = new SoundEngine(world);
+		const input = new InputManager(canvas);
+		const unbindRumble = bindRumble(world, input);
+		const unbindHud = hudRef.current?.bindWorld(world);
+		engineRef.current = {
+			world,
+			renderer,
+			audio,
+			input
+		};
+		const syncReactFromEngine = () => {
+			setMuted(audio.muted);
+			setMusicVolume(audio.musicVolume);
+			setInvertY(input.invertY);
+			setSens(input.sens);
+			setSensX(input.sensX);
+			setSensY(input.sensY);
+			setPadSensMult(input.padSensMult);
+			setBindings({ ...input.bindings });
+			setShadowsEnabled(renderer.shadowsEnabled);
+		};
+		syncReactFromEngine();
+		input.onSettingsChange = syncReactFromEngine;
+		hydrateSettingsFromIndexedDb().then((restored) => {
+			if (!restored || disposed) return;
+			input.applySavedSettings(restored);
+			audio.setMuted(restored.muted, false);
+			audio.setMusicVolume(restored.musicVolume, false);
+			renderer.setShadowsEnabled(restored.shadowsEnabled, false);
+			syncReactFromEngine();
+		});
+		const onEnd = (next) => {
+			captureSummary(world);
+			input.releaseLock();
+			applyMode(next);
+			if (endTimerRef.current !== null) window.clearTimeout(endTimerRef.current);
+			const delayMs = next === "dead" ? 650 : 900;
+			endTimerRef.current = window.setTimeout(() => {
+				endTimerRef.current = null;
+				setShowEndModal(true);
+			}, delayMs);
+		};
+		const offDie = world.bus.on("player:die", () => onEnd("dead"));
+		const offWon = world.bus.on("game:won", () => onEnd("won"));
+		const fade = document.createElement("div");
+		fade.style.cssText = "position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity 1.2s ease;z-index:60;display:flex;align-items:center;justify-content:center;color:#d8b473;font:600 clamp(18px,4vw,34px) Georgia,serif;letter-spacing:.32em;text-transform:uppercase;text-align:center;padding:0 16px";
+		document.body.appendChild(fade);
+		let fadeTimer = 0;
+		const offClear = world.bus.on("level:complete", ({ level }) => {
+			fade.textContent = `Level ${level} cleared`;
+			fade.style.opacity = "1";
+		});
+		const offLoaded = world.bus.on("level:loaded", ({ index }) => {
+			fade.textContent = LEVEL_INFO[index]?.title ?? `Level ${index}`;
+			window.clearTimeout(fadeTimer);
+			fadeTimer = window.setTimeout(() => {
+				fade.style.opacity = "0";
+			}, 1400);
+		});
+		world.start();
+		hudRef.current?.reset(world);
+		if (autostart) applyMode("playing");
+		else applyMode("title");
+		input.onLockChange = (locked) => {
+			if (!locked && input.everLocked && modeRef.current === "playing" && world.state === "playing" && input.lastDevice !== "pad") pauseGame();
+		};
+		const onCanvasClick = () => {
+			if (modeRef.current === "playing") {
+				audio.resume();
+				if (!input.locked && input.lastDevice !== "pad") input.requestLock();
+			}
+		};
+		canvas.addEventListener("click", onCanvasClick);
+		const onFsChange = () => {
+			const fs = input.isFullscreen;
+			if (fs) autoFsDoneRef.current = true;
+			setIsFullscreen(fs);
+			renderer.resize();
+		};
+		document.addEventListener("fullscreenchange", onFsChange);
+		document.addEventListener("webkitfullscreenchange", onFsChange);
+		const detachAutoFs = () => {
+			window.removeEventListener("click", onFirstGesture, true);
+			window.removeEventListener("keydown", onFirstGesture, true);
+			window.removeEventListener("touchend", onFirstGesture, true);
+		};
+		const onUnlockAudio = () => {
+			audio.resume();
+			window.removeEventListener("pointerdown", onUnlockAudio, true);
+			window.removeEventListener("keydown", onUnlockAudio, true);
+		};
+		window.addEventListener("pointerdown", onUnlockAudio, true);
+		window.addEventListener("keydown", onUnlockAudio, true);
+		const onFirstGesture = (ev) => {
+			audio.resume();
+			if (autoFsDoneRef.current || input.isFullscreen) {
+				detachAutoFs();
+				return;
+			}
+			if (ev.target instanceof Element && ev.target.closest("a[download]")) return;
+			if (ev instanceof KeyboardEvent && (ev.code === "Escape" || ev.code === "KeyF")) return;
+			input.enterFullscreen().then((entered) => {
+				if (entered) {
+					autoFsDoneRef.current = true;
+					detachAutoFs();
+				}
+			});
+		};
+		input.enterFullscreen().then((entered) => {
+			if (entered) autoFsDoneRef.current = true;
+			else if (!disposed) {
+				window.addEventListener("click", onFirstGesture, true);
+				window.addEventListener("keydown", onFirstGesture, true);
+				window.addEventListener("touchend", onFirstGesture, true);
+			}
+		});
+		const onContextLost = (ev) => {
+			ev.preventDefault();
+		};
+		const onContextRestored = () => {
+			renderer.resize();
+		};
+		canvas.addEventListener("webglcontextlost", onContextLost);
+		canvas.addEventListener("webglcontextrestored", onContextRestored);
+		const ro = new ResizeObserver(() => renderer.resize());
+		ro.observe(wrap);
+		let lastTime = performance.now();
+		let acc = 0;
+		let elapsed = 0;
+		let disposed = false;
+		let rafId = 0;
+		let timerId = 0;
+		const stepManual = (ms) => {
+			let rem = Math.max(0, ms / 1e3);
+			while (rem > 0) {
+				const dt = Math.min(FIXED_DT, rem);
+				rem -= dt;
+				input.padFriction = world.aimFriction ?? 1;
+				const polled = input.poll(dt);
+				if (modeRef.current === "playing") {
+					world.update(dt, {
+						moveX: polled.moveX,
+						moveZ: polled.moveZ,
+						lookYaw: polled.lookYaw,
+						lookPitch: polled.lookPitch,
+						fly: polled.fly,
+						disengage: polled.edges.disengage,
+						fire: polled.fire,
+						harpoon: polled.harpoon,
+						execute: polled.edges.execute,
+						sword: polled.edges.sword
+					});
+					hudRef.current?.updateFrame(world, dt, input.lastDevice);
+				}
+				elapsed += dt;
+			}
+			renderer.render(FIXED_DT, elapsed, 0, 0, modeRef.current === "title");
+		};
+		const onPs1Key = (ev) => {
+			if (ev.code !== PS1_TOGGLE_KEY || ev.repeat || input.capturingBinding) return;
+			renderer.setPs1(!renderer.ps1On);
+			world.bus.emit("hud:message", { text: renderer.ps1On ? "PS1 look: ON" : "PS1 look: OFF", time: 1.2 });
+		};
+		window.addEventListener("keydown", onPs1Key);
+		window.__bloodkeep = {
+			world,
+			renderer,
+			audio,
+			input,
+			begin: beginGame,
+			pause: pauseGame,
+			resume: resumeGame,
+			restart: beginGame,
+			returnTitle: returnToTitle,
+			step: stepManual,
+			get mode() {
+				return modeRef.current;
+			}
+		};
+		const afterDraw = (cb) => {
+			const gl = renderer.renderer.getContext();
+			if (typeof gl.fenceSync === "function") {
+				const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+				gl.flush();
+				const poll = () => {
+					if (disposed) {
+						if (sync) gl.deleteSync(sync);
+						return;
+					}
+					if ((sync && gl.getSyncParameter(sync, gl.SYNC_STATUS)) === gl.UNSIGNALED) timerId = window.setTimeout(poll, 6);
+					else {
+						if (sync) gl.deleteSync(sync);
+						timerId = window.setTimeout(cb, 32);
+					}
+				};
+				timerId = window.setTimeout(poll, 6);
+			} else timerId = window.setTimeout(cb, 40);
+		};
+		const scheduleNext = () => {
+			if (disposed) return;
+			if (renderer.isSoftwareGl) afterDraw(tick);
+			else rafId = window.requestAnimationFrame(tick);
+		};
+		const tick = () => {
+			if (disposed) return;
+			try {
+				tickBody();
+			} catch (err) {
+				console.error("[bloodkeep] frame error:", err);
+				scheduleNext();
+			}
+		};
+		const tickBody = () => {
+			const now = performance.now();
+			const rawDt = Math.min(.05, Math.max(.001, (now - lastTime) / 1e3));
+			lastTime = now;
+			elapsed += rawDt;
+			input.padFriction = world.aimFriction ?? 1;
+			const polled = input.poll(rawDt);
+			if (!input.capturingBinding) {
+				if (polled.edges.mute) handleToggleMute();
+				if (polled.edges.invert) handleToggleInvertY();
+			}
+			const curMode = modeRef.current;
+			if (curMode === "title") {
+				if (polled.edges.back) screensRef.current?.back();
+				else {
+					if (polled.edges.navUp) screensRef.current?.nav("up");
+					if (polled.edges.navDown) screensRef.current?.nav("down");
+					if (polled.edges.navLeft) screensRef.current?.nav("left");
+					if (polled.edges.navRight) screensRef.current?.nav("right");
+					if (polled.edges.confirm) {
+						audio.resume();
+						screensRef.current?.confirm();
+					}
+				}
+				audio.update(rawDt, "title");
+				renderer.render(rawDt, elapsed, 0, 0, true);
+				scheduleNext();
+				return;
+			}
+			if (curMode === "paused") {
+				if (polled.edges.pause || polled.edges.back) {
+					if (!screensRef.current?.back()) {
+						audio.uiSelect();
+						resumeGame();
+					}
+				} else {
+					if (polled.edges.navUp) screensRef.current?.nav("up");
+					if (polled.edges.navDown) screensRef.current?.nav("down");
+					if (polled.edges.navLeft) screensRef.current?.nav("left");
+					if (polled.edges.navRight) screensRef.current?.nav("right");
+					if (polled.edges.confirm) screensRef.current?.confirm();
+				}
+				audio.update(rawDt, "paused");
+				renderer.render(0, elapsed, 0, 0, false);
+				scheduleNext();
+				return;
+			}
+			if (curMode === "playing" && polled.edges.pause) {
+				pauseGame();
+				renderer.render(0, elapsed, 0, 0, false);
+				scheduleNext();
+				return;
+			}
+			if ((curMode === "dead" || curMode === "won") && endTimerRef.current === null) {
+				if (polled.edges.back) {
+					audio.uiSelect();
+					returnToTitle();
+					scheduleNext();
+					return;
+				}
+				if (polled.edges.navUp) screensRef.current?.nav("up");
+				if (polled.edges.navDown) screensRef.current?.nav("down");
+				if (polled.edges.navLeft) screensRef.current?.nav("left");
+				if (polled.edges.navRight) screensRef.current?.nav("right");
+				if (polled.edges.confirm) {
+					screensRef.current?.confirm();
+					scheduleNext();
+					return;
+				}
+			}
+			acc += rawDt;
+			let steps = 0;
+			let lookYaw = polled.lookYaw;
+			let lookPitch = polled.lookPitch;
+			let execEdge = polled.edges.execute;
+			let swordEdge = polled.edges.sword;
+			let disengageEdge = polled.edges.disengage;
+			while (acc >= FIXED_DT && steps < 6) {
+				world.update(FIXED_DT, {
+					moveX: polled.moveX,
+					moveZ: polled.moveZ,
+					lookYaw,
+					lookPitch,
+					fly: polled.fly,
+					disengage: disengageEdge,
+					fire: polled.fire,
+					harpoon: polled.harpoon,
+					execute: execEdge,
+					sword: swordEdge
+				});
+				lookYaw = 0;
+				lookPitch = 0;
+				execEdge = false;
+				swordEdge = false;
+				disengageEdge = false;
+				acc -= FIXED_DT;
+				steps++;
+			}
+			if (steps === 6) acc = 0;
+			audio.update(rawDt, curMode);
+			hudRef.current?.updateFrame(world, rawDt, input.lastDevice);
+			renderer.render(rawDt, elapsed, polled.lookYaw, polled.lookPitch, false);
+			scheduleNext();
+		};
+		scheduleNext();
+		return () => {
+			disposed = true;
+			if (rafId) window.cancelAnimationFrame(rafId);
+			if (timerId) window.clearTimeout(timerId);
+			if (endTimerRef.current !== null) window.clearTimeout(endTimerRef.current);
+			ro.disconnect();
+			detachAutoFs();
+			window.removeEventListener("pointerdown", onUnlockAudio, true);
+			window.removeEventListener("keydown", onUnlockAudio, true);
+			canvas.removeEventListener("click", onCanvasClick);
+			canvas.removeEventListener("webglcontextlost", onContextLost);
+			canvas.removeEventListener("webglcontextrestored", onContextRestored);
+			document.removeEventListener("fullscreenchange", onFsChange);
+			document.removeEventListener("webkitfullscreenchange", onFsChange);
+			offDie();
+			offWon();
+			offClear();
+			offLoaded();
+			window.clearTimeout(fadeTimer);
+			fade.remove();
+			unbindRumble();
+			unbindHud?.();
+			input.releaseLock();
+			input.dispose();
+			audio.dispose();
+			renderer.dispose();
+			window.removeEventListener("keydown", onPs1Key);
+			delete window.__bloodkeep;
+			engineRef.current = null;
+		};
+	}, [
+		applyMode,
+		beginGame,
+		captureSummary,
+		handleToggleInvertY,
+		handleToggleMute,
+		pauseGame,
+		resumeGame,
+		returnToTitle
+	]);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("main", {
+		className: "relative w-screen h-screen overflow-hidden bg-[#050403]",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				ref: canvasWrapRef,
+				className: "fixed inset-0 z-0",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("canvas", {
+					ref: canvasRef,
+					className: "w-full h-full block pixel-canvas cursor-crosshair"
+				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Hud, {
+				ref: hudRef,
+				visible: mode !== "title",
+				muted,
+				onToggleMute: handleToggleMute,
+				onTogglePause: () => mode === "paused" ? resumeGame() : pauseGame()
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(GameScreens, {
+				ref: screensRef,
+				mode,
+				showEndModal,
+				muted,
+				musicVolume,
+				invertY,
+				sens,
+				sensX,
+				sensY,
+				padSensMult,
+				bindings,
+				isFullscreen,
+				shadowsEnabled,
+				summary,
+				onStart: beginGame,
+				onResume: resumeGame,
+				onRestart: beginGame,
+				onReturnTitle: returnToTitle,
+				onToggleMute: handleToggleMute,
+				onAdjustMusicVolume: handleAdjustMusicVolume,
+				onToggleInvertY: handleToggleInvertY,
+				onAdjustSens: handleAdjustSens,
+				onAdjustSensX: handleAdjustSensX,
+				onAdjustSensY: handleAdjustSensY,
+				onAdjustPadSens: handleAdjustPadSens,
+				onSetBinding: handleSetBinding,
+				onResetBindings: handleResetBindings,
+				onCapturingChange: handleCapturingChange,
+				onToggleFullscreen: handleToggleFullscreen,
+				onToggleShadows: handleToggleShadows,
+				onUiMove: handleUiMove,
+				onUiSelect: handleUiSelect
+			})
+		]
+	});
+}
+
+export { FIXED_DT, datasetStateFor, App };

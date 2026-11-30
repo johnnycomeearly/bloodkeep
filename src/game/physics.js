@@ -1,0 +1,392 @@
+
+// src/game/physics.ts
+function intersectRayAabb(ox, oy, oz, dx, dy, dz, b, maxT) {
+	let tMin = 0;
+	let tMax = maxT;
+	let hitAxis = -1;
+	let hitSign = 0;
+	if (Math.abs(dx) < 1e-9) {
+		if (ox < b.minX || ox > b.maxX) return null;
+	} else {
+		let t0 = (b.minX - ox) / dx;
+		let t1 = (b.maxX - ox) / dx;
+		let sign = -1;
+		if (t0 > t1) {
+			const tmp = t0;
+			t0 = t1;
+			t1 = tmp;
+			sign = 1;
+		}
+		if (t0 > tMin) {
+			tMin = t0;
+			hitAxis = 0;
+			hitSign = sign;
+		}
+		if (t1 < tMax) tMax = t1;
+		if (tMin > tMax) return null;
+	}
+	if (Math.abs(dy) < 1e-9) {
+		if (oy < b.minY || oy > b.maxY) return null;
+	} else {
+		let t0 = (b.minY - oy) / dy;
+		let t1 = (b.maxY - oy) / dy;
+		let sign = -1;
+		if (t0 > t1) {
+			const tmp = t0;
+			t0 = t1;
+			t1 = tmp;
+			sign = 1;
+		}
+		if (t0 > tMin) {
+			tMin = t0;
+			hitAxis = 1;
+			hitSign = sign;
+		}
+		if (t1 < tMax) tMax = t1;
+		if (tMin > tMax) return null;
+	}
+	if (Math.abs(dz) < 1e-9) {
+		if (oz < b.minZ || oz > b.maxZ) return null;
+	} else {
+		let t0 = (b.minZ - oz) / dz;
+		let t1 = (b.maxZ - oz) / dz;
+		let sign = -1;
+		if (t0 > t1) {
+			const tmp = t0;
+			t0 = t1;
+			t1 = tmp;
+			sign = 1;
+		}
+		if (t0 > tMin) {
+			tMin = t0;
+			hitAxis = 2;
+			hitSign = sign;
+		}
+		if (t1 < tMax) tMax = t1;
+		if (tMin > tMax) return null;
+	}
+	if (hitAxis < 0 || tMin <= 0 || tMin > maxT) return null;
+	const nx = hitAxis === 0 ? hitSign : 0;
+	const ny = hitAxis === 1 ? hitSign : 0;
+	const nz = hitAxis === 2 ? hitSign : 0;
+	const kind = hitAxis === 1 ? hitSign > 0 ? "floor" : "ceil" : "wall";
+	return {
+		t: tMin,
+		x: ox + dx * tMin,
+		y: oy + dy * tMin,
+		z: oz + dz * tMin,
+		nx,
+		ny,
+		nz,
+		kind
+	};
+}
+var Physics = class {
+	constructor(level) {
+		this.propBoxes = [];
+		this.obstacleBoxes = [];
+		this.level = level;
+		for (const p of level.props) {
+			if (!p.solid) continue;
+			const hw = (p.w || 1.2) * .5;
+			const hd = (p.d || 1.2) * .5;
+			const propH = p.kind === "fountain" ? 1.55 : p.kind === "throne" ? 2.8 : 1.35;
+			this.propBoxes.push({
+				minX: p.x - hw,
+				maxX: p.x + hw,
+				minZ: p.z - hd,
+				maxZ: p.z + hd,
+				minY: p.y - .1,
+				maxY: p.y + propH
+			});
+		}
+		for (const ob of level.obstacles) this.obstacleBoxes.push({
+			minX: ob.x0,
+			maxX: ob.x1,
+			minZ: ob.z0,
+			maxZ: ob.z1,
+			minY: ob.minY,
+			maxY: ob.maxY
+		});
+	}
+	_cellBlocksHoriz(cx, cz, feetY, stepHeight, avoidPits) {
+		if (this.level.isSolid(cx, cz)) return true;
+		if (avoidPits && this.level.isPit(cx, cz)) return true;
+		const i = this.level.idx(cx, cz);
+		if ((this.level.slopeDir[i] !== 0 ? Math.min(this.level.floorStartY[i], this.level.floorEndY[i]) : this.level.floorY[i]) > feetY + stepHeight) return true;
+		if (!this.level.isOutdoor(cx, cz) && this.level.ceil[i] < feetY + 1.15) return true;
+		return false;
+	}
+	_pushOutAabb(rx, rz, radius, minX, maxX, minZ, maxZ) {
+		const qx = Math.max(minX, Math.min(rx, maxX));
+		const qz = Math.max(minZ, Math.min(rz, maxZ));
+		const dx = rx - qx;
+		const dz = rz - qz;
+		const d2 = dx * dx + dz * dz;
+		if (d2 >= radius * radius) return {
+			x: rx,
+			z: rz
+		};
+		const d = Math.sqrt(d2);
+		if (d > 1e-6) {
+			const push = radius - d;
+			return {
+				x: rx + dx / d * push,
+				z: rz + dz / d * push
+			};
+		}
+		const ox = Math.min(rx - minX, maxX - rx);
+		const oz = Math.min(rz - minZ, maxZ - rz);
+		if (ox < oz) return {
+			x: rx + (rx - minX < maxX - rx ? -ox - radius : ox + radius),
+			z: rz
+		};
+		return {
+			x: rx,
+			z: rz + (rz - minZ < maxZ - rz ? -oz - radius : oz + radius)
+		};
+	}
+	resolve(x, z, radius, feetY = 0, stepHeight = .95, avoidPits = false) {
+		const cs = this.level.cell;
+		let rx = x;
+		let rz = z;
+		const headY = feetY + 1.72;
+		for (let iter = 0; iter < 3; iter++) {
+			const minX = Math.floor((rx - radius) / cs);
+			const maxX = Math.floor((rx + radius) / cs);
+			const minZ = Math.floor((rz - radius) / cs);
+			const maxZ = Math.floor((rz + radius) / cs);
+			for (let cz = minZ; cz <= maxZ; cz++) for (let cx = minX; cx <= maxX; cx++) {
+				if (!this._cellBlocksHoriz(cx, cz, feetY, stepHeight, avoidPits)) continue;
+				const out = this._pushOutAabb(rx, rz, radius, cx * cs, (cx + 1) * cs, cz * cs, (cz + 1) * cs);
+				rx = out.x;
+				rz = out.z;
+			}
+			for (let i = 0; i < this.propBoxes.length; i++) {
+				const b = this.propBoxes[i];
+				if (feetY >= b.maxY - .1 || headY <= b.minY) continue;
+				const out = this._pushOutAabb(rx, rz, radius, b.minX, b.maxX, b.minZ, b.maxZ);
+				rx = out.x;
+				rz = out.z;
+			}
+			for (let i = 0; i < this.obstacleBoxes.length; i++) {
+				const b = this.obstacleBoxes[i];
+				if (feetY >= b.maxY - stepHeight * .5 || headY <= b.minY) continue;
+				const out = this._pushOutAabb(rx, rz, radius, b.minX, b.maxX, b.minZ, b.maxZ);
+				rx = out.x;
+				rz = out.z;
+			}
+			const catwalks = this.level.catwalks;
+			for (let i = 0; i < catwalks.length; i++) {
+				const cw = catwalks[i];
+				if (rx + radius <= cw.x0 || rx - radius >= cw.x1 || rz + radius <= cw.z0 || rz - radius >= cw.z1) continue;
+				const sx = Math.max(cw.x0, Math.min(rx, cw.x1));
+				const sz = Math.max(cw.z0, Math.min(rz, cw.z1));
+				const topY = this.level.catwalkTopAt(cw, sx, sz, .05);
+				if (topY === null) continue;
+				const botY = topY - cw.thickness;
+				if (feetY + stepHeight >= topY || headY <= botY + .04) continue;
+				const out = this._pushOutAabb(rx, rz, radius, cw.x0, cw.x1, cw.z0, cw.z1);
+				rx = out.x;
+				rz = out.z;
+			}
+		}
+		return {
+			x: rx,
+			z: rz
+		};
+	}
+	moveCircle(x, z, dx, dz, radius, feetY = 0, stepHeight = .95, avoidPits = false) {
+		const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (radius * .5)));
+		let cx = x;
+		let cz = z;
+		let curY = feetY;
+		for (let i = 0; i < steps; i++) {
+			cx += dx / steps;
+			cz += dz / steps;
+			const res = this.resolve(cx, cz, radius, curY, stepHeight, avoidPits);
+			cx = res.x;
+			cz = res.z;
+			const f = this.level.floorAtForY(cx, cz, curY, stepHeight);
+			if (f > curY && f <= curY + stepHeight) curY = f;
+		}
+		return {
+			x: cx,
+			z: cz
+		};
+	}
+	hasLOS(x1, y1, z1, x2, y2, z2) {
+		const dx = x2 - x1;
+		const dy = y2 - y1;
+		const dz = z2 - z1;
+		const dist = Math.hypot(dx, dy, dz);
+		const horiz = Math.hypot(dx, dz);
+		if (horiz < 1e-5) return true;
+		const wall = this.level.castGrid(x1, z1, dx, dz, horiz);
+		if (wall && wall.t < horiz - .1) return false;
+		const invD = 1 / (dist || 1);
+		const rdx = dx * invD;
+		const rdy = dy * invD;
+		const rdz = dz * invD;
+		for (let i = 0; i < this.obstacleBoxes.length; i++) if (intersectRayAabb(x1, y1, z1, rdx, rdy, rdz, this.obstacleBoxes[i], dist - .1)) return false;
+		const steps = Math.min(28, Math.max(2, Math.ceil(horiz / 1.8)));
+		for (let i = 1; i < steps; i++) {
+			const t = i / steps;
+			const px = x1 + dx * t;
+			const py = y1 + dy * t;
+			const pz = z1 + dz * t;
+			if (py < this.level.floorAt(px, pz) - .05) return false;
+			if (py > this.level.ceilAt(px, pz) + .05) return false;
+		}
+		return true;
+	}
+	sweepClear(x, z, dx, dz, dist, radius, feetY = 0, avoidPits = true) {
+		const len = Math.hypot(dx, dz);
+		if (len < 1e-6) return true;
+		const nx = dx / len;
+		const nz = dz / len;
+		const px = -nz * radius;
+		const pz = nx * radius;
+		if (this.level.castGrid(x + px, z + pz, nx, nz, dist)) return false;
+		if (this.level.castGrid(x - px, z - pz, nx, nz, dist)) return false;
+		if (this.level.castGrid(x, z, nx, nz, dist)) return false;
+		const samples = Math.max(2, Math.ceil(dist / 1.8));
+		let prevY = feetY;
+		for (let i = 1; i <= samples; i++) {
+			const s = dist * i / samples;
+			const sx = x + nx * s;
+			const sz = z + nz * s;
+			if (avoidPits && this.level.isPitAt(sx, sz)) return false;
+			const fy = this.level.floorAtForY(sx, sz, prevY, 1.35);
+			if (Math.abs(fy - prevY) > 1.35) return false;
+			prevY = fy;
+		}
+		return true;
+	}
+	/**
+	* Full 3D raycast against level walls, multi-floor slabs/steps, overhead catwalks, aerial obstacles, and indoor ceilings.
+	*/
+	raycast(ox, oy, oz, dx, dy, dz, maxDist) {
+		const horiz = Math.hypot(dx, dz);
+		let best = null;
+		if (horiz > 1e-6) {
+			const wHit = this.level.castGrid(ox, oz, dx, dz, maxDist * horiz);
+			if (wHit) {
+				const t = wHit.t / horiz;
+				if (t <= maxDist) {
+					const hy = oy + dy * t;
+					if (hy <= this.level.ceilAt(wHit.x - wHit.nx * .1, wHit.z - wHit.nz * .1) + 18) best = {
+						t,
+						x: wHit.x,
+						y: hy,
+						z: wHit.z,
+						nx: wHit.nx,
+						ny: 0,
+						nz: wHit.nz,
+						kind: "wall"
+					};
+				}
+			}
+		}
+		for (let i = 0; i < this.obstacleBoxes.length; i++) {
+			const limit = best ? best.t : maxDist;
+			const hit = intersectRayAabb(ox, oy, oz, dx, dy, dz, this.obstacleBoxes[i], limit);
+			if (hit && (!best || hit.t < best.t)) best = hit;
+		}
+		const limitT = best ? best.t : maxDist;
+		const step = .25;
+		let prevX = ox;
+		let prevY = oy;
+		let prevZ = oz;
+		const catwalks = this.level.catwalks;
+		for (let t = step; t <= limitT; t += step) {
+			const px = ox + dx * t;
+			const py = oy + dy * t;
+			const pz = oz + dz * t;
+			for (let i = 0; i < catwalks.length; i++) {
+				const cw = catwalks[i];
+				const topY = this.level.catwalkTopAt(cw, px, pz, 0);
+				if (topY !== null) {
+					const botY = topY - cw.thickness;
+					if (py <= topY && py >= botY) {
+						if (prevY > topY) return {
+							t,
+							x: px,
+							y: topY,
+							z: pz,
+							nx: 0,
+							ny: 1,
+							nz: 0,
+							kind: "floor"
+						};
+						if (prevY < botY) return {
+							t,
+							x: px,
+							y: botY,
+							z: pz,
+							nx: 0,
+							ny: -1,
+							nz: 0,
+							kind: "ceil"
+						};
+						const hLen = horiz || 1;
+						return {
+							t,
+							x: px,
+							y: py,
+							z: pz,
+							nx: -dx / hLen,
+							ny: 0,
+							nz: -dz / hLen,
+							kind: "wall"
+						};
+					}
+				}
+			}
+			const fl = this.level.floorAt(px, pz);
+			if (py <= fl) {
+				const prevFl = this.level.floorAt(prevX, prevZ);
+				if (prevY < fl - .15 && prevFl < fl - .15) {
+					const hLen = horiz || 1;
+					return {
+						t,
+						x: px,
+						y: py,
+						z: pz,
+						nx: -dx / hLen,
+						ny: 0,
+						nz: -dz / hLen,
+						kind: "wall"
+					};
+				}
+				return {
+					t,
+					x: px,
+					y: fl,
+					z: pz,
+					nx: 0,
+					ny: 1,
+					nz: 0,
+					kind: "floor"
+				};
+			}
+			const cl = this.level.ceilAt(px, pz);
+			if (py >= cl) return {
+				t,
+				x: px,
+				y: cl,
+				z: pz,
+				nx: 0,
+				ny: -1,
+				nz: 0,
+				kind: "ceil"
+			};
+			prevX = px;
+			prevY = py;
+			prevZ = pz;
+		}
+		return best;
+	}
+};
+
+export { intersectRayAabb, Physics };

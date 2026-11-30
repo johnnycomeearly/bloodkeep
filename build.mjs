@@ -1,0 +1,46 @@
+// Builds the game into ONE double-clickable HTML file.
+//   node build.mjs            -> bloodkeep.html (uses GREYBOX_MODE from src/config.js)
+//   node build.mjs --both     -> bloodkeep.html + bloodkeep-greybox.html + bloodkeep-textured.html
+import { build } from "esbuild";
+import { execSync } from "node:child_process";
+import fs from "node:fs";
+
+const both = process.argv.includes("--both");
+execSync("npx tailwindcss -i src/styles.css -o .tmp-app.css --minify", { stdio: "ignore" });
+const css = fs.readFileSync(".tmp-app.css", "utf8");
+
+async function make(outName, greyboxOverride) {
+  const plugins = [];
+  if (greyboxOverride !== undefined) {
+    plugins.push({
+      name: "greybox-override",
+      setup(b) {
+        b.onLoad({ filter: /src[\\/]config\.js$/ }, () => ({
+          contents: fs.readFileSync("src/config.js", "utf8").replace(/export const GREYBOX_MODE = (true|false);/, `export const GREYBOX_MODE = ${greyboxOverride};`),
+          loader: "js",
+        }));
+      },
+    });
+  }
+  const r = await build({
+    entryPoints: ["src/main.js"],
+    bundle: true,
+    write: false,
+    format: "iife",
+    minify: true,
+    plugins,
+    define: { "process.env.NODE_ENV": '"production"' },
+    logLevel: "error",
+  });
+  const js = r.outputFiles[0].text.replace(/<\/script/g, "<\\/script");
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Bloodkeep</title><style>${css}</style><style>html,body,#root{margin:0;height:100%;background:#000;overflow:hidden}</style></head><body><div id="root"></div><script>${js}</script></body></html>`;
+  fs.writeFileSync(outName, html);
+  console.log("wrote", outName, (html.length / 1048576).toFixed(2) + " MB");
+}
+
+await make("bloodkeep.html");
+if (both) {
+  await make("bloodkeep-greybox.html", true);
+  await make("bloodkeep-textured.html", false);
+}
+fs.rmSync(".tmp-app.css", { force: true });
