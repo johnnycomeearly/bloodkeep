@@ -66,6 +66,7 @@ Test by opening the HTML in Chrome.
 ## Castle blood marks / forest trees
 - Castle "blood" textures (wall_blood, floor_blood, ceil_blood) have NO baked blood any more (it tiled every 3.2 m). Textures tagged `worldBlood` get blood painted in the retro shader from world position (non-repeating noise, snapped to texel size; drips on walls, blotches on floors/ceilings).
 - Forest (theme "forest" open cells): no wall faces against solid cells. `prepareForestEdges` + `buildForestTrees` in visuals.js: 3 rows of round Lathe trunks (instanced, chunked, per-tree bark shade + slight lean) standing fully inside solid ground behind each edge, bushes at the foot, giant round trunk (big root flare) for each small solid block inside a clearing, forest floor + canopy over solid cells up to 2 deep. Collision/nav/shots unchanged; wall decals are skipped on forest edges (`DecalView._forestEdge`).
+- Forest floor: `makeForestFloorCanvas` paints a 512 px (3.2 m) seamless leaf-litter texture (soil + moss, layered leaves with shadows/veins/stems, twigs, needles, pebbles, bare patches; muted browns). `buildForestDebris` scatters ~1-2 instanced 3D fallen branches per open forest cell (visual only, no collision; skips slopes, stairs, pits and 1.2 m around obstacles).
 - Forest is a little brighter: exposure 1.75 (castle/tower 1.45), forest fog colour 0x112a1f.
 
 ## Castle blood pits

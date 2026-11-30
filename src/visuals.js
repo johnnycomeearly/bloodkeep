@@ -538,15 +538,208 @@ function makeBarkCanvas(seed, base) {
 		return c;
 	});
 }
-function makeLeafLitterCanvas(seed) {
-	return makeCanvas(128, 128, (x, y) => {
-		const n = fbm$1(x, y, 128, seed, 5, 4);
-		let c = scaleRgb([52, 44, 26], .55 + n * .9);
-		const moss = fbm$1(x + 40, y + 9, 128, seed + 8, 4, 3);
-		if (moss > .58) c = [c[0] * .6 + 16, c[1] * .7 + 40 * moss, c[2] * .6 + 10];
-		if (hash2D(Math.floor(x / 3), Math.floor(y / 3), seed + 4) > .93) c = [118, 72, 28];
+/**
+ * Realistic forest floor (512 px = 3.2 m, so a leaf is 10-20 px): dark soil with moss patches, then
+ * layers of fallen leaves (old dark wet ones underneath, fresher browns/rusts/ochres on top, each with a
+ * shadow, centre vein and stem), twigs with little side shoots, pine needles and pebbles.
+ * Everything is drawn wrapped around the edges so the texture tiles without seams.
+ */
+function makeForestFloorCanvas(seed) {
+	const W = 512;
+	const soil = makeCanvas(W, W, (x, y) => {
+		const n = fbm$1(x / 4, y / 4, 128, seed, 5, 5);
+		const fine = hash2D(x, y, seed + 3);
+		let c = scaleRgb([46, 34, 22], .55 + n * .8 + (fine - .5) * .18);
+		const moss = fbm$1(x / 4 + 40, y / 4 + 9, 128, seed + 8, 3, 4);
+		if (moss > .6) {
+			const m = Math.min(1, (moss - .6) * 6);
+			c = [c[0] * (1 - m * .5) + 26 * m, c[1] * (1 - m * .4) + 52 * m * (.8 + fine * .4), c[2] * (1 - m * .5) + 18 * m];
+		}
 		return c;
 	});
+	const canvas = document.createElement("canvas");
+	canvas.width = W;
+	canvas.height = W;
+	const g = canvas.getContext("2d");
+	g.drawImage(soil, 0, 0);
+	let st = (seed * 2654435761 >>> 0) || 1;
+	const rnd = () => {
+		st ^= st << 13;
+		st ^= st >>> 17;
+		st ^= st << 5;
+		return (st >>> 0) / 4294967296;
+	};
+	const pick = (a) => a[Math.floor(rnd() * a.length)];
+	// draw something 9 times (wrapped copies) so it continues across the tile edges
+	const wrap = (x, y, fn) => {
+		for (const ox of [-W, 0, W]) for (const oy of [-W, 0, W]) {
+			const px = x + ox, py = y + oy;
+			if (px < -60 || px > W + 60 || py < -60 || py > W + 60) continue;
+			fn(px, py);
+		}
+	};
+	const rgb = (c, k = 1, a = 1) => `rgba(${Math.round(c[0] * k)},${Math.round(c[1] * k)},${Math.round(c[2] * k)},${a})`;
+	const leafPath = (len, wid, kind) => {
+		g.beginPath();
+		g.moveTo(-len / 2, 0);
+		if (kind === 0) {
+			// pointed oval (beech / birch)
+			g.quadraticCurveTo(0, -wid, len / 2, 0);
+			g.quadraticCurveTo(0, wid, -len / 2, 0);
+		} else if (kind === 1) {
+			// wavy lobed edge (oak)
+			const n = 4;
+			for (let i = 1; i <= n; i++) g.quadraticCurveTo(-len / 2 + (i - .5) * len / n, -wid * (i % 2 ? 1.25 : .7), -len / 2 + i * len / n, -wid * .55 * Math.sin(i / n * Math.PI));
+			for (let i = n - 1; i >= 0; i--) g.quadraticCurveTo(-len / 2 + (i + .5) * len / n, wid * (i % 2 ? .7 : 1.25), -len / 2 + i * len / n, wid * .55 * Math.sin(i / n * Math.PI));
+		} else {
+			// broad, rounded (maple-ish without points)
+			g.bezierCurveTo(-len * .3, -wid * 1.4, len * .35, -wid * 1.2, len / 2, 0);
+			g.bezierCurveTo(len * .35, wid * 1.2, -len * .3, wid * 1.4, -len / 2, 0);
+		}
+		g.closePath();
+	};
+	const old = [[38, 27, 17], [44, 31, 18], [33, 25, 17], [52, 38, 22]];
+	const fresh = [[82, 56, 30], [96, 60, 30], [104, 74, 38], [76, 46, 26], [112, 86, 46], [66, 50, 30], [90, 68, 38], [64, 60, 34], [104, 58, 30]];
+	const leaf = (x, y, layerFresh) => {
+		const kind = rnd() < .45 ? 0 : rnd() < .6 ? 1 : 2;
+		const len = 10 + rnd() * 14;
+		const wid = len * (kind === 2 ? .38 : .28 + rnd() * .1);
+		const rot = rnd() * Math.PI * 2;
+		const col = layerFresh ? pick(fresh) : pick(old);
+		const shade = .68 + rnd() * .4;
+		const curl = rnd() < .3;
+		wrap(x, y, (px, py) => {
+			g.save();
+			g.translate(px, py);
+			g.rotate(rot);
+			// shadow underneath
+			g.save();
+			g.translate(1.6, 1.8);
+			leafPath(len, wid, kind);
+			g.fillStyle = "rgba(10,7,4,0.45)";
+			g.fill();
+			g.restore();
+			leafPath(len, wid, kind);
+			const gr = g.createLinearGradient(0, -wid, 0, wid);
+			gr.addColorStop(0, rgb(col, shade * (curl ? 1.25 : 1.1)));
+			gr.addColorStop(1, rgb(col, shade * (curl ? .6 : .85)));
+			g.fillStyle = gr;
+			g.fill();
+			g.strokeStyle = rgb(col, shade * .55, .6);
+			g.lineWidth = .7;
+			g.stroke();
+			// centre vein + a few side veins + stem
+			g.strokeStyle = rgb(col, shade * 1.35, .55);
+			g.lineWidth = .8;
+			g.beginPath();
+			g.moveTo(-len / 2, 0);
+			g.lineTo(len / 2 * .9, 0);
+			for (let i = 1; i < 4; i++) {
+				const vx = -len / 2 + i * len / 4;
+				g.moveTo(vx, 0);
+				g.lineTo(vx + len * .1, -wid * .55);
+				g.moveTo(vx, 0);
+				g.lineTo(vx + len * .1, wid * .55);
+			}
+			g.stroke();
+			g.strokeStyle = rgb([60, 40, 22], shade);
+			g.lineWidth = 1.1;
+			g.beginPath();
+			g.moveTo(-len / 2, 0);
+			g.lineTo(-len / 2 - 3 - rnd() * 2, (rnd() - .5) * 2);
+			g.stroke();
+			g.restore();
+		});
+	};
+	const twig = (x, y, big) => {
+		const segs = 4 + Math.floor(rnd() * 5);
+		const step = big ? 12 + rnd() * 8 : 5 + rnd() * 5;
+		let a = rnd() * Math.PI * 2;
+		const pts = [[0, 0]];
+		for (let i = 0; i < segs; i++) {
+			a += (rnd() - .5) * .5;
+			const [lx, ly] = pts[pts.length - 1];
+			pts.push([lx + Math.cos(a) * step, ly + Math.sin(a) * step]);
+		}
+		const w0 = big ? 3 + rnd() * 2.5 : 1.1 + rnd() * .9;
+		const bark = pick([[64, 50, 38], [74, 60, 46], [56, 44, 34], [86, 72, 56]]);
+		const shoots = [];
+		for (let i = 1; i < pts.length - 1; i++) if (rnd() < .45) shoots.push([i, (rnd() < .5 ? -1 : 1) * (.5 + rnd() * .5), 3 + rnd() * step * .8]);
+		wrap(x, y, (px, py) => {
+			const line = (off, color, wk) => {
+				g.strokeStyle = color;
+				g.lineCap = "round";
+				for (let i = 0; i < pts.length - 1; i++) {
+					g.lineWidth = Math.max(.6, w0 * (1 - i / pts.length * .6) * wk);
+					g.beginPath();
+					g.moveTo(px + pts[i][0] + off, py + pts[i][1] + off);
+					g.lineTo(px + pts[i + 1][0] + off, py + pts[i + 1][1] + off);
+					g.stroke();
+				}
+				for (const [i, side, l] of shoots) {
+					const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
+					const dir = Math.atan2(by - ay, bx - ax) + side;
+					g.lineWidth = Math.max(.5, w0 * .45 * wk);
+					g.beginPath();
+					g.moveTo(px + ax + off, py + ay + off);
+					g.lineTo(px + ax + Math.cos(dir) * l + off, py + ay + Math.sin(dir) * l + off);
+					g.stroke();
+				}
+			};
+			line(1.8, "rgba(8,6,4,0.55)", 1.3);
+			line(0, rgb(bark), 1);
+			line(-w0 * .25, rgb(bark, 1.45, .5), .35);
+		});
+	};
+	const pebble = (x, y) => {
+		const r = 1.5 + rnd() * 3.5;
+		const c = pick([[78, 76, 70], [92, 88, 80], [64, 62, 58]]);
+		const sx = 1 + rnd() * .5;
+		wrap(x, y, (px, py) => {
+			g.fillStyle = "rgba(8,6,4,0.5)";
+			g.beginPath();
+			g.ellipse(px + 1.2, py + 1.4, r * sx, r, 0, 0, Math.PI * 2);
+			g.fill();
+			const gr = g.createRadialGradient(px - r * .3, py - r * .3, 0, px, py, r * 1.2);
+			gr.addColorStop(0, rgb(c, 1.35));
+			gr.addColorStop(1, rgb(c, .7));
+			g.fillStyle = gr;
+			g.beginPath();
+			g.ellipse(px, py, r * sx, r, 0, 0, Math.PI * 2);
+			g.fill();
+		});
+	};
+	const needle = (x, y) => {
+		const a = rnd() * Math.PI * 2, l = 5 + rnd() * 6;
+		wrap(x, y, (px, py) => {
+			g.strokeStyle = rgb(pick([[110, 74, 34], [90, 60, 30], [70, 52, 30]]));
+			g.lineWidth = .7;
+			g.beginPath();
+			g.moveTo(px, py);
+			g.lineTo(px + Math.cos(a) * l, py + Math.sin(a) * l);
+			g.stroke();
+		});
+	};
+	// bare soil shows through in clearings of the litter
+	const bare = (x, y) => fbm$1(x / 4 + 70, y / 4 + 30, 128, seed + 21, 3, 3) > .62;
+	for (let i = 0; i < 1500; i++) {
+		const x = rnd() * W, y = rnd() * W;
+		if (!bare(x, y) || rnd() < .15) leaf(x, y, false);
+	}
+	for (let i = 0; i < 26; i++) twig(rnd() * W, rnd() * W, false);
+	for (let i = 0; i < 1100; i++) {
+		const x = rnd() * W, y = rnd() * W;
+		if (!bare(x, y) || rnd() < .1) leaf(x, y, true);
+	}
+	for (let i = 0; i < 160; i++) needle(rnd() * W, rnd() * W);
+	for (let i = 0; i < 18; i++) twig(rnd() * W, rnd() * W, false);
+	for (let i = 0; i < 4; i++) twig(rnd() * W, rnd() * W, true);
+	for (let i = 0; i < 40; i++) pebble(rnd() * W, rnd() * W);
+	for (let i = 0; i < 260; i++) {
+		const x = rnd() * W, y = rnd() * W;
+		if (!bare(x, y)) leaf(x, y, true);
+	}
+	return canvas;
 }
 function makeCanopyCanvas(seed) {
 	return makeCanvas(128, 128, (x, y) => {
@@ -1166,7 +1359,7 @@ function getTextures() {
 			]
 		})),
 		wall_forest: toTexture(makeBarkCanvas(31, [86, 62, 40])),
-		floor_forest: toTexture(makeLeafLitterCanvas(32)),
+		floor_forest: toTexture(makeForestFloorCanvas(32)),
 		ceil_forest: toTexture(makeCanopyCanvas(33)),
 		wall_wood: toTexture(makeWoodCanvas(34, { base: [104, 72, 42] })),
 		floor_wood: toTexture(makeWoodCanvas(35, { base: [122, 86, 50] })),
@@ -7111,6 +7304,101 @@ function buildLevelMesh(level, field) {
 	}
 	if (level.tower) group.add(buildTowerMesh(level));
 	if (forest.edges.length || forest.islands.length) group.add(buildForestTrees(level, forest));
+	const debris = buildForestDebris(level);
+	if (debris) group.add(debris);
+	return group;
+}
+/**
+ * Fallen branches lying on the forest floor (looks only: no collision, never in anyone's way).
+ * A few branch shapes (crooked stick + side twigs), scattered over open forest ground cells,
+ * kept off slopes, stairs, pits, cover obstacles and away from doorways.
+ */
+function buildForestDebris(level) {
+	const cs = level.cell;
+	let seed = (level.seed >>> 0) * 31 + 7 || 1;
+	const rand = (a, b) => {
+		seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 3266489917 >>> 0;
+		seed ^= seed >>> 13;
+		return a + (b - a) * ((seed >>> 0) / 4294967296);
+	};
+	const spots = [];
+	for (let cz = 0; cz < level.size; cz++) for (let cx = 0; cx < level.size; cx++) {
+		if (level.isSolid(cx, cz)) continue;
+		const i = level.idx(cx, cz);
+		if (level.theme[i] !== "forest" || level.pit[i] === 1 || level.slopeDir[i] !== 0 || level.isStairsCell[i] === 1) continue;
+		const n = rand(0, 1) < .55 ? 1 : rand(0, 1) < .5 ? 2 : 0;
+		for (let k = 0; k < n; k++) {
+			const x = (cx + rand(.15, .85)) * cs, z = (cz + rand(.15, .85)) * cs;
+			let blocked = false;
+			for (const ob of level.obstacles) if (x > ob.x0 - 1.2 && x < ob.x1 + 1.2 && z > ob.z0 - 1.2 && z < ob.z1 + 1.2) {
+				blocked = true;
+				break;
+			}
+			if (blocked) continue;
+			spots.push({ x, z, y: level.floorY[i], rot: rand(0, Math.PI * 2), s: rand(.6, 1.35), v: Math.floor(rand(0, 4)), tilt: rand(-.06, .06), shade: rand(.75, 1.15) });
+		}
+	}
+	if (!spots.length) return null;
+	// branch shapes: crooked tapered stick with side twigs, lying flat (built along +X)
+	const makeBranch = (v) => {
+		let s2 = 1000 + v * 77;
+		const r = () => (s2 = s2 * 16807 % 2147483647) / 2147483647;
+		const parts = [];
+		const stick = (x0, z0, ang, len, rad, depth) => {
+			const n = 3;
+			let x = x0, z = z0, a = ang;
+			for (let i = 0; i < n; i++) {
+				const l = len / n;
+				const r0 = rad * (1 - i / n * .55), r1 = rad * (1 - (i + 1) / n * .55);
+				const geo = new CylinderGeometry(r1, r0, l, 5, 1);
+				geo.rotateZ(-Math.PI / 2);
+				geo.translate(l / 2, 0, 0);
+				geo.rotateY(-a);
+				geo.translate(x, r0 * .8, z);
+				parts.push(geo);
+				if (depth < 1 && r() < .6) {
+					const side = r() < .5 ? -1 : 1;
+					stick(x + Math.cos(a) * l * .5, z + Math.sin(a) * l * .5, a + side * (.5 + r() * .5), len * (.3 + r() * .25), r1 * .55, depth + 1);
+				}
+				x += Math.cos(a) * l;
+				z += Math.sin(a) * l;
+				a += (r() - .5) * .45;
+			}
+		};
+		stick(-.6, 0, 0, 1.2 + r() * .6, .035 + r() * .025, 0);
+		const geo = mergeGeometries(parts.map((p) => p.toNonIndexed()));
+		parts.forEach((p) => p.dispose());
+		// bark texture runs along the stick
+		const pos = geo.attributes.position, uv = geo.attributes.uv;
+		for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) * 1.5 + pos.getZ(i) * .3, pos.getY(i) * 6 + (i % 5) * .2);
+		geo.computeVertexNormals();
+		return geo;
+	};
+	const mat = createRetroMaterial({ map: getTextures().wall_forest, roughness: .92, metalness: .03, bumpScale: .03 });
+	const group = new Group();
+	group.name = "forest_debris";
+	const dummy = new Object3D();
+	for (let v = 0; v < 4; v++) {
+		const list = spots.filter((p) => p.v === v);
+		if (!list.length) continue;
+		const mesh = new InstancedMesh(makeBranch(v), mat, list.length);
+		const shade = new Float32Array(list.length * 3);
+		list.forEach((p, i) => {
+			dummy.position.set(p.x, p.y + .005, p.z);
+			dummy.rotation.set(p.tilt, p.rot, 0);
+			dummy.scale.setScalar(p.s);
+			dummy.updateMatrix();
+			mesh.setMatrixAt(i, dummy.matrix);
+			shade[i * 3] = p.shade * .62;
+			shade[i * 3 + 1] = p.shade * .54;
+			shade[i * 3 + 2] = p.shade * .46;
+		});
+		mesh.instanceColor = new InstancedBufferAttribute(shade, 3);
+		mesh.instanceMatrix.needsUpdate = true;
+		mesh.computeBoundingSphere();
+		group.add(mesh);
+	}
+	group.userData.count = spots.length;
 	return group;
 }
 // ===== forest: round trees instead of walls =====
