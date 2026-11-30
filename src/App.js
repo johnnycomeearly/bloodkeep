@@ -1,7 +1,7 @@
 import * as import_react from "react";
 import * as import_jsx_runtime from "react/jsx-runtime";
 import { Audio, error } from "three";
-import { hydrateSettingsFromIndexedDb, loadSettingsSync, saveSettings } from "./game/settings.js";
+import { RES_OPTIONS, hydrateSettingsFromIndexedDb, loadSettingsSync, saveSettings } from "./game/settings.js";
 import { GameWorld } from "./game/world.js";
 import { createVisuals } from "./visuals.js";
 import { PS1_TOGGLE_KEY } from "./config.js";
@@ -40,6 +40,7 @@ function App() {
 	const [isFullscreen, setIsFullscreen] = (0, import_react.useState)(false);
 	const [shadowsEnabled, setShadowsEnabled] = (0, import_react.useState)(initialSettings.shadowsEnabled);
 	const [godMode, setGodMode] = (0, import_react.useState)(!!initialSettings.godMode);
+	const [renderRes, setRenderRes] = (0, import_react.useState)(initialSettings.renderRes || "auto");
 	const [summary, setSummary] = (0, import_react.useState)({
 		kills: 0,
 		total: 29,
@@ -207,6 +208,16 @@ function App() {
 		saveSettings({ godMode: next });
 		setGodMode(next);
 	}, []);
+	// Internal resolution (settings): step through RES_OPTIONS; remembered between visits
+	const handleCycleRes = (0, import_react.useCallback)((dir) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const cur = RES_OPTIONS.findIndex((o) => o.id === (eng.renderer.resChoice || "auto"));
+		const next = RES_OPTIONS[(Math.max(0, cur) + (dir < 0 ? -1 : 1) + RES_OPTIONS.length) % RES_OPTIONS.length];
+		eng.renderer.setRenderRes(next.id, next.h);
+		saveSettings({ renderRes: next.id });
+		setRenderRes(next.id);
+	}, []);
 	const handleUiMove = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
 		if (!eng) return;
@@ -235,6 +246,12 @@ function App() {
 		world.fixedSeed = fixedSeed;
 		world.godMode = !!initialSettings.godMode;
 		const renderer = createVisuals(canvas, world, { renderHeight });
+		const applyRes = (id) => {
+			const o = RES_OPTIONS.find((r) => r.id === id) || RES_OPTIONS[0];
+			renderer.setRenderRes(o.id, o.h);
+			setRenderRes(o.id);
+		};
+		applyRes(initialSettings.renderRes);
 		const audio = new SoundEngine(world);
 		const input = new InputManager(canvas);
 		const unbindRumble = bindRumble(world, input);
@@ -266,6 +283,7 @@ function App() {
 			renderer.setShadowsEnabled(restored.shadowsEnabled, false);
 			world.godMode = !!restored.godMode;
 			setGodMode(world.godMode);
+			applyRes(restored.renderRes);
 			syncReactFromEngine();
 		});
 		const onEnd = (next) => {
@@ -627,6 +645,7 @@ function App() {
 				isFullscreen,
 				shadowsEnabled,
 				godMode,
+				renderResLabel: (RES_OPTIONS.find((o) => o.id === renderRes) || RES_OPTIONS[0]).label,
 				summary,
 				onStart: beginGame,
 				onResume: resumeGame,
@@ -645,6 +664,7 @@ function App() {
 				onToggleFullscreen: handleToggleFullscreen,
 				onToggleShadows: handleToggleShadows,
 				onToggleGodMode: handleToggleGodMode,
+				onCycleRes: handleCycleRes,
 				onUiMove: handleUiMove,
 				onUiSelect: handleUiSelect
 			})

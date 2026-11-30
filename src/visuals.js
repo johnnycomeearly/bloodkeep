@@ -9760,7 +9760,7 @@ var GameRenderer = class {
 		this.ps1On = !!on;
 		SHARED_UNIFORMS.uLevels.value = ps1Levels(this.ps1On);
 		SHARED_UNIFORMS.uWobbleGrid.value = ps1WobbleGrid(this.ps1On);
-		this.renderHeight = this.ps1On ? Math.max(60, Math.round(240 / Math.max(.25, PS1_SETTINGS.PixelSize))) : this.baseRenderHeight;
+		this.renderHeight = this._chosenHeight();
 		this.canvas.style.imageRendering = this.ps1On ? "pixelated" : "";
 		this.ps1FogCol.set(PS1_SETTINGS.FogColor);
 		if (!GREYBOX_MODE) {
@@ -9774,11 +9774,24 @@ var GameRenderer = class {
 		}
 		if (redraw) this.resize();
 	}
+	/** Internal resolution from Settings: "auto" (240 rows with the PS1 look, else the default), a fixed row count, or "native". */
+	setRenderRes(choice, h) {
+		this.resChoice = choice;
+		this.resFixedH = h || 0;
+		this.renderHeight = this._chosenHeight();
+		this.resize();
+	}
+	_chosenHeight() {
+		if (this.resChoice === "native") return Infinity;
+		if (this.resFixedH) return this.resFixedH;
+		return this.ps1On ? Math.max(60, Math.round(240 / Math.max(.25, PS1_SETTINGS.PixelSize))) : this.baseRenderHeight;
+	}
 	resize() {
 		const w = this.canvas.clientWidth || window.innerWidth;
 		const h = this.canvas.clientHeight || window.innerHeight;
 		if (w <= 0 || h <= 0) return;
-		const targetH = Math.min(this.renderHeight, h);
+		// never draw more rows than the screen really has (its CSS height x device pixel ratio)
+		const targetH = Math.max(1, Math.min(this.renderHeight, Math.round(h * (window.devicePixelRatio || 1))));
 		const aspect = w / h;
 		const targetW = Math.max(1, Math.round(targetH * aspect));
 		this.renderer.setSize(targetW, targetH, false);

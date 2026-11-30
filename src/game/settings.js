@@ -94,6 +94,19 @@ var COOKIE_NAME = "bloodkeep_settings";
 var IDB_NAME = "bloodkeep-settings-db";
 var IDB_STORE = "settings";
 var IDB_KEY = "player";
+/**
+ * Internal resolution choices (how many pixel rows the 3D view is drawn with, then stretched to the screen).
+ * "auto" = the old behaviour: 240 rows with the PS1 look on, 400 with it off. "native" = the screen's own pixels.
+ */
+var RES_OPTIONS = [
+	{ id: "auto", label: "AUTO" },
+	{ id: "240", label: "240P", h: 240 },
+	{ id: "360", label: "360P", h: 360 },
+	{ id: "480", label: "480P", h: 480 },
+	{ id: "720", label: "720P", h: 720 },
+	{ id: "1080", label: "1080P", h: 1080 },
+	{ id: "native", label: "NATIVE" }
+];
 function defaultSettings() {
 	return {
 		sens: .0021,
@@ -105,6 +118,7 @@ function defaultSettings() {
 		musicVolume: .75,
 		shadowsEnabled: true,
 		godMode: false,
+		renderRes: "auto",
 		bindings: { ...DEFAULT_BINDINGS }
 	};
 }
@@ -127,6 +141,7 @@ function sanitize(raw, base = defaultSettings()) {
 	if (typeof obj.musicVolume === "number" && Number.isFinite(obj.musicVolume)) out.musicVolume = clamp$1(Math.round(obj.musicVolume * 20) / 20, 0, 1);
 	if (typeof obj.shadowsEnabled === "boolean") out.shadowsEnabled = obj.shadowsEnabled;
 	if (typeof obj.godMode === "boolean") out.godMode = obj.godMode;
+	if (RES_OPTIONS.some((o) => o.id === obj.renderRes)) out.renderRes = obj.renderRes;
 	if (obj.bindings && typeof obj.bindings === "object") {
 		const rawB = obj.bindings;
 		for (const action of ALL_BIND_KEYS) {
@@ -384,4 +399,4 @@ function saveSettings(partial) {
 	};
 }
 
-export { ACTION_ORDER, PAD_ACTIONS, PAD_KEYS, ALL_BIND_KEYS, ACTION_LABELS, DEFAULT_BINDINGS, padIndexOf, PAD_NAMES, formatBindLabel, STORAGE_KEY, WINDOW_NAME_PREFIX, COOKIE_NAME, IDB_NAME, IDB_STORE, IDB_KEY, defaultSettings, clamp$1, sanitize, readLegacyLocalStorage, readCookie, writeCookie, readWindowName, writeWindowName, openSettingsDb, readIndexedDb, writeIndexedDb, cachedSettings, loadedFromSyncStore, loadSettingsSync, hydrateSettingsFromIndexedDb, saveSettings };
+export { ACTION_ORDER, PAD_ACTIONS, PAD_KEYS, ALL_BIND_KEYS, ACTION_LABELS, DEFAULT_BINDINGS, padIndexOf, PAD_NAMES, formatBindLabel, STORAGE_KEY, WINDOW_NAME_PREFIX, COOKIE_NAME, IDB_NAME, IDB_STORE, IDB_KEY, defaultSettings, clamp$1, sanitize, readLegacyLocalStorage, readCookie, writeCookie, readWindowName, writeWindowName, openSettingsDb, readIndexedDb, writeIndexedDb, cachedSettings, loadedFromSyncStore, loadSettingsSync, hydrateSettingsFromIndexedDb, saveSettings, RES_OPTIONS };

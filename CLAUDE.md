@@ -85,4 +85,5 @@ Test by opening the HTML in Chrome.
 
 ## Other settings / HUD
 - GOD MODE toggle in Settings > General (row 10; saved as `godMode` in settings.js). `world.godMode`: full health + 8 shells every frame, hits never cost health.
+- INTERNAL RESOLUTION in Settings > General (row 11, after God Mode; Standalone download = 12, Back = 12/13): `RES_OPTIONS` in settings.js (auto, 240..1080, native), saved as `renderRes`. `renderer.setRenderRes(id, h)`; `_chosenHeight()` = fixed rows, or "auto" (240 with PS1 look / baseRenderHeight without), never above the screen's real pixel rows.
 - Johnny asked for no instruction words on screen: no level intro/objective, key, "gate sealed", chasm, grab/harpoon tips. Only short feedback messages remain (+health, arm torn off, PS1/audio/invert toggles). Don't add new instruction text.
