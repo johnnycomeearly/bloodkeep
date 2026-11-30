@@ -2051,95 +2051,6 @@ var PART_BLUEPRINTS = {
 			p("cloth", "cone", .075, .3, .075, -.2, .22, -.02, -.25, 0, .65, { seg: 6 }),
 			p("cloth", "cone", .075, .3, .075, .2, .22, -.02, -.25, 0, -.65, { seg: 6 })
 		]
-	},
-	gargoyle: {
-		legL: [
-			p("skin", "cyl", .2, .38, .22, 0, .18, .02, .18, 0, 0, {
-				seg: 8,
-				topScale: 1.15
-			}),
-			p("skin", "sphere", .17, .15, .17, 0, -.02, -.05, 0, 0, 0, { seg: 7 }),
-			p("skin", "cyl", .14, .36, .15, 0, -.2, .03, -.22, 0, 0, {
-				seg: 8,
-				topScale: 1.2
-			}),
-			p("dark", "box", .18, .09, .26, 0, -.37, -.05),
-			p("bone", "cone", .038, .15, .038, -.05, -.38, -.21, -1.4, .15, 0, { seg: 4 }),
-			p("bone", "cone", .038, .15, .038, .05, -.38, -.21, -1.4, -.15, 0, { seg: 4 })
-		],
-		legR: [
-			p("skin", "cyl", .2, .38, .22, 0, .18, .02, .18, 0, 0, {
-				seg: 8,
-				topScale: 1.15
-			}),
-			p("skin", "sphere", .17, .15, .17, 0, -.02, -.05, 0, 0, 0, { seg: 7 }),
-			p("skin", "cyl", .14, .36, .15, 0, -.2, .03, -.22, 0, 0, {
-				seg: 8,
-				topScale: 1.2
-			}),
-			p("dark", "box", .18, .09, .26, 0, -.37, -.05),
-			p("bone", "cone", .038, .15, .038, -.05, -.38, -.21, -1.4, .15, 0, { seg: 4 }),
-			p("bone", "cone", .038, .15, .038, .05, -.38, -.21, -1.4, -.15, 0, { seg: 4 })
-		],
-		torso: [
-			p("skin", "cyl", .5, .48, .32, 0, .12, 0, 0, 0, 0, {
-				seg: 9,
-				topScale: 1.24
-			}),
-			p("skin", "sphere", .24, .2, .24, -.27, .26, 0, 0, 0, 0, { seg: 8 }),
-			p("skin", "sphere", .24, .2, .24, .27, .26, 0, 0, 0, 0, { seg: 8 }),
-			p("skin", "cyl", .34, .3, .24, 0, -.22, 0, 0, 0, 0, { seg: 8 }),
-			p("skin", "cyl", .08, .62, .08, 0, -.32, .32, 1.05, 0, 0, {
-				seg: 6,
-				topScale: .55
-			}),
-			p("bone", "cone", .08, .18, .08, 0, -.52, .62, 1.35, 0, 0, { seg: 4 })
-		],
-		wingL: [
-			p("skin", "cyl", .055, .85, .055, -.45, .42, .22, .25, .35, 1.05, { seg: 6 }),
-			p("cloth", "box", .82, .58, .038, -.62, .26, .28, .18, .35, .22),
-			p("skin", "cone", .055, .24, .055, -.96, .62, .34, .2, .2, .72, { seg: 4 })
-		],
-		wingR: [
-			p("skin", "cyl", .055, .85, .055, .45, .42, .22, .25, -.35, -1.05, { seg: 6 }),
-			p("cloth", "box", .82, .58, .038, .62, .26, .28, .18, -.35, -.22),
-			p("skin", "cone", .055, .24, .055, .96, .62, .34, .2, -.2, -.72, { seg: 4 })
-		],
-		armL: [
-			p("skin", "sphere", .24, .22, .24, .03, .28, 0, 0, 0, 0, { seg: 8 }),
-			p("skin", "cyl", .16, .34, .16, 0, .12, 0, 0, 0, 0, {
-				seg: 8,
-				topScale: 1.15
-			}),
-			p("skin", "cyl", .14, .34, .14, 0, -.18, -.02, .1, 0, 0, { seg: 8 }),
-			p("skin", "sphere", .15, .13, .15, 0, -.35, -.03, 0, 0, 0, { seg: 7 }),
-			p("bone", "cone", .032, .2, .032, -.045, -.47, -.06, 2.8, 0, .15, { seg: 4 }),
-			p("bone", "cone", .034, .22, .034, 0, -.49, -.07, 2.8, 0, 0, { seg: 4 }),
-			p("bone", "cone", .032, .2, .032, .045, -.47, -.06, 2.8, 0, -.15, { seg: 4 })
-		],
-		armR: [
-			p("skin", "sphere", .24, .22, .24, -.03, .28, 0, 0, 0, 0, { seg: 8 }),
-			p("skin", "cyl", .16, .34, .16, 0, .12, 0, 0, 0, 0, {
-				seg: 8,
-				topScale: 1.15
-			}),
-			p("skin", "cyl", .14, .34, .14, 0, -.18, -.02, .1, 0, 0, { seg: 8 }),
-			p("skin", "sphere", .15, .13, .15, 0, -.35, -.03, 0, 0, 0, { seg: 7 }),
-			p("bone", "cone", .032, .2, .032, -.045, -.47, -.06, 2.8, 0, .15, { seg: 4 }),
-			p("bone", "cone", .034, .22, .034, 0, -.49, -.07, 2.8, 0, 0, { seg: 4 }),
-			p("bone", "cone", .032, .2, .032, .045, -.47, -.06, 2.8, 0, -.15, { seg: 4 })
-		],
-		head: [
-			p("skin", "sphere", .29, .28, .33, 0, .05, 0, 0, 0, 0, { seg: 9 }),
-			p("skin", "box", .22, .1, .18, 0, -.06, -.12, .12, 0, 0),
-			p("dark", "box", .16, .06, .12, 0, -.05, -.15),
-			p("eye", "sphere", .054, .038, .035, -.07, .065, -.16, 0, 0, -.18, { seg: 6 }),
-			p("eye", "sphere", .054, .038, .035, .07, .065, -.16, 0, 0, .18, { seg: 6 }),
-			p("skin", "cone", .065, .28, .065, -.13, .22, .04, .55, 0, .38, { seg: 5 }),
-			p("skin", "cone", .065, .28, .065, .13, .22, .04, .55, 0, -.38, { seg: 5 }),
-			p("skin", "cone", .05, .2, .05, -.17, .08, .04, .4, 0, 1.05, { seg: 4 }),
-			p("skin", "cone", .05, .2, .05, .17, .08, .04, .4, 0, -1.05, { seg: 4 })
-		]
 	}
 };
 // ---- demon-style organic enemy models (built from tapered limbs, joints, horns, claws) ----
@@ -2356,6 +2267,128 @@ PART_BLUEPRINTS.fiend = {
 };
 
 // ---- Forest animals (they share the same hitbox skeleton as everything else) ----
+// ---- Stone Gargoyle: hunched winged demon carved from weathered stone ----
+// flat triangle with a little thickness (used for the wing skin)
+function tri(slot, a, b, c, t = .018) {
+	return { slot, kind: "tri", pts: [a, b, c], t, sx: 1, sy: 1, sz: 1, x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 };
+}
+var _lerp3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+DEMON.gargLeg = (s) => [
+	// crouched, heavy stone haunches with big talons
+	...hLeg(s, { m: "skin", j: "skin", f: "skin", c: "bone", t0: .17, t1: .12, s0: .11, s1: .075, toes: 3, toeLen: .2, heel: .13, kneeSpike: .12 }),
+	bll("skin", [s * .04, .2, -.07], .13, .12, .11, { seg: 9 }),
+	spk("bone", [s * .06, -.1, .07], [s * .1, -.04, .2], .03, 5)
+];
+DEMON.gargArm = (s) => [
+	...hArm(s, { m: "skin", j: "skin", c: "bone", sh: .2, u0: .14, u1: .1, f0: .11, f1: .075, claws: 4, clawLen: .22 }),
+	// stone shoulder knob and elbow spur
+	bll("skin", [-s * .02, .36, .03], .14, .09, .13, { seg: 9 }),
+	spk("bone", [s * .02, .38, .04], [s * .07, .52, .1], .045, 5),
+	spk("bone", [s * .01, -.02, .06], [s * .04, -.02, .24], .04, 5)
+];
+DEMON.gargTorso = () => {
+	const o = [
+		// hunched barrel chest leaning forward over a narrow waist
+		bll("skin", [0, .16, -.04], .3, .26, .23, { seg: 12 }),
+		bll("skin", [-.13, .14, -.18], .14, .13, .08, { seg: 9 }),
+		bll("skin", [.13, .14, -.18], .14, .13, .08, { seg: 9 }),
+		bll("skin", [0, .34, .1], .26, .14, .2, { seg: 10 }),
+		bll("skin", [-.26, .3, .02], .15, .13, .15, { seg: 9 }),
+		bll("skin", [.26, .3, .02], .15, .13, .15, { seg: 9 }),
+		lmb("skin", [0, .02, -.02], [0, -.24, .0], .2, .17, { seg: 10 }),
+		bll("skin", [0, -.05, -.13], .13, .1, .06, { seg: 8 }),
+		bll("skin", [0, -.27, .01], .2, .1, .16, { seg: 10 }),
+		// cracked stone belt / loincloth plate
+		p("dark", "box", .34, .07, .3, 0, -.3, 0, 0, 0, 0),
+		// long whip tail with a spade tip
+		...crv("skin", [[0, -.25, .14], [0, -.36, .34], [0, -.5, .52], [.05, -.62, .7], [.12, -.66, .86]], .07, .028, { seg: 7 }),
+		p("bone", "cone", .16, .18, .03, .14, -.67, .96, Math.PI / 2 + .2, 0, -.4, { seg: 4 })
+	];
+	// ridge of spikes down the hunched back
+	const spine = [[0, .44, .2], [0, .36, .28], [0, .24, .3], [0, .1, .27], [0, -.05, .22]];
+	spine.forEach((pt, i) => {
+		const len = .17 - i * .022;
+		o.push(spk("bone", pt, [0, pt[1] + len * .55, pt[2] + len], .035 - i * .003, 5));
+	});
+	return o;
+};
+DEMON.gargHead = () => [
+	// heavy skull with a jutting brow and snarling muzzle
+	bll("skin", [0, .07, .02], .15, .14, .16, { seg: 12 }),
+	p("skin", "box", .27, .06, .09, 0, .1, -.12, .3, 0, 0),
+	bll("skin", [-.08, .095, -.14], .055, .035, .04, { seg: 7 }),
+	bll("skin", [.08, .095, -.14], .055, .035, .04, { seg: 7 }),
+	bll("skin", [0, .0, -.15], .1, .075, .1, { seg: 10 }),
+	bll("skin", [0, .02, -.24], .07, .05, .05, { seg: 8 }),
+	// nostrils
+	bll("dark", [-.025, .04, -.285], .015, .012, .01, { seg: 5 }),
+	bll("dark", [.025, .04, -.285], .015, .012, .01, { seg: 5 }),
+	// open jaw with fangs
+	p("dark", "box", .14, .04, .13, 0, -.045, -.18, .15, 0, 0),
+	p("skin", "box", .15, .045, .15, 0, -.1, -.15, .35, 0, 0),
+	spk("bone", [-.045, -.02, -.25], [-.05, -.085, -.255], .014, 4),
+	spk("bone", [.045, -.02, -.25], [.05, -.085, -.255], .014, 4),
+	spk("bone", [-.05, -.1, -.22], [-.055, -.045, -.235], .012, 4),
+	spk("bone", [.05, -.1, -.22], [.055, -.045, -.235], .012, 4),
+	spk("bone", [0, -.025, -.27], [0, -.06, -.275], .01, 4),
+	// burning eyes deep under the brow
+	p("eye", "sphere", .045, .03, .03, -.065, .065, -.15, 0, 0, -.25, { seg: 6 }),
+	p("eye", "sphere", .045, .03, .03, .065, .065, -.15, 0, 0, .25, { seg: 6 }),
+	// pointed bat ears
+	p("skin", "cone", .08, .2, .03, -.15, .14, .03, -.2, .3, .9, { seg: 4 }),
+	p("skin", "cone", .08, .2, .03, .15, .14, .03, -.2, -.3, -.9, { seg: 4 }),
+	// curled ram-like horns sweeping back
+	...crv("bone", [[-.08, .17, -.02], [-.14, .27, .04], [-.2, .3, .14], [-.23, .22, .23], [-.2, .12, .22]], .04, .014, { seg: 7, tip: true }),
+	...crv("bone", [[.08, .17, -.02], [.14, .27, .04], [.2, .3, .14], [.23, .22, .23], [.2, .12, .22]], .04, .014, { seg: 7, tip: true }),
+	// small brow spikes
+	spk("bone", [-.04, .16, -.08], [-.05, .23, -.03], .015, 4),
+	spk("bone", [.04, .16, -.08], [.05, .23, -.03], .015, 4)
+];
+// Bat wing hinged at the shoulder (pivot side*.45, .42, .22): bony arm, three long fingers, skin stretched between.
+DEMON.gargWing = (s) => {
+	const P = [s * .45, .42, .22];
+	const E = [s * .72, .74, .32];
+	const W = [s * 1.02, .9, .38];
+	const F = [
+		[s * 1.42, 1.02, .44],
+		[s * 1.44, .52, .46],
+		[s * 1.22, .1, .42],
+		[s * .86, -.14, .34]
+	];
+	const B = [s * .3, -.12, .2];
+	const o = [
+		lmb("skin", P, E, .05, .04, { seg: 7 }),
+		bll("skin", E, .045, .045, .045, { seg: 7 }),
+		lmb("skin", E, W, .04, .03, { seg: 7 }),
+		bll("skin", W, .04, .04, .04, { seg: 7 }),
+		// thumb claw at the wrist
+		spk("bone", W, [s * 1.0, 1.06, .34], .022, 4)
+	];
+	for (const f of F) o.push(lmb("skin", W, f, .024, .011, { seg: 5 }));
+	for (const f of F) o.push(spk("bone", f, _lerp3(W, f, 1.1), .012, 4));
+	// skin between fingers, with scalloped (pulled-in) edges
+	const fan = [W, ...F];
+	for (let i = 0; i < F.length - 1; i++) {
+		const a = F[i], b = F[i + 1];
+		const m = _lerp3(_lerp3(a, b, .5), W, .2);
+		o.push(tri("cloth", W, a, m), tri("cloth", W, m, b));
+	}
+	// inner skin from the finger down to the arm and the body
+	const last = F[F.length - 1];
+	const mIn = _lerp3(_lerp3(last, B, .5), P, .18);
+	o.push(tri("cloth", E, W, last), tri("cloth", P, E, last), tri("cloth", P, last, mIn), tri("cloth", P, mIn, B));
+	return o;
+};
+PART_BLUEPRINTS.gargoyle = {
+	legL: DEMON.gargLeg(-1),
+	legR: DEMON.gargLeg(1),
+	torso: DEMON.gargTorso(),
+	wingL: DEMON.gargWing(-1),
+	wingR: DEMON.gargWing(1),
+	armL: DEMON.gargArm(-1),
+	armR: DEMON.gargArm(1),
+	head: DEMON.gargHead()
+};
 PART_BLUEPRINTS.wolf = {
 	legL: [
 		p("skin", "cyl", .2, .4, .22, 0, .17, .03, .4, 0, 0, { seg: 8, topScale: 1.2 }),
@@ -2613,6 +2646,29 @@ function normalizeForMerge(raw) {
 	for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal" && name !== "uv") g.deleteAttribute(name);
 	return g;
 }
+/** A flat triangle with a little thickness (closed on all sides, so it shows from both faces). */
+function makeTriSlab(pts, t) {
+	const [a, b, c] = pts.map((q) => new Vector3(q[0], q[1], q[2]));
+	const n = new Vector3().subVectors(b, a).cross(new Vector3().subVectors(c, a)).normalize().multiplyScalar(t / 2);
+	const f = [a, b, c].map((v) => v.clone().add(n));
+	const k = [a, b, c].map((v) => v.clone().sub(n));
+	const tris = [f[0], f[1], f[2], k[0], k[2], k[1]];
+	for (let i = 0; i < 3; i++) {
+		const j = (i + 1) % 3;
+		tris.push(f[i], k[i], k[j], f[i], k[j], f[j]);
+	}
+	const pos = new Float32Array(tris.length * 3);
+	const uv = new Float32Array(tris.length * 2);
+	tris.forEach((v, i) => {
+		pos.set([v.x, v.y, v.z], i * 3);
+		uv.set([v.x * .9 + .5, v.y * .9 + .5], i * 2);
+	});
+	const g = new BufferGeometry();
+	g.setAttribute("position", new BufferAttribute(pos, 3));
+	g.setAttribute("uv", new BufferAttribute(uv, 2));
+	g.computeVertexNormals();
+	return g;
+}
 function createPrimitiveGeometry(spec) {
 	const seg = spec.seg ?? 8;
 	let g;
@@ -2637,6 +2693,8 @@ function createPrimitiveGeometry(spec) {
 			g.scale(spec.sx, spec.sy, spec.sz);
 			break;
 		case "torus": g = new TorusGeometry(spec.sx, spec.tube ?? spec.sx * .24, 6, seg);
+			break;
+		case "tri": g = makeTriSlab(spec.pts, spec.t ?? .02);
 	}
 	return normalizeForMerge(g);
 }
