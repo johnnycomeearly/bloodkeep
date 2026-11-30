@@ -16,7 +16,7 @@ export const PS1_STYLE = true;          // true = start with the PS1 look ON, fa
 export const PS1_TOGGLE_KEY = "KeyO";   // press this key in-game to switch the PS1 look on/off (O). P is already Pause.
 
 export const PS1_SETTINGS = {
-	PixelSize: 1,        // Chunkiness of the pixels. 1 = about 320x240 (classic PS1). 2 = very chunky. 0.5 = sharper.
+	PixelSize: 1,        // Chunkiness of the pixels. 1 = about 480x270. 2 = very chunky. 0.5 = sharper.
 	WobbleAmount: 0.4,   // Wobbly/jittery vertices. 0 = none, 0.4 = subtle, 1 = very wobbly.
 	ColorBanding: 24,    // Colour steps per channel. Lower = more visible bands (8 = very retro, 32 = barely visible).
 	FogDistance: 65,     // How far you can see before things fade into fog. Smaller = thicker, moodier fog.

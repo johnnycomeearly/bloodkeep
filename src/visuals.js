@@ -1,4 +1,4 @@
-import { Box3, BoxGeometry, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
+import { Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
 import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS } from "./config.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Level } from "./game/rng.js";
@@ -163,6 +163,13 @@ var NightSkybox = class {
 // ===== dynamicLights =====
 // The ONLY lighting in the game: real-time point and spot lights, shaded per vertex (Gouraud, like the PS1).
 // No ambient, sky, sun, environment map, shadow map or baked lighting.
+// Warm vs cool: every fire light is warm orange (0xff6a1a); moonlight and ceiling-grate light are cool blue (0x7aa8ff).
+// Green/teal flames (demon forest, crypts) keep their own colour.
+var WARM_TORCH = [1, .416, .102];
+var COOL_MOON = [.478, .659, 1];
+function torchColorOf(t) {
+	return t.color && t.color[1] > t.color[0] ? t.color : WARM_TORCH;
+}
 function torchFlicker(time, seed) {
 	const t = time * 9 + seed;
 	return .85 + .15 * Math.sin(t) + .08 * Math.sin(t * 2.7 + 1.3) + .05 * Math.sin(t * 5.1);
@@ -233,12 +240,13 @@ var LightRig = class {
 		// the player's own lantern glow, so the area right around you is never pitch black
 		this.lantern = new PointLight(new Color(1, .82, .62), 0, 24, 2);
 		// moonlight: a wide spotlight high above the player while outdoors
-		this.moon = new SpotLight(new Color(.55, .65, 1), 0, 90, .9, .7, 0);
+		this.moon = new SpotLight(new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]), 0, 90, .9, .7, 0);
 		this.moon.target = new Object3D();
 		this.group.add(this.lantern, this.moon, this.moon.target);
 		this.flashes = [];
 		this.outdoor = 0;
 		this.active = [];
+		this.grates = [];
 	}
 	/** A short burst of light (gunshot, impact, spike eruption). */
 	flash(x, y, z, r, g, b, intensity, range, dur) {
@@ -274,13 +282,18 @@ var LightRig = class {
 			if (this._moonFor !== level) {
 				this._moonFor = level;
 				const T = level.tower;
-				this._moon = T.windows.map((w) => ({ x: T.cx + Math.cos(w.a) * (T.R - .3), y: (w.y0 + w.y1) / 2 - .35, z: T.cz + Math.sin(w.a) * (T.R - .3), nx: -Math.cos(w.a), nz: -Math.sin(w.a), color: [.55, .66, 1], intensity: 1, moon: true }));
+				this._moon = T.windows.map((w) => ({ x: T.cx + Math.cos(w.a) * (T.R - .3), y: (w.y0 + w.y1) / 2 - .35, z: T.cz + Math.sin(w.a) * (T.R - .3), nx: -Math.cos(w.a), nz: -Math.sin(w.a), color: COOL_MOON, intensity: 1, moon: true }));
 			}
 			// windows count as close when they are near in height too
 			for (const t of this._moon) {
 				const d = Math.hypot(t.x - px, t.z - pz) * .5 + Math.abs(t.y - py) * 1.4;
 				if (d < 40) wall.push({ t, d });
 			}
+		}
+		// ceiling grates: cool moonlight falling straight down (they share the spotlight pool with torches)
+		for (const g of this.grates) {
+			const d = Math.hypot(g.x - px, g.z - pz) + Math.abs(g.y - py) * .5;
+			if (d < 34) wall.push({ t: g, d: d * 1.15 });
 		}
 		braz.sort((a, b) => a.d - b.d);
 		wall.sort((a, b) => a.d - b.d);
@@ -304,11 +317,13 @@ var LightRig = class {
 			const fl = torchFlicker(time, t.x * .37 + t.z * .71);
 			const it = (t.lantern ? 34 : 46) * t.intensity * fl * fadeAt(braz, nb, k);
 			const ly = t.lantern ? t.y : (t.baseY ?? t.y - 1.35) + 1.7;
+			const tc = torchColorOf(t);
 			l.position.set(t.x, ly, t.z);
-			l.color.setRGB(t.color[0], t.color[1], t.color[2]);
+			l.color.setRGB(tc[0], tc[1], tc[2]);
 			l.intensity = it;
 			l.distance = TORCH_RANGE;
-			this.active.push({ x: t.x, y: ly, z: t.z, r: t.color[0], g: t.color[1], b: t.color[2], i: it, range: TORCH_RANGE });
+			l.decay = 2;
+			this.active.push({ x: t.x, y: ly, z: t.z, r: tc[0], g: tc[1], b: tc[2], i: it, range: TORCH_RANGE });
 		}
 		for (; pi < POINT_POOL; pi++) this.points[pi].intensity = 0;
 		const ns = Math.min(wall.length, SPOT_POOL);
@@ -319,6 +334,19 @@ var LightRig = class {
 				continue;
 			}
 			const { t } = wall[k];
+			if (t.grate) {
+				// straight down from the grate, a slightly tilted cool-blue shaft
+				const g = fadeAt(wall, ns, k) * 70;
+				l.position.set(t.x, t.y, t.z);
+				l.target.position.set(t.x + t.tx, t.y - 6, t.z + t.tz);
+				l.angle = .42;
+				l.penumbra = .7;
+				l.distance = 15;
+				l.color.setRGB(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]);
+				l.intensity = g;
+				this.active.push({ x: t.x, y: t.y - 2, z: t.z, r: COOL_MOON[0], g: COOL_MOON[1], b: COOL_MOON[2], i: g * .35, range: 12 });
+				continue;
+			}
 			const fl = t.moon ? 1 : torchFlicker(time, t.x * .37 + t.z * .71);
 			const it = (t.moon ? 190 : 52) * t.intensity * fl * fadeAt(wall, ns, k);
 			const sx = t.x + t.nx * .45, sy = t.y + .35, sz = t.z + t.nz * .45;
@@ -327,10 +355,12 @@ var LightRig = class {
 			if (t.moon) l.target.position.set(sx + t.nx * 3, sy - 1.8, sz + t.nz * 3);
 			else l.target.position.set(sx + t.nx * 1.6, sy - 2.6, sz + t.nz * 1.6);
 			l.angle = t.moon ? .55 : 1.05;
+			l.penumbra = .6;
 			l.distance = t.moon ? 34 : TORCH_RANGE;
-			l.color.setRGB(t.color[0], t.color[1], t.color[2]);
+			const tc = t.moon ? COOL_MOON : torchColorOf(t);
+			l.color.setRGB(tc[0], tc[1], tc[2]);
 			l.intensity = it;
-			this.active.push({ x: sx, y: sy, z: sz, r: t.color[0], g: t.color[1], b: t.color[2], i: it * .55, range: TORCH_RANGE });
+			this.active.push({ x: sx, y: sy, z: sz, r: tc[0], g: tc[1], b: tc[2], i: it * .55, range: TORCH_RANGE });
 		}
 		// ---- the player's lantern and the moon ----
 		this.lantern.position.set(px, py + .15, pz);
@@ -360,8 +390,8 @@ var LightRig = class {
 			b += s.b * k;
 		}
 		const m = this.moon.intensity / Math.PI;
-		out[0] = Math.min(1.6, r + .55 * m);
-		out[1] = Math.min(1.6, g + .65 * m);
+		out[0] = Math.min(1.6, r + COOL_MOON[0] * m);
+		out[1] = Math.min(1.6, g + COOL_MOON[1] * m);
 		out[2] = Math.min(1.6, b + 1 * m);
 		return out;
 	}
@@ -1656,7 +1686,8 @@ function createRetroMaterial(opts) {
 		uSeed: { value: opts.seed || 0 },
 		uHurt: { value: 0 },
 		uFull: { value: opts.full || 0 },
-		uEmissive: { value: opts.emissive || 0 }
+		uEmissive: { value: opts.emissive || 0 },
+		uRim: { value: opts.rim || 0 }
 	};
 	const mat = new VertexLitMaterial({
 		map: opts.map ?? null,
@@ -1672,7 +1703,8 @@ function createRetroMaterial(opts) {
 		fog: !opts.noFog
 	});
 	mat.retroUniforms = retroUniforms;
-	const cacheKey = `bloodkeep-retro-v3-${useLightAttr ? 1 : 0}-${useDamage ? 1 : 0}-${opts.noFog ? 1 : 0}-${worldBlood ? 1 : 0}`;
+	const useRim = (opts.rim || 0) > 0;
+	const cacheKey = `bloodkeep-retro-v3-${useLightAttr ? 1 : 0}-${useDamage ? 1 : 0}-${opts.noFog ? 1 : 0}-${worldBlood ? 1 : 0}-${useRim ? 1 : 0}`;
 	mat.customProgramCacheKey = () => cacheKey;
 	mat.onBeforeCompile = (shader) => {
 		shader.uniforms.uGoreMap = { value: getTextures().gore };
@@ -1682,6 +1714,7 @@ function createRetroMaterial(opts) {
 		shader.uniforms.uHurt = retroUniforms.uHurt;
 		shader.uniforms.uFull = retroUniforms.uFull;
 		shader.uniforms.uEmissive = retroUniforms.uEmissive;
+		shader.uniforms.uRim = retroUniforms.uRim;
 		shader.uniforms.uLevels = SHARED_UNIFORMS.uLevels;
 		shader.uniforms.uBounceScale = SHARED_UNIFORMS.uBounceScale;
 		shader.uniforms.uWobbleGrid = SHARED_UNIFORMS.uWobbleGrid;
@@ -1702,6 +1735,7 @@ uniform float uSeed;
 uniform float uHurt;
 uniform float uFull;
 uniform float uEmissive;
+uniform float uRim;
 uniform float uLevels;
 uniform float uBounceScale;
 
@@ -1770,6 +1804,13 @@ float bkBayer4(vec2 p) { return (bkM2(p) * 4.0 + bkM2(floor(p * 0.5))) / 16.0; }
       if (uHurt > 0.001) {
         totalEmissiveRadiance += vec3(0.85, 0.1, 0.06) * uHurt * 0.65;
       }
+      ${useRim ? `
+      {
+        // cool-blue rim: edges facing away from the camera catch a thin blue line so silhouettes pop against dark walls
+        float bkF = 1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0);
+        totalEmissiveRadiance += vec3(0.30, 0.48, 1.0) * pow(bkF, 3.0) * uRim;
+      }
+      ` : ""}
       `);
 		frag = frag.replace("#include <dithering_fragment>", `#include <dithering_fragment>
       float bkDither = bkBayer4(gl_FragCoord.xy) - 0.5;
@@ -1780,6 +1821,267 @@ float bkBayer4(vec2 p) { return (bkM2(p) * 4.0 + bkM2(floor(p * 0.5))) / 16.0; }
 	return mat;
 }
 
+
+// ===== glow (bloom) on the final picture =====
+// Runs after everything is drawn: copies the finished low-res frame, keeps only the brightest parts
+// (fire, lava, bright edges), blurs them at half and quarter size and adds them back softly.
+// Working on the finished picture keeps the PS1 colour steps and dithering exactly as they are.
+var BLOOM_CFG = { strength: .3, threshold: .85, radius: .2 };
+var BLOOM_VERT = `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+var BloomPost = class {
+	constructor(renderer) {
+		this.r = renderer;
+		this.w = 0;
+		this.h = 0;
+		this.cam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+		this.scene = new Scene();
+		this.quad = new Mesh(new PlaneGeometry(2, 2));
+		this.quad.frustumCulled = false;
+		this.scene.add(this.quad);
+		const sm = (frag, uniforms, extra = {}) => new ShaderMaterial({ vertexShader: BLOOM_VERT, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false, toneMapped: false, ...extra });
+		this.bright = sm(`uniform sampler2D tSrc; uniform float uThr; varying vec2 vUv;
+void main() { vec3 c = texture2D(tSrc, vUv).rgb; float l = max(c.r, max(c.g, c.b));
+  gl_FragColor = vec4(c * smoothstep(uThr, min(1.0, uThr + 0.12), l), 1.0); }`, { tSrc: { value: null }, uThr: { value: BLOOM_CFG.threshold } });
+		this.blur = sm(`uniform sampler2D tSrc; uniform vec2 uStep; varying vec2 vUv;
+void main() { vec3 c = texture2D(tSrc, vUv).rgb * 0.227;
+  c += (texture2D(tSrc, vUv + uStep * 1.38).rgb + texture2D(tSrc, vUv - uStep * 1.38).rgb) * 0.316;
+  c += (texture2D(tSrc, vUv + uStep * 3.23).rgb + texture2D(tSrc, vUv - uStep * 3.23).rgb) * 0.07;
+  gl_FragColor = vec4(c, 1.0); }`, { tSrc: { value: null }, uStep: { value: new Vector2() } });
+		this.add = sm(`uniform sampler2D tA; uniform sampler2D tB; uniform float uStr; uniform float uRad; varying vec2 vUv;
+void main() { gl_FragColor = vec4((texture2D(tA, vUv).rgb * (1.0 - uRad) + texture2D(tB, vUv).rgb * (0.6 + uRad)) * uStr, 1.0); }`,
+			{ tA: { value: null }, tB: { value: null }, uStr: { value: BLOOM_CFG.strength }, uRad: { value: BLOOM_CFG.radius } }, { blending: 2, transparent: true });
+		this.size = new Vector2();
+	}
+	_rt(w, h) {
+		return new WebGLRenderTarget(Math.max(1, w), Math.max(1, h), { minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false });
+	}
+	_resize(w, h) {
+		this.w = w;
+		this.h = h;
+		this.fb?.dispose();
+		for (const t of this.rts || []) t.dispose();
+		this.fb = new FramebufferTexture(w, h);
+		this.rts = [this._rt(w >> 1, h >> 1), this._rt(w >> 1, h >> 1), this._rt(w >> 2, h >> 2), this._rt(w >> 2, h >> 2)];
+	}
+	_pass(mat, target) {
+		this.quad.material = mat;
+		this.r.setRenderTarget(target);
+		this.r.render(this.scene, this.cam);
+	}
+	render() {
+		const r = this.r;
+		r.getDrawingBufferSize(this.size);
+		const w = Math.floor(this.size.x), h = Math.floor(this.size.y);
+		if (w < 8 || h < 8) return;
+		if (w !== this.w || h !== this.h) this._resize(w, h);
+		r.copyFramebufferToTexture(this.fb);
+		const [a1, b1, a2, b2] = this.rts;
+		const spread = 1 + BLOOM_CFG.radius * 4;
+		this.bright.uniforms.tSrc.value = this.fb;
+		this._pass(this.bright, a1);
+		const blur = (src, dst, dx, dy, tw, th) => {
+			this.blur.uniforms.tSrc.value = src.texture;
+			this.blur.uniforms.uStep.value.set(dx * spread / tw, dy * spread / th);
+			this._pass(this.blur, dst);
+		};
+		blur(a1, b1, 1, 0, a1.width, a1.height);
+		blur(b1, a1, 0, 1, a1.width, a1.height);
+		blur(a1, a2, 1, 0, a1.width, a1.height);
+		blur(a2, b2, 1, 0, a2.width, a2.height);
+		blur(b2, a2, 0, 1, a2.width, a2.height);
+		this.add.uniforms.tA.value = a1.texture;
+		this.add.uniforms.tB.value = a2.texture;
+		this._pass(this.add, null);
+	}
+	dispose() {
+		this.fb?.dispose();
+		for (const t of this.rts || []) t.dispose();
+		for (const m of [this.bright, this.blur, this.add]) m.dispose();
+		this.quad.geometry.dispose();
+	}
+};
+
+// ===== fake light beams + floating dust =====
+// A reusable helper: soft translucent cones (glow, no depth write) with a vertical fade-out, and one
+// lightweight point cloud of dust motes drifting slowly inside all the beams.
+function makeShaftGradientTexture() {
+	const c = document.createElement("canvas");
+	c.width = 4;
+	c.height = 128;
+	const g = c.getContext("2d");
+	const gr = g.createLinearGradient(0, 0, 0, 128);
+	gr.addColorStop(0, "rgba(255,255,255,1)");
+	gr.addColorStop(.25, "rgba(255,255,255,.7)");
+	gr.addColorStop(.65, "rgba(255,255,255,.22)");
+	gr.addColorStop(1, "rgba(255,255,255,0)");
+	g.fillStyle = gr;
+	g.fillRect(0, 0, 4, 128);
+	const t = new CanvasTexture(c);
+	t.colorSpace = SRGBColorSpace;
+	return t;
+}
+var LightShafts = class {
+	constructor() {
+		this.group = new Group();
+		this.group.name = "light_shafts";
+		this.grad = makeShaftGradientTexture();
+		this.uniforms = { tGrad: { value: this.grad }, uTime: SHARED_UNIFORMS.uTime };
+		this.mat = new ShaderMaterial({
+			uniforms: { ...this.uniforms, uColor: { value: new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]).multiplyScalar(.16) } },
+			vertexShader: `varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+void main() { vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalMatrix * normal; vV = -mv.xyz; gl_Position = projectionMatrix * mv; }`,
+			fragmentShader: `uniform sampler2D tGrad; uniform vec3 uColor; uniform float uTime; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+void main() {
+  float g = texture2D(tGrad, vec2(0.5, 1.0 - vUv.y)).r;
+  float edge = pow(abs(dot(normalize(vN), normalize(vV))), 1.6);   // soft sides, no hard outline
+  float shimmer = 0.9 + 0.1 * sin(uTime * 0.7 + vUv.x * 12.0);
+  gl_FragColor = vec4(uColor * g * edge * shimmer, 1.0);
+}`,
+			blending: 2,
+			transparent: true,
+			depthWrite: false,
+			side: 2,
+			toneMapped: false
+		});
+		this.dustPos = [];
+		this.dustSeed = [];
+		this.dust = null;
+	}
+	/** Add one beam: top centre (x, y, z), length, top/bottom radius, tilt (radians) and how many dust motes. */
+	addShaft(x, y, z, len, rTop, rBot, tiltX = 0, tiltZ = 0, motes = 30) {
+		const geo = new CylinderGeometry(rTop, rBot, len, 16, 1, true);
+		geo.translate(0, -len / 2, 0);
+		const m = new Mesh(geo, this.mat);
+		m.position.set(x, y, z);
+		m.rotation.set(tiltX, 0, tiltZ);
+		m.renderOrder = 5;
+		m.frustumCulled = true;
+		this.group.add(m);
+		m.updateMatrix();
+		const v = new Vector3();
+		for (let i = 0; i < motes; i++) {
+			const f = Math.random();
+			const r = (rTop + (rBot - rTop) * f) * Math.sqrt(Math.random()) * .85;
+			const a = Math.random() * Math.PI * 2;
+			v.set(Math.cos(a) * r, -f * len, Math.sin(a) * r).applyMatrix4(m.matrix);
+			this.dustPos.push(v.x, v.y, v.z);
+			this.dustSeed.push(Math.random() * 100, len * f, len);
+		}
+		return m;
+	}
+	/** Call once after all beams are added: builds the single dust cloud. */
+	finish() {
+		if (!this.dustPos.length) return;
+		const geo = new BufferGeometry();
+		geo.setAttribute("position", new Float32BufferAttribute(this.dustPos, 3));
+		geo.setAttribute("aSeed", new Float32BufferAttribute(this.dustSeed, 3));
+		const mat = new ShaderMaterial({
+			uniforms: { uTime: SHARED_UNIFORMS.uTime, uColor: { value: new Color(.75, .85, 1).multiplyScalar(.55) } },
+			vertexShader: `attribute vec3 aSeed; uniform float uTime; varying float vA;
+void main() {
+  float t = uTime * 0.12 + aSeed.x;
+  vec3 p = position + vec3(sin(t * 1.3) * 0.18, sin(t * 0.7) * 0.25, cos(t * 1.1) * 0.18);
+  vA = (0.5 + 0.5 * sin(t * 2.3)) * (1.0 - aSeed.y / max(aSeed.z, 0.01));   // twinkle, fade towards the floor
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_PointSize = clamp(18.0 / -mv.z, 1.0, 3.0);
+  gl_Position = projectionMatrix * mv;
+}`,
+			fragmentShader: `uniform vec3 uColor; varying float vA; void main() { gl_FragColor = vec4(uColor * vA, 1.0); }`,
+			blending: 2,
+			transparent: true,
+			depthWrite: false,
+			toneMapped: false
+		});
+		this.dust = new Points(geo, mat);
+		this.dust.frustumCulled = false;
+		this.group.add(this.dust);
+	}
+	dispose() {
+		this.group.traverse((o) => {
+			if (o.geometry) o.geometry.dispose();
+		});
+		this.dust?.material.dispose();
+		this.mat.dispose();
+		this.grad.dispose();
+	}
+};
+/**
+ * Iron ceiling grates in the castle's indoor rooms (about one per room, two in big rooms), each with
+ * a cool-blue moonlight beam + dust below it. Returns { group, grates } — grates feed the LightRig spotlights.
+ */
+function buildCeilingGrates(level) {
+	const group = new Group();
+	group.name = "ceiling_grates";
+	const shafts = new LightShafts();
+	const grates = [];
+	if (GREYBOX_MODE) return { group, grates, shafts };
+	const cs = level.cell;
+	let seed = (level.seed >>> 0) * 13 + 5 || 1;
+	const rand = () => {
+		seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 3266489917 >>> 0;
+		seed ^= seed >>> 13;
+		return (seed >>> 0) / 4294967296;
+	};
+	const byRegion = new Map();
+	for (let cz = 1; cz < level.size - 1; cz++) for (let cx = 1; cx < level.size - 1; cx++) {
+		if (level.isSolid(cx, cz)) continue;
+		const i = level.idx(cx, cz);
+		const theme = level.theme[i];
+		if (theme === "forest" || level.outdoor[i] === 1 || level.pit[i] === 1 || level.slopeDir[i] !== 0 || level.isStairsCell[i] === 1) continue;
+		const x = (cx + .5) * cs, z = (cz + .5) * cs;
+		if (level.inTowerArea && level.inTowerArea(x, z)) continue;
+		const fy = level.floorY[i], cy = level.ceil[i];
+		if (!(cy - fy >= 3.4 && cy - fy < 14)) continue;
+		// keep clear of torches so the cool beam reads on its own
+		if (level.torches.some((t) => Math.hypot(t.x - x, t.z - z) < 3)) continue;
+		const rid = level.regionOf[i] || "?";
+		(byRegion.get(rid) || byRegion.set(rid, []).get(rid)).push({ x, z, fy, cy });
+	}
+	for (const cells of byRegion.values()) {
+		const n = cells.length >= 30 ? 2 : cells.length >= 6 ? 1 : 0;
+		for (let k = 0; k < n; k++) {
+			const c = cells[Math.floor(rand() * cells.length)];
+			if (grates.some((g) => Math.hypot(g.x - c.x, g.z - c.z) < cs * 2)) continue;
+			const tx = (rand() - .5) * 1.2, tz = (rand() - .5) * 1.2;
+			grates.push({ x: c.x, y: c.cy - .08, z: c.z, tx, tz, grate: true, color: COOL_MOON, intensity: 1 });
+			const len = c.cy - c.fy + .2;
+			shafts.addShaft(c.x, c.cy - .05, c.z, len, .95, 1.6, Math.atan2(tz, 6), -Math.atan2(tx, 6), 34);
+		}
+	}
+	shafts.finish();
+	group.add(shafts.group);
+	// the grate itself: a glowing cool "sky" square behind a lit iron frame and bars
+	const atlas = getTextures();
+	const ironMat = createRetroMaterial({ map: atlas.iron, roughness: .4, metalness: .7, bumpScale: .02 });
+	const skyMat = new MeshBasicMaterial({ color: new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]).multiplyScalar(1.7), toneMapped: true });
+	const parts = [];
+	const box = (w, h, d, x, y, z) => {
+		const g = new BoxGeometry(w, h, d);
+		g.translate(x, y, z);
+		parts.push(g);
+	};
+	const S = 1.5;
+	box(S + .16, .1, .12, 0, 0, -S / 2);
+	box(S + .16, .1, .12, 0, 0, S / 2);
+	box(.12, .1, S, -S / 2, 0, 0);
+	box(.12, .1, S, S / 2, 0, 0);
+	for (let k = 1; k < 5; k++) {
+		box(.05, .07, S, -S / 2 + k * S / 5, -.01, 0);
+		box(S, .07, .05, 0, -.01, -S / 2 + k * S / 5);
+	}
+	const barGeo = mergeGeometries(parts.map((g) => g.toNonIndexed()));
+	parts.forEach((g) => g.dispose());
+	const skyGeo = new PlaneGeometry(S, S);
+	skyGeo.rotateX(Math.PI / 2);
+	for (const g of grates) {
+		const bars = new Mesh(barGeo, ironMat);
+		bars.position.set(g.x, g.y + .02, g.z);
+		const sky = new Mesh(skyGeo, skyMat);
+		sky.position.set(g.x, g.y + .07, g.z);
+		group.add(sky, bars);
+	}
+	return { group, grates, shafts };
+}
 
 // ===== enemyMesh =====
 var p = (slot, kind, sx, sy, sz, x, y, z, rx = 0, ry = 0, rz = 0, extra) => ({
@@ -3427,6 +3729,7 @@ function createPartMaterial(type, slot, seed) {
 		damage: !isEye,
 		full: isEye ? 1 : 0,
 		emissive: type === "fiend" && slot === "skin" ? 1 : 0,
+		rim: isEye ? 0 : .32,
 		roughness: isMetal ? .28 : slot === "bone" ? .52 : slot === "wood" ? .72 : .74,
 		metalness: isMetal ? .86 : .05,
 		bumpScale: isMetal ? .028 : isEye ? 0 : .024
@@ -4967,9 +5270,9 @@ var ProjectileView = class {
 		this.flameGeo = new ConeGeometry(.075, .42, 6);
 		this.flameGeo.translate(0, .21, 0);
 		this.flameGeo.rotateX(-Math.PI / 2); // tip points backwards (-z), away from the direction of travel
-		this.flameMat = new MeshBasicMaterial({ color: new Color(1, .55, .1), transparent: true, opacity: .75, blending: 2, depthWrite: false });
+		this.flameMat = new MeshBasicMaterial({ color: new Color(1, .55, .1).multiplyScalar(1.8), transparent: true, opacity: .75, blending: 2, depthWrite: false });
 		this.fireGlowMat = new SpriteMaterial({ map: glowTex, color: new Color(1, .42, .1), ...add2 });
-		this.fireHotGlowMat = new SpriteMaterial({ map: glowTex, color: new Color(1, .85, .45), ...add2 });
+		this.fireHotGlowMat = new SpriteMaterial({ map: glowTex, color: new Color(1, .85, .45).multiplyScalar(1.6), ...add2 });
 		// --- blood glob ---
 		this.gobGeo = new SphereGeometry(.15, 10, 8);
 		this.gobMat = new MeshBasicMaterial({ color: new Color(.42, .02, .03) });
@@ -7922,7 +8225,8 @@ var PropsView = class {
 		const atlas = getTextures();
 		this.level.torches.forEach((t, idx) => {
 			const maxC = Math.max(.01, ...t.color);
-			const col = new Color(t.color[0] / maxC, t.color[1] / maxC, t.color[2] / maxC);
+			const tcol = torchColorOf(t);
+			const col = new Color(tcol[0], tcol[1], tcol[2]);
 			const sample = [
 				t.x + t.nx * .6,
 				t.y,
@@ -7962,7 +8266,8 @@ var PropsView = class {
 			}
 			const flame = new Sprite(new SpriteMaterial({
 				map: atlas.flame,
-				color: col,
+				// brighter than white (x1.8) so the glow pass picks the flame up
+				color: col.clone().multiplyScalar(1.8),
 				blending: 2,
 				depthWrite: false,
 				fog: false,
@@ -8655,6 +8960,7 @@ var Viewmodel = class {
 				map: atlas[texKey],
 				tint,
 				noFog: true,
+				rim: .13,
 				roughness,
 				metalness,
 				bumpScale
@@ -9622,6 +9928,14 @@ var GameRenderer = class {
 		this.decals = GREYBOX_MODE ? new GreyDecalView() : new DecalView(this.field, world.level);
 		this.gibs.field = this.field;
 		this.scene.add(this.exterior.group, this.levelMesh, this.props.group, this.decals.group);
+		// ceiling grates: cool-blue beams + dust; their spotlights join the existing light pool
+		if (this.grates) {
+			this.scene.remove(this.grates.group);
+			this.grates.shafts.dispose();
+		}
+		this.grates = buildCeilingGrates(world.level);
+		this.lights.grates = this.grates.grates;
+		this.scene.add(this.grates.group);
 	}
 	_bind() {
 		const bus = this.world.bus;
@@ -9785,7 +10099,8 @@ var GameRenderer = class {
 	_chosenHeight() {
 		if (this.resChoice === "native") return Infinity;
 		if (this.resFixedH) return this.resFixedH;
-		return this.ps1On ? Math.max(60, Math.round(240 / Math.max(.25, PS1_SETTINGS.PixelSize))) : this.baseRenderHeight;
+		// PS1 look: about 480x270 (crunchy pixels that still show the light shafts clearly)
+		return this.ps1On ? Math.max(60, Math.round(270 / Math.max(.25, PS1_SETTINGS.PixelSize))) : this.baseRenderHeight;
 	}
 	resize() {
 		const w = this.canvas.clientWidth || window.innerWidth;
@@ -9920,6 +10235,8 @@ var GameRenderer = class {
 		this.renderer.render(this.scene, cam);
 		this.renderer.clearDepth();
 		this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
+		// glow on fire, lava and bright edges (whole finished frame, weapon included)
+		if (!GREYBOX_MODE) (this.bloom ||= new BloomPost(this.renderer)).render();
 	}
 	dispose() {
 		for (const off of this.unsubs) off();
