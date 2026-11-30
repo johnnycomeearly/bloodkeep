@@ -75,6 +75,7 @@ Test by opening the HTML in Chrome.
 ## Enemy voices (audio/SoundEngine.js)
 - Every enemy type has its own synthesized voice in `ENEMY_VOICES` (throat pitch, 3 mouth resonances, grit, growl flutter, rumble, breath, muffling, loudness trim, plus an optional quiet recorded layer). `_voice()` builds one vocal; `vocal(enemy, "attack"|"pain", kind)` picks the shape: quick bark (`QUICK_ATTACKS`), long effort growl (heavy swings/charges/pounds), or short high hurt cry.
 - Hooked to: `enemy:attack`, `enemy:lunge`, `enemy:charge`, `enemy:cast`, `enemy:spit`, `enemy:pound`, `enemy:blink` (attack) and `enemy:pain` (hurt). No voice once the head is off. A new enemy type needs an `ENEMY_VOICES` entry.
+- Player pain grunts: `PLAYER_GRUNTS` (8 male grunts built with the same `_voice`; 2 long ones `big` only for hits of 15+ damage). `playerGrunt(dmg)` on `player:hurt` picks one at random, never the same twice in a row.
 
 ## Other settings / HUD
 - GOD MODE toggle in Settings > General (row 10; saved as `godMode` in settings.js). `world.godMode`: full health + 8 shells every frame, hits never cost health.

@@ -49,6 +49,29 @@ var ENEMY_VOICES = {
 	sasquatch: { f: 76, form: [390, 960, 2300], q: 5, grit: 2.2, rasp: 24, raspDepth: .5, sub: .6, noise: .3, lp: 3000, dur: .44, painPitch: 1.55, painDur: .3,
 		layer: { key: "monster_growl", rate: .6, vol: .26 }, painLayer: { key: "monster_pain", rate: .66, vol: .26 } }
 };
+/**
+ * The player's own pain grunts (a man's voice), one picked at random each time he is hit, never the same twice in a row.
+ * Same voice builder as the enemies: f = voice pitch, form = mouth shape (the vowel), o = length / pitch movement / loudness.
+ * big = only for hard hits (15+ damage); breath = a short exhale after the grunt.
+ */
+var PLAYER_GRUNTS = [
+	// "UGH!" short and punchy
+	{ v: { f: 118, form: [640, 1190, 2390], q: 5, grit: 1.3, rasp: 32, raspDepth: .18, sub: .15, noise: .12, lp: 3400 }, o: { dur: .2, contour: [1.1, 1.25, .78], peakAt: .18, attack: .006, hold: .3 } },
+	// "OOF" winded, breathy drop
+	{ v: { f: 108, form: [450, 800, 2830], q: 4, grit: 1.1, rasp: 0, raspDepth: 0, sub: .1, noise: .35, lp: 2800 }, o: { dur: .24, contour: [1.2, 1.15, .7], peakAt: .08, attack: .005, hold: .2 }, breath: .3 },
+	// "HNNGH" teeth-gritted, through the nose
+	{ v: { f: 128, form: [280, 2100, 2700], q: 6, grit: 1.5, rasp: 28, raspDepth: .3, sub: .1, noise: .1, lp: 2200 }, o: { dur: .3, contour: [.95, 1.1, .9], peakAt: .5, attack: .03, hold: .6 } },
+	// "GAH!" sharp, open mouth
+	{ v: { f: 132, form: [760, 1150, 2500], q: 5, grit: 1.4, rasp: 36, raspDepth: .2, sub: .1, noise: .15, lp: 4000 }, o: { dur: .2, contour: [1.15, 1.35, .85], peakAt: .2, attack: .006, hold: .3 } },
+	// "UNH" low, chesty
+	{ v: { f: 96, form: [560, 1000, 2300], q: 5, grit: 1.3, rasp: 24, raspDepth: .22, sub: .3, noise: .12, lp: 2600 }, o: { dur: .18, contour: [1.05, 1.1, .75], peakAt: .2, attack: .006, hold: .3 } },
+	// "EHH!" tight, higher
+	{ v: { f: 145, form: [530, 1840, 2480], q: 6, grit: 1.3, rasp: 34, raspDepth: .15, sub: 0, noise: .12, lp: 4200 }, o: { dur: .19, contour: [1.1, 1.3, .8], peakAt: .22, attack: .006, hold: .3 } },
+	// "AARGH" hard hit, longer and raspy
+	{ big: true, v: { f: 112, form: [700, 1100, 2450], q: 5, grit: 1.8, rasp: 30, raspDepth: .45, sub: .2, noise: .2, lp: 3600 }, o: { dur: .5, contour: [1, 1.3, .7], peakAt: .3, attack: .015, hold: .55 }, breath: .25 },
+	// "URRGH" hard hit, through gritted teeth
+	{ big: true, v: { f: 104, form: [500, 1350, 2400], q: 5, grit: 1.7, rasp: 26, raspDepth: .5, sub: .25, noise: .18, lp: 3000 }, o: { dur: .45, contour: [.95, 1.2, .72], peakAt: .4, attack: .02, hold: .6 } }
+];
 // quick strikes get a short bark; big swings / charges get a longer, deeper effort growl
 var QUICK_ATTACKS = new Set(["claw", "bite", "peck", "snap", "rake", "sword", "combo", "shoot", "buffet", "blink", "cast", "spit"]);
 var SoundEngine = class {
@@ -1188,6 +1211,7 @@ var SoundEngine = class {
 				rate: .9,
 				delay: .01
 			});
+			this.playerGrunt(dmg);
 		});
 		on("player:die", () => {
 			const o = this._out(null, .48, .92);
@@ -1947,6 +1971,32 @@ var SoundEngine = class {
 			} catch {}
 		};
 		this._extendBus(bus, stop);
+	}
+	/** The player's pain grunt: a random one of PLAYER_GRUNTS (hard hits can use the long ones), never the same twice in a row. */
+	playerGrunt(dmg = 10) {
+		if (!this._ok("grunt", .35)) return;
+		const pool = PLAYER_GRUNTS.map((g, i) => i).filter((i) => i !== this._lastGrunt && (!PLAYER_GRUNTS[i].big || dmg >= 15));
+		const i = pool[Math.floor(Math.random() * pool.length)];
+		this._lastGrunt = i;
+		const g = PLAYER_GRUNTS[i];
+		const o = this._out(null, .12, 1);
+		if (!o) return;
+		this._voice(o, g.v, {
+			...g.o,
+			pitch: .96 + Math.random() * .08,
+			vol: Math.min(1, .62 + dmg * .012),
+			delay: .02
+		});
+		if (g.breath) this._noise(o, {
+			dur: .28,
+			ftype: "bandpass",
+			f0: 1400,
+			f1: 700,
+			q: .8,
+			vol: g.breath * .5,
+			attack: .04,
+			delay: .02 + g.o.dur * .85
+		});
 	}
 	/** An enemy's own growl/grunt as it attacks (mood "attack") or its cry when hurt (mood "pain"). */
 	vocal(enemy, mood, kind = "") {
