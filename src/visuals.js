@@ -7885,8 +7885,55 @@ var Viewmodel = class {
 		this.swordIdle.visible = false;
 		this.scene.add(this.swordIdle);
 		this.leftHand = hiddenGroup(box(.075, .075, .1, "glove", 0, 0, 0), box(.05, .05, .22, "glove", 0, 0, .15));
-		this.boot = hiddenGroup(box(.15, .1, .34, "leather", 0, 0, -.08), box(.16, .025, .36, "iron", 0, -.06, -.08), box(.13, .5, .13, "leather", 0, .28, .1), box(.02, .02, .13, "iron", -.058, -.05, -.3, .5, 0, 0), box(.02, .02, .14, "iron", -.02, -.05, -.31, .5, 0, 0), box(.02, .02, .14, "iron", .02, -.05, -.31, .5, 0, 0), box(.02, .02, .13, "iron", .058, -.05, -.3, .5, 0, 0), box(.03, .03, .09, "iron", 0, -.045, .09, -.5, 0, 0));
-		this.stompBlood = box(.17, .02, .3, "blood", 0, -.07, -.1);
+		// Doc Martens-style boot: polished black leather, chunky sole with yellow welt stitching, laces, heel loop
+		const dmLeather = makeMat("knight_dark", [.3, .29, .29], .4, .1, .01);
+		const dmSole = makeMat("knight_dark", [.2, .19, .19], .8, .05, .02);
+		const dmYellow = makeMat("warlock_gold", [1.5, 1.25, .25], .6, .1, .01);
+		const dmEyelet = makeMat("iron", [1.3, 1.3, 1.35], .3, .9, .01);
+		this.mats.dmLeather = dmLeather;
+		this.mats.dmSole = dmSole;
+		this.mats.dmYellow = dmYellow;
+		this.mats.dmEyelet = dmEyelet;
+		this.boot = hiddenGroup(
+			// air-cushioned sole and heel, grooved sides, yellow stitching round the welt
+			box(.165, .045, .37, "dmSole", 0, -.07, -.09),
+			box(.155, .075, .13, "dmSole", 0, -.08, .03),
+			box(.004, .008, .372, "dmYellow", .084, -.05, -.09), box(.004, .008, .372, "dmYellow", -.084, -.05, -.09), box(.168, .008, .004, "dmYellow", 0, -.05, -.277), box(.168, .008, .004, "dmYellow", 0, -.05, .097),
+			box(.172, .006, .01, "dmSole", 0, -.072, -.2), box(.172, .006, .01, "dmSole", 0, -.072, -.12), box(.172, .006, .01, "dmSole", 0, -.072, -.04),
+			// foot of the boot with a round toe
+			box(.14, .09, .25, "dmLeather", 0, -.002, -.1),
+			box(.145, .02, .05, "dmLeather", 0, -.032, -.22),
+			// tall shaft, padded collar, tongue
+			box(.13, .42, .13, "dmLeather", 0, .25, .08),
+			box(.142, .045, .142, "dmLeather", 0, .465, .08),
+			box(.06, .4, .02, "dmLeather", 0, .23, .009)
+		);
+		{
+			const toe = new Mesh(new SphereGeometry(.5, 12, 8), dmLeather);
+			toe.scale.set(.145, .1, .17);
+			toe.position.set(0, -.01, -.215);
+			this.boot.add(toe);
+			// eight pairs of eyelets with laces crossing between them
+			const eyeGeo = new TorusGeometry(.007, .0025, 5, 8);
+			for (let i = 0; i < 8; i++) {
+				const y = .04 + i * .05, z = i < 2 ? -.08 + i * .04 : .0;
+				for (const sx of [-1, 1]) {
+					const e = new Mesh(eyeGeo, dmEyelet);
+					e.position.set(sx * .036, y, z - .002);
+					this.boot.add(e);
+				}
+				if (i < 7) {
+					const lace = box(.08, .006, .006, "dmSole", 0, y + .025, z - .006, 0, 0, i % 2 ? .55 : -.55);
+					this.boot.add(lace);
+				}
+			}
+			// the yellow-and-black heel loop
+			const loop = new Mesh(new TorusGeometry(.03, .008, 5, 10, Math.PI), dmYellow);
+			loop.rotation.set(0, Math.PI / 2, 0);
+			loop.position.set(0, .48, .148);
+			this.boot.add(loop);
+		}
+		this.stompBlood = box(.17, .02, .3, "blood", 0, -.1, -.1);
 		this.stompBlood.visible = false;
 		this.boot.add(this.stompBlood);
 		this._buildHarpoon(box);
