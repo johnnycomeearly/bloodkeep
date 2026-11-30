@@ -27,6 +27,8 @@ var EMPTY_INPUT = {
 };
 /** Large enemies: fiend, juggernaut, sasquatch. */
 var isBigEnemy = (type) => type === "fiend" || type === "juggernaut" || type === "sasquatch";
+/** A fresh random number for a new run, so every playthrough gets new levels and enemies. */
+var randomSeed = () => 1 + Math.floor(Math.random() * 2147483646);
 var GameWorld = class {
 	constructor(seed = 1337) {
 		this.harpoon = {
@@ -71,7 +73,7 @@ var GameWorld = class {
 		this.rng = new Rng(seed);
 		this.levelIndex = 1;
 		this.transitionT = 0;
-		this.level = new Level(1);
+		this.level = new Level(1, this._levelSeed(1));
 		this.physics = new Physics(this.level);
 		this.nav = new NavGrid(this.level, this.physics);
 		this.particles = new ParticleSim(this.level, this.bus, this.rng);
@@ -353,6 +355,15 @@ var GameWorld = class {
 			time: 6.5
 		});
 	}
+	/** Each level in a run gets its own layout, worked out from the run's random number. */
+	_levelSeed(index) {
+		return (Math.imul(this.seed, 2654435761) + index * 40503) >>> 0 || 1;
+	}
+	/** Start a brand-new run: new random number, so levels, rooms and enemies are all regenerated. */
+	newRun(index = 1) {
+		if (!this.fixedSeed) this.seed = randomSeed();
+		this.loadLevel(index, false);
+	}
 	/** Swap to another level in place, carrying health and ammo over. */
 	loadLevel(index, carryOver = true) {
 		const prev = this.player;
@@ -361,7 +372,7 @@ var GameWorld = class {
 			shells: prev.shells
 		};
 		this.levelIndex = index;
-		this.level = new Level(index);
+		this.level = new Level(index, this._levelSeed(index));
 		this.physics = new Physics(this.level);
 		this.nav = new NavGrid(this.level, this.physics);
 		this.particles.level = this.level;

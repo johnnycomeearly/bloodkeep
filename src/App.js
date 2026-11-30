@@ -75,9 +75,10 @@ function App() {
 		setShowEndModal(false);
 		eng.audio.resume();
 		eng.input.clearInputs();
-		if (typeof lvl === "number") eng.world.loadLevel(lvl, false);
-		else if (eng.world.state === "won") eng.world.loadLevel(1, false);
-		else eng.world.start();
+		// every new game or retry builds brand-new levels and enemies
+		if (typeof lvl === "number") eng.world.newRun(lvl);
+		else if (eng.world.state === "won") eng.world.newRun(1);
+		else eng.world.newRun(eng.world.levelIndex);
 		hudRef.current?.reset(eng.world);
 		applyMode("playing");
 		if (!autoFsDoneRef.current && !eng.input.isFullscreen) eng.input.enterFullscreen().then((entered) => {
@@ -115,8 +116,7 @@ function App() {
 		setShowEndModal(false);
 		eng.input.clearInputs();
 		eng.input.releaseLock();
-		if (eng.world.levelIndex !== 1) eng.world.loadLevel(1, false);
-		else eng.world.start();
+		eng.world.newRun(1);
 		hudRef.current?.reset(eng.world);
 		applyMode("title");
 	}, [applyMode]);
@@ -215,11 +215,14 @@ function App() {
 		if (!canvas || !wrap) return;
 		const params = new URLSearchParams(window.location.search);
 		const seedParam = Number(params.get("seed"));
-		const seed = Number.isFinite(seedParam) && seedParam > 0 ? Math.floor(seedParam) : 1337;
+		// a ?seed=123 in the address keeps the same layout every run (for testing); otherwise every run is random
+		const fixedSeed = Number.isFinite(seedParam) && seedParam > 0;
+		const seed = fixedSeed ? Math.floor(seedParam) : 1 + Math.floor(Math.random() * 2147483646);
 		const resParam = Number(params.get("res"));
 		const renderHeight = Number.isFinite(resParam) && resParam >= 180 && resParam <= 900 ? Math.floor(resParam) : void 0;
 		const autostart = params.get("autostart") === "1";
 		const world = new GameWorld(seed);
+		world.fixedSeed = fixedSeed;
 		const renderer = createVisuals(canvas, world, { renderHeight });
 		const audio = new SoundEngine(world);
 		const input = new InputManager(canvas);

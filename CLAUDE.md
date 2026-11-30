@@ -31,6 +31,7 @@ greybox = flat boxes (shows hitboxes), textured = full look. build.mjs only repl
 - Harpoon: tether/swing/fling enemies; slam into wall/floor splats them; swinging an enemy into another kills both unless a large enemy is involved. Support-height handling keeps swung enemies on slopes/platforms (`_supportUnder` in world.js). Blood decals follow real surface height and tilt on slopes.
 - Level-select test buttons (mouse + controller), controller aim friction, controller button remapping in settings, scrollable menus.
 - PS1 look: control panel at top of `src/config.js` (PS1_STYLE, PixelSize, WobbleAmount, ColorBanding, FogDistance=65, FogColor); press **O** in game to toggle.
+- Every run is random: `world.newRun(index)` picks a new seed (new game, retry after death, return to title, level-select). Each level's seed comes from the run seed (`_levelSeed`). Add `?seed=123` to the URL to force a fixed layout for testing.
 - Minimap (line-drawn, only explored areas); no volume/pause icons on screen.
 
 ## Testing tips
