@@ -103,8 +103,10 @@ var GameWorld = class {
 				this.bus.emit("crate:smash", { x: p.x, y: p.y, z: p.z });
 			}
 		});
-		this.bus.on("player:pitfall", () => {
+		this.bus.on("player:pitfall", (ev) => {
 			if (!this.player.alive || this.state !== "playing") return;
+			// a splash where you went into the blood
+			if (ev && ev.bloodY !== null && ev.bloodY !== undefined) this.particles.blood(ev.fromX, ev.bloodY + .1, ev.fromZ, 0, 3.2, 0, 26, 3.6, 1.6);
 			if (!this.godMode) this.player.health = Math.max(1, this.player.health - 12);
 			this.bus.emit("player:hurt", {
 				dmg: 12,

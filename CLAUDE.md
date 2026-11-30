@@ -59,6 +59,11 @@ greybox = flat boxes (shows hitboxes), textured = full look. build.mjs only repl
 - World: `newRun(index)`/`loadLevel(index)` build the whole world and spawn at subs[index].start (earlier gates pre-opened). `_trackLevel` switches `levelIndex`, `level.index/info/exit/playerStart` from the room the player stands in. No more level transitions. Enemies more than ~110 m away (x+z distance) skip their AI.
 - Per-level checks: `level.inTowerArea(x,z)` (fog, cull range, ledgeGuard); forest fog via `level.index === 2` (kept current). ExteriorWorld uses keep-out boxes per level + passage (`this.rects`) and pushes the forest ring/mountains out with `this.spread`. Title-screen camera and catwalk railing skip add the L1/L2 offsets; bone piles use `level.boneSpots`.
 
+## Castle blood pits
+- Level 1 only (`Level._bloodPits` in rng.js, own Rng from the seed): every pit region (drawbridge moat, key chasm) gets `bloodPits` {x0,z0,x1,z1,y = floor-1.6}, `pitSpikes` (2-4 per pit cell, tips stay below the rim, visual only) and 1-2 `impaled` skeletons on the tallest spikes. Copied/offset in buildWorld.
+- Falling in: player.js triggers the pitfall when sinking 0.3 m into the blood (`level.pitKillY`), world adds a blood splash; damage/respawn unchanged.
+- Drawn in `PropsView._bloodPits` / `_skeleton` (blood = flesh texture tinted dark red, spikes = rusty iron cones, skeleton = bone pieces, blood sleeve on impaling spikes).
+
 ## Other settings / HUD
 - GOD MODE toggle in Settings > General (row 10; saved as `godMode` in settings.js). `world.godMode`: full health + 8 shells every frame, hits never cost health.
 - Johnny asked for no instruction words on screen: no level intro/objective, key, "gate sealed", chasm, grab/harpoon tips. Only short feedback messages remain (+health, arm torn off, PS1/audio/invert toggles). Don't add new instruction text.

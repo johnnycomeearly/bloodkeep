@@ -199,7 +199,10 @@ var Player = class {
 			this.safeY = this.y;
 			this.safeZ = this.z;
 		}
-		if (this.level.isPitAt(this.x, this.z) && this.y <= floorHere + .45) {
+		// castle pits are full of blood: you're "in" once you sink into it
+		const bloodY = this.level.pitKillY ? this.level.pitKillY(this.x, this.z) : null;
+		if (this.level.isPitAt(this.x, this.z) && (bloodY !== null ? this.y <= bloodY - .3 : this.y <= floorHere + .45)) {
+			const fromX = this.x, fromZ = this.z;
 			this.x = this.safeX;
 			this.y = this.safeY + .1;
 			this.z = this.safeZ;
@@ -210,7 +213,10 @@ var Player = class {
 			this.bus.emit("player:pitfall", {
 				x: this.x,
 				y: this.y,
-				z: this.z
+				z: this.z,
+				fromX,
+				fromZ,
+				bloodY
 			});
 		}
 		const speed = Math.hypot(this.vx, this.vz);

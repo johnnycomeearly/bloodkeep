@@ -62,6 +62,9 @@ var Level = class {
 		this.props = [];
 		this.enemySpawns = [];
 		this.pickupSpawns = [];
+		this.bloodPits = [];
+		this.pitSpikes = [];
+		this.impaled = [];
 		this.playerStart = {
 			x: 0,
 			y: 0,
@@ -430,6 +433,49 @@ var Level = class {
 		for (const p of g.props) this.props.push({ kind: p.kind, x: p.cx * cs, z: p.cz * cs, y: this.floorAt(p.cx * cs, p.cz * cs), rot: p.rot, solid: p.solid, w: p.w, d: p.d });
 		for (const e of g.spawns) this.enemySpawns.push({ type: e.type, x: e.cx * cs, y: e.y, z: e.cz * cs, yaw: e.yaw });
 		for (const k of g.pickups) this.pickupSpawns.push({ kind: k.kind, x: k.cx * cs, y: k.y, z: k.cz * cs });
+		if (this.index === 1) this._bloodPits(new Rng((this.seed ^ 0x5bd1e995) >>> 0 || 7));
+	}
+	/**
+	* Castle only: every pit is filled with blood (1.6 m below the rim) with iron spikes poking out of it,
+	* and one or two skeletons impaled on the taller spikes (different every generated layout).
+	*/
+	_bloodPits(rng) {
+		const cs = this.cell;
+		for (const r of this.regions) {
+			if (!r.pit) continue;
+			const y = (r.floor ?? 0) - 1.6;
+			this.bloodPits.push({ x0: r.x * cs, z0: r.z * cs, x1: (r.x + r.w) * cs, z1: (r.z + r.h) * cs, y, region: r.id });
+			for (let cz = r.z; cz < r.z + r.h; cz++) for (let cx = r.x; cx < r.x + r.w; cx++) {
+				if (!this.isPit(cx, cz)) continue;
+				const n = rng.int(2, 4);
+				for (let k = 0; k < n; k++) {
+					const x = (cx + rng.range(.12, .88)) * cs, z = (cz + rng.range(.12, .88)) * cs;
+					// keep a hand's width off the pit walls and the stepping stones
+					let nearEdge = false;
+					for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+						const ex = x + dx * .45, ez = z + dz * .45;
+						if (!this.isPitAt(ex, ez) || this.isSolidAt(ex, ez)) nearEdge = true;
+					}
+					if (nearEdge) continue;
+					// tips stay below the rim (never in the way of anyone walking or flying past)
+					this.pitSpikes.push({ x, z, y0: y - .6, h: rng.range(.95, 1.9), r: rng.range(.13, .22), tx: rng.range(-.16, .16), tz: rng.range(-.16, .16), level: y });
+				}
+			}
+		}
+		// one or two skeletons on the tallest spikes
+		const tall = this.pitSpikes.filter((sp) => sp.h > 1.45);
+		const count = Math.min(tall.length, rng.int(1, 2));
+		for (let i = 0; i < count; i++) {
+			const sp = tall.splice(Math.floor(rng.next() * tall.length), 1)[0];
+			sp.tx = sp.tz = 0;
+			sp.h = 1.85;
+			this.impaled.push({ x: sp.x, z: sp.z, y: sp.y0 + sp.h - .35, yaw: rng.range(0, Math.PI * 2), slump: rng.range(-.3, .3), seed: rng.int(1, 9999) });
+		}
+	}
+	/** Height where falling into a blood pit counts as falling in (null if this is not a blood pit). */
+	pitKillY(x, z) {
+		for (const b of this.bloodPits) if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return b.y;
+		return null;
 	}
 	_placeTorches() {
 		const dirs = [
@@ -614,6 +660,9 @@ function tryStitch(seed) {
 	W.regionOf = new Array(N).fill(null);
 	W.regions = [];
 	W.boneSpots = [];
+	W.bloodPits = [];
+	W.pitSpikes = [];
+	W.impaled = [];
 	W.catwalks = [];
 	W.obstacles = [];
 	W.torches = [];
@@ -654,6 +703,9 @@ function tryStitch(seed) {
 		for (const e of L.enemySpawns) W.enemySpawns.push({ ...mv(e), level: n });
 		for (const k of L.pickupSpawns) W.pickupSpawns.push({ ...mv(k), level: n });
 		for (const b of L.boneSpots) W.boneSpots.push(mv(b));
+		for (const b of L.bloodPits) W.bloodPits.push({ ...b, x0: b.x0 + mx, x1: b.x1 + mx, z0: b.z0 + mz, z1: b.z1 + mz });
+		for (const sp of L.pitSpikes) W.pitSpikes.push(mv(sp));
+		for (const k of L.impaled) W.impaled.push(mv(k));
 		if (L.tower) {
 			W.tower = { ...L.tower, cx: L.tower.cx + mx, cz: L.tower.cz + mz, hangers: L.tower.hangers.map((h) => ({ ...h, x: h.x + mx, z: h.z + mz })) };
 			W.towerLevel = n;

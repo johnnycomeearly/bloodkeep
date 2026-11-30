@@ -7344,6 +7344,7 @@ var PropsView = class {
 	_build() {
 		this._torches();
 		this._drawbridge();
+		this._bloodPits();
 		this._gate();
 		this._banners();
 		this._carpets();
@@ -7645,6 +7646,112 @@ var PropsView = class {
 				this.group.add(mesh);
 			}
 		}
+	}
+	/** Castle pits: a pool of blood, rusty spikes sticking out of it, and the odd skeleton impaled on one. */
+	_bloodPits() {
+		const L = this.level;
+		if (!L.bloodPits || !L.bloodPits.length) return;
+		const tex = getTextures();
+		const bloodMat = createRetroMaterial({ map: tex.flesh, tint: [.5, .045, .04], roughness: .1, metalness: .3, bumpScale: .01 });
+		const smearMat = createRetroMaterial({ map: tex.flesh, tint: [.45, .03, .03], roughness: .2, metalness: .2 });
+		for (const b of L.bloodPits) {
+			const w = b.x1 - b.x0, d = b.z1 - b.z0;
+			const geo = new PlaneGeometry(w, d, Math.max(1, Math.ceil(w / .9)), Math.max(1, Math.ceil(d / .9)));
+			const uv = geo.attributes.uv;
+			for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 2.5, uv.getY(i) * d / 2.5);
+			const pool = new Mesh(geo, bloodMat);
+			pool.rotation.x = -Math.PI / 2;
+			pool.position.set((b.x0 + b.x1) / 2, b.y, (b.z0 + b.z1) / 2);
+			pool.receiveShadow = true;
+			this.group.add(pool);
+		}
+		const up = new Vector3(0, 1, 0), dir = new Vector3();
+		const impaledAt = new Set(L.impaled.map((k) => `${k.x.toFixed(2)},${k.z.toFixed(2)}`));
+		for (const sp of L.pitSpikes) {
+			const sample = [sp.x, sp.level + 1, sp.z];
+			const spikeMat = this.mat("iron", sample, { tint: [1.35, 1.05, .9] });
+			dir.set(sp.tx, 1, sp.tz).normalize();
+			const cone = new Mesh(new ConeGeometry(sp.r, sp.h, 6), spikeMat);
+			cone.quaternion.setFromUnitVectors(up, dir);
+			cone.position.set(sp.x + dir.x * sp.h / 2, sp.y0 + dir.y * sp.h / 2, sp.z + dir.z * sp.h / 2);
+			cone.castShadow = false;
+			this.group.add(cone);
+			// blood running down the spikes that have someone on them
+			if (impaledAt.has(`${sp.x.toFixed(2)},${sp.z.toFixed(2)}`)) {
+				const sleeve = new Mesh(new ConeGeometry(sp.r * .62, sp.h * .52, 5), smearMat);
+				sleeve.position.set(sp.x, sp.y0 + sp.h * .74 + .01, sp.z);
+				this.group.add(sleeve);
+			}
+		}
+		for (const k of L.impaled) this._skeleton(k);
+	}
+	/** A skeleton lying back across a spike: it goes in through the back and out through the ribs. */
+	_skeleton(k) {
+		const bone = getBoneMat();
+		const dark = this.mat("knight_dark", [k.x, k.y + 1, k.z]);
+		const g = new Group();
+		const a = new Vector3(), b = new Vector3(), up = new Vector3(0, 1, 0);
+		const limb = (p0, p1, r, mat = bone) => {
+			a.set(...p0);
+			b.set(...p1);
+			const len = a.distanceTo(b);
+			const m = new Mesh(new CylinderGeometry(r * .85, r, len, 6), mat);
+			m.position.copy(a).add(b).multiplyScalar(.5);
+			m.quaternion.setFromUnitVectors(up, b.clone().sub(a).normalize());
+			g.add(m);
+			const knob = new Mesh(new SphereGeometry(r * 1.35, 6, 4), mat);
+			knob.position.copy(b);
+			g.add(knob);
+		};
+		const ball = (c, rx, ry, rz, mat = bone) => {
+			const m = new Mesh(new SphereGeometry(1, 9, 7), mat);
+			m.scale.set(rx, ry, rz);
+			m.position.set(...c);
+			g.add(m);
+			return m;
+		};
+		// body lies along x (skull at +x), sagging at both ends over the spike at x = 0
+		const sag = .3 + k.slump * .2;
+		const chest = [0, 0, 0], neck = [.36, -.1 * sag * 3, 0], hip = [-.42, -.16 * sag * 3, 0];
+		limb(hip, chest, .03);
+		limb(chest, neck, .028);
+		// ribs: half rings round the spine, opening downward
+		for (let i = 0; i < 5; i++) {
+			const x = -.08 + i * .075;
+			const rib = new Mesh(new TorusGeometry(.15 - Math.abs(i - 2) * .012, .014, 4, 9, Math.PI * 1.15), bone);
+			rib.rotation.set(0, Math.PI / 2, -Math.PI * .075);
+			rib.position.set(x, -.03, 0);
+			g.add(rib);
+		}
+		ball([.02, -.05, 0], .05, .02, .14); // sternum
+		ball([hip[0] - .03, hip[1] - .02, 0], .1, .06, .16); // pelvis
+		// skull drooping back off the neck, with dark sockets and a hanging jaw
+		const skull = [neck[0] + .14, neck[1] - .09, 0];
+		ball(skull, .1, .1, .085);
+		ball([skull[0] + .03, skull[1] + .045, .035], .025, .022, .02, dark);
+		ball([skull[0] + .03, skull[1] + .045, -.035], .025, .022, .02, dark);
+		limb([skull[0] + .02, skull[1] - .05, 0], [skull[0] + .1, skull[1] - .12, 0], .03);
+		// arms and legs hanging down into the blood
+		for (const s of [-1, 1]) {
+			const sh = [neck[0] - .04, neck[1] - .02, s * .17];
+			const el = [sh[0] + .05 * s * k.slump, sh[1] - .3, s * .23];
+			limb(sh, el, .022);
+			limb(el, [el[0] - .06, el[1] - .28, s * (.2 + .05 * s * k.slump)], .018);
+			const hp = [hip[0] - .04, hip[1] - .03, s * .1];
+			const kn = [hp[0] - .2, hp[1] - .35, s * .14];
+			limb(hp, kn, .028);
+			limb(kn, [kn[0] - .05, kn[1] - .42, s * .15], .022);
+		}
+		g.rotation.set(k.slump * .25, k.yaw, 0);
+		g.position.set(k.x, k.y, k.z);
+		this.group.add(g);
+		// merge-friendly: hand the pieces to the props group directly
+		g.updateMatrixWorld(true);
+		for (const m of [...g.children]) {
+			m.applyMatrix4(g.matrix);
+			this.group.add(m);
+		}
+		this.group.remove(g);
 	}
 	_carpets() {
 		const cs = CELL_SIZE;
