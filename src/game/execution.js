@@ -13,6 +13,37 @@ var FRONT_FINISHERS = [
 	"gut_impale",
 	"point_blank"
 ];
+// Camera choreography per finisher: [progress, pitch offset, roll, push forward (m)], spline-blended.
+function camKeys(base, hits, dip, roll, push) {
+	const k = [[0, 0, 0, 0], ...base];
+	hits.forEach((h, i) => {
+		const s = i % 2 ? -1 : 1;
+		k.push([h - .06, dip * -.25, s * roll * .4, 0], [h + .02, dip, -s * roll, push]);
+	});
+	return k.sort((a, b) => a[0] - b[0]).concat([[1, 0, 0, 0]]);
+}
+var EXEC_CAM = {
+	stab: camKeys([[.12, .02, 0, .02]], [.18, .34, .5, .66, .82], -.045, .03, .06),
+	gut_impale: camKeys([[.12, .02, 0, .02], [.92, .03, 0, -.02]], [.2, .42, .64, .86], -.04, .025, .07),
+	decap: [[0, 0, 0, 0], [.4, .04, -.06, -.02], [.5, .05, -.08, -.03], [.56, -.02, .13, .06], [.7, -.04, .08, .03], [1, 0, 0, 0]],
+	spine_rip: [[0, 0, 0, 0], [.22, .02, 0, .02], [.28, -.08, .02, .1], [.6, -.06, -.02, .08], [.68, .1, .04, -.04], [.8, .12, .02, -.06], [1, 0, 0, 0]],
+	throat_cleave: [[0, 0, 0, 0], [.24, -.02, -.05, .06], [.4, .02, 0, 0], [.52, .04, -.04, -.02], [.58, -.03, .1, .05], [.75, -.02, .06, .02], [1, 0, 0, 0]],
+	point_blank: [[0, 0, 0, 0], [.24, -.01, 0, .07], [.6, 0, 0, .02], [.62, 0, 0, .02], [.67, .1, -.04, -.08], [.85, .02, 0, 0], [1, 0, 0, 0]],
+	stomp: [[0, 0, 0, 0], [.25, .07, 0, 0], [.34, -.08, .03, .05], [.6, .07, -.02, 0], [.72, -.1, -.04, .06], [.85, -.05, .02, .03], [1, 0, 0, 0]],
+	curbstomp: [[0, 0, 0, 0], [.35, .08, 0, -.02], [.46, -.12, .04, .07], [.6, -.06, -.03, .04], [.75, -.06, .03, .04], [1, 0, 0, 0]]
+};
+function camSpline(keys, p) {
+	const n = keys.length;
+	if (p <= keys[0][0]) return keys[0].slice(1);
+	if (p >= keys[n - 1][0]) return keys[n - 1].slice(1);
+	let i = 0;
+	while (i < n - 2 && p >= keys[i + 1][0]) i++;
+	const k0 = keys[Math.max(0, i - 1)], k1 = keys[i], k2 = keys[i + 1], k3 = keys[Math.min(n - 1, i + 2)];
+	const u = (p - k1[0]) / Math.max(1e-6, k2[0] - k1[0]), u2 = u * u, u3 = u2 * u;
+	const out = [];
+	for (let c = 1; c < 4; c++) out.push(.5 * (2 * k1[c] + (-k0[c] + k2[c]) * u + (2 * k0[c] - 5 * k1[c] + 4 * k2[c] - k3[c]) * u2 + (-k0[c] + 3 * k1[c] - 3 * k2[c] + k3[c]) * u3));
+	return out;
+}
 var ExecutionSystem = class {
 	constructor(world) {
 		this.active = null;
@@ -23,6 +54,10 @@ var ExecutionSystem = class {
 	reset() {
 		this.active = null;
 		this.prompt = null;
+		if (this.world.player) {
+			this.world.player.execRoll = 0;
+			this.world.player.execPush = 0;
+		}
 	}
 	_pickVariation(enemy, context) {
 		if (context === "stomp") return CRAWLER_FINISHERS[(enemy.id + this.cycleIdx) % CRAWLER_FINISHERS.length];
@@ -122,7 +157,9 @@ var ExecutionSystem = class {
 		enemy.exec = {
 			kind,
 			t: 0,
+			sec: 0,
 			lastHit: -1,
+			hitSec: -1,
 			hits: 0
 		};
 		enemy.vx = 0;
@@ -172,14 +209,21 @@ var ExecutionSystem = class {
 		const enemy = ex.enemy;
 		ex.t += dt;
 		const p = Math.min(1, ex.t / ex.dur);
-		if (enemy.exec) enemy.exec.t = p;
-		const ease = Math.min(1, ex.t / .16);
-		const s = ease * ease * (3 - 2 * ease);
+		if (enemy.exec) {
+			enemy.exec.t = p;
+			enemy.exec.sec = ex.t;
+		}
+		// glide into place (ease in and out), then the camera follows the finisher's own moves
+		const a = Math.min(1, ex.t / .3);
+		const s = a < .5 ? 4 * a * a * a : 1 - Math.pow(-2 * a + 2, 3) / 2;
+		const cam = camSpline(EXEC_CAM[ex.kind] || [[0, 0, 0, 0], [1, 0, 0, 0]], p);
 		player.x = ex.startX + (ex.targetX - ex.startX) * s;
 		player.z = ex.startZ + (ex.targetZ - ex.startZ) * s;
 		player.y = world.level.floorAt(player.x, player.z);
 		player.yaw = ex.startYaw + angleDiff(ex.startYaw, ex.targetYaw) * s;
-		player.pitch = ex.startPitch + (ex.targetPitch - ex.startPitch) * s;
+		player.pitch = ex.startPitch + (ex.targetPitch - ex.startPitch) * s + cam[0] * s;
+		player.execRoll = cam[1] * s;
+		player.execPush = cam[2] * s;
 		while (ex.hitIdx < ex.hits.length && p >= ex.hits[ex.hitIdx]) {
 			this._strike(ex, ex.hitIdx);
 			ex.hitIdx++;
@@ -195,6 +239,7 @@ var ExecutionSystem = class {
 		const pf = forwardXZ(player.yaw);
 		if (enemy.exec) {
 			enemy.exec.lastHit = idx;
+			enemy.exec.hitSec = ex.t;
 			enemy.exec.hits++;
 		}
 		const targetPart = kind === "decap" || kind === "throat_cleave" || kind === "curbstomp" ? "head" : "torso";
@@ -278,6 +323,8 @@ var ExecutionSystem = class {
 	_finish(ex) {
 		const enemy = ex.enemy;
 		enemy.exec = null;
+		this.world.player.execRoll = 0;
+		this.world.player.execPush = 0;
 		this.active = null;
 		this.world.bus.emit("exec:end", {
 			enemy,

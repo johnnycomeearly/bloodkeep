@@ -1610,11 +1610,12 @@ var EXEC_CFG = {
 		label: "THROAT CLEAVE"
 	},
 	gut_impale: {
-		dur: 1.02,
+		dur: 1.12,
 		hits: [
-			.22,
-			.48,
-			.76
+			.2,
+			.42,
+			.64,
+			.86
 		],
 		label: "GUT RIP"
 	},

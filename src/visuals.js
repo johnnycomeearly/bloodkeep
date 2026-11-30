@@ -3482,52 +3482,93 @@ var EnemyView = class {
 			}
 		} else if (e.exec) {
 			const ex = e.exec;
-			const hitPulse = Math.exp(-ex.lastHit * 7);
+			const pr = ex.t;
+			const since = ex.hitSec >= 0 ? (ex.sec ?? 0) - ex.hitSec : 9;
+			// a blow lands: a sharp jolt that rings out like a spring, plus a slower ache
+			const jolt = Math.exp(-since * 8) * Math.cos(since * 24);
+			const ache = Math.exp(-since * 4);
 			const hits = ex.hits;
+			const sm = (x) => {
+				const c = Math.max(0, Math.min(1, x));
+				return c * c * (3 - 2 * c);
+			};
 			if (ex.kind === "stomp" || ex.kind === "curbstomp") {
-				const flail = Math.sin(time * 28);
-				armLX = Math.PI * .85 + flail * .6;
-				armRX = Math.PI * .85 - flail * .6;
+				const flail = Math.sin(time * 24) * (1 - .3 * hits);
+				armLX = Math.PI * .8 + flail * .55;
+				armRX = Math.PI * .8 - flail * .55;
 				armLZ = -.9;
 				armRZ = .9;
-				headX = .7 - .55 * hitPulse;
-				torsoY = flail * .1 * (1 - hits * .25);
-				torsoZ = Math.sin(time * 19) * .08;
-				squashY = Math.min(.6, .22 * hits + .34 * hitPulse);
+				headX = .6 - .5 * jolt;
+				torsoY = flail * .08;
+				torsoZ = Math.sin(time * 17) * .06;
+				squashY = Math.min(.6, .2 * hits + .3 * ache);
 			} else if (ex.kind === "stab" || ex.kind === "gut_impale") {
-				const shiver = Math.sin(time * 38) * .06;
-				torsoX = (ex.kind === "gut_impale" ? -.35 : -.45) - .42 * hitPulse;
-				headX = -.55 - .35 * hitPulse;
-				headZ = shiver;
-				torsoZ = shiver * 2;
-				armLX = Math.PI * .7 + Math.sin(time * 21) * .35;
-				armRX = Math.PI * .7 + Math.sin(time * 17 + 1) * .35;
+				// doubles over a little more with every blow, knees going, hands clawing at the wound
+				const fold = Math.min(1, hits / (ex.kind === "stab" ? 4 : 3));
+				torsoX = -.2 - .35 * fold - .3 * jolt;
+				headX = -.35 - .3 * fold - .25 * jolt;
+				headZ = Math.sin(time * 33) * .05 * ache;
+				torsoZ = .12 * jolt * (hits % 2 ? 1 : -1);
+				armLX = Math.PI * .5 + .25 * fold + Math.sin(time * 13) * .18;
+				armRX = Math.PI * .5 + .25 * fold + Math.sin(time * 11 + 1) * .18;
+				armLZ = -.45;
+				armRZ = .45;
+				legLX = .25 * fold;
+				legRX = -.1 * fold;
+				bobY = -.12 * fold - .05 * ache;
+				if (ex.kind === "gut_impale" && hits >= 4) torsoX = .5 + .3 * jolt;
+			} else if (ex.kind === "decap") {
+				// head wrenched back by the hand, body straining against it; after the cut the body sags and folds
+				const pulled = sm(pr / .4);
+				const after = sm((pr - .56) / .4);
+				torsoX = .18 * pulled * (1 - after) - .55 * after;
+				headX = .6 * pulled;
+				armLX = (1.1 + Math.sin(time * 15) * .2) * (1 - after) + .2 * after;
+				armRX = (1 + Math.sin(time * 13 + 1) * .2) * (1 - after) + .2 * after;
 				armLZ = -.5;
 				armRZ = .5;
-				legLX = .12 * hits;
-				legRX = -.12 * hits;
-				bobY = -.06 * hits - .06 * hitPulse;
+				legLX = .3 * after;
+				legRX = .35 * after;
+				bobY = -.25 * after;
+				torsoZ = .15 * jolt;
+			} else if (ex.kind === "throat_cleave") {
+				// staggered by the bash, hands fly to the throat; the cleave spins them round
+				const bashed = hits >= 1 ? 1 : 0;
+				headX = .55 * ache * bashed;
+				torsoX = .25 * ache * bashed;
+				armLX = bashed ? 2 + Math.sin(time * 19) * .15 : posture.a;
+				armRX = bashed ? 1.9 + Math.sin(time * 17) * .15 : posture.a;
+				armLZ = -.25;
+				armRZ = .25;
+				torsoY = hits >= 2 ? .5 * jolt : 0;
+				bobY = -.05 * bashed;
 			} else if (ex.kind === "point_blank") {
-				torsoX = .28 + .48 * hitPulse;
-				headX = .4 + .55 * hitPulse;
-				torsoZ = Math.sin(time * 25) * .15 * hitPulse;
-				armLX = .8 + .8 * hitPulse;
-				armRX = .8 + .8 * hitPulse;
+				// jabbed back by the barrel, then the blast
+				torsoX = .2 + .45 * ache;
+				headX = .35 + .5 * ache;
+				torsoZ = .15 * jolt;
+				armLX = .7 + .7 * ache;
+				armRX = .7 + .7 * ache;
 				armLZ = -.75;
 				armRZ = .75;
-				bobY = -.05 * hits - .08 * hitPulse;
+				bobY = -.06 * ache;
 			} else if (ex.kind === "spine_rip") {
-				const arch = Math.min(1, ex.t / .65);
-				torsoX = .55 * arch + .35 * hitPulse;
-				headX = .8 * arch;
-				torsoZ = Math.sin(time * 42) * .08;
-				armLX = -.4;
-				armRX = -.4;
+				// arches harder as the blade bites, then folds forward when it tears free
+				const arch = sm(pr / .62);
+				const torn = sm((pr - .68) / .2);
+				torsoX = (.6 * arch + .2 * jolt) * (1 - torn) - .5 * torn;
+				headX = .85 * arch * (1 - torn) - .4 * torn;
+				torsoZ = Math.sin(time * 40) * .07 * (1 - torn);
+				armLX = -.4 * (1 - torn) + .3 * torn;
+				armRX = -.4 * (1 - torn) + .3 * torn;
 				armLZ = -.9;
 				armRZ = .9;
+				legLX = .3 * torn;
+				legRX = .3 * torn;
+				bobY = -.2 * torn;
 			} else {
-				const pull = Math.min(1, ex.t / .35);
-				torsoX = posture.tx - .22 * pull + .3 * hitPulse;
+				const pull = sm(pr / .35);
+				torsoX = posture.tx - .22 * pull + .3 * jolt;
 				headX = posture.hx - .72 * pull;
 				armLX = posture.a + .55 * pull;
 				armRX = posture.a + .55 * pull;
@@ -7571,28 +7612,89 @@ var PropsView = class {
 
 
 // ===== viewmodel =====
-function finisherCurve(t, hits, strikeDur) {
-	const smooth = (x) => {
-		const c = Math.max(0, Math.min(1, x));
-		return c * c * (3 - 2 * c);
-	};
-	let i = 0;
-	while (i < hits.length && t >= hits[i]) i++;
-	if (i === hits.length) return {
-		h: 0,
-		i,
-		since: t - (hits[i - 1] ?? 0)
-	};
-	const hitT = hits[i];
-	const prevT = i ? hits[i - 1] : -.4;
-	const raiseStart = prevT + .12;
-	const strikeStart = hitT - strikeDur;
-	return {
-		h: t < strikeStart ? smooth((t - raiseStart) / (strikeStart - raiseStart)) : 1 - smooth((t - strikeStart) / strikeDur),
-		i,
-		since: t - prevT
-	};
+/** forward z offset of the camera while a finisher pushes it in */
+function sz0(player, push) {
+	return -Math.cos(player.yaw) * Math.cos(player.pitch) * push;
 }
+// ===== finisher choreography: keyframes [progress, x, y, z, rotX, rotY, rotZ], blended with a Catmull-Rom spline =====
+function kfSpline(keys, p) {
+	const n = keys.length;
+	if (p <= keys[0][0]) return keys[0].slice(1);
+	if (p >= keys[n - 1][0]) return keys[n - 1].slice(1);
+	let i = 0;
+	while (i < n - 2 && p >= keys[i + 1][0]) i++;
+	const k0 = keys[Math.max(0, i - 1)], k1 = keys[i], k2 = keys[i + 1], k3 = keys[Math.min(n - 1, i + 2)];
+	const u = (p - k1[0]) / Math.max(1e-6, k2[0] - k1[0]);
+	const u2 = u * u, u3 = u2 * u;
+	const out = [];
+	for (let c = 1; c < k1.length; c++) {
+		const P0 = k0[c], P1 = k1[c], P2 = k2[c], P3 = k3[c];
+		out.push(.5 * (2 * P1 + (-P0 + P2) * u + (2 * P0 - 5 * P1 + 4 * P2 - P3) * u2 + (-P0 + 3 * P1 - 3 * P2 + P3) * u3));
+	}
+	return out;
+}
+// a stab: wind back just before the hit, drive in on the hit
+function stabKeys(hits, wind, strike, alt = .12) {
+	const keys = [];
+	hits.forEach((h, i) => {
+		const s = i % 2 ? -1 : 1;
+		keys.push([h - .075, wind[0] + s * .03, wind[1], wind[2], wind[3], wind[4] + s * alt, wind[5]]);
+		keys.push([h, strike[0], strike[1], strike[2], strike[3], strike[4] - s * alt * .4, strike[5]]);
+		keys.push([h + .03, strike[0], strike[1] - .01, strike[2] - .015, strike[3] - .05, strike[4], strike[5]]);
+	});
+	return keys;
+}
+var FINISHER_TRACKS = {
+	// SWORD FRENZY: rapid alternating stabs down into the back; free hand clamps the shoulder
+	stab: {
+		sword: [[0, .14, -.45, -.36, -.7, -.1, -.05], [.09, .13, -.09, -.38, -.55, -.12, -.05],
+			...stabKeys([.18, .34, .5, .66, .82], [.12, -.08, -.38, -.6, -.12, -.05], [.07, -.25, -.6, -1.32, -.08, -.04]),
+			[.93, .08, -.27, -.57, -1.32, -.1, -.04], [1, .15, -.12, -.36, -.78, -.12, -.05]],
+		hand: [[0, -.22, -.45, -.38, -.3, .3, 0], [.12, -.16, -.17, -.52, -.25, .32, 0], [.18, -.15, -.19, -.5, -.3, .3, 0], [.5, -.15, -.2, -.49, -.32, .3, 0], [.82, -.15, -.21, -.48, -.34, .3, 0], [1, -.2, -.3, -.42, -.3, .3, 0]]
+	},
+	// DECAPITATE: grab the head, coil the blade far right, one wide sweep through the neck and on past
+	decap: {
+		sword: [[0, .32, -.5, -.4, -.15, -.5, -.1], [.2, .42, -.12, -.38, -.05, -.9, -.35], [.42, .47, -.07, -.38, .02, -1.08, -.48], [.5, .46, -.08, -.38, .02, -1.12, -.5],
+			[.56, -.04, -.12, -.5, -.08, .35, .1], [.64, -.4, -.2, -.43, -.14, 1.18, .3], [.8, -.38, -.3, -.4, -.28, 1.1, .26], [1, -.22, -.48, -.4, -.3, .9, .2]],
+		hand: [[0, -.2, -.45, -.42, .2, .1, 0], [.18, -.1, -.13, -.5, .25, .1, 0], [.45, -.09, -.1, -.44, .35, .12, 0], [.58, -.1, -.08, -.44, .4, .12, 0],
+			[.7, -.13, -.07, -.45, .1, .1, 0], [.85, -.17, -.2, -.44, .1, .1, 0], [1, -.22, -.45, -.42, .1, .1, 0]]
+	},
+	// SPINE REND: raise, plunge into the back, twist, then rip the blade up through the spine
+	spine_rip: {
+		sword: [[0, .12, -.5, -.42, -.9, -.15, 0], [.17, .14, -.08, -.38, -.5, -.15, 0], [.28, .1, -.3, -.57, -1.36, -.15, 0], [.42, .1, -.32, -.58, -1.36, -.15, .4],
+			[.6, .1, -.37, -.56, -1.3, -.15, .3], [.68, .07, -.06, -.46, -.1, -.15, -.1], [.78, .05, -.02, -.44, .22, -.15, -.15], [1, .12, -.22, -.42, -.6, -.15, 0]],
+		hand: [[0, -.2, -.5, -.42, -.4, .25, 0], [.2, -.13, -.22, -.5, -.4, .25, 0], [.3, -.12, -.3, -.52, -.45, .25, 0], [.6, -.12, -.33, -.52, -.5, .25, 0],
+			[.7, -.11, -.12, -.46, .45, .25, -.2], [.82, -.11, -.1, -.45, .5, .25, -.2], [1, -.18, -.35, -.44, -.2, .25, 0]]
+	},
+	// THROAT CLEAVE: backhand bash with the free hand, then raise and cleave down across the throat
+	throat_cleave: {
+		hand: [[0, -.3, -.55, -.36, -.15, .45, 0], [.14, -.28, -.18, -.4, -.15, .5, 0], [.24, -.1, -.16, -.6, -.1, .2, .15], [.34, -.18, -.2, -.46, -.15, .35, .05], [1, -.3, -.55, -.38, -.15, .45, 0]],
+		sword: [[0, .38, -.6, -.42, -.35, -.6, -.45], [.3, .38, -.28, -.42, -.35, -.6, -.45], [.48, .43, -.05, -.4, -.18, -.78, -.62], [.53, .43, -.04, -.4, -.16, -.8, -.64],
+			[.58, -.1, -.22, -.5, .05, .9, .4], [.7, -.38, -.4, -.44, .1, 1.4, .5], [1, -.22, -.58, -.4, .05, 1.2, .4]]
+	},
+	// GUT RIP: three twisting thrusts into the belly, pull free, then a boot to the chest that sends them flying
+	gut_impale: {
+		sword: [[0, .16, -.5, -.36, -.3, .18, .35], ...stabKeys([.2, .42, .64], [.18, -.22, -.3, -.15, .25, .2], [.12, -.16, -.6, -.32, .1, .55], .08),
+			[.74, .16, -.2, -.36, -.25, .2, .3], [.86, .2, -.42, -.3, -.3, .2, .3], [1, .18, -.55, -.32, -.3, .2, .3]],
+		hand: [[0, -.22, -.5, -.4, -.2, .35, 0], [.15, -.18, -.18, -.5, -.2, .35, 0], [.64, -.17, -.2, -.5, -.2, .35, 0], [.76, -.2, -.3, -.42, -.2, .35, 0], [1, -.24, -.55, -.4, -.2, .35, 0]],
+		boot: [[.66, .04, -.95, -.6, .9, 0, 0], [.78, .04, -.5, -.62, .95, 0, 0], [.86, .04, -.3, -1.0, .25, 0, 0], [.9, .04, -.31, -.96, .28, 0, 0], [1, .04, -.85, -.65, .7, 0, 0]]
+	},
+	// POINT-BLANK BLAST: jab the barrel into them, settle the aim, fire, ride the recoil
+	point_blank: {
+		gun: [[0, .2, -.2, -.38, 0, -.04, -.02], [.14, .08, -.14, -.36, .02, .06, 0], [.24, .02, -.12, -.54, .04, .1, 0], [.4, .03, -.11, -.4, .03, .06, 0],
+			[.6, .03, -.1, -.4, .02, .04, 0], [.62, .03, -.1, -.41, .02, .04, 0], [.67, .03, -.04, -.21, .46, .04, -.06], [.82, .04, -.1, -.33, .12, .02, -.02], [1, .2, -.2, -.37, 0, -.04, -.02]]
+	},
+	// BOOT STOMP: lift, stamp, lift higher, stamp and grind
+	stomp: {
+		boot: [[0, .06, -.9, -.8, .2, 0, 0], [.24, .06, -.2, -.78, .25, 0, 0], [.34, .05, -.42, -1.02, .7, 0, 0], [.4, .05, -.41, -1.02, .68, 0, 0],
+			[.6, .06, -.18, -.78, .22, 0, -.05], [.72, .04, -.44, -1.04, .75, 0, .12], [.8, .04, -.43, -1.04, .74, 0, -.1], [.88, .04, -.43, -1.04, .74, 0, .1], [1, .06, -.9, -.8, .3, 0, 0]]
+	},
+	// CLAWED STOMP: raise high, slam, grind the heel in
+	curbstomp: {
+		boot: [[0, .04, -.9, -.8, .2, 0, 0], [.3, .04, -.16, -.76, .2, 0, 0], [.4, .04, -.14, -.76, .15, 0, 0], [.46, .04, -.45, -1.04, .75, 0, -.05],
+			[.56, .04, -.44, -1.04, .74, 0, .14], [.66, .04, -.44, -1.04, .74, 0, -.14], [.76, .04, -.44, -1.04, .74, 0, .1], [1, .04, -.9, -.8, .3, 0, 0]]
+	}
+};
 var Viewmodel = class {
 	constructor() {
 		this.scene = new Scene();
@@ -8032,7 +8134,7 @@ var Viewmodel = class {
 		if (active) this.lastKind = active.kind;
 		const visible = this.ex > .01;
 		const usesDagger = kind === "stab" || kind === "decap" || kind === "spine_rip" || kind === "throat_cleave" || kind === "gut_impale";
-		const usesLeftHand = kind === "stab" || kind === "decap" || kind === "spine_rip" || kind === "throat_cleave" || kind === "gut_impale";
+		const usesLeftHand = usesDagger;
 		const usesBoot = kind === "stomp" || kind === "curbstomp" || kind === "gut_impale";
 		this.dagger.visible = visible && usesDagger;
 		this.leftHand.visible = visible && usesLeftHand;
@@ -8042,104 +8144,40 @@ var Viewmodel = class {
 			this.stompBlood.visible = false;
 			return 0;
 		}
-		const t = active ? active.t : 99;
-		const hits = active ? active.hits : [];
-		const hitCount = active ? active.hitIdx : 0;
-		const inv = 1 - this.ex;
-		const smooth = (x) => {
-			const c = Math.max(0, Math.min(1, x));
-			return c * c * (3 - 2 * c);
+		// normalised progress through the finisher; when it ends, hold the last pose while the hands drop away
+		const p = active ? Math.min(1, active.t / active.dur) : 1;
+		const hitCount = active ? active.hitIdx : 99;
+		const drop = (1 - this.ex) * .55;
+		const tracks = FINISHER_TRACKS[kind];
+		if (!tracks) return 0;
+		const place = (obj, track, extra = 0) => {
+			const v = kfSpline(track, p);
+			obj.position.set(v[0], v[1] - drop + extra, v[2]);
+			obj.rotation.set(v[3], v[4], v[5]);
 		};
-		if (kind === "stab") {
-			const c = finisherCurve(t, hits, .22);
-			const h = c.h;
-			this.dagger.position.set(.1 - .04 * h, -.2 + .3 * h - .5 * inv, -.42 + .05 * h);
-			this.dagger.rotation.set(-.95 - .45 * (1 - h) - .1 * h, -.12, -.05);
-			this.bloodBlade.visible = hitCount > 0;
-			this.leftHand.position.set(-.17, -.2 - .5 * inv, -.4 + .03 * Math.sin(time * 30) * Math.max(0, 1 - c.since * 4));
-			this.leftHand.rotation.set(-.3, .3, 0);
-			return 0;
+		// a little life: tiny tremble while straining, so held poses never freeze dead still
+		const strain = Math.sin(time * 31) * .0025;
+		if (tracks.sword) place(this.dagger, tracks.sword, strain);
+		if (tracks.hand) place(this.leftHand, tracks.hand, -strain);
+		if (tracks.boot) {
+			const showBoot = kind !== "gut_impale" || p > .66;
+			this.boot.visible = showBoot;
+			if (showBoot) place(this.boot, tracks.boot);
 		}
-		if (kind === "decap") {
-			const raise = smooth((t - .12) / .2);
-			const slash = smooth((t - .34) / .28);
-			const drop = smooth((t - .9) / .5);
-			this.dagger.position.set(.32 - .62 * slash, -.38 + .34 * raise - .1 * slash - .5 * drop - .5 * inv, -.4 - .04 * slash);
-			this.dagger.rotation.set(-.15, -.5 + 1.7 * slash, -.1 + .2 * slash);
-			this.bloodBlade.visible = hits.length > 0 && t > hits[0];
-			const holdDrop = smooth((t - .64) / .2);
-			this.leftHand.position.set(-.06 - .1 * holdDrop, -.02 - .45 * holdDrop - .5 * inv, -.36 + .06 * raise * (1 - holdDrop));
-			this.leftHand.rotation.set(.2, .1, 0);
-			return 0;
-		}
-		if (kind === "spine_rip") {
-			const plunge = smooth((t - .1) / .22);
-			const rip = smooth((t - .45) / .38);
-			this.dagger.position.set(.12 - .08 * rip, -.36 + .12 * plunge + .34 * rip - .5 * inv, -.44 + .1 * rip);
-			this.dagger.rotation.set(-1.1 + 1.45 * rip, -.15, .25 * rip);
-			this.bloodBlade.visible = hitCount > 0;
-			this.leftHand.position.set(-.12 + .04 * rip, -.34 + .1 * plunge + .36 * rip - .5 * inv, -.42 + .12 * rip);
-			this.leftHand.rotation.set(-.4 + .9 * rip, .25, -.2 * rip);
-			return 0;
-		}
-		if (kind === "throat_cleave") {
-			const bash = smooth((t - .08) / .18) * (1 - smooth((t - .34) / .22));
-			this.leftHand.position.set(-.24 + .14 * bash, -.18 - .45 * inv, -.36 - .2 * bash);
-			this.leftHand.rotation.set(-.15, .45 - .25 * bash, .15 * bash);
-			const raise = smooth((t - .26) / .18);
-			const cleave = smooth((t - .46) / .24);
-			this.dagger.position.set(.38 - .78 * cleave, -.3 + .36 * raise - .24 * cleave - .5 * inv, -.42 - .06 * cleave);
-			this.dagger.rotation.set(-.35 + .4 * cleave, -.6 + 1.95 * cleave, -.45 + .85 * cleave);
-			this.bloodBlade.visible = hitCount > 1;
-			return 0;
-		}
-		if (kind === "gut_impale") {
-			const knifeHits = hits.slice(0, 3);
-			const kickT = hits[3] ?? .92;
-			const h = finisherCurve(t, knifeHits, .14).h;
-			const retract = smooth((t - .68) / .18);
-			this.dagger.position.set(.16 - .08 * h, -.28 + .14 * h - .4 * retract - .5 * inv, -.36 - .2 * (1 - h) + .15 * retract);
-			this.dagger.rotation.set(-.2 - .35 * (1 - h), .18, .35);
-			this.bloodBlade.visible = hitCount > 0;
-			this.leftHand.position.set(-.2, -.24 - .4 * retract - .5 * inv, -.4);
-			this.leftHand.rotation.set(-.2, .35, 0);
-			const kc = finisherCurve(t, [kickT], .16);
-			const kickShow = t > .6;
-			this.boot.visible = kickShow;
-			if (kickShow) {
-				this.boot.position.set(.02, -.34 + .28 * (1 - kc.h), -.34 - .26 * (1 - kc.h));
-				this.boot.rotation.set(.45 + .5 * (1 - kc.h), 0, 0);
-				this.stompBlood.visible = hitCount >= 4;
-			}
-			return 0;
-		}
+		this.bloodBlade.visible = usesDagger && hitCount > 0;
+		this.stompBlood.visible = usesBoot && (kind === "gut_impale" ? hitCount >= 4 : hitCount > 0);
 		if (kind === "point_blank") {
-			const shove = smooth((t - .06) / .18);
-			const sinceBlast = t - (hits[1] ?? .56);
-			const recoil = sinceBlast >= 0 ? Math.exp(-sinceBlast * 9) : 0;
 			this.gun.visible = true;
-			this.gun.position.set(.04 * (1 - shove), -.12 + .06 * recoil, -.32 - .18 * shove + .22 * recoil);
-			this.gun.rotation.set(.04 + .38 * recoil, .08 * (1 - shove), -.05 * recoil);
-			const showFlash = sinceBlast >= 0 && sinceBlast < .12;
-			this.flash.visible = showFlash;
+			place(this.gun, tracks.gun);
+			const sinceBlast = p - .62;
+			const showFlash = active && sinceBlast >= 0 && sinceBlast < .1;
+			this.flash.visible = !!showFlash;
 			if (showFlash) {
 				this.flash.material.rotation = time * 21;
-				this.flash.scale.set(1.35, 1.35, 1);
-				return 22 * (1 - sinceBlast / .12);
+				this.flash.scale.set(1.4, 1.4, 1);
+				return 22 * (1 - sinceBlast / .1);
 			}
-			return 0;
 		}
-		if (kind === "curbstomp") {
-			const c = finisherCurve(t, hits, .18);
-			this.boot.position.set(.02, -.2 + .44 * c.h - .5 * inv, -.44 + .1 * c.h);
-			this.boot.rotation.set(.2 + .65 * c.h, 0, -.08 * c.h);
-			this.stompBlood.visible = hitCount > 0;
-			return 0;
-		}
-		const c = finisherCurve(t, hits, .16);
-		this.boot.position.set(.04, -.22 + .34 * c.h - .5 * inv, -.42 + .08 * c.h);
-		this.boot.rotation.set(.15 + .5 * c.h, 0, 0);
-		this.stompBlood.visible = hitCount > 0;
 		return 0;
 	}
 };
@@ -8777,7 +8815,8 @@ var GameRenderer = class {
 		const sx = (Math.random() - .5) * s * .05;
 		const sy = (Math.random() - .5) * s * .05;
 		const bobY = Math.abs(Math.sin(player.bobPhase)) * .05 * player.bobAmp;
-		cam.position.set(player.x + sx, player.eyeY + bobY + sy, player.z);
+		const execPush = player.execPush || 0;
+		cam.position.set(player.x + sx - Math.sin(player.yaw) * Math.cos(player.pitch) * execPush, player.eyeY + bobY + sy + Math.sin(player.pitch) * execPush, player.z + sz0(player, execPush));
 		this.skybox.follow(cam.position.x, cam.position.y, cam.position.z);
 		const outTarget = world.level.isOutdoorAt(player.x, player.z) ? 1 : 0;
 		this.fogBlend += (outTarget - this.fogBlend) * Math.min(1, dt * 3.5);
@@ -8800,7 +8839,7 @@ var GameRenderer = class {
 		const deadDrop = player.alive ? 0 : Math.min(1, player.deathT * 1.5);
 		this.dip *= Math.max(0, 1 - 7 * simDt);
 		cam.rotation.order = "YXZ";
-		cam.rotation.set(player.pitch + player.kickPitch - this.dip - deadDrop * .25 + (Math.random() - .5) * s * .02, player.yaw, player.kickRoll + Math.sin(player.bobPhase) * .004 * player.bobAmp + deadDrop * .55 + (Math.random() - .5) * s * .02);
+		cam.rotation.set(player.pitch + player.kickPitch - this.dip - deadDrop * .25 + (Math.random() - .5) * s * .02, player.yaw, player.kickRoll + (player.execRoll || 0) + Math.sin(player.bobPhase) * .004 * player.bobAmp + deadDrop * .55 + (Math.random() - .5) * s * .02);
 		const targetFov = BASE_FOV - world.slowMoStrength * 6.5;
 		if (Math.abs(cam.fov - targetFov) > .05) {
 			cam.fov += (targetFov - cam.fov) * Math.min(1, dt * 16);
