@@ -7306,7 +7306,7 @@ var PropsView = class {
 		const roughness = opts.roughness ?? surf.roughness;
 		const metalness = opts.metalness ?? surf.metalness;
 		const bumpScale = opts.bumpScale ?? surf.bumpScale;
-		const cacheKey = `${String(texKey)}|${s.map((v) => v.toFixed(1)).join(",")}|${opts.tint || ""}|${opts.side || ""}|${opts.alphaTest || ""}|${roughness}|${metalness}`;
+		const cacheKey = `${String(texKey)}|${s.map((v) => v.toFixed(1)).join(",")}|${opts.tint || ""}|${opts.side || ""}|${opts.alphaTest || ""}|${roughness}|${metalness}|${opts.decal ? "decal" : ""}`;
 		let m = this.matCache.get(cacheKey);
 		if (!m) {
 			m = createRetroMaterial({
@@ -7319,6 +7319,12 @@ var PropsView = class {
 				bumpScale
 			});
 			m.retroUniforms.uLight.value.setRGB(s[0], s[1], s[2]);
+			if (opts.decal) {
+				// lies flat on the floor (carpet, bridge deck): always drawn on top of it, never fights it (no flicker)
+				m.polygonOffset = true;
+				m.polygonOffsetFactor = -2;
+				m.polygonOffsetUnits = -8;
+			}
 			this.matCache.set(cacheKey, m);
 		}
 		return m;
@@ -7434,7 +7440,7 @@ var PropsView = class {
 			1.4,
 			midZ
 		];
-		const deckGeo = new PlaneGeometry(deckW, deckLen);
+		const deckGeo = new PlaneGeometry(deckW, deckLen, Math.ceil(deckW / .9), Math.ceil(deckLen / .9));
 		const uv = deckGeo.attributes.uv;
 		for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (deckW / 3.2), uv.getY(i) * (deckLen / 2.2));
 		const deckMesh = new Mesh(deckGeo, this.mat("wood", sample, {
@@ -7444,10 +7450,11 @@ var PropsView = class {
 				.78
 			],
 			roughness: .78,
-			metalness: .06
+			metalness: .06,
+			decal: true
 		}));
 		deckMesh.rotation.x = -Math.PI / 2;
-		deckMesh.position.set(deckX, .025, midZ);
+		deckMesh.position.set(deckX, .035, midZ);
 		deckMesh.receiveShadow = true;
 		this.group.add(deckMesh);
 		for (let k = 0; k <= 6; k++) {
@@ -7647,20 +7654,20 @@ var PropsView = class {
 			const z1 = (r.z + r.h - .5) * cs;
 			const baseY = r.floor ?? 0;
 			const len = Math.abs(z1 - z0);
-			const geo = new PlaneGeometry(width, len);
+			const geo = new PlaneGeometry(width, len, Math.max(1, Math.ceil(width / .9)), Math.max(1, Math.ceil(len / .9)));
 			const uv = geo.attributes.uv;
 			for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (width / 3), uv.getY(i) * (len / 3));
 			const mesh = new Mesh(geo, this.mat("knight_cloth", [
 				x,
 				baseY + 1.5,
 				(z0 + z1) / 2
-			], { tint: [
+			], { decal: true, tint: [
 				.92,
 				.55,
 				.55
 			] }));
 			mesh.rotation.x = -Math.PI / 2;
-			mesh.position.set(x, baseY + .02, (z0 + z1) / 2);
+			mesh.position.set(x, baseY + .03, (z0 + z1) / 2);
 			mesh.castShadow = false;
 			mesh.receiveShadow = true;
 			this.group.add(mesh);
