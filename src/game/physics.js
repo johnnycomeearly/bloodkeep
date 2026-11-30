@@ -108,6 +108,12 @@ var Physics = class {
 			minY: ob.minY,
 			maxY: ob.maxY
 		});
+		// closed exit doors between levels block bodies, shots and sight until they slide open
+		for (const g of level.gates || []) {
+			if (g.final) continue;
+			const half = level.cell * .5, wz = g.z - .15 * level.cell;
+			this.obstacleBoxes.push({ minX: g.x - half, maxX: g.x + half, minZ: wz - .3, maxZ: wz + .55, minY: g.y - .5, maxY: g.y + 5.5, gate: g });
+		}
 		// standing torches (braziers) on the ground are solid: nothing walks or flies through them
 		for (const t of level.torches) {
 			if (!t.brazier) continue;
@@ -184,6 +190,7 @@ var Physics = class {
 			}
 			for (let i = 0; i < this.obstacleBoxes.length; i++) {
 				const b = this.obstacleBoxes[i];
+				if (b.gate && b.gate.open > .8) continue;
 				if (feetY >= b.maxY - stepHeight * .5 || headY <= b.minY) continue;
 				const out = this._pushOutAabb(rx, rz, radius, b.minX, b.maxX, b.minZ, b.maxZ);
 				rx = out.x;
@@ -269,7 +276,7 @@ var Physics = class {
 		const rdx = dx * invD;
 		const rdy = dy * invD;
 		const rdz = dz * invD;
-		for (let i = 0; i < this.obstacleBoxes.length; i++) if (intersectRayAabb(x1, y1, z1, rdx, rdy, rdz, this.obstacleBoxes[i], dist - .1)) return false;
+		for (let i = 0; i < this.obstacleBoxes.length; i++) if ((!this.obstacleBoxes[i].gate || this.obstacleBoxes[i].gate.open <= .8) && intersectRayAabb(x1, y1, z1, rdx, rdy, rdz, this.obstacleBoxes[i], dist - .1)) return false;
 		const steps = Math.min(28, Math.max(2, Math.ceil(horiz / 1.8)));
 		for (let i = 1; i < steps; i++) {
 			const t = i / steps;
@@ -330,6 +337,7 @@ var Physics = class {
 			}
 		}
 		for (let i = 0; i < this.obstacleBoxes.length; i++) {
+			if (this.obstacleBoxes[i].gate && this.obstacleBoxes[i].gate.open > .8) continue;
 			const limit = best ? best.t : maxDist;
 			const hit = intersectRayAabb(ox, oy, oz, dx, dy, dz, this.obstacleBoxes[i], limit);
 			if (hit && (!best || hit.t < best.t)) best = hit;

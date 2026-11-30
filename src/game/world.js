@@ -1,6 +1,6 @@
 import { ENEMY_SCALE, FLYERS, HARPOON_CFG, MAX_LEVEL, PAIN_THRESHOLD, PART_NAMES, PLAYER_CFG, SHOTGUN_CFG } from "./constants.js";
 import { EventBus } from "./events.js";
-import { Level, Rng } from "./rng.js";
+import { Rng, buildWorld } from "./rng.js";
 import { Physics } from "./physics.js";
 import { NavGrid } from "./nav.js";
 import { ParticleSim } from "./particles.js";
@@ -73,7 +73,7 @@ var GameWorld = class {
 		this.rng = new Rng(seed);
 		this.levelIndex = 1;
 		this.transitionT = 0;
-		this.level = new Level(1, this._levelSeed(1));
+		this.level = buildWorld(this.seed);
 		this.physics = new Physics(this.level);
 		this.nav = new NavGrid(this.level, this.physics);
 		this.particles = new ParticleSim(this.level, this.bus, this.rng);
@@ -83,7 +83,7 @@ var GameWorld = class {
 		this.weapon = new Shotgun(this.bus);
 		this.projectiles = new ProjectileSim(this);
 		this.props = new PropSim(this);
-		this.explored = new Uint8Array(82 * 82);
+		this.explored = new Uint8Array(this.level.size * this.level.size);
 		this.aimFriction = 1;
 		this.sword = { t: -1, dur: .46, cool: 0, hit: new Set() };
 		this.exec = new ExecutionSystem(this);
@@ -304,6 +304,7 @@ var GameWorld = class {
 		this.gibs.rng = this.rng;
 		this.ctx.rng = this.rng;
 		this.player.reset();
+		this._enterLevel(this.startIndex || 1, true);
 		this.exec.reset();
 		this.weapon.phase = "ready";
 		this.weapon.t = 0;
@@ -324,6 +325,7 @@ var GameWorld = class {
 		this.slowMoHeld = false;
 		for (const spec of this.level.enemySpawns) {
 			const enemy = createEnemy(spec.type, spec.x, spec.z, spec.yaw);
+			enemy.homeLevel = spec.level;
 			enemy.y = spec.y ?? this.level.floorAt(spec.x, spec.z);
 			enemy.leapY = 0;
 			enemy.ai = ENEMY_AIS[spec.type];
@@ -345,6 +347,7 @@ var GameWorld = class {
 				x: spec.x,
 				y: spec.y ?? this.level.floorAt(spec.x, spec.z),
 				z: spec.z,
+				level: spec.level,
 				taken: false
 			};
 			this.pickups.push(item);
@@ -355,6 +358,46 @@ var GameWorld = class {
 			time: 6.5
 		});
 	}
+	/**
+	* All levels of a run are one connected world. Which level the player is in comes from the room
+	* they stand in; this switches the level name, intro text, key state and exit marker over.
+	*/
+	_enterLevel(n, spawn = false) {
+		const W = this.level, sub = W.subs[n];
+		if (!sub) return;
+		this.levelIndex = n;
+		W.index = n;
+		W.info = sub.info;
+		W.exit = sub.exit;
+		W.playerStart = sub.start;
+		const gate = W.gates[n - 1];
+		this.player.hasKey = !!(gate && gate.unlocked);
+		if (spawn) {
+			// starting part-way through (level select / retry): the earlier doors are already open
+			for (const g of W.gates) {
+				g.unlocked = g.level < n;
+				g.open = g.level < n ? 1 : 0;
+			}
+			this.player.hasKey = false;
+			this.seenLevels = new Set([n]);
+			const st = sub.start;
+			this.player.x = st.x;
+			this.player.z = st.z;
+			this.player.y = st.y;
+			this.player.yaw = st.yaw;
+			return;
+		}
+		if (!this.seenLevels.has(n)) {
+			this.seenLevels.add(n);
+			this.bus.emit("hud:message", { text: sub.info.intro, time: 6.5 });
+		}
+		this.bus.emit("level:enter", { index: n });
+	}
+	/** Each frame: has the player walked into another level? */
+	_trackLevel() {
+		const r = this.level.regionAt(this.player.x, this.player.z);
+		if (r && r.level && r.level !== this.levelIndex) this._enterLevel(r.level);
+	}
 	/** Each level in a run gets its own layout, worked out from the run's random number. */
 	_levelSeed(index) {
 		return (Math.imul(this.seed, 2654435761) + index * 40503) >>> 0 || 1;
@@ -364,6 +407,7 @@ var GameWorld = class {
 		if (!this.fixedSeed) this.seed = randomSeed();
 		this.loadLevel(index, false);
 	}
+	/** Build the connected world for this run's seed and start the player at level `index`. */
 	/** Swap to another level in place, carrying health and ammo over. */
 	loadLevel(index, carryOver = true) {
 		const prev = this.player;
@@ -372,7 +416,9 @@ var GameWorld = class {
 			shells: prev.shells
 		};
 		this.levelIndex = index;
-		this.level = new Level(index, this._levelSeed(index));
+		this.startIndex = index;
+		this.level = buildWorld(this.seed);
+		this.explored = new Uint8Array(this.level.size * this.level.size);
 		this.physics = new Physics(this.level);
 		this.nav = new NavGrid(this.level, this.physics);
 		this.particles.level = this.level;
@@ -390,11 +436,6 @@ var GameWorld = class {
 		}
 	}
 	update(dt, input) {
-		if (this.state === "transition") {
-			this.transitionT += dt;
-			if (this.transitionT >= 2.6) this.loadLevel(this.levelIndex + 1);
-			return;
-		}
 		if (this.hitstop > 0) {
 			this.hitstop = Math.max(0, this.hitstop - dt);
 			for (const enemy of this.enemies) enemy.hurtFlash = Math.max(0, enemy.hurtFlash - dt);
@@ -462,6 +503,7 @@ var GameWorld = class {
 		if (this.isPlayerInBloodPool()) this.player.bloodyBoots = 1;
 		else if (this.player.bloodyBoots > 0) this.player.bloodyBoots = Math.max(0, this.player.bloodyBoots - simDt * .032);
 		if (this.state === "playing") this.exec.update(simDt, !!input.execute);
+		this._trackLevel();
 		this._markExplored();
 		this.aimFriction = this._calcAimFriction();
 		this._updateSword(simDt, !!input.sword);
@@ -489,7 +531,9 @@ var GameWorld = class {
 							};
 						}
 					}
-					if (!enemy.exec && !enemy.harpooned && enemy.ai) runEnemyAI(enemy, this.ctx, simDt);
+					// enemies far away in other parts of the world sleep until the player comes near
+					const far = Math.abs(enemy.x - this.player.x) + Math.abs(enemy.z - this.player.z) > 110;
+					if (!enemy.exec && !enemy.harpooned && enemy.ai && !far) runEnemyAI(enemy, this.ctx, simDt);
 					if (FLYERS[enemy.type]) {
 						// Wing beat: faster when taking off / landing (low or moving vertically), slower when cruising.
 						const ly = enemy.leapY || 0;
@@ -525,7 +569,7 @@ var GameWorld = class {
 		this.particles.update(simDt);
 		this.gibs.update(simDt);
 		this._pickups();
-		this._exit();
+		this._exit(simDt);
 	}
 	/** Neon broadsword (left hand): one swing per press. It cuts enemies in front of you and shatters / blocks projectiles. */
 	/** Remember every cell the player has been close to (the minimap only draws these). */
@@ -2138,9 +2182,12 @@ var GameWorld = class {
 					text = "Shotgun shells +8";
 				}
 			} else if (item.kind === "key") {
-				player.hasKey = true;
+				const lv = item.level || this.levelIndex;
+				const gate = this.level.gates[lv - 1];
+				if (gate) gate.unlocked = true;
+				if (lv === this.levelIndex) player.hasKey = true;
 				took = true;
-				text = this.level.info.keyText;
+				text = this.level.subs[lv].info.keyText;
 			}
 			if (took) {
 				item.taken = true;
@@ -2152,21 +2199,20 @@ var GameWorld = class {
 			}
 		}
 	}
-	_exit() {
+	_exit(dt = 1 / 60) {
 		const player = this.player;
-		const exit = this.level.exit;
+		for (const g of this.level.gates) {
+			// an unlocked door slides open once the player comes close, and then stays open
+			if (g.unlocked && g.open < 1 && (g.open > 0 || Math.hypot(player.x - g.x, player.z - g.z) < 7 && Math.abs(player.y - g.y) < 3)) {
+				if (g.open === 0) this.bus.emit("gate:open", g);
+				g.open = Math.min(1, g.open + dt * .55);
+			}
+		}
 		if (!player.alive || this.state !== "playing") return;
-		if (Math.hypot(player.x - exit.x, player.z - exit.z) < 3.2 && Math.abs(player.y - exit.y) < 2) {
-			if (player.hasKey) {
-				if (this.levelIndex < MAX_LEVEL) {
-					this.state = "transition";
-					this.transitionT = 0;
-					this.bus.emit("level:complete", {
-						level: this.levelIndex,
-						kills: player.kills,
-						total: this.totalEnemies
-					});
-				} else {
+		for (const g of this.level.gates) {
+			if (Math.hypot(player.x - g.x, player.z - g.z) >= 3.2 || Math.abs(player.y - g.y) >= 2) continue;
+			if (g.unlocked) {
+				if (g.final) {
 					this.state = "won";
 					this.bus.emit("game:won", {
 						kills: player.kills,
@@ -2177,7 +2223,7 @@ var GameWorld = class {
 			} else if (this.msgCool <= 0) {
 				this.msgCool = 4;
 				this.bus.emit("hud:message", {
-					text: this.level.info.sealed,
+					text: this.level.subs[g.level].info.sealed,
 					time: 3.8
 				});
 			}

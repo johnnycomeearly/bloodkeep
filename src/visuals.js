@@ -5313,33 +5313,73 @@ var ExteriorWorld = class {
 		let castleMaxX = (maxCx + 1.2) * level.cell;
 		let castleMinZ = (minCz - 1.2) * level.cell;
 		let castleMaxZ = (maxCz + 1.2) * level.cell;
-		if (level.tower) {
-			// the Moon Tower stands alone in the forest: the grounds are just the tower, trees grow up close
+		// keep-out boxes: the ground sinks and no trees grow inside these (one per level + each passage)
+		const towerRect = () => {
+			// the Moon Tower stands alone in the forest: its grounds are just the tower, trees grow up close
 			const T = level.tower, r = T.ROUT + 2;
-			castleMinX = T.cx - r;
-			castleMaxX = T.cx + r;
-			castleMinZ = T.cz - r;
-			castleMaxZ = T.cz + r;
+			return { minX: T.cx - r, maxX: T.cx + r, minZ: T.cz - r, maxZ: T.cz + r };
+		};
+		const regionRect = (list) => {
+			let a = 1e9, b = -1e9, c = 1e9, d = -1e9;
+			for (const r of list) {
+				a = Math.min(a, r.x);
+				b = Math.max(b, r.x + r.w);
+				c = Math.min(c, r.z);
+				d = Math.max(d, r.z + r.h);
+			}
+			return { minX: (a - 1.2) * level.cell, maxX: (b + 1.2) * level.cell, minZ: (c - 1.2) * level.cell, maxZ: (d + 1.2) * level.cell };
+		};
+		this.rects = [];
+		let castleRect = null;
+		if (level.subs) {
+			for (const sub of level.subs) {
+				if (!sub) continue;
+				const rc = sub.tower && level.tower ? towerRect() : regionRect(level.regions.filter((r) => r.level === sub.index && !r.id.startsWith("passage")));
+				rc.strip = true;
+				this.rects.push(rc);
+				if (sub.index === 1) castleRect = rc;
+			}
+			for (const r of level.regions) if (r.id.startsWith("passage")) {
+				const rc = regionRect([r]);
+				rc.minX -= level.cell * .6;
+				rc.maxX += level.cell * .6;
+				this.rects.push(rc);
+			}
+		} else {
+			const rc = level.tower ? towerRect() : { minX: castleMinX, maxX: castleMaxX, minZ: castleMinZ, maxZ: castleMaxZ };
+			rc.strip = true;
+			this.rects.push(rc);
+			if (!level.tower) castleRect = rc;
 		}
+		// the bigger the world, the further out the forest ring and mountains
+		this.spread = Math.max(0, worldSpan * .5 - 184.5);
 		this._buildValleyTerrain(centerX, centerZ, castleMinX, castleMaxX, castleMinZ, castleMaxZ);
 		this._buildPineForest(centerX, centerZ, castleMinX, castleMaxX, castleMinZ, castleMaxZ);
 		this._buildMountainRing(centerX, centerZ);
-		if (!level.tower) this._buildOuterWatchtowers(castleMinX, castleMaxX, castleMinZ, castleMaxZ);
+		if (castleRect) this._buildOuterWatchtowers(castleRect.minX, castleRect.maxX, castleRect.minZ, castleRect.maxZ);
+	}
+	/** Is (x, z) inside (or within pad of) any keep-out box? */
+	_inRects(x, z, pad) {
+		for (const r of this.rects) if (x > r.minX - pad && x < r.maxX + pad && z > r.minZ - pad && z < r.maxZ + pad) return true;
+		return false;
 	}
 	_terrainHeightAt(x, z, centerX, centerZ, minX, maxX, minZ, maxZ) {
-		const dx = Math.max(minX - x, 0, x - maxX);
-		const dz = Math.max(minZ - z, 0, z - maxZ);
-		const outDist = Math.hypot(dx, dz);
+		let outDist = 1e9;
+		for (const r of this.rects) {
+			const dx = Math.max(r.minX - x, 0, x - r.maxX);
+			const dz = Math.max(r.minZ - z, 0, z - r.maxZ);
+			outDist = Math.min(outDist, Math.hypot(dx, dz));
+		}
 		if (outDist <= .1) return -16;
 		const ramp = Math.min(1, outDist / 22);
 		const hills = (fbm(x * .011 + 3.1, z * .011 + 7.4, 3) - .35) * 14 * ramp;
 		const radial = Math.hypot(x - centerX, z - centerZ);
-		const foothillLift = Math.max(0, (radial - 220) * .16);
+		const foothillLift = Math.max(0, (radial - 220 - this.spread) * .16);
 		return -1.4 + hills + foothillLift;
 	}
 	_buildValleyTerrain(centerX, centerZ, minX, maxX, minZ, maxZ) {
-		const size = 980;
-		const segs = 72;
+		const size = 980 + this.spread * 2;
+		const segs = Math.round(size / 13.6);
 		const geo = new PlaneGeometry(size, size, segs, segs);
 		geo.rotateX(-Math.PI / 2);
 		const pos = geo.attributes.position;
@@ -5376,15 +5416,16 @@ var ExteriorWorld = class {
 			return seed / 2147483647;
 		};
 		const trees = [];
-		const targetCount = 860;
-		const maxAttempts = 6500;
+		const grow = 1 + this.spread / 184.5;
+		const targetCount = Math.round(860 * grow);
+		const maxAttempts = Math.round(6500 * grow);
 		for (let attempt = 0; attempt < maxAttempts && trees.length < targetCount; attempt++) {
 			const angle = rand() * Math.PI * 2;
 			const band = rand();
-			const dist = 165 + Math.pow(band, .85) * 195;
+			const dist = 165 + this.spread + Math.pow(band, .85) * 195;
 			const wx = centerX + Math.cos(angle) * dist + (rand() - .5) * 28;
 			const wz = centerZ + Math.sin(angle) * dist + (rand() - .5) * 28;
-			if (wx > minX - 9 && wx < maxX + 9 && wz > minZ - 9 && wz < maxZ + 9) continue;
+			if (this._inRects(wx, wz, 9)) continue;
 			const wy = this._terrainHeightAt(wx, wz, centerX, centerZ, minX, maxX, minZ, maxZ);
 			if (wy < -6) continue;
 			const h = 13 + rand() * 17;
@@ -5399,7 +5440,8 @@ var ExteriorWorld = class {
 				tint: .72 + rand() * .52
 			});
 		}
-		for (let side = 0; side < 4; side++) for (let k = 0; k < 48; k++) {
+		for (const rc of this.rects) if (rc.strip) for (let side = 0; side < 4; side++) for (let k = 0; k < 48; k++) {
+			const { minX, maxX, minZ, maxZ } = rc;
 			const t = (k + rand() * .8) / 48;
 			const depth = 11 + rand() * 34;
 			let wx;
@@ -5417,6 +5459,7 @@ var ExteriorWorld = class {
 				wx = maxX + depth;
 				wz = minZ - 24 + t * (maxZ - minZ + 48);
 			}
+			if (this._inRects(wx, wz, 6)) continue;
 			const wy = this._terrainHeightAt(wx, wz, centerX, centerZ, minX, maxX, minZ, maxZ);
 			if (wy < -6) continue;
 			trees.push({
@@ -5502,7 +5545,7 @@ var ExteriorWorld = class {
 	_buildMountainRing(centerX, centerZ) {
 		const segAngle = 128;
 		const segRadial = 14;
-		const rInner = 250;
+		const rInner = 250 + this.spread;
 		const verts = [];
 		const colors = [];
 		const indices = [];
@@ -5583,6 +5626,8 @@ var ExteriorWorld = class {
 			[maxX + 4, (minZ + maxZ) * .5]
 		];
 		for (const [tx, tz] of corners) {
+			// never stand a watchtower on top of another level or a passage
+			if (this.rects.some((r) => !(r.minX === minX && r.minZ === minZ) && tx > r.minX - 8 && tx < r.maxX + 8 && tz > r.minZ - 8 && tz < r.maxZ + 8)) continue;
 			const body = new Mesh(towerGeo, towerMat);
 			body.position.set(tx, 13, tz);
 			const crown = new Mesh(crownGeo, towerMat);
@@ -5621,6 +5666,13 @@ function cellEdgeHeights(level, cx, cz, dx, dz) {
 	if (dx < 0) return [hAtCorner(0, 1), hAtCorner(0, 0)];
 	if (dz > 0) return [hAtCorner(1, 1), hAtCorner(0, 1)];
 	return [hAtCorner(0, 0), hAtCorner(1, 0)];
+}
+/** In the connected world each level sits at its own offset; catwalk ids start with "L2:" / "L3:" for levels 2 and 3. */
+function catwalkOffsetX(level, cw) {
+	if (!level.subs) return 0;
+	const m = /^L(\d+):/.exec(cw.id || "");
+	const sub = level.subs[m ? +m[1] : 1];
+	return sub ? sub.offset.dx : 0;
 }
 function buildLevelMesh(level, field) {
 	const atlas = getTextures();
@@ -5935,7 +5987,7 @@ function buildLevelMesh(level, field) {
 					const spans = Math.max(2, Math.floor(w / 6.5));
 					for (let k = 0; k <= spans; k++) {
 						const px = cw.x0 + .6 + (w - 1.2) * k / spans;
-						if (Math.abs(px - 38 * cs) < cs * 1.15) continue;
+						if (Math.abs(px - (38 + catwalkOffsetX(level, cw)) * cs) < cs * 1.15) continue;
 						emitBoxBlock(wallKey, px, yTop, cw.z0 + .16, .36, postH, .32, midX, midZ);
 						emitBoxBlock(wallKey, px, yTop, cw.z1 - .16, .36, postH, .32, midX, midZ);
 					}
@@ -6998,6 +7050,7 @@ var PropsView = class {
 		this.matCache = /* @__PURE__ */ new Map();
 		this.door = null;
 		this.lamp = null;
+		this.doors = [];
 		this.doorBaseY = 2;
 		this.doorOpen = 0;
 		this.unlocked = false;
@@ -7013,7 +7066,7 @@ var PropsView = class {
 		const buckets = /* @__PURE__ */ new Map();
 		const keep = [];
 		for (const o of this.group.children) {
-			if (!o.isMesh || o === this.door || !o.geometry.index) {
+			if (!o.isMesh || this.doors.some((d) => d.mesh === o) || !o.geometry.index) {
 				keep.push(o);
 				continue;
 			}
@@ -7253,9 +7306,17 @@ var PropsView = class {
 		this.box(portW * .96, .18, .2, "iron", deckX, 6.65, portZ, portSample);
 		this.box(portW * .96, .22, .22, "iron", deckX, 7.9, portZ, portSample);
 	}
+	/** One exit door per level (the connected world has a door between each pair of levels). */
 	_gate() {
-		const exit = this.level.exit;
-		const baseY = exit.y;
+		const gates = this.level.gates || [{ ...this.level.exit, final: true, unlocked: false, open: 0, standalone: true }];
+		for (const g of gates) this._door(g);
+	}
+	_door(g) {
+		const cs = CELL_SIZE;
+		// doors into a passage stand right in the wall opening and fill its whole width
+		const passage = !g.final;
+		const exit = passage ? { x: g.x, z: g.z - .15 * cs + .14, nx: g.nx, nz: g.nz } : g;
+		const baseY = g.y;
 		const sample = [
 			exit.x + exit.nx * 1.8,
 			baseY + 2,
@@ -7272,31 +7333,24 @@ var PropsView = class {
 		const rotY = Math.atan2(exit.nx, exit.nz);
 		const door = new Mesh(new BoxGeometry(3, 4.2, .32), doorMat);
 		door.rotation.y = rotY;
-		this.doorBaseY = baseY + 2.1;
-		door.position.set(exit.x + exit.nx * .16, this.doorBaseY, exit.z + exit.nz * .16);
+		const doorBaseY = baseY + 2.1;
+		door.position.set(exit.x + exit.nx * .16, doorBaseY, exit.z + exit.nz * .16);
 		door.castShadow = true;
 		door.receiveShadow = true;
 		this.group.add(door);
-		this.door = door;
 		const tx = exit.nz;
 		const tz = -exit.nx;
 		const fx = exit.x + exit.nx * .22;
 		const fz = exit.z + exit.nz * .22;
-		const jambL = this.box(.55, 4.8, .55, "wall_blood", fx - tx * 1.72, baseY + 2.4, fz - tz * 1.72, sample, { tint: [
+		const jw = passage ? .8 : .55, jo = passage ? 1.85 : 1.72;
+		const tint = { tint: [
 			.75,
 			.72,
 			.72
-		] });
-		const jambR = this.box(.55, 4.8, .55, "wall_blood", fx + tx * 1.72, baseY + 2.4, fz + tz * 1.72, sample, { tint: [
-			.75,
-			.72,
-			.72
-		] });
-		const lintel = this.box(4, .65, .6, "wall_blood", fx, baseY + 4.7, fz, sample, { tint: [
-			.75,
-			.72,
-			.72
-		] });
+		] };
+		const jambL = this.box(jw, 4.8, .55, "wall_blood", fx - tx * jo, baseY + 2.4, fz - tz * jo, sample, tint);
+		const jambR = this.box(jw, 4.8, .55, "wall_blood", fx + tx * jo, baseY + 2.4, fz + tz * jo, sample, tint);
+		const lintel = this.box(passage ? cs : 4, passage ? .8 : .65, .6, "wall_blood", fx, baseY + (passage ? 4.6 : 4.7), fz, sample, tint);
 		jambL.rotation.y = rotY;
 		jambR.rotation.y = rotY;
 		lintel.rotation.y = rotY;
@@ -7312,11 +7366,17 @@ var PropsView = class {
 		lamp.scale.set(2, 2, 1);
 		lamp.position.set(exit.x + exit.nx * .55, baseY + 4.4, exit.z + exit.nz * .55);
 		this.group.add(lamp);
-		this.lamp = lamp;
+		this.doors.push({ mesh: door, baseY: doorBaseY, lamp, gate: g });
+		// old single-door fields (the last level's door)
+		if (g.final) {
+			this.door = door;
+			this.lamp = lamp;
+			this.doorBaseY = doorBaseY;
+		}
 	}
 	setUnlocked(unlocked) {
 		this.unlocked = unlocked;
-		if (this.lamp) this.lamp.material.color.setRGB(unlocked ? .2 : 1, unlocked ? 1 : .1, unlocked ? .3 : .05);
+		for (const d of this.doors) if (d.gate.standalone) d.gate.unlocked = unlocked;
 	}
 	_banners() {
 		const cs = CELL_SIZE;
@@ -7519,25 +7579,7 @@ var PropsView = class {
 		}
 	}
 	_bones() {
-		const cs = CELL_SIZE;
-		const spots = this.level.index === 2 ? [
-			[34 * cs, 52 * cs],
-			[44 * cs, 58 * cs],
-			[12 * cs, 48 * cs],
-			[14 * cs, 56 * cs],
-			[65 * cs, 54 * cs],
-			[30 * cs, 30 * cs],
-			[44 * cs, 34 * cs],
-			[36 * cs, 9 * cs]
-		] : [
-			[60 * cs, 39 * cs],
-			[67 * cs, 39 * cs],
-			[67 * cs, 54 * cs],
-			[69 * cs, 62 * cs],
-			[51 * cs, 62 * cs],
-			[32 * cs, 27 * cs],
-			[44 * cs, 27 * cs]
-		];
+		const spots = this.level.boneSpots.map((b) => [b.x, b.z]);
 		let s = 5;
 		const rand = () => {
 			s = s * 16807 % 2147483647;
@@ -7602,8 +7644,13 @@ var PropsView = class {
 			f.glow.material.opacity = (f.brazier ? .5 : .42) + .18 * flicker;
 			f.glow.scale.setScalar((f.brazier ? 4 : 2.9) + .45 * flicker);
 		}
-		if (this.lamp) this.lamp.material.opacity = (this.unlocked ? .9 : .45) + .25 * Math.sin(time * (this.unlocked ? 6 : 2));
-		if (this.doorOpen > 0 && this.door) this.door.position.y = this.doorBaseY + Math.min(1, this.doorOpen) * 4.2;
+		for (const d of this.doors) {
+			const g = d.gate, un = g.unlocked;
+			d.lamp.material.color.setRGB(un ? .2 : 1, un ? 1 : .1, un ? .3 : .05);
+			d.lamp.material.opacity = (un ? .9 : .45) + .25 * Math.sin(time * (un ? 6 : 2));
+			const open = Math.min(1, Math.max(g.open || 0, g.final ? this.doorOpen : 0));
+			d.mesh.position.y = d.baseY + open * 4.2;
+		}
 	}
 	open(dt) {
 		this.doorOpen += dt * .5;
@@ -8671,7 +8718,6 @@ var GameRenderer = class {
 			this.decals.clear();
 			this.props.setUnlocked(false);
 			this.props.doorOpen = 0;
-			if (this.props.door) this.props.door.position.y = this.props.doorBaseY;
 			this.shake = 0;
 			this.dip = 0;
 			this.flashT = 0;
@@ -8826,11 +8872,13 @@ var GameRenderer = class {
 		if (titleTour) {
 			const sway = Math.sin(elapsed * .19);
 			const drift = Math.sin(elapsed * .13);
-			const cx = 38 * world.level.cell + sway * 14;
+			// the castle (level 1) sits at its own offset inside the connected world
+			const o = world.level.subs ? world.level.subs[1].offset : { dx: 0, dz: 0 };
+			const cx = (38 + o.dx) * world.level.cell + sway * 14;
 			const cy = 11.2 + Math.sin(elapsed * .28) * 1.4;
-			const cz = 59 * world.level.cell + drift * 7.5;
+			const cz = (59 + o.dz) * world.level.cell + drift * 7.5;
 			cam.position.set(cx, cy, cz);
-			this.tourLookTarget.set(36 * world.level.cell - sway * 6, 9.8, 22 * world.level.cell);
+			this.tourLookTarget.set((36 + o.dx) * world.level.cell - sway * 6, 9.8, (22 + o.dz) * world.level.cell);
 			cam.lookAt(this.tourLookTarget);
 			this.skybox.follow(cx, cy, cz);
 			const fog = this.scene.fog;
@@ -8881,7 +8929,7 @@ var GameRenderer = class {
 			fog.density = 1.6 / Math.max(5, PS1_SETTINGS.FogDistance);
 		}
 		// the Moon Tower is one huge open space: thin the fog so you can see across it and up to the top
-		if (world.level.tower && !GREYBOX_MODE) fog.density = Math.min(fog.density, .0085);
+		if (world.level.inTowerArea(player.x, player.z) && !GREYBOX_MODE) fog.density = Math.min(fog.density, .0085);
 		this.renderer.toneMappingExposure = 1.45 + world.slowMoStrength * .08;
 		const deadDrop = player.alive ? 0 : Math.min(1, player.deathT * 1.5);
 		this.dip *= Math.max(0, 1 - 7 * simDt);
@@ -8906,7 +8954,7 @@ var GameRenderer = class {
 		}
 		this.particles.setLight(this.playerLight[0] + flashStrength * .38, this.playerLight[1] + flashStrength * .26, this.playerLight[2] + flashStrength * .14);
 		this.decals.update(simDt);
-		const cullRange = world.level.isOutdoorAt(player.x, player.z) || world.level.tower ? 95 : 46;
+		const cullRange = world.level.isOutdoorAt(player.x, player.z) || world.level.inTowerArea(player.x, player.z) ? 95 : 46;
 		this.props.update(this.simElapsed, player.x, player.z, cullRange);
 		if (world.state === "won") this.props.open(simDt);
 		for (const [id, view] of this.views) {

@@ -119,7 +119,8 @@ var PropSim = class {
 		}
 		// scattered around the level
 		let n = 0;
-		for (let t = 0; t < 600 && n < 18; t++) {
+		const levels = level.subs ? level.subs.filter(Boolean).length : 1;
+		for (let t = 0; t < 600 * levels * levels && n < 18 * levels; t++) {
 			const x = rng.range(2, level.size * level.cell - 2);
 			const z = rng.range(2, level.size * level.cell - 2);
 			if (!ok(x, z)) continue;
@@ -128,7 +129,7 @@ var PropSim = class {
 		}
 		// and some up on the raised walkways
 		let m = 0;
-		for (let t = 0; t < 80 && m < 6 && level.catwalks.length; t++) {
+		for (let t = 0; t < 80 * levels && m < 6 * levels && level.catwalks.length; t++) {
 			const cw = level.catwalks[Math.floor(rng.float() * level.catwalks.length) % level.catwalks.length];
 			if (cw.x1 - cw.x0 < 2 || cw.z1 - cw.z0 < 2) continue;
 			const x = rng.range(cw.x0 + .8, cw.x1 - .8);
