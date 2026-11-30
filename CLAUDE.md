@@ -51,3 +51,11 @@ greybox = flat boxes (shows hitboxes), textured = full look. build.mjs only repl
 ## Testing tips
 - Headless logic tests: import `src/game/world.js` (`new GameWorld(seed)`, `w.loadLevel(n)`, `w.update(1/60, idleInput)`) and `src/game/rng.js` (`new Level(index, seed)`) in plain node scripts.
 - Browser tests: playwright + chromium against the built HTML; the page exposes `window.__bloodkeep` (world, renderer).
+
+## NEXT TASK (not started in game code): seamless connected levels
+Johnny's request: opening a level's exit door shows the next level; walk in with no loading; walk freely back and forth between all levels.
+Plan (draft code in `notes/seamless_levels_draft.js`, untested):
+- `buildWorld(seed)` in rng.js: generate L1..L3 as normal `Level`s, then stitch them onto one big square grid (each next level fully north of the previous, shifted in x so prev exit column = next start column). Copy cells/regions (ids prefixed `L2:`/`L3:`, `region.level`), catwalks, obstacles, torches, props, spawns/pickups (tagged `level`), boneSpots, tower (offset cx/cz). Carve a 1-cell stone `passage_N` corridor (ceil floor+5) from prev exit room top row up to the next start region's south edge; reject/retry seed if it cuts an open cell. Exit door x moved to the middle of its cell so the passage fits the door.
+- `level.subs[n]` = {info, start, exit, offset, forest, tower}; `level.gates` = per-level exit doors (unlocked by that level's key, slide open when near, closed gate = physics box in front of the opening). Last level's exit = win.
+- World: `newRun(index)` builds the world once and spawns at subs[index].start (earlier gates pre-opened). Track current level from `regionOf -> region.level` each frame (HUD name/intro message, level.exit for minimap, fog/forest/tower checks per sub instead of level.index/level.tower globally). No more transition/loadLevel swaps. `explored` sized to level.size^2. Enemies far (>80 m) skip AI. Key pickup -> unlock that level's gate.
+- Fix hard-coded L1 coords by adding L1 offset: catwalk railing skip `38 * cs` (visuals), title-screen tour camera (38/59/36/22 * cell), `_bones` -> use level.boneSpots. ExteriorWorld: use union bounds (drop the tower-only bounds special case) and scale forest/mountain ring radii to the bigger world. ledgeGuard/thin fog only when inside the tower area.
