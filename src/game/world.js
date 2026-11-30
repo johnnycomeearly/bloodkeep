@@ -105,16 +105,12 @@ var GameWorld = class {
 		});
 		this.bus.on("player:pitfall", () => {
 			if (!this.player.alive || this.state !== "playing") return;
-			this.player.health = Math.max(1, this.player.health - 12);
+			if (!this.godMode) this.player.health = Math.max(1, this.player.health - 12);
 			this.bus.emit("player:hurt", {
 				dmg: 12,
 				rel: 0,
 				health: this.player.health,
 				src: null
-			});
-			if (this.levelIndex === 1) this.bus.emit("hud:message", {
-				text: "Hold Fly [Shift / LT] to cross the chasm.",
-				time: 3
 			});
 		});
 		this.bus.on("player:step", () => {
@@ -353,10 +349,6 @@ var GameWorld = class {
 			this.pickups.push(item);
 			this.bus.emit("pickup:spawn", item);
 		}
-		this.bus.emit("hud:message", {
-			text: this.level.info.intro,
-			time: 6.5
-		});
 	}
 	/**
 	* All levels of a run are one connected world. Which level the player is in comes from the room
@@ -379,17 +371,12 @@ var GameWorld = class {
 				g.open = g.level < n ? 1 : 0;
 			}
 			this.player.hasKey = false;
-			this.seenLevels = new Set([n]);
 			const st = sub.start;
 			this.player.x = st.x;
 			this.player.z = st.z;
 			this.player.y = st.y;
 			this.player.yaw = st.yaw;
 			return;
-		}
-		if (!this.seenLevels.has(n)) {
-			this.seenLevels.add(n);
-			this.bus.emit("hud:message", { text: sub.info.intro, time: 6.5 });
 		}
 		this.bus.emit("level:enter", { index: n });
 	}
@@ -489,6 +476,11 @@ var GameWorld = class {
 		this.slowMoStrength = Math.max(0, Math.min(1, (1 - this.timeScale) / .72));
 		const simDt = dt * this.timeScale;
 		this.time += simDt;
+		if (this.godMode && this.player.alive) {
+			// god mode (settings): always full health and a full shotgun
+			this.player.health = PLAYER_CFG.maxHealth;
+			this.player.shells = PLAYER_CFG.maxShells;
+		}
 		const effectiveInput = this.state === "playing" && !this.exec.active ? input : EMPTY_INPUT;
 		this.player.update(simDt, effectiveInput);
 		for (let i = 0; i < this.bloodPools.length; i++) {
@@ -1004,7 +996,6 @@ var GameWorld = class {
 					const torso = bestEnemy.parts.torso;
 					if (torso.hp > torso.max * HARPOON_CFG.bigHeadPullHealth) {
 						bestHit.part = "torso";
-						this.bus.emit("hud:message", { text: "Too strong to behead - wear it down first!", time: 1.8 });
 					}
 				}
 				if (h.thrown) {
@@ -1036,10 +1027,6 @@ var GameWorld = class {
 							part: caught,
 							type: bestEnemy.type
 						};
-						this.bus.emit("hud:message", {
-							text: "Caught a " + (caught === "head" ? "head" : "limb") + "! Press Harpoon to hurl it at an enemy.",
-							time: 2.8
-						});
 					}
 					bestEnemy.flinch = .25;
 					bestEnemy.hurtFlash = .2;
@@ -1072,13 +1059,6 @@ var GameWorld = class {
 						y: bestHit.py,
 						z: bestHit.pz
 					});
-					if (this.msgCool <= 0) {
-						this.msgCool = 2.6;
-						this.bus.emit("hud:message", {
-							text: "Turn and move to whip them into walls. Hold Harpoon to reel in; when fully reeled, press Harpoon again to launch them. B releases.",
-							time: 2.6
-						});
-					}
 					return;
 				}
 			}
@@ -1316,10 +1296,6 @@ var GameWorld = class {
 			type: g.type
 		};
 		this.particles.blood(g.x, g.y, g.z, -h.dx * .4, .6, -h.dz * .4, 8, 3.4, 1.4);
-		this.bus.emit("hud:message", {
-			text: "Grabbed a head! Press Harpoon to hurl it at an enemy.",
-			time: 2.4
-		});
 		this.slowMoEnemy = null;
 		h.phase = "retracting";
 	}
@@ -2144,7 +2120,8 @@ var GameWorld = class {
 		const dz = player.z - sz;
 		const dist = Math.hypot(dx, dz) || 1;
 		const rel = angleDiff(player.yaw, yawToward(sx - player.x, sz - player.z));
-		player.health -= dmg;
+		// god mode: hits still shove and flash, but never cost health
+		if (!this.godMode) player.health -= dmg;
 		player.vx += dx / dist * knock;
 		player.vz += dz / dist * knock;
 		player.kickPitch += .04 + dmg * .002;
@@ -2187,12 +2164,11 @@ var GameWorld = class {
 				if (gate) gate.unlocked = true;
 				if (lv === this.levelIndex) player.hasKey = true;
 				took = true;
-				text = this.level.subs[lv].info.keyText;
 			}
 			if (took) {
 				item.taken = true;
 				this.bus.emit("pickup:take", item);
-				this.bus.emit("hud:message", {
+				if (text) this.bus.emit("hud:message", {
 					text,
 					time: 3.5
 				});
@@ -2220,12 +2196,6 @@ var GameWorld = class {
 						time: this.time
 					});
 				}
-			} else if (this.msgCool <= 0) {
-				this.msgCool = 4;
-				this.bus.emit("hud:message", {
-					text: this.level.subs[g.level].info.sealed,
-					time: 3.8
-				});
 			}
 		}
 	}

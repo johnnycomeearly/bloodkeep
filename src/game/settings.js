@@ -104,6 +104,7 @@ function defaultSettings() {
 		muted: false,
 		musicVolume: .75,
 		shadowsEnabled: true,
+		godMode: false,
 		bindings: { ...DEFAULT_BINDINGS }
 	};
 }
@@ -125,6 +126,7 @@ function sanitize(raw, base = defaultSettings()) {
 	if (typeof obj.muted === "boolean") out.muted = obj.muted;
 	if (typeof obj.musicVolume === "number" && Number.isFinite(obj.musicVolume)) out.musicVolume = clamp$1(Math.round(obj.musicVolume * 20) / 20, 0, 1);
 	if (typeof obj.shadowsEnabled === "boolean") out.shadowsEnabled = obj.shadowsEnabled;
+	if (typeof obj.godMode === "boolean") out.godMode = obj.godMode;
 	if (obj.bindings && typeof obj.bindings === "object") {
 		const rawB = obj.bindings;
 		for (const action of ALL_BIND_KEYS) {

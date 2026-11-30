@@ -1,7 +1,7 @@
 import * as import_react from "react";
 import * as import_jsx_runtime from "react/jsx-runtime";
 import { Audio, error } from "three";
-import { hydrateSettingsFromIndexedDb, loadSettingsSync } from "./game/settings.js";
+import { hydrateSettingsFromIndexedDb, loadSettingsSync, saveSettings } from "./game/settings.js";
 import { GameWorld } from "./game/world.js";
 import { createVisuals } from "./visuals.js";
 import { PS1_TOGGLE_KEY } from "./config.js";
@@ -39,6 +39,7 @@ function App() {
 	const [bindings, setBindings] = (0, import_react.useState)({ ...initialSettings.bindings });
 	const [isFullscreen, setIsFullscreen] = (0, import_react.useState)(false);
 	const [shadowsEnabled, setShadowsEnabled] = (0, import_react.useState)(initialSettings.shadowsEnabled);
+	const [godMode, setGodMode] = (0, import_react.useState)(!!initialSettings.godMode);
 	const [summary, setSummary] = (0, import_react.useState)({
 		kills: 0,
 		total: 29,
@@ -197,6 +198,15 @@ function App() {
 		const next = eng.renderer.toggleShadows();
 		setShadowsEnabled(next);
 	}, []);
+	// God mode (settings): unlimited health and ammo; remembered between visits
+	const handleToggleGodMode = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const next = !eng.world.godMode;
+		eng.world.godMode = next;
+		saveSettings({ godMode: next });
+		setGodMode(next);
+	}, []);
 	const handleUiMove = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
 		if (!eng) return;
@@ -223,6 +233,7 @@ function App() {
 		const autostart = params.get("autostart") === "1";
 		const world = new GameWorld(seed);
 		world.fixedSeed = fixedSeed;
+		world.godMode = !!initialSettings.godMode;
 		const renderer = createVisuals(canvas, world, { renderHeight });
 		const audio = new SoundEngine(world);
 		const input = new InputManager(canvas);
@@ -253,6 +264,8 @@ function App() {
 			audio.setMuted(restored.muted, false);
 			audio.setMusicVolume(restored.musicVolume, false);
 			renderer.setShadowsEnabled(restored.shadowsEnabled, false);
+			world.godMode = !!restored.godMode;
+			setGodMode(world.godMode);
 			syncReactFromEngine();
 		});
 		const onEnd = (next) => {
@@ -613,6 +626,7 @@ function App() {
 				bindings,
 				isFullscreen,
 				shadowsEnabled,
+				godMode,
 				summary,
 				onStart: beginGame,
 				onResume: resumeGame,
@@ -630,6 +644,7 @@ function App() {
 				onCapturingChange: handleCapturingChange,
 				onToggleFullscreen: handleToggleFullscreen,
 				onToggleShadows: handleToggleShadows,
+				onToggleGodMode: handleToggleGodMode,
 				onUiMove: handleUiMove,
 				onUiSelect: handleUiSelect
 			})
