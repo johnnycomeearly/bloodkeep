@@ -25,6 +25,8 @@ void main() {
 var SKY_FRAG = `
 uniform float uTime;
 uniform vec3 uMoonDir;
+uniform float uDay;
+uniform vec3 uSunDir;
 varying vec3 vDir;
 
 float h13(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
@@ -124,6 +126,17 @@ void main() {
 
   // below the horizon: dark (mountains and trees stand there)
   c *= mix(.35, 1.0, smoothstep(-.12, .0, up));
+  // DAY (the Golden Clouds): bright blue sky, blazing sun straight overhead, white clouds, a sea of cloud below
+  if (uDay > 0.001) {
+    vec3 day = mix(lin(vec3(.80, .88, .98)), lin(vec3(.28, .50, .92)), smoothstep(-.02, .7, up));
+    float sd = max(dot(d, uSunDir), 0.0);
+    day += lin(vec3(1.0, .93, .75)) * (pow(sd, 900.0) * 6.0 + pow(sd, 60.0) * .6 + pow(sd, 6.0) * .18);
+    vec2 cp = d.xz / (abs(up) + .25) * 1.1 + vec2(uTime * .01, uTime * .004);
+    float cl = smoothstep(.5, .8, fbm(vec3(cp, 2.0)) * .7 + fbm(vec3(cp * 2.7, 6.0)) * .3);
+    day = mix(day, lin(vec3(.97, .97, 1.0)) * (.85 + .3 * sd), cl * .75 * smoothstep(-.02, .1, up));
+    day = mix(day, lin(vec3(.88, .9, .95)), smoothstep(.0, -.08, up));
+    c = mix(c, day, uDay);
+  }
   gl_FragColor = vec4(c, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -134,7 +147,9 @@ var NightSkybox = class {
 		const geo = new SphereGeometry(680, 48, 32);
 		this.uniforms = {
 			uTime: SHARED_UNIFORMS.uTime,
-			uMoonDir: { value: MOON_DIR.clone() }
+			uMoonDir: { value: MOON_DIR.clone() },
+			uDay: { value: 0 },
+			uSunDir: { value: new Vector3(.12, .98, .16).normalize() }
 		};
 		const mat = new ShaderMaterial({
 			vertexShader: SKY_VERT,
@@ -367,9 +382,14 @@ var LightRig = class {
 		this.active.push({ x: px, y: py + .15, z: pz, r: 1, g: .82, b: .62, i: 32, range: 24 });
 		const out = level.isOutdoorAt(px, pz) ? 1 : 0;
 		this.outdoor += (out - this.outdoor) * Math.min(1, dt * 3);
-		this.moon.position.set(px + 6, py + 30, pz + 4);
+		const day = this.day || 0;
+		this.moon.position.set(px + 6 + day * 4, py + 30 + day * 50, pz + 4 + day * 6);
 		this.moon.target.position.set(px, py - 2, pz);
-		this.moon.intensity = 3.2 * this.outdoor;
+		this.moon.angle = .9 + day * .35;
+		this.moon.distance = 90 + day * 160;
+		// by day: a blazing warm-white sun overhead lighting everything
+		this.moon.color.setRGB(COOL_MOON[0] + (1 - COOL_MOON[0]) * day, COOL_MOON[1] + (.96 - COOL_MOON[1]) * day, 1 - .12 * day);
+		this.moon.intensity = (3.2 + day * 3.2) * this.outdoor;
 	}
 	/**
 	* What the live lights add up to at a point. Only for things that cannot take part in real lighting
@@ -389,9 +409,10 @@ var LightRig = class {
 			b += s.b * k;
 		}
 		const m = this.moon.intensity / Math.PI;
-		out[0] = Math.min(1.6, r + COOL_MOON[0] * m);
-		out[1] = Math.min(1.6, g + COOL_MOON[1] * m);
-		out[2] = Math.min(1.6, b + 1 * m);
+		const mc = this.moon.color;
+		out[0] = Math.min(1.6, r + mc.r * m);
+		out[1] = Math.min(1.6, g + mc.g * m);
+		out[2] = Math.min(1.6, b + mc.b * m);
 		return out;
 	}
 };
@@ -769,6 +790,26 @@ function makeForestFloorCanvas(seed) {
 		if (!bare(x, y)) leaf(x, y, true);
 	}
 	return canvas;
+}
+/** Soft cloud surface: white with gentle blue-grey shading. */
+function makeCloudCanvas(seed) {
+	return makeCanvas(128, 128, (x, y) => {
+		const n = fbm$1(x, y, 128, seed, 4, 4), m = fbm$1(x + 31, y + 17, 128, seed + 5, 8, 3);
+		const v = .78 + n * .2 + (m - .5) * .08;
+		return [228 * v, 232 * v, 246 * v];
+	});
+}
+/** Polished heavenly gold: big tiles (floor) or engraved panels (walls). */
+function makeGoldCanvas(seed, panels) {
+	return makeCanvas(128, 128, (x, y) => {
+		const n = fbm$1(x, y, 128, seed, 5, 4);
+		let v = .78 + n * .3;
+		const t = panels ? 64 : 32, gx = x % t, gy = y % t;
+		if (gx < 2 || gy < 2) v *= .55;
+		else if (gx < 4 || gy < 4) v *= 1.25;
+		if (panels && (Math.abs(gx - t / 2) < 1 || Math.abs(gy - t / 2) < 1) && (gx > 10 && gx < t - 10 || gy > 10 && gy < t - 10)) v *= .8;
+		return [236 * v, 180 * v, 72 * v];
+	});
 }
 function makeCanopyCanvas(seed) {
 	return makeCanvas(128, 128, (x, y) => {
@@ -1225,6 +1266,12 @@ var GREY_SWATCHES = {
 	floor_blood: 0x634f4a,
 	wall_forest: 0x6a4e34,
 	floor_forest: 0x4a4a2c,
+	floor_cloud: 0xe8ecf6,
+	wall_cloud: 0xe8ecf6,
+	ceil_cloud: 0xe8ecf6,
+	floor_gold: 0xd8a848,
+	wall_gold: 0xd8a848,
+	ceil_gold: 0xd8a848,
 	ceil_forest: 0x2c5a34,
 	wall_wood: 0x8a6038,
 	floor_wood: 0x9a6c40,
@@ -1389,6 +1436,12 @@ function getTextures() {
 		})),
 		wall_forest: toTexture(makeBarkCanvas(31, [86, 62, 40])),
 		floor_forest: toTexture(makeForestFloorCanvas(32)),
+		floor_cloud: toTexture(makeCloudCanvas(41)),
+		wall_cloud: toTexture(makeCloudCanvas(42)),
+		ceil_cloud: toTexture(makeCloudCanvas(43)),
+		floor_gold: toTexture(makeGoldCanvas(44, false)),
+		wall_gold: toTexture(makeGoldCanvas(45, true)),
+		ceil_gold: toTexture(makeGoldCanvas(46, true)),
 		ceil_forest: toTexture(makeCanopyCanvas(33)),
 		wall_wood: toTexture(makeWoodCanvas(34, { base: [104, 72, 42] })),
 		floor_wood: toTexture(makeWoodCanvas(35, { base: [122, 86, 50] })),
@@ -1897,6 +1950,213 @@ void main() { gl_FragColor = vec4((texture2D(tA, vUv).rgb * (1.0 - uRad) + textu
 		for (const t of this.rts || []) t.dispose();
 		for (const m of [this.bright, this.blur, this.add]) m.dispose();
 		this.quad.geometry.dispose();
+	}
+};
+
+// ===== the Golden Clouds: puffy clouds, cloud banks, floor fog, sea of clouds, throne room and God =====
+function makePuffTexture() {
+	const c = document.createElement("canvas");
+	c.width = c.height = 64;
+	const g = c.getContext("2d");
+	for (let i = 0; i < 9; i++) {
+		const x = 18 + Math.random() * 28, y = 18 + Math.random() * 28, r = 10 + Math.random() * 14;
+		const gr = g.createRadialGradient(x, y, 0, x, y, r);
+		gr.addColorStop(0, "rgba(255,255,255,.55)");
+		gr.addColorStop(1, "rgba(255,255,255,0)");
+		g.fillStyle = gr;
+		g.fillRect(0, 0, 64, 64);
+	}
+	const t = new CanvasTexture(c);
+	t.colorSpace = SRGBColorSpace;
+	return t;
+}
+var HeavenView = class {
+	constructor(level) {
+		this.group = new Group();
+		this.group.name = "heaven";
+		this.mats = [];
+		this.geos = [];
+		const regs = level.regions.filter((r) => r.cloudy);
+		if (!regs.length || GREYBOX_MODE) return;
+		const cs = level.cell, atlas = getTextures();
+		this.y = Math.min(...regs.map((r) => r.floor ?? 0));
+		const cloudMat = createRetroMaterial({ map: atlas.floor_cloud, roughness: 1, metalness: 0, bumpScale: .01, tint: [.92, .93, .97] });
+		this.mats.push(cloudMat);
+		const puffGeo = new IcosahedronGeometry(1, 2);
+		this.geos.push(puffGeo);
+		const puffs = [];
+		const puff = (x, y, z, r, sy = .75) => puffs.push({ x, y, z, r, sy });
+		let seed = 77;
+		const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+		// 1) walkable clouds: puffs around the rim and underneath, so slabs read as clouds
+		for (const cw of level.catwalks) {
+			if (cw.theme !== "cloud") continue;
+			const w = cw.x1 - cw.x0, d = cw.z1 - cw.z0;
+			const topAt = (x, z) => level.catwalkTopAt(cw, Math.min(cw.x1 - .01, Math.max(cw.x0 + .01, x)), Math.min(cw.z1 - .01, Math.max(cw.z0 + .01, z)), .1) ?? cw.y0;
+			const per = 2.2;
+			const edge = (x, z) => {
+				const r = 1.4 + rnd() * 1.1, t = topAt(x, z);
+				puff(x, t - r * .62, z, r);
+			};
+			for (let x = cw.x0; x <= cw.x1; x += per) { edge(x, cw.z0); edge(x, cw.z1); }
+			for (let z = cw.z0 + per; z < cw.z1; z += per) { edge(cw.x0, z); edge(cw.x1, z); }
+			for (let x = cw.x0 + 2; x < cw.x1 - 1; x += 3.5) for (let z = cw.z0 + 2; z < cw.z1 - 1; z += 3.5) {
+				const r = 2 + rnd() * 1.4;
+				puff(x + rnd() - .5, topAt(x, z) - cw.thickness - r * .45, z + rnd() - .5, r, .6);
+			}
+		}
+		// 2) cloud banks along the edges of the cloud plain (hide the level's edge)
+		for (let cz = 0; cz < level.size; cz++) for (let cx = 0; cx < level.size; cx++) {
+			const i = level.idx(cx, cz);
+			if (level.isSolid(cx, cz) || !regs.some((r) => r.id === level.regionOf[i])) continue;
+			const fy = level.floorY[i];
+			const narrow = (level.regionOf[i] || "").startsWith("passage");
+			for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+				if (!level.isSolid(cx + dx, cz + dz)) continue;
+				for (let k = 0; k < 2; k++) {
+					const along = (k + .5) / 2;
+					const ex = (cx + .5 + dx * .5) * cs + (dz ? (along - .5) * cs : 0), ez = (cz + .5 + dz * .5) * cs + (dx ? (along - .5) * cs : 0);
+					const r = narrow ? 1.2 + rnd() * .6 : 3.2 + rnd() * 2.4;
+					puff(ex + dx * r * .55, fy + r * .2, ez + dz * r * .55, r, .8);
+					if (!narrow && rnd() < .6) puff(ex + dx * r, fy + r * 1.1, ez + dz * r, r * .8, .8);
+				}
+			}
+		}
+		const mesh = new InstancedMesh(puffGeo, cloudMat, puffs.length);
+		const dummy = new Object3D();
+		puffs.forEach((p, k) => {
+			dummy.position.set(p.x, p.y, p.z);
+			dummy.rotation.set(0, rnd() * 6.28, 0);
+			dummy.scale.set(p.r * 1.25, p.r * p.sy, p.r * 1.1);
+			dummy.updateMatrix();
+			mesh.setMatrixAt(k, dummy.matrix);
+		});
+		mesh.instanceMatrix.needsUpdate = true;
+		mesh.computeBoundingSphere();
+		this.group.add(mesh);
+		// 3) low drifting cloud fog over the floor (soft puffs, see-through)
+		const fogPos = [], fogSeed = [];
+		for (const r of regs) {
+			const n = Math.round(r.w * r.h * .16);
+			for (let k = 0; k < n; k++) {
+				fogPos.push((r.x + rnd() * r.w) * cs, (r.floor ?? 0) + .2 + rnd() * 1.6, (r.z + rnd() * r.h) * cs);
+				fogSeed.push(rnd() * 100, 5 + rnd() * 7);
+			}
+		}
+		const fogGeo = new BufferGeometry();
+		fogGeo.setAttribute("position", new Float32BufferAttribute(fogPos, 3));
+		fogGeo.setAttribute("aSeed", new Float32BufferAttribute(fogSeed, 2));
+		this.puffTex = makePuffTexture();
+		const fogMat = new ShaderMaterial({
+			uniforms: { uTime: SHARED_UNIFORMS.uTime, tPuff: { value: this.puffTex }, uScale: { value: 300 } },
+			vertexShader: `attribute vec2 aSeed; uniform float uTime; uniform float uScale; varying float vA;
+void main() {
+  vec3 p = position + vec3(sin(uTime * .05 + aSeed.x) * 2.5, sin(uTime * .11 + aSeed.x * 1.7) * .15, cos(uTime * .04 + aSeed.x) * 2.5);
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  vA = clamp(-mv.z / 4.0, 0.0, 1.0);
+  gl_PointSize = clamp(aSeed.y * uScale / -mv.z, 2.0, 220.0);
+  gl_Position = projectionMatrix * mv;
+}`,
+			fragmentShader: `uniform sampler2D tPuff; varying float vA;
+void main() { vec4 t = texture2D(tPuff, gl_PointCoord); gl_FragColor = vec4(vec3(.9, .92, .97), t.a * .32 * vA); }`,
+			transparent: true,
+			depthWrite: false,
+			toneMapped: false
+		});
+		this.mats.push(fogMat);
+		this.fog = new Points(fogGeo, fogMat);
+		this.fog.frustumCulled = false;
+		this.geos.push(fogGeo);
+		this.group.add(this.fog);
+		// 4) a sea of clouds to the horizon, just below the plain (only shown when you are up high)
+		const seaTex = getTextures().floor_cloud.clone();
+		seaTex.wrapS = seaTex.wrapT = RepeatWrapping;
+		seaTex.repeat.set(140, 140);
+		seaTex.needsUpdate = true;
+		this.seaTex = seaTex;
+		const seaGeo = new CircleGeometry(2600, 48);
+		seaGeo.rotateX(-Math.PI / 2);
+		const seaMat = new MeshBasicMaterial({ map: seaTex, color: new Color(.95, .96, 1), fog: true });
+		this.sea = new Mesh(seaGeo, seaMat);
+		const cx0 = regs.reduce((a, r) => a + (r.x + r.w / 2) * cs, 0) / regs.length, cz0 = regs.reduce((a, r) => a + (r.z + r.h / 2) * cs, 0) / regs.length;
+		this.sea.position.set(cx0, this.y - 3, cz0);
+		this.sea.renderOrder = -50;
+		this.mats.push(seaMat);
+		this.geos.push(seaGeo);
+		this.group.add(this.sea);
+		// 5) the throne room: golden pillars, the throne, and God
+		const tr = level.regions.find((r) => r.throne);
+		if (tr) this._throne(level, tr);
+	}
+	_throne(level, r) {
+		const cs = level.cell, y = r.floor ?? 0;
+		const gold = createRetroMaterial({ map: getTextures().wall_gold, roughness: .3, metalness: .85, bumpScale: .02, tint: [.9, .8, .64] });
+		const robe = createRetroMaterial({ map: getTextures().floor_cloud, roughness: .9, metalness: 0, tint: [1.15, 1.12, 1.05], rim: .25 });
+		const skin = createRetroMaterial({ map: getTextures().floor_cloud, roughness: .8, metalness: 0, tint: [1.05, .82, .66], rim: .2 });
+		const hair = createRetroMaterial({ map: getTextures().floor_cloud, roughness: .9, metalness: 0, tint: [1.2, 1.2, 1.2], rim: .3 });
+		this.mats.push(gold, robe, skin, hair);
+		const add = (geo, mat, x, yy, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
+			const m = new Mesh(geo, mat);
+			m.position.set(x, yy, z);
+			m.rotation.set(rx, ry, rz);
+			m.scale.set(sx, sy, sz);
+			this.group.add(m);
+			this.geos.push(geo);
+			return m;
+		};
+		// two rows of golden pillars along the hall
+		for (const px of [r.x + 1.1, r.x + r.w - 1.1]) for (let pz = r.z + 3; pz < r.z + r.h - .5; pz += 2) {
+			const X = px * cs, Z = pz * cs;
+			add(new CylinderGeometry(.75, .85, 16, 14, 8), gold, X, y + 8, Z);
+			add(new BoxGeometry(2.2, .6, 2.2), gold, X, y + 16.2, Z);
+			add(new BoxGeometry(2.2, .5, 2.2), gold, X, y + .25, Z);
+		}
+		// God on a throne of gold, at the far (north) end, facing the hall
+		const GX = (r.x + r.w / 2) * cs, GZ = (r.z + 1.7) * cs;
+		this.godPos = new Vector3(GX, y, GZ);
+		add(new BoxGeometry(12, 1, 7), gold, GX, y + .5, GZ - .5);
+		add(new BoxGeometry(9, 1, 5.5), gold, GX, y + 1.5, GZ - .8);
+		add(new BoxGeometry(5.2, 1.2, 3.6), gold, GX, y + 3.4, GZ - .6);
+		add(new BoxGeometry(5.6, 9, 1), gold, GX, y + 7, GZ - 2.6);
+		for (const sx of [-1, 1]) add(new BoxGeometry(.8, 1.6, 3.4), gold, GX + sx * 2.6, y + 4.6, GZ - .6);
+		for (let k = 0; k < 15; k++) {
+			const a = (k / 14 - .5) * Math.PI * 1.1;
+			add(new ConeGeometry(.35, 4.5, 6), gold, GX + Math.sin(a) * 3.6, y + 11 + Math.cos(a) * 3.6, GZ - 2.75, 0, 0, -a);
+		}
+		// the seated figure (about twice human size): robes, hands on the armrests, white hair and beard, a halo
+		const lathe = (pts) => new LatheGeometry(pts.map(([a, b]) => new Vector2(a, b)), 16);
+		add(lathe([[0, 0], [1.9, 0], [1.75, 1.2], [1.25, 2.6], [1.05, 4.2], [.75, 5.3], [0, 5.5]]), robe, GX, y + 4, GZ - 1.1);
+		add(new BoxGeometry(3.2, 1.2, 3.2), robe, GX, y + 4.3, GZ + .4);
+		for (const sx of [-1, 1]) {
+			add(new CylinderGeometry(.45, .55, 3.2, 10), robe, GX + sx * .8, y + 2.5, GZ + 1.8);
+			add(new SphereGeometry(.42, 10, 8), skin, GX + sx * .8, y + .95, GZ + 2.1, 0, 0, 0, 1, .6, 1.4);
+			add(new CylinderGeometry(.42, .5, 2.6, 10), robe, GX + sx * 1.9, y + 7.2, GZ - .5, .35, 0, sx * .45);
+			add(new CylinderGeometry(.38, .42, 2.2, 10), robe, GX + sx * 2.5, y + 5.6, GZ + .4, -1.2, 0, 0);
+			add(new SphereGeometry(.42, 10, 8), skin, GX + sx * 2.5, y + 5.2, GZ + 1.6);
+		}
+		add(new SphereGeometry(1.05, 16, 12), skin, GX, y + 10.3, GZ - .9, 0, 0, 0, .95, 1.1, 1);
+		add(new SphereGeometry(1.1, 16, 12), hair, GX, y + 10.6, GZ - 1.2, 0, 0, 0, 1, 1.05, .95);
+		add(new ConeGeometry(.95, 2.8, 14), hair, GX, y + 8.6, GZ - .35, Math.PI + .15, 0, 0);
+		for (const sx of [-1, 1]) add(new SphereGeometry(.13, 8, 6), new MeshBasicMaterial({ color: new Color(.55, .75, 1).multiplyScalar(1.6) }), GX + sx * .36, y + 10.45, GZ + .05);
+		const halo = add(new TorusGeometry(1.8, .16, 8, 32), new MeshBasicMaterial({ color: new Color(1, .86, .45).multiplyScalar(1.5) }), GX, y + 11.2, GZ - 1.9);
+		this.halo = halo;
+		const glowMat = new SpriteMaterial({ map: getTextures().glow, color: new Color(1, .9, .6), blending: 2, depthWrite: false, transparent: true, opacity: .35 });
+		const glow = new Sprite(glowMat);
+		glow.scale.set(11, 11, 1);
+		glow.position.set(GX, y + 9, GZ - 1.5);
+		this.group.add(glow);
+		this.mats.push(glowMat);
+	}
+	update(time, camY) {
+		if (this.sea) this.sea.visible = camY > this.y - 12;
+		if (this.seaTex) this.seaTex.offset.set(time * .002, time * .0013);
+		if (this.halo) this.halo.rotation.z = Math.sin(time * .5) * .05;
+	}
+	dispose() {
+		for (const g of this.geos) g.dispose();
+		for (const m of this.mats) m.dispose();
+		this.puffTex?.dispose();
+		this.seaTex?.dispose();
 	}
 };
 
@@ -5707,6 +5967,51 @@ var PickupView = class {
 				});
 			}
 			g.add(this._glow(new Color(1, .7, .2), 1.5, .55));
+		} else if (item.level === 5 || item.y < -50) {
+			// the skull key: a bone shaft with a grinning skull for a bow
+			const bone = [.86, .8, .66], dark = [.12, .05, .04];
+			const skull = new Mesh(new SphereGeometry(.2, 12, 10), mat(bone, { roughness: .6, emissive: .2 }));
+			skull.scale.set(1, 1.05, 1.1);
+			skull.position.y = .3;
+			g.add(skull);
+			box(.22, .09, .18, bone, 0, .14, .04, { roughness: .6, emissive: .2 });
+			for (const sx of [-1, 1]) {
+				const eye = new Mesh(new SphereGeometry(.05, 8, 6), mat(dark, { emissive: 0 }));
+				eye.position.set(sx * .075, .32, .17);
+				g.add(eye);
+			}
+			for (let k = -2; k <= 2; k++) box(.025, .04, .02, [.95, .92, .82], k * .04, .1, .13, { emissive: .2 });
+			box(.06, .55, .06, bone, 0, -.2, 0, { roughness: .6, emissive: .2 });
+			box(.16, .07, .06, bone, .08, -.42, 0, { emissive: .2 });
+			box(.12, .07, .06, bone, .06, -.3, 0, { emissive: .2 });
+			g.scale.setScalar(2.6);
+			g.add(this._glow(new Color(1, .25, .1), 1.2, .8));
+			const beacon = this._glow(new Color(1, .2, .05), 1, .35);
+			beacon.scale.set(.35, 3, 1);
+			beacon.position.y = 1.2;
+			g.add(beacon);
+		} else if (item.level === 4 || item.y > 50) {
+			// the large golden key of Heaven: ornate bow, long shaft, big bit
+			const goldOpts = { metalness: .95, roughness: .15, emissive: .55 };
+			const G = [.98, .8, .32];
+			const ring = new Mesh(new TorusGeometry(.13, .035, 8, 18), mat(G, goldOpts));
+			ring.position.y = .28;
+			g.add(ring);
+			for (const a of [0, Math.PI / 2]) {
+				const cr = new Mesh(new TorusGeometry(.06, .02, 6, 12), mat(G, goldOpts));
+				cr.position.set(Math.cos(a) * .13, .28 + Math.sin(a) * .13, 0);
+				g.add(cr);
+			}
+			box(.05, .5, .05, G, 0, -.06, 0, goldOpts);
+			box(.16, .06, .05, G, .08, -.26, 0, goldOpts);
+			box(.12, .06, .05, G, .06, -.15, 0, goldOpts);
+			box(.07, .08, .05, G, .02, -.33, 0, goldOpts);
+			g.scale.setScalar(3.2);
+			g.add(this._glow(new Color(1, .88, .4), 1.2, .9));
+			const beacon = this._glow(new Color(1, .85, .3), 1, .35);
+			beacon.scale.set(.3, 3, 1);
+			beacon.position.y = 1;
+			g.add(beacon);
 		} else {
 			const goldOpts = {
 				metalness: .92,
@@ -6486,6 +6791,8 @@ function catwalkOffsetX(level, cw) {
 }
 function buildLevelMesh(level, field) {
 	const atlas = getTextures();
+	// cloud regions have no visible walls: their edges are hidden by cloud banks (HeavenView)
+	const cloudyIds = new Set(level.regions.filter((r) => r.cloudy).map((r) => r.id));
 	const buckets = /* @__PURE__ */ new Map();
 	const CHUNK = 24;
 	const getBucket = (key, wx, wz) => {
@@ -7527,6 +7834,8 @@ function buildLevelMesh(level, field) {
 				if (!forest.islandOf.has(level.idx(nxCell, nzCell))) forest.edges.push({ x: sx, z: sz, tx: Math.sign(ux), tz: Math.sign(uz), nx: dx, nz: dz, y0: curFloorMin, y1: wallTop });
 				continue;
 			}
+			// cloud regions: no walls at all against solid cells (cloud banks hide the edge)
+			if (level.isSolid(nxCell, nzCell) && cloudyIds.has(level.regionOf[i])) continue;
 			if (level.isSolid(nxCell, nzCell)) {
 				const yStart = curFloorMin;
 				const h = wallTop - yStart;
@@ -7539,7 +7848,7 @@ function buildLevelMesh(level, field) {
 					], midX, midZ, (x, y, z) => [(x * Math.abs(nz) + z * Math.abs(nx)) / uvScale, y / uvScale]);
 				}
 				// battlements on outdoor walls, but not on the towers' low sky-bridge parapets
-				if (isOut && !(level.regionOf[i] || "").includes("tw_bridge_")) {
+				if (isOut && !(level.regionOf[i] || "").includes("tw_bridge_") && theme !== "gold") {
 					const merlonW = dx !== 0 ? .65 : 1.55;
 					const merlonD = dz !== 0 ? .65 : 1.55;
 					const mxBase = dx !== 0 ? edgeX + dx * .3 : wx + cs * .5;
@@ -7568,7 +7877,7 @@ function buildLevelMesh(level, field) {
 					nz
 				], midX, midZ, (x, y, z) => [(x * Math.abs(nz) + z * Math.abs(nx)) / uvScale, y / uvScale]);
 				// battlements on outdoor walls, but not on the towers' low sky-bridge parapets
-				if (isOut && !(level.regionOf[i] || "").includes("tw_bridge_")) {
+				if (isOut && !(level.regionOf[i] || "").includes("tw_bridge_") && theme !== "gold") {
 					const merlonW = dx !== 0 ? .65 : 1.55;
 					const merlonD = dz !== 0 ? .65 : 1.55;
 					const mxBase = dx !== 0 ? edgeX + dx * .3 : wx + cs * .5;
@@ -8505,7 +8814,83 @@ var PropsView = class {
 		const gates = this.level.gates || [{ ...this.level.exit, final: true, unlocked: false, open: 0, standalone: true }];
 		for (const g of gates) this._door(g);
 	}
+	/** Golden double gate (tower exit) or the huge golden gate of Heaven: two ornate leaves that swing inward. */
+	_goldGate(g) {
+		const cs = CELL_SIZE, huge = g.style === "goldHuge";
+		const ex = g.x, ez = g.z - .15 * cs + .14, baseY = g.y;
+		const rotY = Math.atan2(g.nx, g.nz), tx = g.nz, tz = -g.nx;
+		const gold = createRetroMaterial({ map: getTextures().wall_gold, roughness: .25, metalness: .9, bumpScale: .02, tint: [.9, .78, .6] });
+		const LH = huge ? 11 : 4.5, LW = cs / 2 - .06;
+		const leaves = [];
+		const part = (grp, geo, x, y, z, rx = 0, ry = 0, rz = 0) => {
+			const m = new Mesh(geo, gold);
+			m.position.set(x, y, z);
+			m.rotation.set(rx, ry, rz);
+			grp.add(m);
+		};
+		for (const side of [-1, 1]) {
+			const pivot = new Group();
+			pivot.position.set(ex + tx * side * cs / 2, baseY, ez + tz * side * cs / 2);
+			pivot.rotation.y = rotY;
+			const s = -side; // the leaf reaches from its hinge toward the middle
+			const bar = huge ? .14 : .08;
+			part(pivot, new BoxGeometry(LW, bar * 2, bar * 2), s * LW / 2, .15, 0);
+			part(pivot, new BoxGeometry(LW, bar * 2, bar * 2), s * LW / 2, LH, 0);
+			part(pivot, new BoxGeometry(LW, bar * 1.6, bar * 1.6), s * LW / 2, LH * .55, 0);
+			part(pivot, new BoxGeometry(bar * 2.4, LH, bar * 2.4), 0, LH / 2, 0);
+			part(pivot, new BoxGeometry(bar * 2, LH, bar * 2), s * LW, LH / 2, 0);
+			const nb = huge ? 7 : 6;
+			for (let k = 1; k < nb; k++) {
+				const x = s * LW * k / nb;
+				part(pivot, new CylinderGeometry(bar * .55, bar * .55, LH, 6), x, LH / 2, 0);
+				part(pivot, new ConeGeometry(bar * 1.3, bar * 6, 6), x, LH + bar * 3.5, 0);
+			}
+			// scrollwork rings across the middle rail
+			for (let k = 0; k < 3; k++) part(pivot, new TorusGeometry(LW / 8, bar * .45, 6, 14), s * LW * (k + .5) / 3, LH * .55 + LW / 8 + bar, 0);
+			if (huge) part(pivot, new TorusGeometry(LW * .32, bar * .6, 8, 24), s * LW / 2, LH * .8, 0);
+			this.group.add(pivot);
+			leaves.push({ pivot, side, rotY });
+		}
+		// frame: golden pillars and a lintel (the huge gate stands in a tall golden wall with an arch and sunburst)
+		const P = huge ? 1.3 : .55, PH = huge ? 15 : 5.2;
+		for (const side of [-1, 1]) {
+			const m = new Mesh(new BoxGeometry(P, PH, P * 1.4), gold);
+			m.position.set(ex + tx * side * (cs / 2 + P / 2), baseY + PH / 2, ez + tz * side * (cs / 2 + P / 2));
+			m.rotation.y = rotY;
+			this.group.add(m);
+		}
+		const lin = new Mesh(new BoxGeometry(cs + P * 2, huge ? 1.4 : .6, P * 1.4), gold);
+		lin.position.set(ex, baseY + PH - (huge ? .7 : .3), ez);
+		lin.rotation.y = rotY;
+		this.group.add(lin);
+		if (huge) {
+			for (const side of [-1, 1]) {
+				const wl = new Mesh(new BoxGeometry(9.5, 13, 1.2), gold);
+				wl.position.set(ex + tx * side * (cs / 2 + P + 4.75), baseY + 6.5, ez + tz * side * (cs / 2 + P + 4.75));
+				wl.rotation.y = rotY;
+				this.group.add(wl);
+			}
+			const arch = new Mesh(new TorusGeometry(cs / 2 + P, .7, 8, 24, Math.PI), gold);
+			arch.position.set(ex, baseY + PH, ez);
+			arch.rotation.y = rotY;
+			this.group.add(arch);
+			for (let k = 0; k < 11; k++) {
+				const a = (k / 10 - .5) * Math.PI * .9;
+				const ray = new Mesh(new ConeGeometry(.3, 4, 6), gold);
+				ray.position.set(ex + tx * Math.sin(a) * (cs / 2 + P + 2.2), baseY + PH + Math.cos(a) * (cs / 2 + P + 2.2), ez + tz * Math.sin(a) * (cs / 2 + P + 2.2));
+				ray.rotation.set(0, rotY, 0);
+				ray.rotateZ(-a);
+				this.group.add(ray);
+			}
+			const glow = new Sprite(new SpriteMaterial({ map: getTextures().glow, color: new Color(1, .85, .4), blending: 2, depthWrite: false, transparent: true, opacity: .3 }));
+			glow.scale.set(10, 10, 1);
+			glow.position.set(ex, baseY + PH, ez);
+			this.group.add(glow);
+		}
+		this.doors.push({ gate: g, leaves, lamp: null });
+	}
 	_door(g) {
+		if (g.style === "gold" || g.style === "goldHuge") return this._goldGate(g);
 		const cs = CELL_SIZE;
 		// doors into a passage stand right in the wall opening and fill its whole width
 		const passage = !g.final;
@@ -8945,6 +9330,13 @@ var PropsView = class {
 			f.glow.scale.setScalar((f.brazier ? 4 : 2.9) + .45 * flicker);
 		}
 		for (const d of this.doors) {
+			if (d.leaves) {
+				// golden gates swing inward on their hinges
+				const o = Math.min(1, Math.max(0, d.gate.open || 0));
+				const e = o * o * (3 - 2 * o);
+				for (const l of d.leaves) l.pivot.rotation.y = l.rotY + l.side * e * 1.45;
+				continue;
+			}
 			const g = d.gate, un = g.unlocked;
 			d.lamp.material.color.setRGB(un ? .2 : 1, un ? 1 : .1, un ? .3 : .05);
 			d.lamp.material.opacity = (un ? .9 : .45) + .25 * Math.sin(time * (un ? 6 : 2));
@@ -10046,6 +10438,12 @@ var GameRenderer = class {
 		this.grates = buildCeilingGrates(world.level);
 		this.lights.grates = this.grates.grates;
 		this.scene.add(this.grates.group);
+		if (this.heaven) {
+			this.scene.remove(this.heaven.group);
+			this.heaven.dispose();
+		}
+		this.heaven = new HeavenView(world.level);
+		this.scene.add(this.heaven.group);
 	}
 	_bind() {
 		const bus = this.world.bus;
@@ -10299,9 +10697,18 @@ var GameRenderer = class {
 		// the Moon Tower is one huge open space: thin the fog so you can see across it and up to the top
 		if (world.level.inTowerArea(player.x, player.z) && !GREYBOX_MODE) fog.density = Math.min(fog.density, .0085);
 		fog.density *= FOG_AMOUNT; // fog setting in config.js (0 = no fog)
+		// the Golden Clouds: blend to day + sun, and a soft white cloud haze (asked for there, despite fog being off)
+		const dayT = world.levelIndex === 4 ? 1 : 0;
+		this.dayBlend = (this.dayBlend ?? 0) + (dayT - (this.dayBlend ?? 0)) * Math.min(1, dt * 1.5);
+		this.skybox.uniforms && (this.skybox.uniforms.uDay.value = this.dayBlend);
+		this.lights.day = this.dayBlend;
+		if (this.dayBlend > .01 && !GREYBOX_MODE) {
+			fog.color.setRGB(.86, .9, .97);
+			fog.density = Math.max(fog.density, .0055 * this.dayBlend);
+		}
 		// the forest is a touch brighter than the castle (more exposure, lighter mist)
 		// overall brightness: base exposure raised for the whole game, times the BRIGHTNESS setting
-		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : 1.45) * BASE_BRIGHTNESS + world.slowMoStrength * .08) * this.brightness;
+		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : 1.45) * BASE_BRIGHTNESS * (1 - .42 * (this.dayBlend || 0)) + world.slowMoStrength * .08) * this.brightness;
 		const deadDrop = player.alive ? 0 : Math.min(1, player.deathT * 1.5);
 		this.dip *= Math.max(0, 1 - 7 * simDt);
 		cam.rotation.order = "YXZ";
@@ -10347,6 +10754,7 @@ var GameRenderer = class {
 		this.viewmodel.setLight(this.playerLight);
 		this.viewmodel.update(simDt, world.weapon, player, this.simElapsed, lookYaw, lookPitch, world.exec, world.harpoon, world.sword);
 		this.propViews.update(world.props.list);
+		this.heaven?.update(this.simElapsed, cam.position.y);
 		this.renderer.clear();
 		this.renderer.render(this.scene, cam);
 		this.renderer.clearDepth();

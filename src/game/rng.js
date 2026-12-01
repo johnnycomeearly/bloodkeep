@@ -736,6 +736,8 @@ function tryStitch(seed) {
 			tower: n === 3,
 			heaven: n === 4,
 			hell: n === 5,
+			throne: L.gen.throne ? { x: L.gen.throne.x + mx, z: L.gen.throne.z + mz, y: L.gen.throne.y } : null,
+			arena: L.gen.arena ? { x: L.gen.arena.x + mx, z: L.gen.arena.z + mz, y: L.gen.arena.y } : null,
 			offset: { dx, dz },
 			// later levels: start in line with the passage that leads in, so walking straight back finds it
 			start: { ...L.playerStart, x: n === 1 ? L.playerStart.x + mx : (startColOf(L) + .5) * cs + mx, z: L.playerStart.z + mz },
