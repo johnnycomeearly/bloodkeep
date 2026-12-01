@@ -442,10 +442,14 @@ var Level = class {
 		}
 		// hanging lanterns (tower landings): a light with no stand, nothing to bump into
 		for (const ln of g.lanterns || []) this.torches.push({ x: ln.x, y: ln.y, z: ln.z, nx: 0, nz: 0, color: [1, .7, .38], intensity: 1, lantern: true, baseY: ln.y - 3.1 });
+		// hell: the orange glow rising off the lava (a light with nothing drawn)
+		for (const gl of g.glows || []) this.torches.push({ x: gl.x, y: gl.y, z: gl.z, nx: 0, nz: 0, color: [1, .36, .06], intensity: 3.2, lantern: true, glow: true, baseY: gl.y - 3.1 });
 		for (const p of g.props) this.props.push({ kind: p.kind, x: p.cx * cs, z: p.cz * cs, y: this.floorAt(p.cx * cs, p.cz * cs), rot: p.rot, solid: p.solid, w: p.w, d: p.d });
 		for (const e of g.spawns) this.enemySpawns.push({ type: e.type, x: e.cx * cs, y: e.y, z: e.cz * cs, yaw: e.yaw });
 		for (const k of g.pickups) this.pickupSpawns.push({ kind: k.kind, x: k.cx * cs, y: k.y, z: k.cz * cs });
 		if (this.index === 1) this._bloodPits(new Rng((this.seed ^ 0x5bd1e995) >>> 0 || 7));
+		// hell: lava pits (no spikes or skeletons; burns like the blood pits drown)
+		if (this.index === 5) for (const r of this.regions) if (r.lava) this.bloodPits.push({ x0: r.x * this.cell, z0: r.z * this.cell, x1: (r.x + r.w) * this.cell, z1: (r.z + r.h) * this.cell, y: (r.floor ?? 0) - 1.6, region: r.id, lava: true });
 	}
 	/**
 	* Castle only: every pit is filled with blood (1.6 m below the rim) with iron spikes poking out of it,

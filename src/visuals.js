@@ -811,6 +811,46 @@ function makeGoldCanvas(seed, panels) {
 		return [236 * v, 180 * v, 72 * v];
 	});
 }
+/** Hell rock: black basalt with glowing orange cracks (the cracks glow through the material's emissive term). */
+function makeHellRockCanvas(seed, crackAmt) {
+	return makeCanvas(128, 128, (x, y) => {
+		const n = fbm$1(x, y, 128, seed, 5, 4), v = fbm$1(x * .6, y * .6, 128, seed + 3, 3, 3);
+		// only a few cracks: a crack line exists only where a second, sparse mask allows it
+		const mask = fbm$1(x * .5 + 40, y * .5 + 9, 128, seed + 5, 2, 2) > .58;
+		const crack = mask && Math.abs(v - .5) < .012 * crackAmt;
+		if (crack) return [235, 64 + n * 40, 12];
+		const near = mask && Math.abs(v - .5) < .035 * crackAmt;
+		const c = scaleRgb([92, 70, 62], .55 + n * .75);
+		return near ? [c[0] + 26, c[1] + 4, c[2]] : c;
+	});
+}
+/** Lava: bright molten orange with darker crusted rafts. */
+function makeLavaCanvas(seed) {
+	return makeCanvas(128, 128, (x, y) => {
+		const n = fbm$1(x, y, 128, seed, 4, 4), c = fbm$1(x * 1.6, y * 1.6, 128, seed + 7, 6, 3);
+		const crust = c > .62 ? Math.min(1, (c - .62) * 5) : 0;
+		const hot = [255, 80 + n * 90, 10 + n * 25];
+		return [hot[0] * (1 - crust * .8) + 40 * crust, hot[1] * (1 - crust * .85) + 18 * crust, hot[2] * (1 - crust) + 10 * crust];
+	});
+}
+/** The flesh door: patches of human skin of different shades sewn together with dark thread. */
+function makeFleshDoorCanvas(seed) {
+	return makeCanvas(128, 192, (x, y) => {
+		const cell = Math.floor(x / 32 + Math.floor(y / 40) * .5), row = Math.floor(y / 40);
+		const h = hash2D(cell, row, seed);
+		const base = [[214, 160, 136], [190, 132, 112], [226, 178, 150], [170, 112, 96]][Math.floor(h * 4)];
+		let c = scaleRgb(base, .78 + fbm$1(x, y, 128, seed + 2, 6, 3) * .35);
+		const sx = (x + Math.floor(y / 40) * 16) % 32, sy = y % 40;
+		const seamX = sx < 2 || sx > 30, seamY = sy < 2 || sy > 38;
+		if (seamX || seamY) {
+			c = scaleRgb(c, .55);
+			const along = seamX ? y : x;
+			if (along % 6 < 2) c = [40, 20, 18];
+		}
+		if (fbm$1(x, y, 128, seed + 9, 3, 3) > .68) c = [c[0] * .8, c[1] * .45, c[2] * .45];
+		return c;
+	});
+}
 function makeCanopyCanvas(seed) {
 	return makeCanvas(128, 128, (x, y) => {
 		const n = fbm$1(x, y, 128, seed, 5, 4);
@@ -1267,6 +1307,13 @@ var GREY_SWATCHES = {
 	wall_forest: 0x6a4e34,
 	floor_forest: 0x4a4a2c,
 	floor_cloud: 0xe8ecf6,
+	floor_hell: 0x3a2c28,
+	wall_hell: 0x3a2c28,
+	ceil_hell: 0x2a201e,
+	floor_rock: 0x3a2c28,
+	wall_rock: 0x3a2c28,
+	lava: 0xff7a1a,
+	flesh_door: 0xc89078,
 	wall_cloud: 0xe8ecf6,
 	ceil_cloud: 0xe8ecf6,
 	floor_gold: 0xd8a848,
@@ -1437,6 +1484,13 @@ function getTextures() {
 		wall_forest: toTexture(makeBarkCanvas(31, [86, 62, 40])),
 		floor_forest: toTexture(makeForestFloorCanvas(32)),
 		floor_cloud: toTexture(makeCloudCanvas(41)),
+		floor_hell: toTexture(makeHellRockCanvas(71, 1)),
+		wall_hell: toTexture(makeHellRockCanvas(72, 0)),
+		ceil_hell: toTexture(makeHellRockCanvas(73, 0)),
+		floor_rock: toTexture(makeHellRockCanvas(74, .8)),
+		wall_rock: toTexture(makeHellRockCanvas(75, 0)),
+		lava: toTexture(makeLavaCanvas(76), { nearest: true }),
+		flesh_door: toTexture(makeFleshDoorCanvas(77)),
 		angel_skin: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([236, 212, 192], .9 + fbm$1(x, y, 64, 51, 4, 3) * .18))),
 		angel_robe: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([238, 238, 246], .78 + .16 * Math.sin(x * .45 + fbm$1(x, y, 64, 52, 3, 3) * 4) * .5 + fbm$1(x, y, 64, 53, 6, 3) * .16))),
 		angel_hair: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([228, 182, 84], .7 + .3 * Math.abs(Math.sin(x * .9 + fbm$1(x, y, 64, 54, 3, 3) * 6))))),
@@ -8243,6 +8297,7 @@ function buildLevelMesh(level, field) {
 		if (!lmat) {
 			lmat = createRetroMaterial({
 				map: tex,
+				emissive: /^floor_(hell|rock)$/.test(key) ? .45 : 0,
 				roughness: isIron ? .42 : isWood ? .76 : isFloor ? .78 : isWall ? .86 : .9,
 				metalness: isIron ? .72 : isWood ? .06 : isFloor ? .08 : .04,
 				bumpScale: isWall ? .045 : isFloor || isWood ? .035 : .025
@@ -8929,6 +8984,7 @@ var PropsView = class {
 	_torches() {
 		const atlas = getTextures();
 		this.level.torches.forEach((t, idx) => {
+			if (t.glow) return;
 			const maxC = Math.max(.01, ...t.color);
 			const tcol = torchColorOf(t);
 			const col = new Color(tcol[0], tcol[1], tcol[2]);
@@ -9190,8 +9246,9 @@ var PropsView = class {
 			baseY + 2,
 			exit.z + exit.nz * 1.8
 		];
+		const flesh = g.style === "flesh";
 		const doorMat = createRetroMaterial({
-			map: getTextures().door,
+			map: flesh ? getTextures().flesh_door : getTextures().door,
 			roughness: .62,
 			metalness: .32,
 			bumpScale: .04
@@ -9216,9 +9273,27 @@ var PropsView = class {
 			.72,
 			.72
 		] };
-		const jambL = this.box(jw, 4.8, .55, "wall_blood", fx - tx * jo, baseY + 2.4, fz - tz * jo, sample, tint);
-		const jambR = this.box(jw, 4.8, .55, "wall_blood", fx + tx * jo, baseY + 2.4, fz + tz * jo, sample, tint);
-		const lintel = this.box(passage ? cs : 4, passage ? .8 : .65, .6, "wall_blood", fx, baseY + (passage ? 4.6 : 4.7), fz, sample, tint);
+		const frameTex = flesh ? "bone" : "wall_blood";
+		const jambL = this.box(jw, 4.8, .55, frameTex, fx - tx * jo, baseY + 2.4, fz - tz * jo, sample, tint);
+		const jambR = this.box(jw, 4.8, .55, frameTex, fx + tx * jo, baseY + 2.4, fz + tz * jo, sample, tint);
+		const lintel = this.box(passage ? cs : 4, passage ? .8 : .65, .6, frameTex, fx, baseY + (passage ? 4.6 : 4.7), fz, sample, tint);
+		if (flesh) {
+			// a frame of ribs and skulls around the flesh door
+			for (let k = 0; k < 6; k++) {
+				const y = baseY + .5 + k * .75;
+				for (const side of [-1, 1]) {
+					const rib = new Mesh(new TorusGeometry(.42, .06, 5, 10, Math.PI), this.mat("bone", sample, {}));
+					rib.position.set(fx + tx * side * (jo + .35), y, fz + tz * side * (jo + .35));
+					rib.rotation.set(0, rotY + Math.PI / 2, side * Math.PI / 2);
+					this.group.add(rib);
+				}
+			}
+			for (const side of [-1, 0, 1]) {
+				const sk = new Mesh(new SphereGeometry(.32, 10, 8), this.mat("bone", sample, {}));
+				sk.position.set(fx + tx * side * 1.4, baseY + 5.25, fz + tz * side * 1.4);
+				this.group.add(sk);
+			}
+		}
 		jambL.rotation.y = rotY;
 		jambR.rotation.y = rotY;
 		lintel.rotation.y = rotY;
@@ -9311,6 +9386,20 @@ var PropsView = class {
 			const geo = new PlaneGeometry(w, d, Math.max(1, Math.ceil(w / .9)), Math.max(1, Math.ceil(d / .9)));
 			const uv = geo.attributes.uv;
 			for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 2.5, uv.getY(i) * d / 2.5);
+			if (b.lava) {
+				// molten lava: glows on its own (brighter than white so the glow pass catches it) and slowly flows
+				if (!this.lavaTex) {
+					this.lavaTex = tex.lava.clone();
+					this.lavaTex.wrapS = this.lavaTex.wrapT = RepeatWrapping;
+					this.lavaTex.needsUpdate = true;
+					this.lavaMat = new MeshBasicMaterial({ map: this.lavaTex, color: new Color(1.25, .9, .7), fog: true });
+				}
+				const lava = new Mesh(geo, this.lavaMat);
+				lava.rotation.x = -Math.PI / 2;
+				lava.position.set((b.x0 + b.x1) / 2, b.y + .5, (b.z0 + b.z1) / 2);
+				this.group.add(lava);
+				continue;
+			}
 			const pool = new Mesh(geo, bloodMat);
 			pool.rotation.x = -Math.PI / 2;
 			pool.position.set((b.x0 + b.x1) / 2, b.y, (b.z0 + b.z1) / 2);
@@ -9605,6 +9694,7 @@ var PropsView = class {
 		}
 	}
 	update(time, px, pz, range) {
+		if (this.lavaTex) this.lavaTex.offset.set(time * .012, time * .007);
 		for (const f of this.flames) {
 			const near = Math.hypot(f.flame.position.x - px, f.flame.position.z - pz) < range;
 			f.flame.visible = near;
@@ -10743,6 +10833,7 @@ var GameRenderer = class {
 			this.unsubs.push(bus.on(evt, fn));
 		};
 		on("level:loaded", () => this._rebuildLevel());
+		on("lava:burn", ({ x, y, z }) => this.lights.flash(x, y + 1, z, 1, .45, .08, 50, 14, .5));
 		on("cutscene:fire", ({ x, y, z }) => this.lights.flash(x + (Math.random() - .5) * 6, y + 1.5, z + (Math.random() - .5) * 6, 1, .25, .05, 60, 18, .35));
 		on("prop:spawn", (p) => this.propViews.add(p));
 		on("prop:remove", (id) => this.propViews.remove(id));
@@ -11002,7 +11093,9 @@ var GameRenderer = class {
 		}
 		// the forest is a touch brighter than the castle (more exposure, lighter mist)
 		// overall brightness: base exposure raised for the whole game, times the BRIGHTNESS setting
-		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : 1.45) * BASE_BRIGHTNESS * (1 - .42 * (this.dayBlend || 0)) + world.slowMoStrength * .08) * this.brightness;
+		// hell is lit only by fire and lava: open the exposure up there so the rock still reads
+		const hellLift = world.levelIndex === 5 ? 1.55 : 1;
+		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : 1.45) * BASE_BRIGHTNESS * hellLift * (1 - .42 * (this.dayBlend || 0)) + world.slowMoStrength * .08) * this.brightness;
 		const deadDrop = player.alive ? 0 : Math.min(1, player.deathT * 1.5);
 		this.dip *= Math.max(0, 1 - 7 * simDt);
 		cam.rotation.order = "YXZ";

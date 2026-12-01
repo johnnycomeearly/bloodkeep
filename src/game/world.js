@@ -106,7 +106,12 @@ var GameWorld = class {
 		this.bus.on("player:pitfall", (ev) => {
 			if (!this.player.alive || this.state !== "playing") return;
 			// a splash where you went into the blood
-			if (ev && ev.bloodY !== null && ev.bloodY !== undefined) this.particles.blood(ev.fromX, ev.bloodY + .1, ev.fromZ, 0, 3.2, 0, 26, 3.6, 1.6);
+			const lavaPit = ev && this.level.bloodPits.find((b) => b.lava && ev.fromX >= b.x0 && ev.fromX <= b.x1 && ev.fromZ >= b.z0 && ev.fromZ <= b.z1);
+			if (lavaPit) {
+				// into the lava: a burst of fire and sparks instead of blood
+				this.particles.sparks(ev.fromX, lavaPit.y + .6, ev.fromZ, 0, 1, 0, 40);
+				this.bus.emit("lava:burn", { x: ev.fromX, y: lavaPit.y, z: ev.fromZ });
+			} else if (ev && ev.bloodY !== null && ev.bloodY !== undefined) this.particles.blood(ev.fromX, ev.bloodY + .1, ev.fromZ, 0, 3.2, 0, 26, 3.6, 1.6);
 			if (!this.godMode) this.player.health = Math.max(1, this.player.health - 12);
 			this.bus.emit("player:hurt", {
 				dmg: 12,

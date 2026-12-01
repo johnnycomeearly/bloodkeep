@@ -945,23 +945,62 @@ function generateHeaven(rng) {
 }
 
 // =====================================================================================
-// LEVEL 5: HELL (placeholder layout, replaced by the full hell level)
+// LEVEL 5: HELL — the player lands in a cave of black basalt veined with glowing cracks. An ash plain
+// leads to a river of lava crossed by one narrow rock bridge; beyond lies the Hall of Fire with lava
+// pits, a raised rock terrace up a slope, and rock ledges climbing the west wall to the large skull key.
+// The door of sewn human flesh at the north end opens into Satan's pit (his arena).
+// Lava = pit regions (`lava` pits: fall in and you burn, like the castle's blood pits).
 // =====================================================================================
+// enemy types used in hell
+var HELL_FOES = { husk: "ghoul", crawler: "wolf", brute: "ghoul" };
 function generateHell(rng) {
+	const cs = 4.5;
 	const g = {
-		forest: false, hell: true, regions: [], catwalks: [], obstacles: [], pillars: [], braziers: [], lanterns: [],
+		forest: false, hell: true, regions: [], catwalks: [], obstacles: [], pillars: [], braziers: [], lanterns: [], glows: [],
 		props: [], spawns: [], pickups: [], bones: [], startId: "hell_start", exitId: "flesh_gate", keyRoom: null, rooms: []
 	};
-	g.regions.push({ id: "hell_start", x: 36, z: 62, w: 10, h: 10, floor: 0, ceil: 16, theme: "blood", name: "Hell" });
-	g.regions.push({ id: "hell_cavern", x: 26, z: 26, w: 30, h: 36, floor: 0, ceil: 24, theme: "blood", name: "Hell" });
-	g.regions.push({ id: "flesh_gate", x: 36, z: 18, w: 10, h: 8, floor: 0, ceil: 14, theme: "blood", name: "The Flesh Door" });
-	g.regions.push({ id: "flesh_pass", x: 41, z: 17, w: 1, h: 1, floor: 0, ceil: 8, theme: "blood", corridor: true, name: "Satan's Pit" });
-	g.regions.push({ id: "satan_arena", x: 30, z: 3, w: 22, h: 14, floor: 0, ceil: 30, theme: "blood", name: "Satan's Pit", arena: true });
-	g.keyPos = { cx: 30, cz: 30 };
-	g.pickups.push({ kind: "key", cx: 30, cz: 30 });
-	for (const [cx, cz] of [[30, 40], [50, 40], [40, 30], [44, 50]]) g.braziers.push({ cx, cz });
-	for (let i = 0; i < 8; i++) g.spawns.push({ type: "ghoul", cx: rng.range(28, 54), cz: rng.range(28, 58), yaw: rng.range(0, 6.28) });
+	const rock = { theme: "hell", noTorches: true };
+	const R = (o) => (g.regions.push({ ...rock, ...o }), o);
+	R({ id: "hell_start", x: 36, z: 66, w: 10, h: 8, floor: 0, ceil: 16, name: "Hell" });
+	R({ id: "hell_corr", x: 39, z: 62, w: 4, h: 4, floor: 0, ceil: 10, corridor: true, name: "Hell" });
+	R({ id: "ash_plain", x: 24, z: 48, w: 34, h: 14, floor: 0, ceil: 26, name: "The Ash Plain" });
+	R({ id: "lava_west", x: 24, z: 44, w: 16, h: 4, floor: 0, ceil: 26, pit: true, pitFloor: -5, lava: true, name: "River of Fire" });
+	R({ id: "rock_bridge", x: 40, z: 44, w: 3, h: 4, floor: 0, ceil: 26, name: "River of Fire" });
+	R({ id: "lava_east", x: 43, z: 44, w: 15, h: 4, floor: 0, ceil: 26, pit: true, pitFloor: -5, lava: true, name: "River of Fire" });
+	R({ id: "fire_hall", x: 24, z: 28, w: 20, h: 16, floor: 0, ceil: 30, name: "The Hall of Fire" });
+	R({ id: "lava_pool", x: 44, z: 36, w: 6, h: 8, floor: 0, ceil: 30, pit: true, pitFloor: -5, lava: true, name: "The Hall of Fire" });
+	R({ id: "terrace_ramp", x: 50, z: 36, w: 8, h: 8, floor: 0, floorEnd: 5, slope: "N", ceil: 30, name: "The Hall of Fire" });
+	R({ id: "terrace", x: 44, z: 28, w: 14, h: 8, floor: 5, ceil: 30, name: "The Burning Terrace" });
+	R({ id: "flesh_gate", x: 36, z: 20, w: 10, h: 8, floor: 0, ceil: 14, name: "The Flesh Door" });
+	R({ id: "flesh_pass", x: 41, z: 19, w: 1, h: 1, floor: 0, ceil: 8, corridor: true, name: "Satan's Pit" });
+	R({ id: "satan_arena", x: 28, z: 3, w: 26, h: 16, floor: 0, ceil: 34, name: "Satan's Pit", arena: true });
+	const m2c = (m) => m / cs;
+	const cw = (x0, z0, x1, z1, o) => g.catwalks.push({ id: "hl_" + g.catwalks.length, cx0: m2c(x0), cz0: m2c(z0), cx1: m2c(x1), cz1: m2c(z1), thickness: 1.2, railings: false, pillars: false, theme: "rock", ...o });
+	const sp = (type, x, z, y) => g.spawns.push({ type, cx: m2c(x), cz: m2c(z), y, yaw: rng.range(0, Math.PI * 2) });
+	// rock ledges climbing the west wall of the Hall of Fire to the skull key (fire hall spans x 108..198, z 126..198 m)
+	const wx = 109.5;
+	cw(wx, 186, wx + 4.5, 196, { y0: 0, y1: 3, slope: "N" });
+	cw(wx, 176, wx + 6, 186, { y0: 3 });
+	cw(wx, 164, wx + 4.5, 176, { y0: 3, y1: 6, slope: "N" });
+	cw(wx, 154, wx + 6, 164, { y0: 6 });
+	cw(wx, 142, wx + 4.5, 154, { y0: 6, y1: 9, slope: "N" });
+	cw(wx, 128, wx + 9, 142, { y0: 9 });
+	g.keyPos = { cx: m2c(wx + 4.5), cz: m2c(134) };
+	g.pickups.push({ kind: "key", cx: m2c(wx + 4.5), cz: m2c(134), y: 9 });
+	// a jutting rock shelf over the lava pool (archers' ... and flesh-things' perch)
+	cw(184, 150, 196, 160, { y0: 3 });
+	// fire everywhere: braziers of burning pitch, and the lava's own glow
+	for (const [cx, cz] of [[38, 70], [44, 70], [28, 52], [54, 52], [34, 58], [48, 58], [28, 32], [40, 40], [34, 30], [48, 30], [55, 30], [38, 24], [44, 24], [31, 8], [51, 8], [31, 16], [51, 16]]) g.braziers.push({ cx: cx + .5, cz: cz + .5, y: cz < 36 && cx >= 44 && cz >= 28 ? 5 : 0 });
+	for (const r of g.regions) if (r.lava) for (let x = r.x + 1; x < r.x + r.w; x += 4) g.glows.push({ x: (x + .5) * cs, z: (r.z + r.h / 2) * cs, y: .8 });
+	// enemies: deformed flesh-things everywhere
+	for (let i = 0; i < 10; i++) sp(rng.next() < .4 ? HELL_FOES.crawler : HELL_FOES.husk, rng.range(112, 255), rng.range(220, 275), 0);
+	for (let i = 0; i < 8; i++) sp(rng.next() < .5 ? HELL_FOES.brute : HELL_FOES.husk, rng.range(112, 190), rng.range(130, 195), 0);
+	for (let i = 0; i < 4; i++) sp(HELL_FOES.crawler, rng.range(205, 255), rng.range(130, 155), 5);
+	sp(HELL_FOES.brute, wx + 4, 182, 3);
+	sp(HELL_FOES.husk, wx + 3, 158, 6);
+	sp(HELL_FOES.brute, wx + 5, 136, 9);
+	for (let i = 0; i < 3; i++) sp(HELL_FOES.husk, rng.range(166, 202), rng.range(94, 118), 0);
 	g.exitRoom = { region: g.regions.find((r) => r.id === "flesh_gate") };
-	g.arena = { x: 41 * 4.5, z: 9 * 4.5, y: 0 };
+	g.arena = { x: 41 * cs, z: 9 * cs, y: 0 };
 	return g;
 }
