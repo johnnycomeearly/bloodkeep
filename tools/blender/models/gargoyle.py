@@ -50,12 +50,13 @@ def build_model():
     human_body(m, k=k, muscle=.9, gaunt=0, upper=.06, fore=.05, thigh=.088, shin=.056, claws=.055, hand=1.3,
                finger_len=1.05, foot="clawed", toes=3, toe_claws=.045, ribs=False)
     head(m)
-    add_groups(m, "torso", "segM", bp("torso", lambda s: s["slot"] == "bone", lift=.28))                    # back spikes
+    add_groups(m, "torso", "segM", bp("torso", lambda s: s["slot"] == "bone" and s["y"] > -.05, lift=.28))  # back spikes
+    add_groups(m, "torso", "segM", bp("torso", lambda s: s["y"] < -.2 and s["z"] > .05))                    # the tail and its spike
     add(m, "torso", "segM", "skin", [sh(E((sx * .2 * k, 1.5, .14 * k), (.07 * k, .1, .06 * k)), .04) for sx in (-1, 1)])   # wing muscles
     for part, side in (("wingL", -1), ("wingR", 1)):
         f = lambda x, y, z: W(side * x, y, z)
-        w = bat_wing(side, f(.45, .44, .22), f(1.02, .9, .38),
-                     [f(1.44, 1.03, .44), f(1.46, .5, .46), f(1.23, .06, .42), f(.85, -.19, .34)], f(.3, -.1, .18), bone_r=.028, t=.014)
+        w = bat_wing(side, f(.2, .44, .14), f(1.02, .9, .38),
+                     [f(1.44, 1.03, .44), f(1.46, .5, .46), f(1.23, .06, .42), f(.85, -.19, .34)], f(.15, .05, .12), bone_r=.028, t=.014)
         for mat, shapes in w.items():
             add(m, part, "W", mat, shapes)
     return m
