@@ -49,6 +49,9 @@ def build_model():
         robe += [sh(cone((sx * .1, .6, .02), (sx * .11, .58, -.38), .1, .085), .05),      # thigh (lap)
                  sh(E((sx * .11, .57, -.38), (.075, .07, .07)), .04),                     # knee
                  sh(cone((sx * .11, .55, -.4), (sx * .12, .14, -.43), .07, .085), .04)]   # shin (robe falls straight)
+    # ONE piece from the knees to the floor: a solid skirt joining both legs (no gap between them), front to back
+    robe.append(sh(BOX((0, .3, -.33), (.44, .56, .24)), .06))
+    robe.append(sh(E((0, .56, -.33), (.24, .06, .13)), .05))                     # lap joining the knees
     # the robe hangs from the knees to the floor in a long front drape with folds, and pools at the feet
     robe.append(Noisy(BOX((0, .3, -.42), (.42, .55, .06), (.0, 0, 0)), .04, amp=.008, freq=14, seed=3))
     for j in range(5):
