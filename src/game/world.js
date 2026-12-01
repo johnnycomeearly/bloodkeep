@@ -1649,7 +1649,8 @@ var GameWorld = class {
 		const ez = enemy.z;
 		const scale = ENEMY_SCALE[enemy.type].scale;
 		if (surface === "wall" && (Math.abs(nx) > .1 || Math.abs(nz) > .1)) for (let i = 0; i < 4; i++) this._wallDecal(ex, ey + .9 + this.rng.range(-.55, .65), ez, nx, nz, this.rng.range(1.6, 2.9) * scale, .45);
-		if ((enemy.leapY || 0) < 1.2) for (let i = 0; i < 6; i++) this._floorDecal(ex + this.rng.range(-1.8, 1.8), ez + this.rng.range(-1.8, 1.8), enemy.y, this.rng.range(1.3, 2.6) * scale);
+		const groundY = this.level.floorAtForY(ex, ez, ey + .1, .6);
+		if (ey - groundY < 1.2) for (let i = 0; i < 6; i++) this._floorDecal(ex + this.rng.range(-1.8, 1.8), ez + this.rng.range(-1.8, 1.8), groundY, this.rng.range(1.3, 2.6) * scale);
 		this.particles.blood(ex, ey + 1, ez, nx * .7, .75, nz * .7, 52, 7.6, 4.2);
 		this.particles.bloodMist(ex, ey + 1, ez, nx * .4, .45, nz * .4, 22, 3.4, 2.6);
 		this.particles.bloodClots(ex, ey + .95, ez, nx * .65, .85, nz * .65, 16, 6.2, 3.2);
@@ -1666,7 +1667,7 @@ var GameWorld = class {
 			}
 		}
 		this.addHitstop(.045);
-		this.addBloodPool(ex, ey, ez, 2.4 * scale);
+		this.addBloodPool(ex, groundY, ez, 2.4 * scale);
 		this.bus.emit("enemy:splat", {
 			enemy,
 			surface,
@@ -1743,7 +1744,7 @@ var GameWorld = class {
 		const dir = { x: b.x - a.x, y: .35, z: b.z - a.z };
 		if (!big(a) && !big(b)) {
 			b.parts.torso.hp = 0;
-			this.addBloodPool(b.x, b.y, b.z, 1.9);
+			this.addBloodPool(b.x, this.level.floorAtForY(b.x, b.z, b.y + (b.leapY || 0) + .1, .6), b.z, 1.9);
 			this.gibEnemy(b, dir);
 			a.parts.torso.hp = 0;
 			a._forceSplat = true;
@@ -2121,14 +2122,12 @@ var GameWorld = class {
 		this.particles.blood(ex, ey + 1.1, ez, 0, .7, 0, 75, 8.6, 5);
 		this.particles.bloodMist(ex, ey + 1.15, ez, 0, .4, 0, 28, 3.6, 2.9);
 		this.particles.bloodClots(ex, ey + 1.05, ez, dir.x * .35, .85, dir.z * .35, 22, 6.8, 3.8);
-		for (let i = 0; i < 9; i++) this.bus.emit("blood:splat", {
-			x: ex + rng.range(-1.9, 1.9),
-			y: enemy.y,
-			z: ez + rng.range(-1.9, 1.9),
-			size: rng.range(1.3, 2.8) * scale
-		});
+		// splats only where there is real floor at that spot (never hanging in the air off a ledge, a catwalk or
+		// mid-swing when two enemies are smashed together); the ground under the body is found first
+		const groundY = this.level.floorAtForY(ex, ez, ey + .1, .6);
+		for (let i = 0; i < 9; i++) this._floorDecal(ex + rng.range(-1.9, 1.9), ez + rng.range(-1.9, 1.9), groundY, rng.range(1.3, 2.8) * scale);
 		this.addHitstop(.052);
-		this.addBloodPool(ex, ey, ez, 2.75);
+		this.addBloodPool(ex, groundY, ez, 2.75);
 		this.bus.emit("enemy:gib", {
 			enemy,
 			x: ex,

@@ -239,7 +239,7 @@ var VertexLitMaterial = class extends MeshLambertMaterial {
 };
 var POINT_POOL = 20;
 var SPOT_POOL = 12;
-var TORCH_RANGE = 21;
+var TORCH_RANGE = 36;
 var LightRig = class {
 	constructor() {
 		this.group = new Group();
@@ -259,6 +259,10 @@ var LightRig = class {
 		}
 		// the player's own lantern glow, so the area right around you is never pitch black
 		this.lantern = new PointLight(new Color(1, .82, .62), 0, 24, 2);
+		// a faint, very wide fill light that rides above the player: nothing near you ever drops to pure black,
+		// so torch light fades into dim gloom instead of cutting off into darkness (still a real point light)
+		this.fill = new PointLight(new Color(.62, .6, .7), 0, 70, 1);
+		this.group.add(this.fill);
 		// moonlight: a wide spotlight high above the player while outdoors
 		this.moon = new SpotLight(new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]), 0, 90, .9, .7, 0);
 		this.moon.target = new Object3D();
@@ -376,8 +380,8 @@ var LightRig = class {
 			// moonlight falls in a narrower, longer beam angled down into the tower
 			if (t.moon) l.target.position.set(sx + t.nx * 3, sy - 1.8, sz + t.nz * 3);
 			else l.target.position.set(sx + t.nx * 1.6, sy - 2.6, sz + t.nz * 1.6);
-			l.angle = t.moon ? .55 : 1.05;
-			l.penumbra = .6;
+			l.angle = t.moon ? .55 : 1.3;
+			l.penumbra = t.moon ? .6 : 1;
 			l.distance = t.moon ? 34 : TORCH_RANGE;
 			const tc = t.moon ? COOL_MOON : torchColorOf(t);
 			l.color.setRGB(tc[0], tc[1], tc[2]);
@@ -387,6 +391,9 @@ var LightRig = class {
 		// ---- the player's lantern and the moon ----
 		this.lantern.position.set(px, py + .15, pz);
 		this.lantern.intensity = 32;
+		this.fill.position.set(px, py + 6, pz);
+		this.fill.intensity = 9 * (1 - .8 * (this.day || 0));
+		this.active.push({ x: px, y: py + 6, z: pz, r: .62, g: .6, b: .7, i: this.fill.intensity * .3, range: 70 });
 		this.active.push({ x: px, y: py + .15, z: pz, r: 1, g: .82, b: .62, i: 32, range: 24 });
 		const out = level.isOutdoorAt(px, pz) ? 1 : 0;
 		this.outdoor += (out - this.outdoor) * Math.min(1, dt * 3);
@@ -4331,6 +4338,12 @@ function boxProjectUV(g, S = FUSE_UV_SCALE) {
 var _b64 = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0)).buffer;
 function decodeBakedMesh(data, uvScale) {
 	const q = new Int16Array(_b64(data[0])), idx = new Uint16Array(_b64(data[1]));
+	// the Blender pipeline writes triangles wound inward: flip them so the outside faces the camera
+	for (let i = 0; i < idx.length; i += 3) {
+		const t = idx[i + 1];
+		idx[i + 1] = idx[i + 2];
+		idx[i + 2] = t;
+	}
 	const pos = new Float32Array(q.length);
 	for (let i = 0; i < q.length; i++) pos[i] = q[i] / ENEMY_MESH_Q;
 	let g = new BufferGeometry();
@@ -4373,7 +4386,9 @@ function getMergedSpecsGeometries(cacheKey, specs, bulk, bakedKey = cacheKey) {
 	if (cached) return cached;
 	// Blender-remodelled body: its thick pieces are replaced by the fused skin, the crisp details stay
 	const baked = bakedSlotGeometries(bakedKey);
-	if (baked) specs = FULL_MODELS.has(bakedKey.split("|")[0]) ? [] : specs.filter((sp) => !isFusable(sp));
+	// a from-scratch model never falls back to its old shapes (a piece it does not have stays empty)
+	if (FULL_MODELS.has(bakedKey.split("|")[0])) specs = [];
+	else if (baked) specs = specs.filter((sp) => !isFusable(sp));
 	scratchBulkMat4.makeScale(bulk, 1, bulk);
 	const prims = [];
 	for (const spec of specs) {
@@ -4496,7 +4511,7 @@ function getPartGeometries(type, part) {
 // thin or pointy pieces (claws, teeth, spikes, flaps, wing skin, eyes, rings) stay crisp procedural shapes ----
 // Enemies modelled completely from scratch in Blender (tools/blender/models/<type>.py): none of their old
 // blueprint shapes are drawn, only the new model.
-var FULL_MODELS = new Set(["ghoul"]);
+var FULL_MODELS = new Set(["ghoul", "knight", "knight_armor"]);
 function isFusable(sp) {
 	if (sp.slot === "eye" || sp.kind === "tri" || sp.kind === "torus" || sp.kind === "cone") return false;
 	const T = .03;
@@ -4534,7 +4549,9 @@ function hingeRule(type, part) {
 	if (part === "armL" || part === "armR") return { pivot: ELBOW_PIVOT, isLower: (sp) => sp.y < ELBOW_Y };
 	if ((part === "legL" || part === "legR") && !NO_KNEE[type]) return { pivot: KNEE_PIVOT, isLower: (sp) => sp.y < KNEE_Y };
 	if (part === "head" && JAW_RULES[type]) {
-		const [jy, jz, pivot] = JAW_RULES[type];
+		const [jy, jz, p0] = JAW_RULES[type];
+		// rebuilt models all put the jaw hinge at the same place: mouth line 8 cm below the head centre
+		const pivot = FULL_MODELS.has(type) ? [0, -.08, -.02] : p0;
 		return { pivot, isLower: (sp) => sp.slot !== "eye" && sp.y < jy && sp.z < jz };
 	}
 	return null;
@@ -4573,6 +4590,20 @@ function buildHingedPart(seg, mats) {
 	return { group, hinge };
 }
 function getKnightArmorGeometries(part) {
+	if (FULL_MODELS.has("knight_armor")) {
+		// rebuilt armour: the whole piece (for broken-off armour gibs) = main + lower segment together
+		const cacheKey = `knight_armor|${part}|whole`;
+		const cached = partGeoCache.get(cacheKey);
+		if (cached) return cached;
+		const seg = getPartSegments("knight", part, true);
+		const merged = {};
+		for (const slot of new Set([...Object.keys(seg.main), ...Object.keys(seg.lower || {})])) {
+			const list = [seg.main[slot], seg.lower && seg.lower[slot]].filter(Boolean);
+			merged[slot] = list.length > 1 ? mergeGeometries(list, false) : list[0];
+		}
+		partGeoCache.set(cacheKey, merged);
+		return merged;
+	}
 	return getMergedSpecsGeometries(`knight_armor|${part}`, KNIGHT_ARMOR_BLUEPRINTS[part], ENEMY_SCALE.knight.bulk);
 }
 var goreDodecGeo = null;
