@@ -18,8 +18,11 @@ def head(m):
     sk, dark, eye, bone = [], [], [], []
     sk += [sh(E((0, 1.93, X(.03)), (X(.09), .085, X(.1))), .035),                       # skull
            sh(E((0, 1.9, X(-.05)), (X(.07), .065, X(.06))), .035),                      # brow / cheeks
-           sh(cone((0, 1.89, X(-.07)), (0, 1.86, X(-.23)), X(.055), X(.032)), .03),      # long muzzle
-           sh(E((0, 1.868, X(-.235)), (X(.026), .02, X(.02))), .015)]                    # nose pad
+           sh(E((0, 1.885, X(-.12)), (X(.05), .038, X(.075))), .03),                     # muzzle root (wide, flat)
+           sh(E((0, 1.876, X(-.18)), (X(.036), .028, X(.065))), .025),                   # muzzle (narrows)
+           sh(E((0, 1.87, X(-.225)), (X(.025), .022, X(.03))), .015),                    # snout tip
+           sh(C((0, 1.925, X(-.06)), (0, 1.893, X(-.2)), .018), .025),                   # nose ridge
+           sh(E((0, 1.874, X(-.245)), (X(.02), .016, X(.014))), .01)]                    # nose pad
     for sx in (-1, 1):
         sk += [sh(claw((sx * X(.05), 1.97, X(.03)), (sx * X(.085), 2.09, X(.06)), .032), .012),    # tall ears
                sh(E((sx * X(.065), 1.88, X(-.02)), (X(.035), .04, X(.045))), .025)]             # jaw muscle
@@ -35,11 +38,15 @@ def head(m):
             bone.append(sh(claw((sx * X(.03), 1.85, z), (sx * X(.031), 1.833, z), .004), .002))
     sk += neck_stub(k, .06)
     add(m, "head", "segM", "skin", sk); add(m, "head", "segM", "dark", dark); add(m, "head", "segM", "eye", eye); add(m, "head", "segM", "bone", bone)
-    add_groups(m, "head", "segM", bp("head", lambda s: s["slot"] == "cloth"))                 # neck/cheek fur tufts
+    fur = []
+    for sx in (-1, 1):                                                                  # cheek ruffs
+        for j in range(3):
+            fur.append(sh(claw((sx * X(.07), 1.9 - j * .03, X(-.02 + j * .02)), (sx * X(.115), 1.86 - j * .04, X(.03 + j * .02)), .022), .012))
+    add(m, "head", "segM", "cloth", fur)
     # lower jaw: long, with its own fangs
-    jaw = [sh(cone((0, 1.825, X(-.05)), (0, 1.825, X(-.21)), X(.04), X(.022)), .02)]
+    jaw = [sh(E((0, 1.832, X(-.13)), (X(.032), .016, X(.085))), .015)]
     for sx in (-1, 1):
-        jaw += chainS([(sx * X(.055), 1.84, X(-.01)), (sx * X(.04), 1.826, X(-.08)), (sx * X(.02), 1.822, X(-.2))], .014, .009, .015)
+        jaw += chainS([(sx * X(.055), 1.84, X(-.01)), (sx * X(.04), 1.826, X(-.08)), (sx * X(.02), 1.822, X(-.2))], .011, .007, .012)
     add(m, "head", "segL", "skin", jaw)
     jb = [sh(claw((sx * X(.02), 1.835, X(-.19)), (sx * X(.022), 1.865, X(-.195)), .005), .002) for sx in (-1, 1)]
     add(m, "head", "segL", "bone", jb)
@@ -50,20 +57,21 @@ def build_model():
     human_body(m, k=k, muscle=.75, gaunt=.2, upper=.052, fore=.042, thigh=.08, shin=.045, claws=.055, hand=1.15,
                finger_len=1.1, foot="clawed", toes=4, toe_claws=.035, ribs=True)
     head(m)
-    # deeper chest + raised shoulder hump (a running animal)
-    add(m, "torso", "segM", "skin", [sh(E((0, 1.48, -.03 * k), (.17 * k, .2, .14 * k)), .05),
-                                     sh(E((0, 1.62, .07 * k), (.16 * k, .09, .1 * k)), .05)])
-    # fur tufts (shoulders, ruff, chest) and the bushy tail
-    add_groups(m, "torso", "segM", bp("torso", lambda s: s["slot"] == "cloth" and s["y"] > -.05, lift=.28))
+    # deeper chest
+    add(m, "torso", "segM", "skin", [sh(E((0, 1.48, -.03 * k), (.165 * k, .19, .13 * k)), .05)])
+    # thick fur mane: a ring of shaggy locks round the neck base, longer down the upper back and chest
+    fur = []
+    for i in range(18):
+        a = i / 18 * math.tau
+        back = math.cos(a)                      # +1 = back of the neck
+        r0, r1 = .095 * k, (.2 + .04 * max(back, 0)) * k
+        y0, y1 = 1.73, 1.6 - .1 * max(back, 0) - .04 * max(-back, 0)
+        fur.append(sh(claw((math.sin(a) * r0, y0, math.cos(a) * r0 + .01), (math.sin(a) * r1, y1, math.cos(a) * r1 + .02), .042), .02))
+    for j in range(4):                          # a strip of mane down the spine
+        fur.append(sh(claw((0, 1.6 - j * .09, .1 * k), (0, 1.52 - j * .09, .15 * k), .03 - j * .004), .015))
+    add(m, "torso", "segM", "cloth", fur)
+    # the bushy tail (old pieces)
     add_groups(m, "torso", "segM", bp("torso", lambda s: s["y"] < -.2 and s["z"] > .1))
-    for part in ("armL", "armR"):
-        g = bp(part, lambda s: s["slot"] == "cloth")
-        main, low = split_by_hinge(g, part, ELBOW_Y)
-        add_groups(m, part, "segM", main); add_groups(m, part, "segL", low)
-    for part in ("legL", "legR"):
-        g = bp(part, lambda s: s["slot"] == "cloth")
-        main, low = split_by_hinge(g, part, KNEE_Y)
-        add_groups(m, part, "segM", main); add_groups(m, part, "segL", low)
     return m
 
 if __name__ == "__main__":
