@@ -4434,9 +4434,9 @@ function fuseEnemyPrimitives(prims) {
 	for (const pr of prims) if (pr.spec.slot === mainSlot) boxProjectUV(pr.g);
 }
 /** One box-projected texture mapping (picked per triangle from its normal), shared by every main-material piece. */
-function boxProjectUV(g) {
+function boxProjectUV(g, S = FUSE_UV_SCALE) {
 	const pos = g.getAttribute("position"), nrm = g.getAttribute("normal");
-	const uv = new Float32Array(pos.count * 2), S = FUSE_UV_SCALE;
+	const uv = new Float32Array(pos.count * 2);
 	for (let t = 0; t < pos.count; t += 3) {
 		// pick the projection plane from the triangle's average normal
 		let ax = 0, ay = 0, az = 0;
@@ -4462,22 +4462,42 @@ function boxProjectUV(g) {
 	g.setAttribute("uv", new BufferAttribute(uv, 2));
 }
 var _b64 = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0)).buffer;
+function decodeBakedMesh(data, uvScale) {
+	const q = new Int16Array(_b64(data[0])), idx = new Uint16Array(_b64(data[1]));
+	const pos = new Float32Array(q.length);
+	for (let i = 0; i < q.length; i++) pos[i] = q[i] / ENEMY_MESH_Q;
+	let g = new BufferGeometry();
+	g.setAttribute("position", new BufferAttribute(pos, 3));
+	g.setIndex(new BufferAttribute(idx, 1));
+	g.computeVertexNormals();
+	g = normalizeForMerge(g);
+	boxProjectUV(g, uvScale);
+	return g;
+}
+// ---- GORE models sculpted in Blender (tools/blender/gore.py), unit size: stump (cut face +y), wound (faces +z),
+// ribcage (faces -z), chunk0..3. Materials: flesh, wound, organ, bone. ----
+var goreGeoCache = new Map();
+function buildGoreModel(name) {
+	const g = new Group();
+	const mats = { flesh: getFleshMat, wound: getWoundMat, organ: getOrganMat, bone: getBoneMat };
+	for (const slot of Object.keys(mats)) {
+		const key = `gore|${name}|${slot}`;
+		if (!ENEMY_MESHES[key]) continue;
+		if (!goreGeoCache.has(key)) goreGeoCache.set(key, decodeBakedMesh(ENEMY_MESHES[key], 3.2));
+		const mesh = new Mesh(goreGeoCache.get(key), mats[slot]());
+		mesh.castShadow = true;
+		mesh.receiveShadow = true;
+		g.add(mesh);
+	}
+	return g;
+}
 /** The Blender-remodelled skins for one part segment, per material slot (or null if it was never remodelled). */
 function bakedSlotGeometries(bakedKey) {
 	let out = null;
 	for (const slot of ["skin", "cloth", "bone", "dark", "metal", "wood"]) {
 		const data = ENEMY_MESHES[`${bakedKey}|${slot}`];
 		if (!data) continue;
-		const q = new Int16Array(_b64(data[0])), idx = new Uint16Array(_b64(data[1]));
-		const pos = new Float32Array(q.length);
-		for (let i = 0; i < q.length; i++) pos[i] = q[i] / ENEMY_MESH_Q;
-		let g = new BufferGeometry();
-		g.setAttribute("position", new BufferAttribute(pos, 3));
-		g.setIndex(new BufferAttribute(idx, 1));
-		g.computeVertexNormals();
-		g = normalizeForMerge(g);
-		boxProjectUV(g);
-		(out ||= {})[slot] = g;
+		(out ||= {})[slot] = decodeBakedMesh(data);
 	}
 	return out;
 }
@@ -4686,13 +4706,7 @@ function getKnightArmorGeometries(part) {
 	return getMergedSpecsGeometries(`knight_armor|${part}`, KNIGHT_ARMOR_BLUEPRINTS[part], ENEMY_SCALE.knight.bulk);
 }
 var goreDodecGeo = null;
-var goreConeGeo = null;
-var goreCylGeo = null;
-var goreSphereGeo = null;
 var getGoreDodec = () => goreDodecGeo ||= new DodecahedronGeometry(.55, 0);
-var getGoreCone = () => goreConeGeo ||= new ConeGeometry(.35, 1, 5);
-var getGoreCyl = () => goreCylGeo ||= new CylinderGeometry(.45, .5, 1, 8);
-var getGoreSphere = () => goreSphereGeo ||= new SphereGeometry(.5, 8, 6);
 function createPartMaterial(type, slot, seed) {
 	const texKey = SLOT_TEXTURES[type][slot];
 	const tex = getTextures()[texKey];
@@ -4789,28 +4803,11 @@ var getBoneMat = () => boneMatSingleton ||= createRetroMaterial({
 	metalness: .05,
 	full: .14
 });
-function buildSeverCap(w, d) {
-	const g = new Group();
-	const flesh = new Mesh(getGoreCyl(), getFleshMat());
-	flesh.scale.set(w * .96, .075, d * .96);
-	flesh.castShadow = true;
-	flesh.receiveShadow = true;
-	const ragged1 = new Mesh(getGoreDodec(), getWoundMat());
-	ragged1.scale.set(w * .65, .09, d * .65);
-	ragged1.position.set(w * .12, .02, -d * .08);
-	ragged1.rotation.set(.4, 1.1, .2);
-	const boneSize = Math.min(w, d) * .36;
-	const boneShaft = new Mesh(getGoreCyl(), getBoneMat());
-	boneShaft.scale.set(boneSize, .13, boneSize);
-	boneShaft.position.y = .04;
-	boneShaft.castShadow = true;
-	boneShaft.receiveShadow = true;
-	const boneSplinter = new Mesh(getGoreCone(), getBoneMat());
-	boneSplinter.scale.set(boneSize * .9, .1, boneSize * .9);
-	boneSplinter.position.set(boneSize * .12, .13, 0);
-	boneSplinter.rotation.z = -.25;
-	boneSplinter.castShadow = true;
-	g.add(flesh, ragged1, boneShaft, boneSplinter);
+/** Torn-off end of a separated body part (Blender gore "stump", flattened). flip: the cut faces down (heads). */
+function buildSeverCap(w, d, flip = false) {
+	const g = buildGoreModel("stump");
+	g.scale.set(w * .95, Math.min(w, d) * .5, d * .95);
+	if (flip) g.rotation.x = Math.PI;
 	return g;
 }
 var lerpClamp = (a, b, t) => a + (b - a) * Math.max(0, Math.min(1, t));
@@ -4946,52 +4943,11 @@ var EnemyView = class {
 		const ribs = new Group();
 		const tc = this.sk.torso.rc;
 		const th = this.sk.torso.rh;
-		const cavity = new Mesh(getGoreSphere(), getWoundMat());
-		cavity.scale.set(th[0] * 1.28, th[1] * 1.05, .1);
-		cavity.position.set(0, .08, -th[2] - .008);
-		ribs.add(cavity);
-		const organOffsets = [
-			[
-				-.04,
-				.13,
-				-th[2] - .032,
-				th[0] * .45
-			],
-			[
-				.05,
-				.04,
-				-th[2] - .028,
-				th[0] * .42
-			],
-			[
-				-.02,
-				-.05,
-				-th[2] - .025,
-				th[0] * .38
-			]
-		];
-		for (const [ox, oy, oz, os] of organOffsets) {
-			const org = new Mesh(getGoreDodec(), getOrganMat());
-			org.scale.set(os, os * .9, os * .6);
-			org.position.set(ox, oy, oz);
-			org.rotation.set(ox * 12, oy * 9, .3);
-			ribs.add(org);
-		}
-		const sternum = new Mesh(getGoreCyl(), getBoneMat());
-		sternum.scale.set(.045, th[1] * .85, .04);
-		sternum.position.set(0, .1, -th[2] - .048);
-		ribs.add(sternum);
-		for (let i = 0; i < 5; i++) {
-			const ry = -.08 + i * .085;
-			const ribLen = th[0] * (.76 - Math.abs(i - 2) * .06);
-			for (const side of [-1, 1]) {
-				const rib = new Mesh(getGoreCyl(), getBoneMat());
-				rib.scale.set(.028, ribLen, .032);
-				rib.position.set(side * ribLen * .5, ry, -th[2] - .044);
-				rib.rotation.set(0, side * .28, side * -1.46);
-				ribs.add(rib);
-			}
-		}
+		// Blender gore "ribcage": torn-open chest with ribs, heart, lungs and spilling guts (shown below half health)
+		const chest = buildGoreModel("ribcage");
+		chest.scale.set(th[0] * 1.25, th[1] * 1.0, th[2] * 1.1);
+		chest.position.set(0, .06, -th[2] + .03);
+		ribs.add(chest);
 		ribs.position.set(tc[0] - HIP_JOINT[0], tc[1] - HIP_JOINT[1], tc[2] - HIP_JOINT[2]);
 		ribs.visible = false;
 		this.g.torso.add(ribs);
@@ -5061,21 +5017,16 @@ var EnemyView = class {
 			}
 		}
 		grp.rotation.set(wound.lx * 7, wound.ly * 5, wound.lz * 9);
+		// Blender gore "wound": torn lip round a crater, turned to face outward from the middle of the body part
 		const s = wound.size * 1.75;
-		const crater = new Mesh(getGoreDodec(), getWoundMat());
-		crater.scale.set(s * 1.15, s * .95, s * .72);
-		grp.add(crater);
-		const lip = new Mesh(getGoreDodec(), getFleshMat());
-		lip.scale.set(s * 1.32, s * 1.1, s * .45);
-		lip.rotation.set(.5, .9, .4);
-		grp.add(lip);
-		if (wound.size >= .075) {
-			const splinter = new Mesh(getGoreCone(), getBoneMat());
-			splinter.scale.set(s * .28, s * .95, s * .28);
-			splinter.position.set(0, 0, s * .25);
-			splinter.rotation.x = Math.PI * .45;
-			grp.add(splinter);
-		}
+		const torn = buildGoreModel("wound");
+		torn.scale.set(s * 1.5, s * 1.5, s * 1.2);
+		const rc0 = this.sk[wound.part].rc;
+		const out = new Vector3(wound.lx - rc0[0], wound.ly - rc0[1], wound.lz - rc0[2]);
+		if (out.lengthSq() < 1e-6) out.set(0, 0, -1);
+		grp.rotation.set(0, 0, 0);
+		grp.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), out.normalize());
+		grp.add(torn);
 		parent.add(grp);
 		this.woundMeshes.push(grp);
 	}
@@ -5090,63 +5041,27 @@ var EnemyView = class {
 		const j = this.sk[part].j;
 		const bulk = ENEMY_SCALE[this.e.type].bulk;
 		const stump = new Group();
-		const flesh = new Mesh(getGoreCyl(), getFleshMat());
-		const ragged = new Mesh(getGoreDodec(), getWoundMat());
-		const boneShaft = new Mesh(getGoreCyl(), getBoneMat());
-		const boneTip = new Mesh(getGoreCone(), getBoneMat());
-		const artery = new Mesh(getGoreCyl(), getOrganMat());
-		flesh.castShadow = true;
-		flesh.receiveShadow = true;
-		boneShaft.castShadow = true;
-		boneTip.castShadow = true;
+		const torn = buildGoreModel("stump");
 		if (part.startsWith("arm")) {
 			const side = Math.sign(j[0]);
-			flesh.rotation.z = Math.PI / 2;
-			flesh.scale.set(.22 * bulk, .18 * bulk, .22 * bulk);
-			flesh.position.set(side * .36 * bulk, 0, 0);
-			ragged.scale.set(.18 * bulk, .22, .22 * bulk);
-			ragged.position.set(side * .42 * bulk, -.02, .02);
-			boneShaft.rotation.z = Math.PI / 2;
-			boneShaft.scale.set(.07 * bulk, .14 * bulk, .07 * bulk);
-			boneShaft.position.set(side * .48 * bulk, .01, 0);
-			boneTip.rotation.z = -side * Math.PI / 2;
-			boneTip.scale.set(.065 * bulk, .11 * bulk, .065 * bulk);
-			boneTip.position.set(side * .58 * bulk, .015, 0);
-			artery.rotation.z = Math.PI / 2;
-			artery.scale.set(.045 * bulk, .1 * bulk, .045 * bulk);
-			artery.position.set(side * .46 * bulk, -.045, -.03);
+			torn.rotation.z = -side * Math.PI / 2;
+			torn.scale.setScalar(.3 * bulk);
+			torn.position.set(side * .33 * bulk, 0, 0);
 			stump.position.set(0, j[1] - HIP_JOINT[1] - .1, 0);
 			this.g.torso.add(stump);
 		} else if (part === "head") {
-			flesh.scale.set(.18 * bulk, .13, .18 * bulk);
-			flesh.position.set(0, .06, 0);
-			ragged.scale.set(.21 * bulk, .12, .21 * bulk);
-			ragged.position.set(0, .1, .01);
-			boneShaft.scale.set(.068 * bulk, .14, .068 * bulk);
-			boneShaft.position.set(0, .15, .03);
-			boneTip.scale.set(.062 * bulk, .11, .062 * bulk);
-			boneTip.position.set(.01, .24, .03);
-			boneTip.rotation.z = -.18;
-			artery.scale.set(.05 * bulk, .1, .05 * bulk);
-			artery.position.set(-.02, .13, -.035);
+			torn.scale.setScalar(.3 * bulk);
+			torn.position.set(0, .1, 0);
 			stump.position.set(0, j[1] - HIP_JOINT[1] + .02, 0);
 			this.g.torso.add(stump);
 		} else {
-			flesh.scale.set(.24 * bulk, .24, .24 * bulk);
-			flesh.position.set(0, -.12, 0);
-			ragged.scale.set(.26 * bulk, .16, .26 * bulk);
-			ragged.position.set(0, -.22, 0);
-			boneShaft.scale.set(.08 * bulk, .16, .08 * bulk);
-			boneShaft.position.set(0, -.28, 0);
-			boneTip.rotation.x = Math.PI;
-			boneTip.scale.set(.075 * bulk, .12, .075 * bulk);
-			boneTip.position.set(.01, -.39, 0);
-			artery.scale.set(.05 * bulk, .12, .05 * bulk);
-			artery.position.set(-.04, -.25, -.04);
+			torn.rotation.x = Math.PI;
+			torn.scale.setScalar(.42 * bulk);
+			torn.position.set(0, -.24, 0);
 			stump.position.set(j[0], j[1], j[2]);
 			this.inner.add(stump);
 		}
-		stump.add(flesh, ragged, boneShaft, boneTip, artery);
+		stump.add(torn);
 		this.stumps[part] = stump;
 	}
 	refresh() {
@@ -5773,57 +5688,10 @@ function buildGibMesh(body, dmg, light) {
 		return g;
 	}
 	if (body.part === "chunk") {
-		const s = body.radius * 2.15;
-		const variant = body.id % 4;
-		if (variant === 0) {
-			const meat = new Mesh(getGoreDodec(), getFleshMat());
-			meat.scale.set(s * 1.15, s * .85, s * .95);
-			meat.castShadow = true;
-			meat.receiveShadow = true;
-			const core = new Mesh(getGoreDodec(), getWoundMat());
-			core.scale.set(s * .72, s * .75, s * .72);
-			core.position.set(s * .22, -s * .08, 0);
-			g.add(meat, core);
-		} else if (variant === 1) {
-			const slab = new Mesh(getGoreDodec(), getWoundMat());
-			slab.scale.set(s * 1.05, s * .55, s * .85);
-			slab.castShadow = true;
-			slab.receiveShadow = true;
-			g.add(slab);
-			for (let i = -1; i <= 1; i++) {
-				const rib = new Mesh(getGoreCyl(), getBoneMat());
-				rib.scale.set(s * .14, s * 1.1, s * .14);
-				rib.position.set(i * s * .28, s * .26, 0);
-				rib.rotation.set(.35, 0, i * .18);
-				rib.castShadow = true;
-				g.add(rib);
-			}
-		} else if (variant === 2) {
-			const o1 = new Mesh(getGoreDodec(), getOrganMat());
-			o1.scale.set(s * .95, s * .78, s * .82);
-			o1.castShadow = true;
-			o1.receiveShadow = true;
-			const o2 = new Mesh(getGoreSphere(), getFleshMat());
-			o2.scale.set(s * .65, s * .55, s * .68);
-			o2.position.set(s * .34, s * .14, -s * .12);
-			const o3 = new Mesh(getGoreSphere(), getWoundMat());
-			o3.scale.set(s * .52, s * .48, s * .52);
-			o3.position.set(-s * .28, -s * .15, s * .16);
-			g.add(o1, o2, o3);
-		} else {
-			const shaft = new Mesh(getGoreCyl(), getBoneMat());
-			shaft.scale.set(s * .34, s * 1.15, s * .34);
-			shaft.castShadow = true;
-			shaft.receiveShadow = true;
-			const tip = new Mesh(getGoreCone(), getBoneMat());
-			tip.scale.set(s * .34, s * .55, s * .34);
-			tip.position.y = s * .8;
-			tip.rotation.z = .18;
-			const wrap = new Mesh(getGoreDodec(), getFleshMat());
-			wrap.scale.set(s * .72, s * .62, s * .72);
-			wrap.position.set(0, -s * .22, 0);
-			g.add(shaft, tip, wrap);
-		}
+		// Blender gore chunks: meat lump, rib slab, guts, splintered bone in meat
+		const chunk = buildGoreModel(`chunk${body.id % 4}`);
+		chunk.scale.setScalar(body.radius * 2.15 * 1.1);
+		g.add(chunk);
 		return g;
 	}
 	const mats = {};
@@ -5836,7 +5704,7 @@ function buildGibMesh(body, dmg, light) {
 	const partGroup = buildPartGroup(type, body.part, mats);
 	g.add(partGroup);
 	const box = getSkeleton(type)[body.part];
-	const cap = buildSeverCap(box.rh[0] * 2 * 1.05, box.rh[2] * 2 * 1.05);
+	const cap = buildSeverCap(box.rh[0] * 2 * 1.05, box.rh[2] * 2 * 1.05, box.j[1] < box.c[1]);
 	cap.position.set(box.j[0] - box.c[0], box.j[1] - box.c[1], box.j[2] - box.c[2]);
 	g.add(cap);
 	g.scale.setScalar(ENEMY_SCALE[type].scale);
@@ -11032,7 +10900,7 @@ function buildCarriedPart(carry, fit = 0, boost = 1) {
 		}
 		inner.add(buildPartGroup(type, part, slotMats));
 		// the model is drawn around rc (not the hitbox centre c), so the stump goes at joint - rc
-		const cap = buildSeverCap(box.rh[0] * 2 * 1.05, box.rh[2] * 2 * 1.05);
+		const cap = buildSeverCap(box.rh[0] * 2 * 1.05, box.rh[2] * 2 * 1.05, box.j[1] < box.rc[1]);
 		cap.position.set(box.j[0] - box.rc[0], box.j[1] - box.rc[1], box.j[2] - box.rc[2]);
 		inner.add(cap);
 	}

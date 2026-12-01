@@ -366,4 +366,5 @@ def main():
         print(f"[{i + 1}/{len(groups)}] {g['key']} {g['slot']}: {len(r['f']) // 3} tris", flush=True)
     json.dump(out, open(dst, "w"))
 
-main()
+if __name__ == "__main__":
+    main()
