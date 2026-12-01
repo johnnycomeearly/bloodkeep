@@ -1,4 +1,4 @@
-import { Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
+import { InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
 import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS } from "./config.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Level } from "./game/rng.js";
@@ -6,6 +6,7 @@ import { CELL_SIZE, ENEMY_SCALE, FLYERS, HIP_JOINT, PART_NAMES, PIVOT_Y } from "
 import { getSkeleton, groundedPivotY, localToWorld } from "./game/damage.js";
 import { MAX_PARTICLES } from "./game/particles.js";
 import { ENEMY_MESHES, ENEMY_MESH_Q } from "./enemyMeshes.js";
+import { BLOOD_TEXTURES } from "./bloodTextures.js";
 
 // ===== skybox =====
 var MOON_DIR = new Vector3(-.34, .52, -.78).normalize();
@@ -1062,141 +1063,19 @@ function makeFlameCanvas() {
 	ctx.fill();
 	return canvas;
 }
-function makeSplatCanvas(seed) {
+/** A texture from one of the Blender-rendered blood images (src/bloodTextures.js). The image decodes a moment
+* later, so the texture starts blank and fills in. */
+function bloodTexture(name) {
 	const canvas = document.createElement("canvas");
-	canvas.width = 128;
-	canvas.height = 128;
-	const ctx = canvas.getContext("2d");
-	let s = seed;
-	const rand = () => {
-		s = s * 16807 % 2147483647;
-		return s / 2147483647;
+	canvas.width = canvas.height = 256;
+	const tex = toTexture(canvas, { repeat: false, nearest: false });
+	const img = new Image();
+	img.onload = () => {
+		canvas.getContext("2d").drawImage(img, 0, 0, 256, 256);
+		tex.needsUpdate = true;
 	};
-	const blob = (cx, cy, r, alpha, coreDark = true) => {
-		const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-		if (coreDark) {
-			g.addColorStop(0, `rgba(68, 2, 2, ${alpha})`);
-			g.addColorStop(.55, `rgba(116, 6, 5, ${alpha * .94})`);
-			g.addColorStop(.84, `rgba(88, 4, 4, ${alpha * .78})`);
-			g.addColorStop(1, "rgba(54, 0, 0, 0)");
-		} else {
-			g.addColorStop(0, `rgba(128, 7, 5, ${alpha})`);
-			g.addColorStop(.7, `rgba(92, 4, 4, ${alpha * .82})`);
-			g.addColorStop(1, "rgba(60, 0, 0, 0)");
-		}
-		ctx.fillStyle = g;
-		ctx.beginPath();
-		ctx.arc(cx, cy, r, 0, Math.PI * 2);
-		ctx.fill();
-	};
-	blob(64, 64, 22 + rand() * 10, .96, true);
-	for (let i = 0; i < 4; i++) {
-		const a = rand() * Math.PI * 2;
-		const d = 6 + rand() * 12;
-		blob(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, 12 + rand() * 10, .9, true);
-	}
-	for (let i = 0; i < 16; i++) {
-		const a = rand() * Math.PI * 2;
-		const d = 18 + rand() * 38;
-		const tx = 64 + Math.cos(a) * d;
-		const ty = 64 + Math.sin(a) * d;
-		blob(tx, ty, 2.5 + rand() * 7, .9, false);
-		if (i < 11) {
-			ctx.strokeStyle = `rgba(98, 4, 4, ${.55 + rand() * .35})`;
-			ctx.lineWidth = 1.2 + rand() * 3.5;
-			ctx.lineCap = "round";
-			ctx.beginPath();
-			ctx.moveTo(64 + Math.cos(a) * 8, 64 + Math.sin(a) * 8);
-			ctx.lineTo(tx, ty);
-			ctx.stroke();
-		}
-	}
-	for (let i = 0; i < 24; i++) {
-		const a = rand() * Math.PI * 2;
-		const d = 26 + rand() * 34;
-		blob(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, 1.2 + rand() * 2.5, .78, false);
-	}
-	return canvas;
-}
-function makeWallSplatCanvas(seed) {
-	const canvas = document.createElement("canvas");
-	canvas.width = 128;
-	canvas.height = 128;
-	const ctx = canvas.getContext("2d");
-	let s = seed;
-	const rand = () => {
-		s = s * 16807 % 2147483647;
-		return s / 2147483647;
-	};
-	const blob = (cx, cy, r, alpha) => {
-		const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-		g.addColorStop(0, `rgba(74, 3, 3, ${alpha})`);
-		g.addColorStop(.6, `rgba(118, 6, 5, ${alpha * .92})`);
-		g.addColorStop(1, "rgba(60, 0, 0, 0)");
-		ctx.fillStyle = g;
-		ctx.beginPath();
-		ctx.arc(cx, cy, r, 0, Math.PI * 2);
-		ctx.fill();
-	};
-	blob(64, 38, 18 + rand() * 8, .95);
-	for (let i = 0; i < 8; i++) {
-		const a = rand() * Math.PI * 2;
-		const d = 8 + rand() * 24;
-		blob(64 + Math.cos(a) * d, 38 + Math.sin(a) * d * .85, 3 + rand() * 6, .88);
-	}
-	for (let i = 0; i < 6; i++) {
-		const dx = 42 + rand() * 44;
-		const topY = 34 + rand() * 14;
-		const len = 28 + rand() * 54;
-		const w = 1.8 + rand() * 3.2;
-		const grad = ctx.createLinearGradient(dx, topY, dx, topY + len);
-		grad.addColorStop(0, "rgba(98, 4, 4, 0.92)");
-		grad.addColorStop(.75, "rgba(84, 3, 3, 0.82)");
-		grad.addColorStop(1, "rgba(68, 2, 2, 0.9)");
-		ctx.strokeStyle = grad;
-		ctx.lineWidth = w;
-		ctx.lineCap = "round";
-		ctx.beginPath();
-		ctx.moveTo(dx, topY);
-		ctx.quadraticCurveTo(dx + (rand() - .5) * 4, topY + len * .5, dx + (rand() - .5) * 3, topY + len);
-		ctx.stroke();
-		blob(dx, topY + len, w * 1.15, .92);
-	}
-	return canvas;
-}
-function makeBloodPoolCanvas() {
-	const canvas = document.createElement("canvas");
-	canvas.width = 128;
-	canvas.height = 128;
-	const ctx = canvas.getContext("2d");
-	let s = 4242;
-	const rand = () => {
-		s = s * 16807 % 2147483647;
-		return s / 2147483647;
-	};
-	const drawLobe = (cx, cy, rx, ry, rot) => {
-		ctx.save();
-		ctx.translate(cx, cy);
-		ctx.rotate(rot);
-		ctx.scale(1, ry / rx);
-		const g = ctx.createRadialGradient(0, 0, rx * .15, 0, 0, rx);
-		g.addColorStop(0, "rgba(54, 1, 1, 0.98)");
-		g.addColorStop(.65, "rgba(104, 4, 4, 0.96)");
-		g.addColorStop(.88, "rgba(128, 8, 6, 0.85)");
-		g.addColorStop(1, "rgba(70, 2, 2, 0)");
-		ctx.fillStyle = g;
-		ctx.beginPath();
-		ctx.arc(0, 0, rx, 0, Math.PI * 2);
-		ctx.fill();
-		ctx.restore();
-	};
-	drawLobe(64, 64, 42, 38, .2);
-	for (let i = 0; i < 7; i++) {
-		const a = i / 7 * Math.PI * 2 + rand() * .5;
-		const d = 12 + rand() * 16;
-		drawLobe(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, 18 + rand() * 14, 14 + rand() * 12, rand() * 3);
-	}
-	return canvas;
+	img.src = BLOOD_TEXTURES[name];
+	return tex;
 }
 function makeBulletHoleCanvas() {
 	const canvas = document.createElement("canvas");
@@ -1712,29 +1591,10 @@ function getTextures() {
 			repeat: false,
 			nearest: false
 		}),
-		splat: [
-			1,
-			2,
-			3,
-			4,
-			5,
-			6
-		].map((n) => toTexture(makeSplatCanvas(n * 7919), {
-			repeat: false,
-			nearest: false
-		})),
-		wallSplat: [
-			11,
-			23,
-			37
-		].map((n) => toTexture(makeWallSplatCanvas(n * 3571), {
-			repeat: false,
-			nearest: false
-		})),
-		bloodPool: toTexture(makeBloodPoolCanvas(), {
-			repeat: false,
-			nearest: false
-		}),
+		// blood splatter rendered in Blender (tools/blender/blood.py): floor splats, wall splats with drips, pool
+		splat: [0, 1, 2, 3, 4].map((i) => bloodTexture(`splat${i}`)),
+		wallSplat: [0, 1, 2].map((i) => bloodTexture(`wall${i}`)),
+		bloodPool: bloodTexture("pool"),
 		footprint: toTexture(makeFootprintCanvas(), {
 			repeat: false,
 			nearest: false
@@ -5755,6 +5615,50 @@ void main() {
   gl_FragColor = vec4(col, vA * edge);
 }
 `;
+// Flying blood drops and clots: a Blender-rendered droplet image on a little card that always faces the camera
+// and is STRETCHED along the drop's flight (motion streak), instead of a round dot.
+var STREAK_VERT = `
+attribute vec2 corner;
+attribute vec3 iPos;
+attribute vec3 iVel;
+attribute float iSize;
+attribute float iAlpha;
+uniform float uBlur;
+varying vec2 vUv;
+varying float vA;
+varying float vDepth;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
+  vec3 vv = (modelViewMatrix * vec4(iVel, 0.0)).xyz;
+  float sp = length(vv.xy);
+  vec2 ax = sp > 1e-4 ? vv.xy / sp : vec2(0.0, 1.0);
+  vec2 ay = vec2(-ax.y, ax.x);
+  float w = iSize * 0.5;
+  float len = w + min(sp * uBlur, w * 6.0);
+  mv.xy += ax * corner.y * len + ay * corner.x * w;
+  vUv = corner * 0.5 + 0.5;
+  vA = iAlpha;
+  vDepth = max(0.0, -mv.z);
+  gl_Position = projectionMatrix * mv;
+}
+`;
+var STREAK_FRAG = `
+uniform sampler2D uMap;
+uniform vec3 uLight;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+varying vec2 vUv;
+varying float vA;
+varying float vDepth;
+void main() {
+  vec4 t = texture2D(uMap, vUv);
+  if (t.a < 0.04) discard;
+  vec3 col = t.rgb * uLight * 2.2;
+  float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vDepth * vDepth);
+  col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+  gl_FragColor = vec4(col, t.a * vA);
+}
+`;
 var ParticleView = class {
 	constructor(sim) {
 		this.group = new Group();
@@ -5766,6 +5670,39 @@ var ParticleView = class {
 			this._make(new Color(.46, .025, .025), 1, .55, 1, 0),
 			this._make(new Color(.32, .012, .014), 1, .6, 0, .72)
 		];
+		// drops (kind 0) and clots (kind 4) are drawn as stretched Blender droplets
+		this.streaks = { 0: this._makeStreak("drop", .045), 4: this._makeStreak("clot", .03) };
+		this.kinds[0].pts.visible = false;
+		this.kinds[4].pts.visible = false;
+	}
+	_makeStreak(img, blur) {
+		const geo = new InstancedBufferGeometry();
+		geo.setAttribute("corner", new BufferAttribute(new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]), 2));
+		geo.setIndex([0, 1, 2, 0, 2, 3]);
+		const attr = (n) => new InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * n), n);
+		geo.setAttribute("iPos", attr(3));
+		geo.setAttribute("iVel", attr(3));
+		geo.setAttribute("iSize", attr(1));
+		geo.setAttribute("iAlpha", attr(1));
+		geo.instanceCount = 0;
+		const mat = new ShaderMaterial({
+			vertexShader: STREAK_VERT,
+			fragmentShader: STREAK_FRAG,
+			transparent: true,
+			depthWrite: false,
+			side: 2,
+			uniforms: {
+				uMap: { value: bloodTexture(img) },
+				uLight: { value: new Color(.6, .6, .6) },
+				uBlur: { value: blur },
+				uFogColor: { value: new Color(394243) },
+				uFogDensity: { value: .044 * Math.sqrt(FOG_AMOUNT) }
+			}
+		});
+		const mesh = new Mesh(geo, mat);
+		mesh.frustumCulled = false;
+		this.group.add(mesh);
+		return { geo, mat, n: 0 };
 	}
 	_make(color, blending, baseLight, soft, spec) {
 		const geo = new BufferGeometry();
@@ -5811,12 +5748,25 @@ var ParticleView = class {
 		this.kinds[1].mat.uniforms.uLight.value.setRGB(Math.max(.28, r * .72), Math.max(.26, g * .7), Math.max(.24, b * .68));
 		this.kinds[3].mat.uniforms.uLight.value.setRGB(lr * .95, lg * .82, lb * .82);
 		this.kinds[4].mat.uniforms.uLight.value.setRGB(lr * 1.15, lg * .95, lb * .95);
+		this.streaks[0].mat.uniforms.uLight.value.setRGB(lr * 1.12, lg * .96, lb * .94);
+		this.streaks[4].mat.uniforms.uLight.value.setRGB(lr * 1.15, lg * .95, lb * .95);
 	}
 	update() {
 		const sim = this.sim;
 		for (const k of this.kinds) k.n = 0;
+		const streaks = this.streaks;
+		streaks[0].n = streaks[4].n = 0;
 		for (let i = 0; i < sim.count; i++) {
 			const kIdx = sim.kind[i];
+			const st = streaks[kIdx];
+			if (st) {
+				const n = st.n++, a = st.geo.attributes, ratio = sim.life[i] / sim.maxLife[i];
+				a.iPos.array.set([sim.x[i], sim.y[i], sim.z[i]], n * 3);
+				a.iVel.array.set([sim.vx[i], sim.vy[i], sim.vz[i]], n * 3);
+				a.iSize.array[n] = sim.size[i] * (kIdx === 4 ? (.85 + .25 * ratio) : .85);
+				a.iAlpha.array[n] = Math.min(.98, ratio * (kIdx === 4 ? 3.5 : 3));
+				continue;
+			}
 			const bucket = this.kinds[kIdx];
 			if (!bucket) continue;
 			const n = bucket.n++;
@@ -5840,6 +5790,10 @@ var ParticleView = class {
 			}
 			bucket.geo.attributes.aSize.array[n] = size;
 			bucket.geo.attributes.aAlpha.array[n] = alpha;
+		}
+		for (const st of [streaks[0], streaks[4]]) {
+			st.geo.instanceCount = st.n;
+			for (const name of ["iPos", "iVel", "iSize", "iAlpha"]) st.geo.attributes[name].needsUpdate = true;
 		}
 		for (const k of this.kinds) {
 			k.geo.setDrawRange(0, k.n);
