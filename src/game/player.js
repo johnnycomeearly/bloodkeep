@@ -171,6 +171,17 @@ var Player = class {
 		const unfurlRate = this.wingFlying ? 7.5 : 5.5;
 		this.wingUnfurl += (unfurlTarget - this.wingUnfurl) * Math.min(1, unfurlRate * dt);
 		if (this.wingUnfurl < .002 && !this.wingFlying) this.wingUnfurl = 0;
+		// castle blood pools: thick liquid. You wade slowly, sink, and only the wings get you out.
+		const pool = this.level.bloodPoolAt ? this.level.bloodPoolAt(this.x, this.z) : null;
+		const inBlood = !!pool && this.level.isPitAt(this.x, this.z) && this.y < pool.y + .05;
+		if (inBlood) {
+			const drag = Math.max(0, 1 - 5.5 * dt);
+			this.vx *= drag;
+			this.vz *= drag;
+			if (this.wingFlying) this.vy = Math.min(this.vy, 3.2); // wings struggle to pull you out of the blood
+		}
+		if (inBlood && !this.inBlood) this.bus.emit("player:bloodEnter", { x: this.x, y: pool.y, z: this.z, speed: -this.vy });
+		this.inBlood = inBlood;
 		this._move(dt);
 		const floorHere = this.level.floorAtForY(this.x, this.z, this.y, PLAYER_CFG.stepHeight);
 		const ceilHere = this.level.ceilAtForY(this.x, this.z, this.y);
@@ -181,6 +192,8 @@ var Player = class {
 		} else {
 			this.onGround = false;
 			this.vy -= 24 * gravScale * dt;
+			// sinking through blood: slow, heavy
+			if (inBlood && !this.wingFlying) this.vy = Math.max(this.vy, -.55);
 			this.y += this.vy * dt;
 			if (this.y <= floorHere) {
 				if (this.vy < -4.5) this.bus.emit("player:land", { speed: -this.vy });
@@ -203,7 +216,9 @@ var Player = class {
 		}
 		// castle pits are full of blood: you're "in" once you sink into it
 		const bloodY = this.level.pitKillY ? this.level.pitKillY(this.x, this.z) : null;
-		if (this.level.isPitAt(this.x, this.z) && (bloodY !== null ? this.y <= bloodY - .3 : this.y <= floorHere + .45)) {
+		// head under the blood: you choke (the world turns this into damage) until you fly back up
+		this.bloodDrown = inBlood && this.y + PLAYER_CFG.eye < pool.y - .05;
+		if (!pool && this.level.isPitAt(this.x, this.z) && (bloodY !== null ? this.y <= bloodY - .3 : this.y <= floorHere + .45)) {
 			const fromX = this.x, fromZ = this.z;
 			this.x = this.safeX;
 			this.y = this.safeY + .1;

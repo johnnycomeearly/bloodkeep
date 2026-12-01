@@ -106,6 +106,10 @@ var GameWorld = class {
 				this.bus.emit("crate:smash", { x: p.x, y: p.y, z: p.z });
 			}
 		});
+		this.bus.on("player:bloodEnter", (ev) => {
+			// a splash where you fall into a castle blood pool
+			this.particles.blood(ev.x, ev.y + .1, ev.z, 0, 2 + Math.min(4, ev.speed * .4), 0, 18, 3, 1.4);
+		});
 		this.bus.on("player:pitfall", (ev) => {
 			if (!this.player.alive || this.state !== "playing") return;
 			// a splash where you went into the blood
@@ -307,6 +311,9 @@ var GameWorld = class {
 		this.gibs.bodies.length = 0;
 		this.particles.count = 0;
 		this.rng = new Rng(this.seed);
+		// hell: rock spikes hanging from the ceiling (state 0 hanging, 1 cracking, 2 falling, 3 broken)
+		this.stalactites = (this.level.hellStalactites ? this.level.hellStalactites() : []).map((st) => ({ ...st, state: 0, t: 0, dy: 0, vy: 0 }));
+		this._stalHitCd = 0;
 		this.particles.rng = this.rng;
 		this.gibs.rng = this.rng;
 		this.ctx.rng = this.rng;
@@ -498,6 +505,15 @@ var GameWorld = class {
 		const effectiveInput = this.state === "playing" && !this.exec.active && !this.cutscene ? input : EMPTY_INPUT;
 		// during a story scene the scene moves the player itself
 		if (!this.cutscene) this.player.update(simDt, effectiveInput);
+		// drowning in a castle blood pool: a hit every 0.6 s while your head is under
+		if (this.player.bloodDrown && this.player.alive) {
+			this._drownT = (this._drownT || 0) + simDt;
+			if (this._drownT >= .6) {
+				this._drownT = 0;
+				this.hurtPlayer(6, this.player.x, this.player.z, 0, null, "drown");
+				this.particles.blood(this.player.x, this.player.y + PLAYER_CFG.eye + .3, this.player.z, 0, 1.5, 0, 4, 1.5, .8);
+			}
+		} else this._drownT = 0;
 		for (let i = 0; i < this.bloodPools.length; i++) {
 			const pool = this.bloodPools[i];
 			if (pool.age < pool.dur) {
@@ -580,6 +596,11 @@ var GameWorld = class {
 		if (!this.exec.active) this.projectiles.update(simDt);
 		this.particles.update(simDt);
 		this.gibs.update(simDt);
+		this._updateStalactites(simDt);
+		this._updateLavaBurns(simDt);
+		this._updateSpikeImpales(simDt);
+		this._updateSkewers(simDt);
+		this._bleedStaked(simDt);
 		this._pickups();
 		this._exit(simDt);
 	}
@@ -998,6 +1019,14 @@ var GameWorld = class {
 					bestEnemy = enemy;
 				}
 			}
+			// a stalactite (hanging from the ceiling or stuck in the floor): the hook breaks it off and reels it in
+			if (!h.thrown && !h.carry) {
+				const st = this._findStalactite(h.x, h.y, h.z, h.dx, h.dy, h.dz, Math.min(bestHit ? bestHit.t : maxT, maxT) + .3);
+				if (st) {
+					this._grabStalactite(st);
+					return;
+				}
+			}
 			// A large enemy's head lying on the ground: the harpoon grabs it so it can be hurled.
 			if (!h.thrown && !h.carry) {
 				const headGib = this._findGroundHead(h.x, h.y, h.z, h.dx, h.dy, h.dz, bestHit ? bestHit.t : maxT);
@@ -1367,6 +1396,74 @@ var GameWorld = class {
 		}
 		return best;
 	}
+	/** Where a stalactite is right now: its base (top) point and tip. */
+	_stalEnds(st) {
+		if (st.state === 4) return { bx: st.x, by: st.fy + st.len - .3, bz: st.z, tx: st.x, ty: st.fy - .3, tz: st.z };
+		const top = st.top + (st.dy || 0);
+		return { bx: st.x, by: top, bz: st.z, tx: st.x, ty: top - st.len, tz: st.z };
+	}
+	/** First stalactite (hanging or stuck in the floor) the harpoon's path touches within maxT. */
+	_findStalactite(ox, oy, oz, dx, dy, dz, maxT) {
+		const list = this.stalactites;
+		if (!list || !list.length) return null;
+		let best = null, bestT = maxT;
+		for (const st of list) {
+			if (st.state !== 0 && st.state !== 4) continue;
+			if (Math.abs(st.x - ox) > maxT + 6 || Math.abs(st.z - oz) > maxT + 6) continue;
+			const e = this._stalEnds(st);
+			// closest approach between the shot and the spike's (vertical) axis
+			const px = st.x - ox, pz = st.z - oz;
+			const hl = Math.hypot(dx, dz);
+			if (hl < 1e-4) continue;
+			const t = (px * dx + pz * dz) / (hl * hl);
+			if (t < 0 || t > bestT) continue;
+			const cx = ox + dx * t - st.x, cz = oz + dz * t - st.z;
+			const y = oy + dy * t;
+			if (y < e.ty - .1 || y > e.by + .1) continue;
+			// the spike gets thinner toward its tip
+			const r = st.r * Math.max(.25, (y - e.ty) / st.len) + .22;
+			if (cx * cx + cz * cz > r * r) continue;
+			best = st;
+			bestT = t;
+		}
+		return best;
+	}
+	/** Hook a stalactite: it breaks off (from the ceiling or out of the floor) and rides the harpoon back, ready to throw. */
+	_grabStalactite(st) {
+		const h = this.harpoon;
+		const e = this._stalEnds(st);
+		h.x = st.x;
+		h.y = (e.by + e.ty) / 2;
+		h.z = st.z;
+		st.state = 5;
+		h.carry = { part: "stalactite", type: "stalactite", stal: st.id, len: st.len, r: st.r, seed: st.id };
+		this.particles.dust(st.x, e.by - .1, st.z, 0, -1, 0, 10);
+		this.particles.dust(st.x, h.y, st.z, -h.dx, .3, -h.dz, 6);
+		this.bus.emit("stalactite:crack", { x: st.x, y: e.by, z: st.z });
+		this.slowMoEnemy = null;
+		h.phase = "retracting";
+	}
+	/** A stalactite (falling, or thrown with the harpoon) runs an enemy through: dead, with the spike left in them. */
+	_stalactiteImpale(st, e, hx, hy, hz, dx = 0, dz = 0) {
+		if (e.type === "satan") {
+			e.parts.torso.hp -= HARPOON_CFG.throwDmg * 2;
+			e.hurtFlash = .2;
+			if (e.parts.torso.hp <= 0) this.killEnemy(e, "impaled", { x: dx, y: 0, z: dz });
+			st.state = 3;
+		} else {
+			if (e.alive) this.killEnemy(e, "impaled", { x: dx, y: 0, z: dz });
+			e.vx += dx * 6;
+			e.vz += dz * 6;
+			st.state = 6;
+			st.attach = e;
+			st.attachYaw = Math.atan2(dx, dz);
+		}
+		this.particles.blood(hx, hy, hz, dx * .5, .8, dz * .5, 26, 5, 2.2);
+		this.particles.bloodMist(hx, hy, hz, 0, .8, 0, 5, 2, 1.4);
+		this.bus.emit("enemy:splat", { x: hx, y: hy, z: hz, enemy: e });
+		this.bus.emit("player:hitconfirm", { critical: true });
+		this.addHitstop(.05);
+	}
 	/** Pick a loose head up off the ground with the harpoon: it is reeled back, ready to hurl. */
 	_grabGroundHead(g) {
 		const h = this.harpoon;
@@ -1406,6 +1503,32 @@ var GameWorld = class {
 	_throwHit(enemy, hit) {
 		const h = this.harpoon;
 		const thrown = h.thrown;
+		if (thrown && thrown.part === "stalactite") {
+			// a hurled stalactite runs the enemy through point first and carries them across the room
+			// until it buries itself in the first wall / ceiling / floor, leaving them pinned there
+			const st = this.stalactites.find((q) => q.id === thrown.stal);
+			h.thrown = null;
+			if (st) {
+				if (enemy.type === "satan") this._stalactiteImpale(st, enemy, hit.px, hit.py, hit.pz, h.dx, h.dz);
+				else {
+					// near-level throws carry the body straight across the room; steep ones (up at the ceiling) keep their angle
+					const ddy = Math.abs(h.dy) < .35 ? 0 : h.dy;
+					const L = Math.hypot(h.dx, ddy, h.dz) || 1;
+					Object.assign(st, { state: 7, px: hit.px, py: hit.py, pz: hit.pz, dx: h.dx / L, dy: ddy / L, dz: h.dz / L, flown: 0, attach: enemy });
+					if (enemy.alive) this.killEnemy(enemy, "impaled", { x: h.dx, y: 0, z: h.dz });
+					enemy.pinned = st;
+					enemy.harpooned = false;
+					enemy.flung = false;
+					this.particles.blood(hit.px, hit.py, hit.pz, h.dx * .6, .6, h.dz * .6, 26, 5, 2.2);
+					this.bus.emit("enemy:splat", { x: hit.px, y: hit.py, z: hit.pz, enemy });
+					this.bus.emit("player:hitconfirm", { critical: true });
+					this.addHitstop(.05);
+				}
+			}
+			this.slowMoEnemy = null;
+			h.phase = "retracting";
+			return;
+		}
 		const dir = {
 			x: h.dx,
 			y: .25,
@@ -1433,6 +1556,19 @@ var GameWorld = class {
 		const h = this.harpoon;
 		if (!thrown) return;
 		h.thrown = null;
+		if (thrown.part === "stalactite") {
+			// a thrown stalactite that hit a wall (or flew its full range) drops and sticks in the floor below
+			const st = this.stalactites.find((q) => q.id === thrown.stal);
+			if (st) {
+				st.x = x + nx * .3;
+				st.z = z + nz * .3;
+				st.top = y + st.len * .5;
+				st.dy = 0;
+				st.vy = 0;
+				st.state = 2;
+			}
+			return;
+		}
 		const box = getSkeleton(thrown.type)[thrown.part];
 		const scale = ENEMY_SCALE[thrown.type].scale;
 		this.gibs.spawn({
@@ -2321,6 +2457,251 @@ var GameWorld = class {
 			if (lt > 2.4) {
 				this.cutscene = null;
 				this.bus.emit("cutscene:end", { kind: "hell" });
+			}
+		}
+	}
+	/** An impaled body keeps bleeding for good: a gush at first, then a steady run of drips (only drawn near the player). */
+	_impaleBleed(e, x, y, z, dt) {
+		const p = this.player;
+		if (Math.abs(p.x - x) + Math.abs(p.z - z) > 60) return;
+		const t = e.impaleT || 0;
+		const rate = 3 + 12 * Math.exp(-t * .5);
+		if (Math.random() < dt * rate) this.particles.blood(x + (Math.random() - .5) * .2, y, z + (Math.random() - .5) * .2, 0, -.2, 0, 2 + (t < 2 ? 2 : 0), 1 + Math.exp(-t * .5) * 1.5, .5);
+	}
+	/** Stalactites thrown with the harpoon: fly point first carrying the impaled body (state 7), then bury their tip in
+	* the first hard surface (state 8) and the body hangs limp on the stump. */
+	_updateSkewers(dt) {
+		const list = this.stalactites;
+		if (!list || !list.length) return;
+		for (const st of list) {
+			if (st.state !== 7 && st.state !== 8) continue;
+			const e = st.attach;
+			if (st.state === 7) {
+				const step = 34 * dt;
+				const r = this.physics.raycast(st.px, st.py, st.pz, st.dx, st.dy, st.dz, step + .15);
+				if (r) {
+					st.state = 8;
+					st.px = r.x + st.dx * .3;
+					st.py = r.y + st.dy * .3;
+					st.pz = r.z + st.dz * .3;
+					st.hitKind = r.kind;
+					this.particles.dust(r.x, r.y, r.z, r.nx, r.ny, r.nz, 14);
+					this.particles.sparks(r.x, r.y, r.z, r.nx, r.ny, r.nz, 8);
+					this.particles.blood(r.x - st.dx * .5, r.y - st.dy * .5, r.z - st.dz * .5, r.nx, .4, r.nz, 20, 3, 1.6);
+					if (r.kind === "wall") this.bus.emit("blood:wallsplat", { x: r.x, y: r.y, z: r.z, nx: r.nx, nz: r.nz, size: 1.6 });
+					this.bus.emit("stalactite:shatter", { x: r.x, y: r.y, z: r.z, r: st.r });
+					this.addHitstop(.04);
+				} else {
+					st.px += st.dx * step;
+					st.py += st.dy * step;
+					st.pz += st.dz * step;
+					st.flown += step;
+					if (st.flown > 150) {
+						// flew off into nothing: drop it (and the body)
+						st.state = 2;
+						st.x = st.px; st.z = st.pz; st.top = st.py + st.len; st.dy = 0; st.vy = 0;
+						if (e) e.pinned = null;
+						continue;
+					}
+				}
+			}
+			if (!e || e.removed) continue;
+			if (st.state === 8) {
+				e.impaleT = (e.impaleT || 0) + dt;
+				this._impaleBleed(e, st.px - st.dx * ((e.radius || .4) + .35), st.py - st.dy * ((e.radius || .4) + .35) - .1, st.pz - st.dz * ((e.radius || .4) + .35), dt);
+			}
+			// the body sits on the spike just behind its point; hanging straight down from there, limp
+			const sc = ENEMY_SCALE[e.type]?.scale || 1;
+			const back = (e.radius || .4) + .35;
+			const cx = st.px - st.dx * back, cy = st.py - st.dy * back, cz = st.pz - st.dz * back;
+			e.x = cx;
+			e.z = cz;
+			e.vx = e.vz = 0;
+			e.leapY = 0;
+			e.leapVy = 0;
+			if (st.state === 8 && st.hitKind === "floor") {
+				// nailed to the floor: lying flat
+				e.y = this.level.floorAtForY(cx, cz, cy + .5, .6);
+				e.pitch = -1.5;
+			} else {
+				// hanging from the spike, but never sunk into the floor (pinned low it slumps against the wall)
+				e.y = Math.max(cy - 1.05 * sc, this.level.floorAtForY(cx, cz, cy, .6));
+				e.pitch = 0;
+			}
+			e.yaw = Math.atan2(st.dx, st.dz);
+		}
+	}
+	/** Castle blood pits: an enemy pulled, swung or flung down into a pit lands on the nearest spike and is impaled
+	* (dies there, pinned through the chest, bleeding into the pool). */
+	_updateSpikeImpales(dt) {
+		const L = this.level;
+		if (!L.pitSpikes || !L.pitSpikes.length) return;
+		for (const e of this.enemies) {
+			if (e.removed) continue;
+			if (e.impaledOn) {
+				// stay pinned on the spike, twitching less and less
+				const k = e.impaledOn;
+				e.x = k.tx;
+				e.z = k.tz;
+				e.y = k.ty - k.drop;
+				e.vx = e.vz = 0;
+				e.leapY = 0;
+				e.leapVy = 0;
+				e.pitch = -1.45;
+				e.impaleT += dt;
+				this._impaleBleed(e, e.x, k.ty, e.z, dt);
+				continue;
+			}
+			if (e.pinned) continue;
+			const pool = L.bloodPoolAt(e.x, e.z);
+			if (!pool || !L.isPitAt(e.x, e.z)) continue;
+			const feet = e.y + (e.leapY || 0);
+			if (feet > pool.y + 1.1) continue;
+			// nearest spike tip under the body
+			let best = null, bd = 1.6;
+			for (const sp of L.pitSpikes) {
+				const d = Math.hypot(sp.x - e.x, sp.z - e.z);
+				if (d < bd) { bd = d; best = sp; }
+			}
+			if (!best) continue;
+			const L2 = Math.hypot(best.tx, 1, best.tz);
+			const tip = { tx: best.x + best.tx / L2 * best.h, ty: best.y0 + best.h / L2, tz: best.z + best.tz / L2 * best.h };
+			const scale = ENEMY_SCALE[e.type]?.scale || 1;
+			e.impaledOn = { ...tip, drop: .55 * scale };
+			e.impaleT = 0;
+			e.flung = false;
+			if (e.harpooned) {
+				e.harpooned = false;
+				if (this.harpoon.target === e) this.releaseHarpoon();
+			}
+			if (e.alive) this.killEnemy(e, "impaled", { x: 0, y: 0, z: 0 });
+			this.particles.blood(tip.tx, tip.ty + .3, tip.tz, 0, 3, 0, 30, 4, 2);
+			this.particles.bloodMist(tip.tx, tip.ty + .4, tip.tz, 0, 1, 0, 6, 2, 1.4);
+			this.bus.emit("enemy:splat", { x: tip.tx, y: tip.ty, z: tip.tz, enemy: e });
+			this.hitstop = Math.max(this.hitstop || 0, .06);
+		}
+	}
+	/** Lava: any enemy (alive or dead) whose body touches the molten surface catches fire, dies, and slowly sinks
+	* out of sight, smoking and throwing sparks. (Severed parts and gibs do the same in GibSim.) */
+	_updateLavaBurns(dt) {
+		const L = this.level;
+		if (!L.lavaSurfaceAt || !L._lavaCells()) return;
+		for (const e of this.enemies) {
+			if (e.removed || e.pinned) continue;
+			const surf = e.lavaSurf ?? L.lavaSurfaceAt(e.x, e.z);
+			if (surf === null) continue;
+			const feet = e.y + (e.leapY || 0);
+			if (e.lavaT === undefined) {
+				if (feet > surf + .15) continue;
+				// touched the lava: flames, a flash, and death
+				e.lavaT = 0;
+				e.lavaSurf = surf;
+				e.harpooned = false;
+				if (this.harpoon.target === e) this.releaseHarpoon();
+				if (e.alive) this.killEnemy(e, "burned", { x: 0, y: 0, z: 0 });
+				this.particles.sparks(e.x, surf + .3, e.z, 0, 1, 0, 30);
+				this.bus.emit("lava:burn", { x: e.x, y: surf, z: e.z });
+				this.bus.emit("enemy:pain", { enemy: e, x: e.x, y: surf + 1, z: e.z });
+			}
+			e.lavaT += dt;
+			// sink slowly, burning
+			const scale = ENEMY_SCALE[e.type]?.scale || 1;
+			e.leapY = 0;
+			e.leapVy = 0;
+			e.vx *= Math.max(0, 1 - 3 * dt);
+			e.vz *= Math.max(0, 1 - 3 * dt);
+			e.y = surf - e.lavaT * .55 * Math.max(1, scale * .6);
+			e.burnFx = (e.burnFx || 0) - dt;
+			if (e.burnFx <= 0) {
+				e.burnFx = .06;
+				const h = Math.max(.2, 2 * scale + (e.y - surf));
+				const rx = (this.rng.float() - .5) * e.radius * 2, rz = (this.rng.float() - .5) * e.radius * 2;
+				this.particles.sparks(e.x + rx, surf + .2 + this.rng.float() * h * .8, e.z + rz, 0, 1.2, 0, 3);
+				this.particles.dust(e.x + rx, surf + .4 + this.rng.float() * h, e.z + rz, 0, 1.6, 0, 1);
+			}
+			if (e.lavaT > .5 && Math.floor((e.lavaT - dt) / .45) !== Math.floor(e.lavaT / .45)) this.bus.emit("lava:burn", { x: e.x, y: surf, z: e.z });
+			if (e.y < surf - 2.4 * scale - .4) e.removed = true;
+		}
+	}
+	/** Bodies with a fallen stalactite through them keep bleeding. */
+	_bleedStaked(dt) {
+		for (const st of this.stalactites || []) {
+			if (st.state !== 6 || !st.attach || st.attach.removed) continue;
+			const e = st.attach;
+			e.impaleT = (e.impaleT || 0) + dt;
+			this._impaleBleed(e, e.x, e.y + .5 * (ENEMY_SCALE[e.type]?.scale || 1), e.z, dt);
+		}
+	}
+	/** Hell's stalactites: touching a hanging tip (jumping / flying into it) hurts and knocks you down; loose ones
+	* crack when you walk underneath, shake for a moment, then drop and hurt you if they land on you. */
+	_updateStalactites(dt) {
+		const list = this.stalactites;
+		if (!list || !list.length) return;
+		const p = this.player;
+		this._stalHitCd = Math.max(0, this._stalHitCd - dt);
+		const head = p.y + 1.85;
+		for (const st of list) {
+			// 3 broken, 4 stuck in the floor, 5 on the harpoon, 6 left in a body
+			if (st.state >= 3) continue;
+			const d = Math.hypot(p.x - st.x, p.z - st.z);
+			if (st.state === 0) {
+				if (d > 6) continue;
+				const tipY = st.top - st.len;
+				if (p.alive && head > tipY && this._stalHitCd <= 0) {
+					const up = Math.min(1, (head - tipY) / st.len); // how far up the spike your head reaches
+					if (d < st.r * up + .4) {
+						this.hurtPlayer(10, st.x, st.z, 3, null, "stalactite");
+						p.vy = Math.min(p.vy, -4);
+						this._stalHitCd = .8;
+						this.particles.dust(p.x, head, p.z, 0, -1, 0, 8);
+					}
+				}
+				if (st.drops && p.alive && d < 2.4 && head < tipY) {
+					st.state = 1;
+					st.t = 0;
+					this.particles.dust(st.x, st.top - .2, st.z, 0, -1, 0, 6);
+					this.bus.emit("stalactite:crack", { x: st.x, y: st.top, z: st.z });
+				}
+			} else if (st.state === 1) {
+				st.t += dt;
+				if (st.t > .6) st.state = 2;
+			} else {
+				st.vy -= 24 * dt;
+				st.dy += st.vy * dt;
+				const tipY = st.top + st.dy - st.len;
+				const lava = this.level.lavaAt && this.level.lavaAt(st.x, st.z);
+				const floor = lava ? -.3 : this.level.floorAtForY(st.x, st.z, tipY + .6, .6);
+				const hitPlayer = p.alive && d < st.r + .45 && tipY < head && tipY > p.y - .3;
+				if (hitPlayer) this.hurtPlayer(20, st.x, st.z, 2.5, null, "stalactite");
+				// it runs through any enemy it lands on
+				let victim = null;
+				for (const e of this.enemies) {
+					if (!e.alive || e.removed) continue;
+					const sc = ENEMY_SCALE[e.type]?.scale || 1;
+					if (Math.hypot(e.x - st.x, e.z - st.z) < e.radius + st.r * .6 && tipY < e.y + (e.leapY || 0) + 1.9 * sc && tipY > e.y - .2) { victim = e; break; }
+				}
+				if (victim && !hitPlayer) {
+					this._stalactiteImpale(st, victim, st.x, tipY, st.z);
+					continue;
+				}
+				if (!hitPlayer && !lava && tipY <= floor) {
+					// big ones bury their tip in the floor and stay there (they can be harpooned back out)
+					st.state = 4;
+					st.fy = floor;
+					this.particles.dust(st.x, floor + .2, st.z, 0, 1, 0, 14);
+					this.bus.emit("stalactite:shatter", { x: st.x, y: floor, z: st.z, r: st.r });
+					continue;
+				}
+				if (hitPlayer || tipY <= floor) {
+					st.state = 3;
+					const y = Math.max(floor, tipY);
+					this.particles.dust(st.x, y + .2, st.z, 0, 1, 0, 16);
+					if (lava) {
+						this.particles.sparks(st.x, y + .3, st.z, 0, 1, 0, 24);
+						this.bus.emit("lava:burn", { x: st.x, y, z: st.z });
+					}
+					this.bus.emit("stalactite:shatter", { x: st.x, y, z: st.z, r: st.r });
+				}
 			}
 		}
 	}

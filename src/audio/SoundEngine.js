@@ -1669,6 +1669,18 @@ var SoundEngine = class {
 			this._tone(o, { type: "triangle", f0: 1900, f1: 950, dur: .32, vol: .38, attack: .002 });
 			this._noise(o, { dur: .08, ftype: "highpass", f0: 4000, f1: 3000, q: .7, vol: .3, attack: .001 });
 		});
+		// hell stalactites: a rocky crack when one breaks loose, a heavy crash when it lands
+		on("stalactite:crack", ({ x, y, z }) => {
+			if (!this._ok("stalCrack", .15)) return;
+			const o = this._out({ x, y, z }, .14, 1);
+			this._noise(o, { dur: .45, ftype: "bandpass", f0: 2400, f1: 700, q: 1.4, vol: .5, attack: .002 });
+		});
+		on("stalactite:shatter", ({ x, y, z }) => {
+			if (!this._ok("stalShatter", .08)) return;
+			const o = this._out({ x, y, z }, .14, 1);
+			this._noise(o, { dur: .5, ftype: "lowpass", f0: 1600, f1: 160, q: .9, vol: .85, attack: .002 });
+			this._tone(o, { type: "sine", f0: 95, f1: 38, dur: .3, vol: .6, attack: .002 });
+		});
 		on("crate:smash", ({ x, y, z }) => {
 			if (!this._ok("crateSmash", .1)) return;
 			const o = this._out({ x, y, z }, .12, 1);

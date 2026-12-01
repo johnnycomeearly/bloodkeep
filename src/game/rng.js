@@ -1,6 +1,18 @@
 import { CELL_SIZE, LEVEL_INFO } from "./constants.js";
 import { generateLevel } from "./generator.js";
 // src/game/rng.ts
+/** Smooth value noise 0..1 (for lava shores and the lumpy hell ceiling), the same in game and drawing code. */
+function hashNoise2(ix, iz) {
+	let h = Math.imul(ix | 0, 374761393) ^ Math.imul(iz | 0, 668265263);
+	h = Math.imul(h ^ (h >>> 13), 1274126177);
+	return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function smoothNoise2(x, z) {
+	const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz;
+	const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
+	const a = hashNoise2(ix, iz), b = hashNoise2(ix + 1, iz), c = hashNoise2(ix, iz + 1), d = hashNoise2(ix + 1, iz + 1);
+	return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+}
 var Rng = class {
 	constructor(seed = 1) {
 		this.s = seed >>> 0;
@@ -117,7 +129,111 @@ var Level = class {
 	isPitAt(x, z) {
 		const cx = Math.floor(x / this.cell);
 		const cz = Math.floor(z / this.cell);
-		return this.isPit(cx, cz);
+		if (!this.isPit(cx, cz)) return false;
+		// hell: lava pools have round, wobbly shores inside their cells; the rock shore is solid ground
+		if (this.isLavaCell(cx, cz)) return this.lavaAt(x, z);
+		return true;
+	}
+	// ---------------- hell: lumpy rock ceiling + stalactites ----------------
+	/** The region object a cell belongs to (cached id -> region map). */
+	regionObjAt(cx, cz) {
+		if (!this.inBounds(cx, cz)) return null;
+		const id = this.regionOf[this.idx(cx, cz)];
+		if (!id) return null;
+		if (!this._regionById || this._regionById.size !== this.regions.length) this._regionById = new Map(this.regions.map((r) => [r.id, r]));
+		return this._regionById.get(id) || null;
+	}
+	/** Does this hell cell get a lumpy ceiling? Returns its room height (ceiling - region floor) or 0. */
+	hellCeilRoom(cx, cz) {
+		if (!this.inBounds(cx, cz) || this.isSolid(cx, cz)) return 0;
+		const i = this.idx(cx, cz);
+		if (this.outdoor[i] === 1 || this.theme[i] !== "hell") return 0;
+		const r = this.regionObjAt(cx, cz);
+		const h = this.ceil[i] - (r ? r.floor ?? 0 : this.floorY[i]);
+		return h >= 4.5 ? h : 0;
+	}
+	/** How far the rock ceiling bulges down at (x, z) (0 outside hell). Bigger lumps under higher ceilings. */
+	hellCeilDrop(x, z) {
+		const room = this.hellCeilRoom(Math.floor(x / this.cell), Math.floor(z / this.cell));
+		if (!room) return 0;
+		const amp = Math.min(3.2, (room - 3.5) * .3);
+		const n = smoothNoise2(x * .17 + 31, z * .17 - 7) * .55 + smoothNoise2(x * .47 - 3, z * .47 + 11) * .3 + smoothNoise2(x * 1.25, z * 1.25) * .15;
+		return amp * Math.max(0, n * 1.35 - .2);
+	}
+	/** Hanging rock spikes on hell ceilings: {id, x, z, top, len, r, drops}. Their tips always stay well above head
+	* height of someone walking; some break off and fall when you walk underneath (`drops`). Same every time per seed. */
+	hellStalactites() {
+		if (this._stalactites) return this._stalactites;
+		const out = [];
+		const rng = new Rng(((this.seed || 1) ^ 0x2c1b3c6d) >>> 0 || 5);
+		for (let cz = 0; cz < this.size; cz++) for (let cx = 0; cx < this.size; cx++) {
+			const room = this.hellCeilRoom(cx, cz);
+			if (!room) continue;
+			if (rng.next() > Math.min(.3, .08 + room * .008)) continue;
+			const n = 1 + Math.floor(rng.next() * 2);
+			const r0 = this.regionObjAt(cx, cz), floor = r0 ? r0.floor ?? 0 : this.floorY[this.idx(cx, cz)];
+			for (let k = 0; k < n; k++) {
+				const x = (cx + .15 + rng.next() * .7) * this.cell, z = (cz + .15 + rng.next() * .7) * this.cell;
+				const top = this.ceil[this.idx(cx, cz)] - this.hellCeilDrop(x, z);
+				const maxLen = Math.min(5, top - floor - 2.7);
+				if (maxLen < .7) continue;
+				const len = .7 + rng.next() * (maxLen - .7) * (rng.next() < .3 ? 1 : .55);
+				out.push({ id: out.length, x, z, top: top + .25, len: len + .25, r: .14 + len * .13 + rng.next() * .12, drops: rng.next() < .18 });
+			}
+		}
+		return (this._stalactites = out);
+	}
+	// ---------------- hell: irregular, round-edged lava pools ----------------
+	/** Cells of lava pits (lazy, built from the lava `bloodPits`), plus each cell's shore height. */
+	_lavaCells() {
+		if (this._lavaM !== undefined) return this._lavaM;
+		const rects = (this.bloodPits || []).filter((b) => b.lava);
+		if (!rects.length) return (this._lavaM = null);
+		const m = new Uint8Array(this.size * this.size), shore = new Float32Array(this.size * this.size);
+		for (const b of rects) {
+			for (let cz = Math.round(b.z0 / this.cell); cz < Math.round(b.z1 / this.cell); cz++) for (let cx = Math.round(b.x0 / this.cell); cx < Math.round(b.x1 / this.cell); cx++) {
+				if (!this.inBounds(cx, cz)) continue;
+				m[this.idx(cx, cz)] = 1;
+				shore[this.idx(cx, cz)] = b.y + 1.6;
+			}
+		}
+		this._lavaShoreY = shore;
+		return (this._lavaM = m);
+	}
+	isLavaCell(cx, cz) {
+		const m = this._lavaCells();
+		return !!m && this.inBounds(cx, cz) && m[this.idx(cx, cz)] === 1;
+	}
+	/** 0..1: how much of the 4.2 m square around (x, z) is lava cells (smooth, rounds off every corner). */
+	lavaField(x, z) {
+		const m = this._lavaCells();
+		if (!m) return 0;
+		const cs = this.cell, r = 2.1, x0 = x - r, x1 = x + r, z0 = z - r, z1 = z + r;
+		let area = 0;
+		for (let cz = Math.floor(z0 / cs); cz <= Math.floor(z1 / cs); cz++) for (let cx = Math.floor(x0 / cs); cx <= Math.floor(x1 / cs); cx++) {
+			if (!this.inBounds(cx, cz) || m[this.idx(cx, cz)] !== 1) continue;
+			const ox = Math.min(x1, (cx + 1) * cs) - Math.max(x0, cx * cs), oz = Math.min(z1, (cz + 1) * cs) - Math.max(z0, cz * cs);
+			if (ox > 0 && oz > 0) area += ox * oz;
+		}
+		return area / (4 * r * r);
+	}
+	/** Where the lava's edge sits: the field level that counts as lava, wobbling along the shore (per run). */
+	lavaEdge(x, z) {
+		const sd = (this.seed || 1) % 997;
+		const n = smoothNoise2(x * .23 + sd, z * .23 - sd) * .7 + smoothNoise2(x * .61 - sd, z * .61 + sd * .5) * .3;
+		// never below .54: the lava stays inside its own cells (a rock lip is left along their edges)
+		return Math.max(.54, .52 + (n - .5) * .5);
+	}
+	/** Height of the molten surface at (x, z) (0.3 m under the shore), or null where there is no lava. */
+	lavaSurfaceAt(x, z) {
+		if (!this.lavaAt(x, z)) return null;
+		return this._lavaShoreY[this.idx(Math.floor(x / this.cell), Math.floor(z / this.cell))] - .3;
+	}
+	/** Is (x, z) molten lava (inside a lava cell AND inside the pool's round wobbly shore)? */
+	lavaAt(x, z) {
+		const cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell);
+		if (!this.isLavaCell(cx, cz)) return false;
+		return this.lavaField(x, z) > this.lavaEdge(x, z);
 	}
 	/** The first tower (or null): kept for code that only asks "is this the tower level?". */
 	get tower() {
@@ -207,6 +323,8 @@ var Level = class {
 		const cz = Math.floor(z / this.cell);
 		if (!this.inBounds(cx, cz)) return 0;
 		const i = this.idx(cx, cz);
+		// hell: the rock shore of a lava pool (inside a lava cell, outside the lava itself) is solid ground
+		if (this.pit[i] === 1 && this.isLavaCell(cx, cz) && !this.lavaAt(x, z)) return this._lavaShoreY[i];
 		const s = this.slopeDir[i];
 		if (s === 0) return this.floorY[i];
 		const y0 = this.floorStartY[i];
@@ -258,6 +376,8 @@ var Level = class {
 		const i = this.idx(cx, cz);
 		// open sky: 80 m above the ground (the cloud level is high in the sky itself)
 		if (this.outdoor[i] === 1) return this.floorY[i] + 80;
+		// hell: the rock ceiling bulges down in lumps
+		if (this.theme[i] === "hell") return this.ceil[i] - this.hellCeilDrop(x, z);
 		return this.ceil[i];
 	}
 	/**
@@ -378,14 +498,15 @@ var Level = class {
 		}
 	}
 	/** Iron-bar cages over the tower sky-bridges and the walkways out of the towers: solid side walls of bars
-	* (above the parapet on bridges, from the deck up on walkways) and a barred roof, so nobody flies off.
+	* (from the floor up on bridges and walkways) and a barred roof, so nobody flies off.
 	* Each box: {minX, maxX, minZ, maxZ, minY, maxY, cage: true, roof?: true}. */
 	cageBoxes() {
 		if (this._cages) return this._cages;
 		const H = CAGE_H, out = [];
 		const add = (x0, z0, x1, z1, y0, y1, roof = false) => out.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, minY: y0, maxY: y1, cage: true, roof });
 		for (const b of this.towerBridges) {
-			const alongX = b.x1 - b.x0 > b.z1 - b.z0, t = .45, top = b.y + b.parapet;
+			// bars stand right on the bridge floor (no stone parapet under them any more)
+			const alongX = b.x1 - b.x0 > b.z1 - b.z0, t = .45, top = b.y;
 			if (alongX) {
 				add(b.x0 - 1, b.z0 - t, b.x1 + 1, b.z0, top - .1, b.y + H);
 				add(b.x0 - 1, b.z1, b.x1 + 1, b.z1 + t, top - .1, b.y + H);
@@ -560,6 +681,11 @@ var Level = class {
 		}
 	}
 	/** Height where falling into a blood pit counts as falling in (null if this is not a blood pit). */
+	/** The castle blood pool (not lava) at (x, z), or null. */
+	bloodPoolAt(x, z) {
+		for (const b of this.bloodPits) if (!b.lava && x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return b;
+		return null;
+	}
 	pitKillY(x, z) {
 		for (const b of this.bloodPits) if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return b.y;
 		return null;
@@ -852,4 +978,4 @@ export function buildWorld(seed) {
 	throw new Error("World stitching failed");
 }
 
-export { Rng, slopeCode, Level, LEVEL_COUNT };
+export { Rng, slopeCode, Level, LEVEL_COUNT, smoothNoise2 };

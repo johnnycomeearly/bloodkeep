@@ -1,4 +1,4 @@
-import { ShaderChunk, InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
+import { ShaderChunk, Shape, ExtrudeGeometry, InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
 import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS } from "./config.js";
 // FAR FADE (Johnny: "graphic and lighting cutoff"): fog is off, so from high up (title camera, tower tops) you could
 // see the floors of the whole joined world run out to a hard edge against the sky. Things beyond FAR_FADE_START
@@ -1889,6 +1889,301 @@ void main() { gl_FragColor = vec4((texture2D(tA, vUv).rgb * (1.0 - uRad) + textu
 		for (const t of this.rts || []) t.dispose();
 		for (const m of [this.bright, this.blur, this.add]) m.dispose();
 		this.quad.geometry.dispose();
+	}
+};
+
+// ===== hell: molten lava drawn per pixel from world position (never repeats, slowly flows and churns) =====
+// shared rolling-liquid waves (lava + blood pools): height and slope at a world spot
+const LIQUID_WAVES = `
+uniform float uTime;
+uniform float uWaveAmp;
+uniform float uWaveSpeed;
+vec3 liquidWave(vec2 p) {
+  float t = uTime * uWaveSpeed;
+  vec4 k = vec4(0.53, 0.91, 1.37, 2.11);
+  vec2 d0 = vec2(0.8, 0.6), d1 = vec2(-0.5, 0.86), d2 = vec2(0.96, -0.28), d3 = vec2(-0.7, -0.71);
+  float a0 = dot(p, d0) * k.x + t * 0.9, a1 = dot(p, d1) * k.y - t * 1.1, a2 = dot(p, d2) * k.z + t * 1.4, a3 = dot(p, d3) * k.w - t * 1.7;
+  vec4 amp = vec4(1.0, 0.6, 0.35, 0.2) * uWaveAmp;
+  float h = amp.x * sin(a0) + amp.y * sin(a1) + amp.z * sin(a2) + amp.w * sin(a3);
+  vec2 g = amp.x * k.x * cos(a0) * d0 + amp.y * k.y * cos(a1) * d1 + amp.z * k.z * cos(a2) * d2 + amp.w * k.w * cos(a3) * d3;
+  return vec3(h, g);
+}`;
+const LAVA_VERT = LIQUID_WAVES + `
+varying vec3 vW;
+void main() {
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  wp.y += liquidWave(wp.xz).x;
+  vW = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}`;
+const LAVA_FRAG = LIQUID_WAVES + `
+varying vec3 vW;
+float lh(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+float ln(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(lh(i), lh(i + vec2(1, 0)), f.x), mix(lh(i + vec2(0, 1)), lh(i + vec2(1, 1)), f.x), f.y);
+}
+float lfbm(vec2 p) {
+  float s = 0.0, a = 0.5;
+  for (int k = 0; k < 5; k++) { s += a * ln(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; }
+  return s;
+}
+void main() {
+  // chunky retro texels (about 8 cm), in world space so the pattern never tiles
+  vec2 w = floor(vW.xz * 12.0) / 12.0;
+  vec2 p = w * 0.16;
+  float t = uTime;
+  vec2 q = vec2(lfbm(p + vec2(0.0, t * 0.035)), lfbm(p + vec2(5.2, 1.3) - t * 0.03));
+  vec2 r = vec2(lfbm(p * 1.3 + 3.0 * q + vec2(1.7, 9.2) + t * 0.02), lfbm(p * 1.3 + 3.0 * q + vec2(8.3, 2.8) - t * 0.025));
+  float heat = lfbm(p * 1.6 + 2.6 * r);
+  // drifting plates of cooling crust with glowing seams between them
+  float c = lfbm(w * 0.55 + 1.8 * q - t * 0.012);
+  float crust = smoothstep(0.5, 0.64, c);
+  float seam = smoothstep(0.035, 0.0, abs(c - 0.5)) * (1.0 - crust * 0.6);
+  // hell's exposure is high: keep the base dim so only the hottest streaks and seams blow out into glow
+  vec3 deep = vec3(0.42, 0.045, 0.01);
+  vec3 hot = vec3(0.85, 0.3, 0.05);
+  vec3 white = vec3(1.25, 0.8, 0.3);
+  vec3 col = mix(deep, hot, smoothstep(0.38, 0.7, heat));
+  col = mix(col, white, smoothstep(0.7, 0.88, heat) * 0.8);
+  col = mix(col, vec3(0.05, 0.012, 0.008) + vec3(0.1, 0.015, 0.0) * heat, crust * 0.9);
+  col += vec3(1.0, 0.38, 0.06) * seam * 0.9;
+  // slow pulse so it breathes
+  col *= 0.9 + 0.1 * sin(t * 1.3 + heat * 9.0);
+  // liquid: rolling waves brighten on their crests, darken in the troughs, and catch a molten glint
+  vec3 wv = liquidWave(vW.xz);
+  vec3 N = normalize(vec3(-wv.y, 1.0, -wv.z));
+  vec3 V = normalize(cameraPosition - vW);
+  float crest = wv.x / max(uWaveAmp, 1e-4);
+  col *= 0.85 + 0.2 * crest;
+  float glint = pow(max(dot(reflect(-V, N), normalize(vec3(0.2, 1.0, 0.3))), 0.0), 18.0);
+  col += vec3(1.1, 0.55, 0.12) * glint * (1.0 - crust * 0.7) * 0.6;
+  gl_FragColor = vec4(col, 1.0);
+}`;
+let _lavaSurfaceMat = null;
+function getLavaSurfaceMat() {
+	if (!_lavaSurfaceMat) _lavaSurfaceMat = new ShaderMaterial({ uniforms: { uTime: SHARED_UNIFORMS.uTime, uWaveAmp: { value: .045 }, uWaveSpeed: { value: .55 } }, vertexShader: LAVA_VERT, fragmentShader: LAVA_FRAG, fog: false });
+	return _lavaSurfaceMat;
+}
+// castle blood pits: dark, glossy, gently rolling blood (lit by the light sampled where the pool is)
+const BLOOD_LIQUID_FRAG = LIQUID_WAVES + `
+uniform vec3 uLight;
+varying vec3 vW;
+float bh(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float bn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(bh(i), bh(i + vec2(1, 0)), f.x), mix(bh(i + vec2(0, 1)), bh(i + vec2(1, 1)), f.x), f.y); }
+void main() {
+  vec2 w = floor(vW.xz * 12.0) / 12.0;
+  vec3 wv = liquidWave(w);
+  vec3 N = normalize(vec3(-wv.y, 1.0, -wv.z));
+  vec3 V = normalize(cameraPosition - vW);
+  // thick clots and darker swirls drifting slowly on the surface
+  float sw = bn(w * 0.7 + vec2(uTime * 0.03, -uTime * 0.02)) * 0.6 + bn(w * 1.9 - uTime * 0.04) * 0.4;
+  vec3 base = mix(vec3(0.16, 0.008, 0.01), vec3(0.3, 0.02, 0.02), sw);
+  vec3 lit = base * (0.35 + uLight * 1.4) * (0.85 + 0.25 * N.y);
+  float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+  vec3 R = reflect(-V, N);
+  float spec = pow(max(dot(R, normalize(vec3(0.3, 1.0, 0.25))), 0.0), 30.0) + 0.5 * pow(max(dot(R, normalize(vec3(-0.5, 0.8, -0.3))), 0.0), 60.0);
+  vec3 col = lit + (uLight * 1.2 + vec3(0.12, 0.03, 0.03)) * (spec * 2.2 + fres * 0.6) * vec3(1.0, 0.5, 0.45);
+  gl_FragColor = vec4(col, 1.0);
+}`;
+function makeBloodLiquidMat(light) {
+	return new ShaderMaterial({ uniforms: { uTime: SHARED_UNIFORMS.uTime, uWaveAmp: { value: .03 }, uWaveSpeed: { value: .4 }, uLight: { value: new Color(light[0], light[1], light[2]) } }, vertexShader: LAVA_VERT, fragmentShader: BLOOD_LIQUID_FRAG, fog: false });
+}
+
+// ===== hell: rock stalactites hanging from the lumpy ceiling (they can crack, fall and shatter) =====
+let _stalGeo = null, _stalMat = null;
+const _stalDown = new Vector3(0, -1, 0), _stalDir = new Vector3();
+/** A rough, knobbly rock spike: base at y 0, tip at y -1 (scaled per spike). Shared. */
+function stalactiteGeometry() {
+	if (_stalGeo) return _stalGeo;
+	const geo = new ConeGeometry(1, 1, 7, 6, true);
+	geo.rotateX(Math.PI);
+	geo.translate(0, -.5, 0);
+	const pos = geo.attributes.position;
+	for (let i = 0; i < pos.count; i++) {
+		const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+		const a = Math.atan2(z, x), k = 1 + .22 * Math.sin(a * 3 + y * 7) + .12 * Math.sin(a * 7 - y * 13);
+		pos.setXYZ(i, x * k, y, z * k);
+	}
+	geo.computeVertexNormals();
+	return (_stalGeo = geo);
+}
+function stalactiteMaterial() {
+	if (_stalMat) return _stalMat;
+	const tex = getTextures();
+	return (_stalMat = createRetroMaterial({ map: tex.wall_hell || tex.wall_stone, roughness: .9, metalness: 0, tint: [.85, .72, .66] }));
+}
+var StalactiteView = class {
+	constructor() {
+		this.group = new Group();
+		this.group.name = "stalactites";
+		this.list = null;
+		this.mesh = null;
+		this._d = new Object3D();
+	}
+	_build(list) {
+		if (this.mesh) {
+			this.group.remove(this.mesh);
+			this.mesh.dispose();
+			this.mesh = null;
+		}
+		this.list = list;
+		if (!list || !list.length) return;
+		this.mesh = new InstancedMesh(stalactiteGeometry(), stalactiteMaterial(), list.length);
+		this.mesh.frustumCulled = false;
+		for (let i = 0; i < list.length; i++) this._place(i, list[i], 0);
+		this.mesh.instanceMatrix.needsUpdate = true;
+		this.group.add(this.mesh);
+	}
+	_place(i, st, time) {
+		const d = this._d;
+		let sx = 0, sz = 0;
+		if (st.state === 1) {
+			// cracking loose: a quick rattle
+			sx = Math.sin(time * 61 + st.id) * .06;
+			sz = Math.cos(time * 53 + st.id * 1.7) * .06;
+		}
+		d.rotation.order = "XYZ";
+		d.position.set(st.x + sx, st.top + (st.dy || 0), st.z + sz);
+		d.rotation.set(sz * .6, st.id * 1.37, -sx * .6);
+		d.scale.set(st.r, st.len, st.r);
+		if (st.state === 4) {
+			// stuck tip-down in the floor, leaning a little
+			d.position.set(st.x, st.fy - .3 + st.len, st.z);
+			d.rotation.set(Math.sin(st.id * 3.1) * .12, st.id * 1.37, Math.cos(st.id * 2.3) * .12);
+		} else if (st.state === 6 && st.attach && !st.attach.removed) {
+			// run right through the body, lying the way it was thrown
+			const e = st.attach, sc = ENEMY_SCALE[e.type]?.scale || 1;
+			const yaw = st.attachYaw || 0, fx = Math.sin(yaw), fz = Math.cos(yaw);
+			const cy = e.y + (e.leapY || 0) + .45 * sc;
+			d.rotation.order = "YXZ";
+			d.rotation.set(Math.PI / 2 - .15, Math.atan2(-fx, -fz), 0);
+			d.position.set(e.x - fx * st.len * .55, cy + .1, e.z - fz * st.len * .55);
+		} else if (st.state === 7 || st.state === 8) {
+			// thrown: flying point first / buried point first in a wall, ceiling or floor (stump sticking out)
+			_stalDir.set(st.dx, st.dy, st.dz).normalize();
+			d.quaternion.setFromUnitVectors(_stalDown, _stalDir);
+			d.position.set(st.px - _stalDir.x * st.len, st.py - _stalDir.y * st.len, st.pz - _stalDir.z * st.len);
+		} else if (st.state === 3 || st.state === 5 || st.state === 6) d.scale.setScalar(0);
+		d.updateMatrix();
+		this.mesh.setMatrixAt(i, d.matrix);
+	}
+	update(world, time) {
+		const list = world.stalactites;
+		if (list !== this.list) this._build(list);
+		if (!this.mesh) return;
+		let dirty = false;
+		for (let i = 0; i < list.length; i++) {
+			const st = list[i];
+			// still ones only need placing once; falling, rattling and body-stuck ones every frame
+			if ((st.state === 0 || st.state === 3 || st.state === 4 || st.state === 5 || st.state === 8) && st._shown === st.state) continue;
+			this._place(i, st, time);
+			st._shown = st.state;
+			dirty = true;
+		}
+		if (dirty) this.mesh.instanceMatrix.needsUpdate = true;
+	}
+};
+
+// ===== the Demon Forest: a very low, thin layer of drifting ground mist =====
+/**
+ * Stacked see-through sheets hugging the forest floor (lowest ~0.9 m). Each sheet's mist comes from slowly drifting
+ * world-space noise and thins out going up, so together they read as a soft volume of fog. Fades out toward the
+ * tree lines and in the distance. Visual only (no effect on gameplay, sight or the global fog setting).
+ */
+const FOREST_MIST_LAYERS = [.06, .2, .36, .54, .74];
+const FOREST_MIST_VERT = `
+attribute float aLayer;
+attribute float aEdge;
+varying vec3 vWorld;
+varying float vLayer;
+varying float vEdge;
+void main() {
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorld = wp.xyz;
+  vLayer = aLayer;
+  vEdge = aEdge;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}`;
+const FOREST_MIST_FRAG = `
+uniform float uTime;
+uniform vec3 uColor;
+uniform float uDensity;
+varying vec3 vWorld;
+varying float vLayer;
+varying float vEdge;
+float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
+}
+void main() {
+  vec2 p = vWorld.xz * 0.11 + vLayer * 3.7;
+  float n = vnoise(p + vec2(uTime * 0.05, uTime * 0.021)) * 0.6
+          + vnoise(p * 2.3 - vec2(uTime * 0.035, -uTime * 0.05)) * 0.3
+          + vnoise(p * 5.1 + uTime * 0.02) * 0.1;
+  float wisps = smoothstep(0.28, 0.85, n);
+  float thin = 1.0 - vLayer;             // thickest at the ground, almost gone at the top sheet
+  float dist = length(vWorld - cameraPosition);
+  float far = 1.0 - smoothstep(38.0, 70.0, dist);
+  float near = smoothstep(0.6, 2.2, dist); // no sheet edge right in your face
+  float a = uDensity * (0.15 + 0.85 * wisps) * thin * thin * vEdge * far * near;
+  if (a < 0.003) discard;
+  gl_FragColor = vec4(uColor, a);
+}`;
+var ForestGroundFog = class {
+	constructor(level) {
+		this.group = new Group();
+		this.group.name = "forest_mist";
+		const cs = CELL_SIZE, N = level.size, rows = Math.ceil(level.grid.length / level.size);
+		const open = (cx, cz) => level.inBounds(cx, cz) && !level.isSolid(cx, cz) && level.themeAt(cx, cz) === "forest" && !level.pit[level.idx(cx, cz)];
+		// a cell corner keeps full mist only when all four cells around it are open forest floor (soft fade at tree lines)
+		const edgeAt = (vx, vz) => (open(vx - 1, vz - 1) && open(vx, vz - 1) && open(vx - 1, vz) && open(vx, vz) ? 1 : 0);
+		const pos = [], layer = [], edge = [], idx = [];
+		const in1 = .02;
+		for (let cz = 0; cz < rows; cz++) for (let cx = 0; cx < N; cx++) {
+			if (!open(cx, cz)) continue;
+			const x0 = cx * cs, z0 = cz * cs, x1 = x0 + cs, z1 = z0 + cs;
+			const corners = [[x0, z0, cx, cz], [x1, z0, cx + 1, cz], [x1, z1, cx + 1, cz + 1], [x0, z1, cx, cz + 1]];
+			const gy = corners.map(([x, z]) => level.floorAt(Math.min(Math.max(x, x0 + in1), x1 - in1), Math.min(Math.max(z, z0 + in1), z1 - in1)));
+			const ed = corners.map(([, , vx, vz]) => edgeAt(vx, vz));
+			FOREST_MIST_LAYERS.forEach((h, li) => {
+				const base = pos.length / 3;
+				corners.forEach(([x, z], k) => {
+					pos.push(x, gy[k] + h, z);
+					layer.push(li / FOREST_MIST_LAYERS.length);
+					edge.push(ed[k]);
+				});
+				idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
+			});
+		}
+		if (!pos.length) return;
+		const geo = new BufferGeometry();
+		geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
+		geo.setAttribute("aLayer", new Float32BufferAttribute(layer, 1));
+		geo.setAttribute("aEdge", new Float32BufferAttribute(edge, 1));
+		geo.setIndex(idx);
+		geo.computeBoundingSphere();
+		this.mat = new ShaderMaterial({
+			uniforms: { uTime: SHARED_UNIFORMS.uTime, uColor: { value: new Color(.32, .38, .39) }, uDensity: { value: .17 } },
+			vertexShader: FOREST_MIST_VERT,
+			fragmentShader: FOREST_MIST_FRAG,
+			transparent: true,
+			depthWrite: false,
+			side: 2,
+			fog: false
+		});
+		this.mesh = new Mesh(geo, this.mat);
+		this.mesh.renderOrder = 2;
+		this.mesh.frustumCulled = false;
+		this.group.add(this.mesh);
+	}
+	dispose() {
+		if (this.mesh) this.mesh.geometry.dispose();
+		this.mat?.dispose();
 	}
 };
 
@@ -5086,6 +5381,14 @@ var EnemyView = class {
 		const g = this.g;
 		this.root.visible = !e.removed;
 		if (e.removed) return;
+		// burning in lava: charred black with a flickering hot glow
+		if (e.lavaT !== undefined) {
+			const glow = .45 + .35 * Math.sin(time * 23 + e.id) * Math.sin(time * 7.3);
+			for (const part of PART_NAMES) for (const m of this.mats[part]) {
+				m.retroUniforms.uDmg.value = 1;
+				m.retroUniforms.uHurt.value = Math.max(0, glow);
+			}
+		}
 		const leapY = e.leapY || 0;
 		const baseScale = ENEMY_SCALE[e.type].scale;
 		this.root.position.set(e.x, e.y + leapY, e.z);
@@ -5161,7 +5464,20 @@ var EnemyView = class {
 			hx: 0,
 			a: .08
 		};
-		if (!e.alive) {
+		if (!e.alive && e.pinned && e.pinned.attach === e) {
+			// run through by a stalactite and pinned up: hanging limp, arms and legs dangling, head lolling
+			const sway = Math.sin(time * 1.6 + e.id) * .06;
+			armLX = .05 + sway;
+			armRX = .02 - sway;
+			armLZ = -.06;
+			armRZ = .06;
+			headX = -.75;
+			headZ = sway * 1.5;
+			torsoX = -.22;
+			torsoZ = sway * .5;
+			legLX = .18 + sway;
+			legRX = .06 - sway;
+		} else if (!e.alive) {
 			armLX = .25;
 			armRX = -.1;
 			armLZ = -.25;
@@ -7662,6 +7978,128 @@ function buildLevelMesh(level, field) {
 			b.idx.push(a, c, d, a, d, e);
 		}
 	};
+	// hell: a lumpy rock ceiling (same bulges as Level.hellCeilDrop, which the game uses for head room). Along an edge
+	// shared with an open cell of another height the bulge fades to 0, so the ceiling still meets the step wall there.
+	const emitHellCeil = (bucketKey, cx, cz, top) => {
+		const n = 8, st = cs / n, x0 = cx * cs, z0 = cz * cs;
+		const room = level.hellCeilRoom(cx, cz);
+		const flatAt = (x, z) => {
+			const e = .01;
+			for (let ax = Math.floor((x - e) / cs); ax <= Math.floor((x + e) / cs); ax++) for (let az = Math.floor((z - e) / cs); az <= Math.floor((z + e) / cs); az++) {
+				if (ax === cx && az === cz) continue;
+				if (!level.inBounds(ax, az) || level.isSolid(ax, az)) continue;
+				if (level.hellCeilRoom(ax, az) !== room || Math.abs(level.wallTopAt(ax, az) - top) > .01) return true;
+			}
+			return false;
+		};
+		const dropAt = (x, z) => level.hellCeilDrop(Math.min(Math.max(x, x0 + .001), x0 + cs - .001), Math.min(Math.max(z, z0 + .001), z0 + cs - .001));
+		const Y = [];
+		for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+			const x = x0 + i * st, z = z0 + j * st;
+			const edge = i === 0 || j === 0 || i === n || j === n;
+			Y.push(edge && flatAt(x, z) ? top : top - dropAt(x, z));
+		}
+		const b = getBucket(bucketKey, x0 + cs / 2, z0 + cs / 2);
+		const base = b.pos.length / 3;
+		const yAt = (i, j) => Y[Math.min(n, Math.max(0, j)) * (n + 1) + Math.min(n, Math.max(0, i))];
+		for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+			const x = x0 + i * st, z = z0 + j * st, y = yAt(i, j);
+			// facing down: (dy/dx, -1, dy/dz) normalised (central differences on the grid)
+			const gx = (yAt(i + 1, j) - yAt(i - 1, j)) / ((Math.min(n, i + 1) - Math.max(0, i - 1)) * st);
+			const gz = (yAt(i, j + 1) - yAt(i, j - 1)) / ((Math.min(n, j + 1) - Math.max(0, j - 1)) * st);
+			const L = Math.hypot(gx, 1, gz);
+			b.pos.push(x, y, z);
+			b.norm.push(gx / L, -1 / L, gz / L);
+			const [u, v] = uvFlat(x, y, z);
+			b.uv.push(u, v);
+		}
+		for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+			const a = base + j * (n + 1) + i, c = a + 1, d = a + (n + 1) + 1, e = a + (n + 1);
+			b.idx.push(a, c, d, a, d, e);
+		}
+	};
+	// hell: lava pools with round, wobbly rock shores (same shape as Level.lavaAt, which the game uses for falling in).
+	// Each lava cell is traced on a fine grid: rock shore at floor height, a rock rim dropping into the lava, and the
+	// molten surface (collected here, drawn with LAVA_SURFACE_MAT at the end).
+	const lavaTris = [];
+	const LAVA_DROP = .3;
+	const pushTri = (bucketKey, a, b2, c, nrm, uvFn) => {
+		// wind it so it faces along nrm
+		const ux = b2[0] - a[0], uy = b2[1] - a[1], uz = b2[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+		const cx2 = uy * vz - uz * vy, cy2 = uz * vx - ux * vz, cz2 = ux * vy - uy * vx;
+		if (cx2 * nrm[0] + cy2 * nrm[1] + cz2 * nrm[2] < 0) [b2, c] = [c, b2];
+		if (bucketKey === null) {
+			lavaTris.push(...a, ...b2, ...c);
+			return;
+		}
+		const b = getBucket(bucketKey, a[0], a[2]);
+		const base = b.pos.length / 3;
+		for (const pt of [a, b2, c]) {
+			b.pos.push(pt[0], pt[1], pt[2]);
+			b.norm.push(nrm[0], nrm[1], nrm[2]);
+			const [u, v] = uvFn(pt[0], pt[1], pt[2]);
+			b.uv.push(u, v);
+		}
+		b.idx.push(base, base + 1, base + 2);
+	};
+	const emitLavaCell = (cx, cz, theme) => {
+		const n = 12, st = cs / n, x0 = cx * cs, z0 = cz * cs;
+		const shore = level._lavaShoreY ? level._lavaShoreY[level.idx(cx, cz)] : 0, lavaY = shore - LAVA_DROP, rimBot = shore - 1.4;
+		const floorKey = "floor_" + theme, rimKey = "wall_" + theme;
+		const inset = (x, z) => [Math.min(Math.max(x, x0 + .001), x0 + cs - .001), Math.min(Math.max(z, z0 + .001), z0 + cs - .001)];
+		const V = [];
+		for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+			const [x, z] = inset(x0 + i * st, z0 + j * st);
+			V.push(level.lavaField(x, z) - level.lavaEdge(x, z));
+		}
+		const up = [0, 1, 0];
+		const wallUv = (x, y, z) => [(x + z) / uvScale, y / uvScale];
+		const tri = (P) => {
+			// P: 3 points [x, z, v]; split into lava part (v > 0) and rock part, plus a rim along the cut
+			const lava = [], rock = [], cut = [];
+			for (let k = 0; k < 3; k++) {
+				const A = P[k], B = P[(k + 1) % 3];
+				(A[2] > 0 ? lava : rock).push(A);
+				if ((A[2] > 0) !== (B[2] > 0)) {
+					const t = A[2] / (A[2] - B[2]);
+					const X = [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, 0];
+					lava.push(X);
+					rock.push(X);
+					cut.push(X);
+				}
+			}
+			for (let k = 1; k + 1 < lava.length; k++) pushTri(null, [lava[0][0], lavaY, lava[0][1]], [lava[k][0], lavaY, lava[k][1]], [lava[k + 1][0], lavaY, lava[k + 1][1]], up);
+			for (let k = 1; k + 1 < rock.length; k++) pushTri(floorKey, [rock[0][0], shore, rock[0][1]], [rock[k][0], shore, rock[k][1]], [rock[k + 1][0], shore, rock[k + 1][1]], up, uvFlat);
+			if (cut.length === 2) {
+				// rim faces the lava side
+				const [A, B] = cut;
+				const lc = P.filter((q) => q[2] > 0);
+				const mx = lc.reduce((s2, q) => s2 + q[0], 0) / lc.length - (A[0] + B[0]) / 2, mz = lc.reduce((s2, q) => s2 + q[1], 0) / lc.length - (A[1] + B[1]) / 2;
+				let nx = -(B[1] - A[1]), nz = B[0] - A[0];
+				const L = Math.hypot(nx, nz) || 1;
+				nx /= L; nz /= L;
+				if (nx * mx + nz * mz < 0) { nx = -nx; nz = -nz; }
+				const nrm = [nx, 0, nz];
+				pushTri(rimKey, [A[0], shore, A[1]], [B[0], shore, B[1]], [B[0], rimBot, B[1]], nrm, wallUv);
+				pushTri(rimKey, [A[0], shore, A[1]], [B[0], rimBot, B[1]], [A[0], rimBot, A[1]], nrm, wallUv);
+			}
+		};
+		for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+			const p = (a, b2) => [x0 + (i + a) * st, z0 + (j + b2) * st, V[(j + b2) * (n + 1) + i + a]];
+			tri([p(0, 0), p(1, 0), p(1, 1)]);
+			tri([p(0, 0), p(1, 1), p(0, 1)]);
+		}
+		// safety lip: where this lava cell meets open ground that is not lava, a rock face runs down under the edge
+		for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+			const ax = cx + dx, az = cz + dz;
+			if (!level.inBounds(ax, az) || level.isSolid(ax, az) || level.isLavaCell(ax, az)) continue;
+			const ex = dx > 0 ? x0 + cs : dx < 0 ? x0 : null, ez = dz > 0 ? z0 + cs : dz < 0 ? z0 : null;
+			const A = ex !== null ? [ex, z0] : [x0, ez], B = ex !== null ? [ex, z0 + cs] : [x0 + cs, ez];
+			const nrm = [-dx, 0, -dz];
+			pushTri(rimKey, [A[0], shore, A[1]], [B[0], shore, B[1]], [B[0], rimBot, B[1]], nrm, wallUv);
+			pushTri(rimKey, [A[0], shore, A[1]], [B[0], rimBot, B[1]], [A[0], rimBot, A[1]], nrm, wallUv);
+		}
+	};
 	const emitArbitraryQuad = (bucketKey, p0, p1, p2, p3, normal, cellCx, cellCz, uvFn) => {
 		const b = getBucket(bucketKey, (p0[0] + p2[0]) * .5, (p0[2] + p2[2]) * .5);
 		const base = b.pos.length / 3;
@@ -8318,7 +8756,32 @@ function buildLevelMesh(level, field) {
 		const midZ = wz + cs * .5;
 		const floorKey = isPit ? level.regionOf[i] === "blood_chasm" ? "floor_blood" : "floor_crypt" : "floor_" + theme;
 		const wallKey = "wall_" + theme;
-		if (sDir === 0) {
+		// level 3: square grid cells of a round tower that cross its wall ring stuck out through the OUTSIDE of the
+		// wall (floor / ceiling tiles visible from the walkways and bridges). Draw them as small tiles and keep only
+		// the ones fully inside the outer wall face (the part between the inner and outer face is hidden in the wall).
+		const ringT = level._towerCellIds && level._towerCellIds.has(level.regionOf[i]) ? (level.towers || []).find((T) => Math.hypot(midX - T.cx, midZ - T.cz) < T.ROUT + cs) : null;
+		const clipped = ringT && [[wx, wz], [wx + cs, wz], [wx, wz + cs], [wx + cs, wz + cs]].some(([x, z]) => Math.hypot(x - ringT.cx, z - ringT.cz) > ringT.ROUT - .1);
+		const clipTiles = (key, y, ny) => {
+			const n = 8, st = cs / n, lim = ringT.ROUT - .1;
+			for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
+				const x0 = wx + a * st, z0 = wz + b * st;
+				// tiles in a doorway tunnel through the wall stay (its floor runs right out to the outer face)
+				const inDoor = Math.hypot(x0 + st / 2 - ringT.cx, z0 + st / 2 - ringT.cz) < ringT.ROUT && level.towerOpenAt(x0 + st / 2, z0 + st / 2, undefined, ringT);
+				if (!inDoor && [[x0, z0], [x0 + st, z0], [x0, z0 + st], [x0 + st, z0 + st]].some(([x, z]) => Math.hypot(x - ringT.cx, z - ringT.cz) > lim)) continue;
+				if (ny > 0) emitQuad(key, x0, y, z0 + st, st, 0, 0, 0, 0, -st, 1, 1, [0, 1, 0], midX, midZ, uvFlat);
+				else emitQuad(key, x0, y, z0, st, 0, 0, 0, 0, st, 1, 1, [0, -1, 0], midX, midZ, uvFlat);
+			}
+		};
+		const lavaCell = isPit && level.isLavaCell && level.isLavaCell(cx, cz);
+		if (lavaCell) emitLavaCell(cx, cz, theme);
+		if (sDir === 0 && clipped) {
+			clipTiles(floorKey, level.floorY[i], 1);
+			if (!isOut) clipTiles("ceil_" + theme, wallTop, -1);
+			continue;
+		}
+		if (lavaCell) {
+			// drawn by emitLavaCell above (round shore + molten surface)
+		} else if (sDir === 0) {
 			const fy = level.floorY[i];
 			emitQuad(floorKey, wx, fy, wz + cs, subStep, 0, 0, 0, 0, -subStep, LIT_SUBDIV, LIT_SUBDIV, [
 				0,
@@ -8643,7 +9106,8 @@ function buildLevelMesh(level, field) {
 				emitQuad(floorKey, wx, y1, wz + cs, subStep, -dy / LIT_SUBDIV, 0, 0, 0, -subStep, LIT_SUBDIV, LIT_SUBDIV, n, midX, midZ, uvFlat);
 			}
 		}
-		if (!isOut) emitQuad("ceil_" + theme, wx, wallTop, wz, subStep, 0, 0, 0, 0, subStep, LIT_SUBDIV, LIT_SUBDIV, [
+		if (!isOut && level.hellCeilRoom && level.hellCeilRoom(cx, cz)) emitHellCeil("ceil_" + theme, cx, cz, wallTop);
+		else if (!isOut) emitQuad("ceil_" + theme, wx, wallTop, wz, subStep, 0, 0, 0, 0, subStep, LIT_SUBDIV, LIT_SUBDIV, [
 			0,
 			-1,
 			0
@@ -8717,6 +9181,9 @@ function buildLevelMesh(level, field) {
 				}
 				continue;
 			}
+			// cloud regions draw no step-up walls either (the cloud path used to raise a tall stone pillar above the
+			// tower's golden gate, from the Moon Throne room's ceiling up to the cloud "sky" height)
+			if (cloudyIds.has(level.regionOf[i])) continue;
 			const ni = level.idx(nxCell, nzCell);
 			const nbrOut = level.outdoor[ni] === 1;
 			const nbrTop = level.wallTopAt(nxCell, nzCell);
@@ -8745,6 +9212,8 @@ function buildLevelMesh(level, field) {
 					}
 				}
 			}
+			// lava cells: no square pit walls (the round rock rim replaces them)
+			if (lavaCell) continue;
 			const [nbrB, nbrA] = cellEdgeHeights(level, nxCell, nzCell, -dx, -dz);
 			const topA = Math.max(curA, nbrA);
 			const topB = Math.max(curB, nbrB);
@@ -8823,6 +9292,16 @@ function buildLevelMesh(level, field) {
 	}
 	for (const T of level.towers || []) group.add(buildTowerMesh(level, T));
 	if (level.towerBridges && level.towerBridges.length) group.add(buildBridgeMesh(level));
+	if (lavaTris.length) {
+		const lg = new BufferGeometry();
+		lg.setAttribute("position", new Float32BufferAttribute(lavaTris, 3));
+		lg.computeBoundingSphere();
+		const lavaMesh = new Mesh(lg, getLavaSurfaceMat());
+		lavaMesh.name = "lava_surface";
+		group.add(lavaMesh);
+	}
+	const exitHouse = buildTowerExitHouse(level);
+	if (exitHouse) group.add(exitHouse);
 	if (forest.edges.length || forest.islands.length) group.add(buildForestTrees(level, forest));
 	const debris = buildForestDebris(level);
 	if (debris) group.add(debris);
@@ -9154,8 +9633,9 @@ function buildBridgeMesh(level) {
 	};
 	for (const b of level.towerBridges) {
 		const alongX = b.x1 - b.x0 > b.z1 - b.z0;
-		const t = .45; // parapet thickness (stands just outside the walkable strip)
-		const top = b.y + b.parapet;
+		const t = .45; // edge thickness (stands just outside the walkable strip)
+		// NO stone parapet any more (Johnny): only the deck's edge, the iron bars run from the floor up so you can see out
+		const top = b.y;
 		// parapets run 1 m into the tower walls at both ends, so there is no gap against the curved wall
 		if (alongX) {
 			box(b.x0 - 1, b.y - 1.2, b.z0 - t, b.x1 + 1, top, b.z0);
@@ -9222,6 +9702,86 @@ function buildBridgeMesh(level) {
 		bg.computeBoundingSphere();
 		group.add(new Mesh(bg, createRetroMaterial({ map: atlas.iron, roughness: .6, metalness: .5 })));
 	}
+	return group;
+}
+
+// ===== level 3: the outside of the Moon Throne room (seen when looking back from Heaven) =====
+/**
+ * The tower's exit room is surrounded by solid cells that draw nothing outward, so from Heaven you looked into a dark
+ * gap and an open roofless box. This adds a stone front around the golden gate (with a doorway for the cloud path),
+ * stone side walls and a pitched wooden roof. Outward-facing only, so nothing shows from inside the room. Visual only.
+ */
+function buildTowerExitHouse(level) {
+	const room = level.regions.find((r) => r.level === 3 && (r.id === "L3:exit_room" || r.id === "exit_room"));
+	const gate = (level.gates || []).find((g) => g.level === 3);
+	if (!room || !gate) return null;
+	const cs = CELL_SIZE, atlas = getTextures();
+	const fy = room.floor, xW = room.x * cs - .5, xE = (room.x + room.w) * cs + .5;
+	const zN = room.z * cs - .05, zS = (room.z + room.h) * cs + .5;
+	const yB = fy - 8, yT = room.ceil + .3;
+	const stone = [], wood = [];
+	// one flat quad a-b-c-d (counter-clockwise seen from the side it faces), texture coords from world position
+	const quad = (out, pts, uvOf) => {
+		const [a, b, c, d] = pts, pos = [], uv = [];
+		for (const p of [a, b, c, a, c, d]) {
+			pos.push(p[0], p[1], p[2]);
+			uv.push(...uvOf(p));
+		}
+		const g = new BufferGeometry();
+		g.setAttribute("position", new Float32BufferAttribute(pos, 3));
+		g.setAttribute("uv", new Float32BufferAttribute(uv, 2));
+		g.computeVertexNormals();
+		out.push(g);
+	};
+	const tri = (out, a, b, c, uvOf) => quad(out, [a, b, c, c], uvOf);
+	const uvX = (p) => [p[0] / 3.2, p[1] / 3.2], uvZ = (p) => [p[2] / 3.2, p[1] / 3.2];
+	// front wall (faces north, toward Heaven), split around the doorway the cloud path runs through
+	const gx0 = gate.x - cs / 2, gx1 = gate.x + cs / 2, doorTop = fy + 5.2;
+	const front = (x0, x1, y0, y1) => quad(stone, [[x1, y0, zN], [x0, y0, zN], [x0, y1, zN], [x1, y1, zN]], uvX);
+	front(xW, gx0, yB, yT);
+	front(gx1, xE, yB, yT);
+	front(gx0, gx1, doorTop, yT);
+	front(gx0, gx1, yB, fy - .02);
+	// side walls (west faces -x, east faces +x)
+	quad(stone, [[xW, yB, zN], [xW, yB, zS], [xW, yT, zS], [xW, yT, zN]], uvZ);
+	quad(stone, [[xE, yB, zS], [xE, yB, zN], [xE, yT, zN], [xE, yT, zS]], uvZ);
+	// inside the room: close the opening above the golden gate (the cloud path is open sky, so nothing drew it)
+	const inner = [];
+	const zi = room.z * cs + .02;
+	quad(inner, [[gx0, doorTop, zi], [gx1, doorTop, zi], [gx1, room.ceil, zi], [gx0, room.ceil, zi]], uvX);
+	// pitched wooden roof: ridge running north-south, so a big wooden gable faces Heaven; eaves overhang the walls
+	const o = .9, xM = (xW + xE) / 2, H = Math.min(9, (xE - xW) * .22);
+	const run = xM - xW, eave = yT - o * H / run, ridge = yT + H;
+	const rx0 = xW - o, rx1 = xE + o, rN = zN - o, rS = zS + o;
+	const slopeLen = Math.hypot(run + o, H + o * H / run);
+	const uvRoofW = (p) => [p[2] / 2.2, (p[0] - rx0) / (xM - rx0) * slopeLen / 2.2];
+	const uvRoofE = (p) => [p[2] / 2.2, (rx1 - p[0]) / (rx1 - xM) * slopeLen / 2.2];
+	quad(wood, [[rx0, eave, rN], [rx0, eave, rS], [xM, ridge, rS], [xM, ridge, rN]], uvRoofW);
+	quad(wood, [[rx1, eave, rS], [rx1, eave, rN], [xM, ridge, rN], [xM, ridge, rS]], uvRoofE);
+	// gable ends: wooden boards closing the roof at the north (toward Heaven) and south
+	const uvGable = (p) => [p[0] / 2.2, p[1] / 2.2];
+	tri(wood, [xE, yT, zN], [xW, yT, zN], [xM, ridge, zN], uvGable);
+	tri(wood, [xW, yT, zS], [xE, yT, zS], [xM, ridge, zS], uvGable);
+	// a dark beam along the bottom of each gable and down the ridge line (reads as a timber roof frame)
+	const beam = (x0, y0, z0, x1, y1, z1) => {
+		const g = new BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+		g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+		wood.push(g.toNonIndexed());
+	};
+	beam(xW, yT - .35, zN - .35, xE, yT, zN);
+	beam(xW, yT - .35, zS, xE, yT, zS + .35);
+	const group = new Group();
+	group.name = "tower_exit_house";
+	const add = (parts, mat) => {
+		const geo = mergeGeometries(parts);
+		parts.forEach((g) => g.dispose());
+		geo.computeBoundingSphere();
+		group.add(new Mesh(geo, mat));
+	};
+	add(stone, createRetroMaterial({ map: atlas.wall_stone, roughness: .9, metalness: .04, bumpScale: .04 }));
+	add(inner, createRetroMaterial({ map: atlas["wall_" + room.theme] || atlas.wall_stone, roughness: .9, metalness: .04, bumpScale: .04 }));
+	// roof is two-sided so the overhanging eaves look solid from below too
+	add(wood, createRetroMaterial({ map: atlas.wall_wood || atlas.wood, roughness: .9, metalness: 0, side: 2, tint: [1.35, 1.2, 1.05] }));
 	return group;
 }
 
@@ -9633,16 +10193,17 @@ var PropsView = class {
 				.78
 			],
 			roughness: .78,
-			metalness: .06,
-			decal: true
+			metalness: .06
 		}));
+		// deck sits a clear 6 cm above the stone floor (no depth "decal" push): the old 3.5 cm + polygon offset
+		// made the planks bleed through the iron straps, rail posts and floor at shallow angles (flicker)
 		deckMesh.rotation.x = -Math.PI / 2;
-		deckMesh.position.set(deckX, .035, midZ);
+		deckMesh.position.set(deckX, .06, midZ);
 		deckMesh.receiveShadow = true;
 		this.group.add(deckMesh);
 		for (let k = 0; k <= 6; k++) {
 			const sz = zNorth + .5 + (deckLen - 1) * k / 6;
-			this.box(deckW + .06, .045, .24, "iron", deckX, .035, sz, sample, { castShadow: false });
+			this.box(deckW + .06, .05, .24, "iron", deckX, .085, sz, sample, { castShadow: false });
 		}
 		const moatMesh = new Mesh(new PlaneGeometry(db.w * cs - .1, db.h * cs - .1), new VertexLitMaterial({
 			color: 463390,
@@ -9929,7 +10490,6 @@ var PropsView = class {
 		const L = this.level;
 		if (!L.bloodPits || !L.bloodPits.length) return;
 		const tex = getTextures();
-		const bloodMat = createRetroMaterial({ map: tex.flesh, tint: [.5, .045, .04], roughness: .1, metalness: .3, bumpScale: .01 });
 		const smearMat = createRetroMaterial({ map: tex.flesh, tint: [.45, .03, .03], roughness: .2, metalness: .2 });
 		for (const b of L.bloodPits) {
 			const w = b.x1 - b.x0, d = b.z1 - b.z0;
@@ -9937,21 +10497,17 @@ var PropsView = class {
 			const uv = geo.attributes.uv;
 			for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 2.5, uv.getY(i) * d / 2.5);
 			if (b.lava) {
-				// molten lava: glows on its own (brighter than white so the glow pass catches it) and slowly flows
-				if (!this.lavaTex) {
-					this.lavaTex = tex.lava.clone();
-					this.lavaTex.wrapS = this.lavaTex.wrapT = RepeatWrapping;
-					this.lavaTex.needsUpdate = true;
-					this.lavaMat = new MeshBasicMaterial({ map: this.lavaTex, color: new Color(1.25, .9, .7), fog: true });
-				}
-				const lava = new Mesh(geo, this.lavaMat);
-				lava.rotation.x = -Math.PI / 2;
-				lava.position.set((b.x0 + b.x1) / 2, b.y + .5, (b.z0 + b.z1) / 2);
-				this.group.add(lava);
-				(this.lavaRects ||= []).push({ x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1, y: b.y + .5 });
+				// the molten surface itself (round shores, flowing shader) is part of the level mesh; here only the
+				// area for bubbles + splashes, at the same surface height
+				geo.dispose();
+				(this.lavaRects ||= []).push({ x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1, y: b.y + 1.6 - .3 });
 				continue;
 			}
-			const pool = new Mesh(geo, bloodMat);
+			// liquid blood: finer grid so the slow waves roll smoothly
+			geo.dispose();
+			const liquidGeo = new PlaneGeometry(w, d, Math.max(2, Math.ceil(w / .45)), Math.max(2, Math.ceil(d / .45)));
+			const s0 = this.field.sample((b.x0 + b.x1) / 2, b.y + 1, (b.z0 + b.z1) / 2, 0, 0, 0);
+			const pool = new Mesh(liquidGeo, makeBloodLiquidMat(s0));
 			pool.rotation.x = -Math.PI / 2;
 			pool.position.set((b.x0 + b.x1) / 2, b.y, (b.z0 + b.z1) / 2);
 			pool.receiveShadow = true;
@@ -10251,7 +10807,7 @@ var PropsView = class {
 		this._lavaT = time;
 		if (!this.bubbles) {
 			const NB = 48, ND = 220;
-			const bubMat = new MeshBasicMaterial({ color: new Color(1.5, .75, .25), map: this.lavaTex });
+			const bubMat = new MeshBasicMaterial({ color: new Color(1.7, .7, .18) });
 			this.bubbles = new InstancedMesh(new SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), bubMat, NB);
 			this.drops = new InstancedMesh(new SphereGeometry(1, 5, 4), new MeshBasicMaterial({ color: new Color(1.8, .8, .2) }), ND);
 			for (const m of [this.bubbles, this.drops]) { m.frustumCulled = false; m.count = 0; this.group.add(m); }
@@ -10262,7 +10818,10 @@ var PropsView = class {
 		const near = this.lavaRects.filter((r) => Math.hypot((r.x0 + r.x1) / 2 - px, (r.z0 + r.z1) / 2 - pz) < 55);
 		if (near.length) for (let k = 0; k < 3; k++) if (Math.random() < dt * 7 && this.bubList.length < 48) {
 			const r = near[Math.floor(Math.random() * near.length)];
-			this.bubList.push({ x: r.x0 + .5 + Math.random() * (r.x1 - r.x0 - 1), z: r.z0 + .5 + Math.random() * (r.z1 - r.z0 - 1), y: r.y, t: 0, dur: .8 + Math.random() * 1.4, R: .25 + Math.random() * .7 });
+			const bx = r.x0 + .5 + Math.random() * (r.x1 - r.x0 - 1), bz = r.z0 + .5 + Math.random() * (r.z1 - r.z0 - 1);
+			// only on the molten part (not on the rock shore)
+			if (this.level.lavaAt && (!this.level.lavaAt(bx, bz) || !this.level.lavaAt(bx + .8, bz) || !this.level.lavaAt(bx - .8, bz) || !this.level.lavaAt(bx, bz + .8) || !this.level.lavaAt(bx, bz - .8))) continue;
+			this.bubList.push({ x: bx, z: bz, y: r.y, t: 0, dur: .8 + Math.random() * 1.4, R: .25 + Math.random() * .6 });
 		}
 		const d = this._dummy;
 		let nb = 0;
@@ -10415,13 +10974,14 @@ var FINISHER_TRACKS = {
 	},
 	// BOOT STOMP: lift, stamp, lift higher, stamp and grind
 	stomp: {
-		boot: [[0, .06, -.9, -.8, .2, 0, 0], [.24, .06, -.2, -.78, .25, 0, 0], [.34, .05, -.42, -1.02, .7, 0, 0], [.4, .05, -.41, -1.02, .68, 0, 0],
-			[.6, .06, -.18, -.78, .22, 0, -.05], [.72, .04, -.44, -1.04, .75, 0, .12], [.8, .04, -.43, -1.04, .74, 0, -.1], [.88, .04, -.43, -1.04, .74, 0, .1], [1, .06, -.9, -.8, .3, 0, 0]]
+		// looking down at your own raised boot: sole down, toe forward, the top of the boot always below the screen
+		boot: [[0, .08, -.62, -.5, 1.35, .55, 0], [.12, .08, -.33, -.5, 1.42, .55, 0], [.24, .08, -.06, -.52, 1.48, .55, 0], [.34, .08, -.13, -.64, 1.48, .55, 0], [.4, .08, -.13, -.64, 1.48, .55, 0],
+			[.6, .08, -.06, -.52, 1.48, .55, .05], [.72, .08, -.13, -.64, 1.48, .55, -.1], [.8, .08, -.13, -.64, 1.48, .55, .08], [.88, .08, -.13, -.64, 1.48, .55, -.08], [1, .08, -.62, -.5, 1.35, .55, 0]]
 	},
 	// CLAWED STOMP: raise high, slam, grind the heel in
 	curbstomp: {
-		boot: [[0, .04, -.9, -.8, .2, 0, 0], [.3, .04, -.16, -.76, .2, 0, 0], [.4, .04, -.14, -.76, .15, 0, 0], [.46, .04, -.45, -1.04, .75, 0, -.05],
-			[.56, .04, -.44, -1.04, .74, 0, .14], [.66, .04, -.44, -1.04, .74, 0, -.14], [.76, .04, -.44, -1.04, .74, 0, .1], [1, .04, -.9, -.8, .3, 0, 0]]
+		boot: [[0, .08, -.62, -.5, 1.35, .55, 0], [.3, .08, -.06, -.52, 1.48, .55, 0], [.4, .08, -.05, -.51, 1.48, .55, 0], [.46, .08, -.13, -.64, 1.48, .55, .05],
+			[.56, .08, -.13, -.64, 1.48, .55, -.12], [.66, .08, -.13, -.64, 1.48, .55, .12], [.76, .08, -.13, -.64, 1.48, .55, -.08], [1, .08, -.62, -.5, 1.35, .55, 0]]
 	}
 };
 var Viewmodel = class {
@@ -10616,52 +11176,113 @@ var Viewmodel = class {
 		this.scene.add(this.swordIdle);
 		this.leftHand = hiddenGroup(box(.075, .075, .1, "glove", 0, 0, 0), box(.05, .05, .22, "glove", 0, 0, .15));
 		// Doc Martens-style boot: polished black leather, chunky sole with yellow welt stitching, laces, heel loop
-		const dmLeather = makeMat("knight_dark", [.3, .29, .29], .4, .1, .01);
-		const dmSole = makeMat("knight_dark", [.2, .19, .19], .8, .05, .02);
+		const dmLeather = makeMat("knight_dark", [.14, .13, .13], .3, .1, .01);
+		const dmSole = makeMat("knight_dark", [.045, .04, .04], .85, .05, .02);
 		const dmYellow = makeMat("warlock_gold", [1.5, 1.25, .25], .6, .1, .01);
 		const dmEyelet = makeMat("iron", [1.3, 1.3, 1.35], .3, .9, .01);
 		this.mats.dmLeather = dmLeather;
 		this.mats.dmSole = dmSole;
 		this.mats.dmYellow = dmYellow;
 		this.mats.dmEyelet = dmEyelet;
-		this.boot = hiddenGroup(
-			// air-cushioned sole and heel, grooved sides, yellow stitching round the welt
-			box(.165, .045, .37, "dmSole", 0, -.07, -.09),
-			box(.155, .075, .13, "dmSole", 0, -.08, .03),
-			box(.004, .008, .372, "dmYellow", .084, -.05, -.09), box(.004, .008, .372, "dmYellow", -.084, -.05, -.09), box(.168, .008, .004, "dmYellow", 0, -.05, -.277), box(.168, .008, .004, "dmYellow", 0, -.05, .097),
-			box(.172, .006, .01, "dmSole", 0, -.072, -.2), box(.172, .006, .01, "dmSole", 0, -.072, -.12), box(.172, .006, .01, "dmSole", 0, -.072, -.04),
-			// foot of the boot with a round toe
-			box(.14, .09, .25, "dmLeather", 0, -.002, -.1),
-			box(.145, .02, .05, "dmLeather", 0, -.032, -.22),
-			// tall shaft, padded collar, tongue
-			box(.13, .42, .13, "dmLeather", 0, .25, .08),
-			box(.142, .045, .142, "dmLeather", 0, .465, .08),
-			box(.06, .4, .02, "dmLeather", 0, .23, .009)
-		);
+		// same boot, rounded: footprint-shaped sole + upper (round toe, narrow waist, round heel) with soft bevelled
+		// edges, a bulbous toe cap, a round tapered shaft with a padded collar, stitching that follows the welt
+		this.boot = new Group();
+		this.boot.visible = false;
 		{
-			const toe = new Mesh(new SphereGeometry(.5, 12, 8), dmLeather);
-			toe.scale.set(.145, .1, .17);
-			toe.position.set(0, -.01, -.215);
-			this.boot.add(toe);
+			const B = this.boot;
+			const mesh = (geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
+				const m = new Mesh(geo, mat);
+				m.position.set(x, y, z);
+				m.rotation.set(rx, ry, rz);
+				B.add(m);
+				return m;
+			};
+			// footprint outline (x across, s = forward toward the toe), toe at s .29, heel at s -.12
+			const foot = (k) => {
+				const sh = new Shape();
+				const P = [[0, -.118], [.055, -.112], [.066, -.07], [.06, -.01], [.064, .06], [.078, .14], [.08, .2], [.07, .255], [.04, .285], [0, .292]];
+				const pts = [...P, ...P.slice(1, -1).reverse().map(([x, y]) => [-x, y])];
+				const sc = ([x, y]) => [x * k, (y - .087) * k + .087];
+				sh.moveTo(...sc(pts[0]));
+				for (let i = 1; i < pts.length; i++) {
+					const [x0, y0] = sc(pts[i - 1]), [x1, y1] = sc(pts[i]);
+					sh.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+				}
+				sh.closePath();
+				return { sh, pts: pts.map(sc) };
+			};
+			const slab = (k, h, bevel) => {
+				const g = new ExtrudeGeometry(foot(k).sh, { depth: h, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 4, curveSegments: 6 });
+				g.rotateX(-Math.PI / 2);
+				g.computeVertexNormals();
+				return g;
+			};
+			// chunky air-cushioned sole (heel block a little taller), grooves round its side
+			mesh(slab(1.07, .036, .012), dmSole, 0, -.104, 0);
+			mesh(new SphereGeometry(.5, 12, 8), dmSole, 0, -.085, .055).scale.set(.13, .05, .13);
+			// leather upper: a softer, rounder slab over the sole, plus the round Doc Martens toe cap
+			mesh(slab(.74, .05, .02), dmLeather, 0, -.054, 0);
+			const toe = mesh(new SphereGeometry(.5, 16, 10), dmLeather, 0, -.012, -.2);
+			toe.scale.set(.122, .085, .17);
+			// instep rising into the shaft
+			const instep = mesh(new SphereGeometry(.5, 14, 10), dmLeather, 0, .02, -.035);
+			instep.scale.set(.115, .115, .19);
+			// yellow welt stitching: short dashes following the sole's edge
+			{
+				// on the welt ledge that sticks out round the upper (the iconic yellow stitch)
+				const out = foot(1.0).pts;
+				const dashGeo = new BoxGeometry(.016, .007, .008);
+				for (let i = 0; i < out.length; i++) {
+					const [x0, y0] = out[i], [x1, y1] = out[(i + 1) % out.length];
+					const len = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.round(len / .02));
+					for (let k = 0; k < n; k++) {
+						const t = (k + .5) / n, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t;
+						mesh(dashGeo, dmYellow, x, -.0545, -y, 0, -Math.atan2(y1 - y0, x1 - x0), 0);
+					}
+				}
+			}
+			// grooves round the sole
+			for (const y of [-.096, -.084, -.072]) {
+				const ring = mesh(new TorusGeometry(.5, .004, 4, 28), dmSole, 0, y, -.085, Math.PI / 2);
+				ring.scale.set(.182, .43, 1);
+			}
+			// round tapered shaft, a touch oval, with a padded collar
+			const shaft = mesh(new CylinderGeometry(.066, .074, .44, 20, 4, true), dmLeather, 0, .25, .055);
+			shaft.scale.set(.95, 1, 1.06);
+			const collar = mesh(new TorusGeometry(.066, .017, 8, 20), dmLeather, 0, .468, .055, Math.PI / 2);
+			collar.scale.set(.95, 1.06, 1);
+			mesh(new CircleGeometry(.066, 20), dmSole, 0, .466, .055, -Math.PI / 2).scale.set(.95, 1.06, 1);
+			// tongue down the front
+			mesh(new BoxGeometry(.05, .36, .012), dmLeather, 0, .26, -.016, -.04);
+			// trouser leg tucked in at the collar (only ever seen at the very edge of the screen)
+			const legMat = makeMat("rag_cloth", [.09, .09, .1], .95, 0, .01);
+			// black Dr. Martens: no cool-blue rim sheen on the leather, sole or trousers (it made them read grey-blue)
+			for (const m of [dmLeather, dmSole, legMat]) if (m.retroUniforms && m.retroUniforms.uRim) m.retroUniforms.uRim.value = 0;
+			mesh(new CylinderGeometry(.092, .076, .9, 14, 1, true), legMat, 0, .9, .07, .03);
+		}
+		{
 			// eight pairs of eyelets with laces crossing between them
 			const eyeGeo = new TorusGeometry(.007, .0025, 5, 8);
 			for (let i = 0; i < 8; i++) {
-				const y = .04 + i * .05, z = i < 2 ? -.08 + i * .04 : .0;
+				const y = .04 + i * .05, z = i < 2 ? -.085 + i * .04 : -.024;
 				for (const sx of [-1, 1]) {
 					const e = new Mesh(eyeGeo, dmEyelet);
-					e.position.set(sx * .036, y, z - .002);
+					e.position.set(sx * .034, y, z - .002);
 					this.boot.add(e);
 				}
 				if (i < 7) {
-					const lace = box(.08, .006, .006, "dmSole", 0, y + .025, z - .006, 0, 0, i % 2 ? .55 : -.55);
+					const lace = box(.078, .011, .011, "dmYellow", 0, y + .025, (i < 1 ? z + .02 : i < 2 ? (z - .024) / 2 + .002 : z) - .008, 0, 0, i % 2 ? .55 : -.55);
 					this.boot.add(lace);
 				}
 			}
 			// the yellow-and-black heel loop
-			const loop = new Mesh(new TorusGeometry(.03, .008, 5, 10, Math.PI), dmYellow);
+			// the yellow-and-black heel loop: a fabric tab up the back of the collar
+			const loop = new Mesh(new TorusGeometry(.036, .011, 6, 12, Math.PI), dmYellow);
 			loop.rotation.set(0, Math.PI / 2, 0);
-			loop.position.set(0, .48, .148);
+			loop.position.set(0, .485, .135);
 			this.boot.add(loop);
+			this.boot.add(box(.03, .1, .008, "dmYellow", 0, .43, .137));
+			for (const yy of [.405, .445]) this.boot.add(box(.031, .008, .009, "dmSole", 0, yy, .137));
 		}
 		this.stompBlood = box(.17, .02, .3, "blood", 0, -.1, -.1);
 		this.stompBlood.visible = false;
@@ -11176,6 +11797,19 @@ var GreySkybox = class {
  */
 function buildCarriedPart(carry, fit = 0, boost = 1) {
 	const { type, part } = carry;
+	if (part === "stalactite") {
+		// a broken-off stalactite on the harpoon: lying along the spear, tip forward
+		const mat = stalactiteMaterial().clone();
+		const m = new Mesh(stalactiteGeometry(), mat);
+		m.scale.set(carry.r, carry.len, carry.r);
+		m.rotation.x = Math.PI / 2;
+		m.position.z = carry.len * .5;
+		const outer = new Group();
+		outer.add(m);
+		const k = fit > 0 ? Math.min(1, fit * 1.6 / carry.len) : 1;
+		outer.scale.setScalar(k * (fit > 0 ? 1 : boost / 1.5));
+		return { group: outer, mats: [mat] };
+	}
 	const mats = [];
 	const inner = new Group();
 	const box = getSkeleton(type)[part];
@@ -11441,6 +12075,16 @@ var GameRenderer = class {
 		}
 		this.heaven = new HeavenView(world.level);
 		this.scene.add(this.heaven.group);
+		if (this.forestMist) {
+			this.scene.remove(this.forestMist.group);
+			this.forestMist.dispose();
+		}
+		this.forestMist = new ForestGroundFog(world.level);
+		this.scene.add(this.forestMist.group);
+		if (!this.stalactites) {
+			this.stalactites = new StalactiteView();
+			this.scene.add(this.stalactites.group);
+		}
 	}
 	_bind() {
 		const bus = this.world.bus;
@@ -11716,7 +12360,7 @@ var GameRenderer = class {
 		// overall brightness: base exposure raised for the whole game, times the BRIGHTNESS setting
 		// hell is lit only by fire and lava: open the exposure up there so the rock still reads
 		const hellLift = world.levelIndex === 5 ? 1.55 : 1;
-		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : 1.45) * BASE_BRIGHTNESS * hellLift * (1 - .42 * (this.dayBlend || 0)) + world.slowMoStrength * .08) * this.brightness;
+		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : 1.45) * BASE_BRIGHTNESS * hellLift * (1 - .5 * (this.dayBlend || 0)) + world.slowMoStrength * .08) * this.brightness;
 		const deadDrop = player.alive ? 0 : Math.min(1, player.deathT * 1.5);
 		this.dip *= Math.max(0, 1 - 7 * simDt);
 		cam.rotation.order = "YXZ";
@@ -11763,13 +12407,17 @@ var GameRenderer = class {
 		this.viewmodel.update(simDt, world.weapon, player, this.simElapsed, lookYaw, lookPitch, world.exec, world.harpoon, world.sword);
 		this.propViews.update(world.props.list);
 		this.heaven?.update(this.simElapsed, cam.position.y, cam.position.x, cam.position.z, world.level);
+		this.stalactites?.update(world, this.simElapsed);
 		this.renderer.clear();
 		this.renderer.render(this.scene, cam);
 		this.renderer.clearDepth();
 		this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
 		// story scenes: red tint and fade to black over everything
 		const cs = world.cutscene;
-		if (cs || this._fadeQuad && this._fadeQuad.material.opacity > 0) {
+		// camera under a castle blood pool's surface: everything goes deep red
+		const bp = world.level.bloodPoolAt && world.level.bloodPoolAt(cam.position.x, cam.position.z);
+		const underBlood = !!bp && world.level.isPitAt(cam.position.x, cam.position.z) && cam.position.y < bp.y + .02;
+		if (cs || underBlood || this._fadeQuad && this._fadeQuad.material.opacity > 0) {
 			if (!this._fadeQuad) {
 				this._fadeScene = new Scene();
 				this._fadeCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -11777,8 +12425,13 @@ var GameRenderer = class {
 				this._fadeScene.add(this._fadeQuad);
 			}
 			const red = cs ? cs.red : 0, fade = cs ? cs.fade : 0;
-			this._fadeQuad.material.color.setRGB(.55 * (1 - fade), .02 * (1 - fade), 0);
-			this._fadeQuad.material.opacity = Math.min(1, Math.max(fade, red * .55));
+			if (underBlood && !cs) {
+				this._fadeQuad.material.color.setRGB(.22, .005, .005);
+				this._fadeQuad.material.opacity = .9;
+			} else {
+				this._fadeQuad.material.color.setRGB(.55 * (1 - fade), .02 * (1 - fade), 0);
+				this._fadeQuad.material.opacity = Math.min(1, Math.max(fade, red * .55));
+			}
 			this.renderer.render(this._fadeScene, this._fadeCam);
 		}
 		// glow on fire, lava and bright edges (whole finished frame, weapon included)

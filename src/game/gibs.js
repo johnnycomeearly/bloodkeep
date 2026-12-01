@@ -50,7 +50,35 @@ var GibSim = class {
 	update(dt) {
 		const level = this.level;
 		const rng = this.rng;
-		for (const g of this.bodies) {
+		for (let gi = this.bodies.length - 1; gi >= 0; gi--) {
+			const g = this.bodies[gi];
+			// hell: a severed part / chunk that touches lava catches fire and sinks
+			if (g.lavaT !== undefined || level.lavaSurfaceAt && (g.y < 1.2 || g.rest) && level._lavaCells && level._lavaCells()) {
+				const surf = g.lavaSurf ?? level.lavaSurfaceAt(g.x, g.z);
+				if (surf !== null && (g.lavaT !== undefined || g.y - g.radius <= surf + .05)) {
+					if (g.lavaT === undefined) {
+						g.lavaT = 0;
+						g.lavaSurf = surf;
+						this.particles.sparks(g.x, surf + .2, g.z, 0, 1, 0, 14);
+						this.bus.emit("lava:burn", { x: g.x, y: surf, z: g.z });
+					}
+					g.lavaT += dt;
+					g.rest = true;
+					g.vx = g.vy = g.vz = 0;
+					g.y = surf + g.radius - g.lavaT * .45;
+					g.trail -= dt;
+					if (g.trail <= 0) {
+						g.trail = .08;
+						this.particles.sparks(g.x, surf + .15, g.z, 0, 1, 0, 2);
+						this.particles.dust(g.x, surf + .3, g.z, 0, 1.5, 0, 1);
+					}
+					if (g.y < surf - g.radius - .2) {
+						this.bodies.splice(gi, 1);
+						this.bus.emit("gib:remove", g.id);
+					}
+					continue;
+				}
+			}
 			if (g.rest) continue;
 			g.age += dt;
 			g.vy -= 20.4 * dt;
