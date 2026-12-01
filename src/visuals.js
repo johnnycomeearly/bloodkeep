@@ -4511,7 +4511,7 @@ function getPartGeometries(type, part) {
 // thin or pointy pieces (claws, teeth, spikes, flaps, wing skin, eyes, rings) stay crisp procedural shapes ----
 // Enemies modelled completely from scratch in Blender (tools/blender/models/<type>.py): none of their old
 // blueprint shapes are drawn, only the new model.
-var FULL_MODELS = new Set(["ghoul", "knight", "knight_armor", "fiend"]);
+var FULL_MODELS = new Set(["ghoul", "knight", "knight_armor", "fiend", "stalker"]);
 function isFusable(sp) {
 	if (sp.slot === "eye" || sp.kind === "tri" || sp.kind === "torus" || sp.kind === "cone") return false;
 	const T = .03;
