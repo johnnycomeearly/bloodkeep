@@ -1003,11 +1003,39 @@ function generateHell(rng) {
 	R({ id: "hell_start", x: 36, z: 66, w: 10, h: 8, floor: 0, ceil: 16, name: "Hell" });
 	R({ id: "hell_corr", x: 39, z: 62, w: 4, h: 4, floor: 0, ceil: 10, corridor: true, name: "Hell" });
 	R({ id: "ash_plain", x: 24, z: 48, w: 34, h: 14, floor: 0, ceil: 26, name: "The Ash Plain" });
-	R({ id: "lava_west", x: 24, z: 44, w: 16, h: 4, floor: 0, ceil: 26, pit: true, pitFloor: -5, lava: true, name: "River of Fire" });
+	// ---- the River of Fire: rock banks with a winding river of lava; its middle two rows are always lava (so the
+	// only way across is the rock bridge), while its edges wander in and out along its length ----
+	const lavaPit = { pit: true, pitFloor: -5, lava: true };
+	R({ id: "river_bank", x: 24, z: 44, w: 34, h: 4, floor: 0, ceil: 26, name: "River of Fire" });
 	R({ id: "rock_bridge", x: 40, z: 44, w: 3, h: 4, floor: 0, ceil: 26, name: "River of Fire" });
-	R({ id: "lava_east", x: 43, z: 44, w: 15, h: 4, floor: 0, ceil: 26, pit: true, pitFloor: -5, lava: true, name: "River of Fire" });
+	{
+		let top = 1, bot = 1, runX = 24, runKey = null, k = 0;
+		const flush = (x1) => {
+			if (runKey === null) return;
+			const [t, b] = runKey.split(",").map(Number);
+			R({ id: "lava_r" + k++, x: runX, z: 44 + (t ? 0 : 1), w: x1 - runX, h: 4 - (t ? 0 : 1) - (b ? 0 : 1), floor: 0, ceil: 26, ...lavaPit, name: "River of Fire" });
+		};
+		for (let x = 24; x <= 58; x++) {
+			const bridge = x >= 40 && x <= 42, end = x === 58;
+			if (!bridge && !end) { if (rng.next() < .35) top = 1 - top; if (rng.next() < .35) bot = 1 - bot; }
+			const key = bridge || end ? null : top + "," + bot;
+			if (key !== runKey) { flush(x); runKey = key; runX = x; }
+		}
+	}
 	R({ id: "fire_hall", x: 24, z: 28, w: 20, h: 16, floor: 0, ceil: 30, name: "The Hall of Fire" });
-	R({ id: "lava_pool", x: 44, z: 36, w: 6, h: 8, floor: 0, ceil: 30, pit: true, pitFloor: -5, lava: true, name: "The Hall of Fire" });
+	// ---- the lava pool: a rocky shore round an irregular blob of lava (not a square) ----
+	R({ id: "pool_shore", x: 44, z: 36, w: 6, h: 8, floor: 0, ceil: 30, name: "The Hall of Fire" });
+	for (const [i, [x, z, w, h]] of [[45, 37, 4, 6], [44, 38, 1, 3], [49, 40, 1, 2], [46, 36, 2, 1], [45, 43, 2, 1], [48, 42, 1, 1]].entries())
+		R({ id: "lava_pool" + i, x, z, w, h, floor: 0, ceil: 30, ...lavaPit, name: "The Hall of Fire" });
+	// ---- rocky caves off both sides of the Ash Plain, lit by wall torches ----
+	const cave = { theme: "hell", noTorches: false, name: "Burning Caves", cave: true };
+	const C = (o) => (g.regions.push({ ...cave, ...o }), o);
+	C({ id: "cave_w_mouth", x: 21, z: 54, w: 3, h: 2, floor: 0, ceil: 6, corridor: true });
+	for (const [i, [x, z, w, h, c]] of [[13, 50, 8, 6, 7], [15, 56, 6, 4, 6], [11, 52, 2, 4, 5], [16, 47, 4, 3, 5], [19, 53, 2, 4, 6]].entries())
+		C({ id: "cave_w" + i, x, z, w, h, floor: 0, ceil: c });
+	C({ id: "cave_e_mouth", x: 58, z: 52, w: 3, h: 2, floor: 0, ceil: 6, corridor: true });
+	for (const [i, [x, z, w, h, c]] of [[61, 48, 7, 5, 7], [62, 53, 7, 5, 6], [68, 50, 2, 4, 5], [61, 58, 4, 3, 5]].entries())
+		C({ id: "cave_e" + i, x, z, w, h, floor: 0, ceil: c });
 	R({ id: "terrace_ramp", x: 50, z: 36, w: 8, h: 8, floor: 0, floorEnd: 5, slope: "N", ceil: 30, name: "The Hall of Fire" });
 	R({ id: "terrace", x: 44, z: 28, w: 14, h: 8, floor: 5, ceil: 30, name: "The Burning Terrace" });
 	R({ id: "flesh_gate", x: 36, z: 20, w: 10, h: 8, floor: 0, ceil: 14, name: "The Flesh Door" });
@@ -1039,6 +1067,15 @@ function generateHell(rng) {
 	sp(HELL_FOES.husk, wx + 3, 158, 6);
 	sp(HELL_FOES.brute, wx + 5, 136, 9);
 	for (let i = 0; i < 3; i++) sp(HELL_FOES.husk, rng.range(166, 202), rng.range(94, 118), 0);
+	// cave boulders (solid rocks to weave round) and a few flesh-things lurking in the dark
+	for (const r of g.regions.filter((r) => r.cave && !r.corridor)) {
+		const n = Math.floor(r.w * r.h / 14);
+		for (let i = 0; i < n; i++) {
+			const bx = r.x + .6 + rng.next() * (r.w - 1.2), bz = r.z + .6 + rng.next() * (r.h - 1.2), bs = .25 + rng.next() * .22;
+			g.obstacles.push({ id: "boulder_" + g.obstacles.length, kind: "rubble", theme: "hell", cx0: bx - bs, cz0: bz - bs, cx1: bx + bs, cz1: bz + bs, minY: 0, maxY: .8 + rng.next() * 1.4 });
+		}
+		if (r.w * r.h >= 24) sp(rng.next() < .5 ? HELL_FOES.crawler : HELL_FOES.husk, (r.x + r.w / 2) * cs, (r.z + r.h / 2) * cs, 0);
+	}
 	g.exitRoom = { region: g.regions.find((r) => r.id === "flesh_gate") };
 	g.arena = { x: 41 * cs, z: 9 * cs, y: 0 };
 	// Satan himself waits at the far (north) end of his pit, facing the flesh door

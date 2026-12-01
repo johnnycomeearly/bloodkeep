@@ -2283,7 +2283,8 @@ function buildCeilingGrates(level) {
 		if (level.isSolid(cx, cz)) continue;
 		const i = level.idx(cx, cz);
 		const theme = level.theme[i];
-		if (theme === "forest" || level.outdoor[i] === 1 || level.pit[i] === 1 || level.slopeDir[i] !== 0 || level.isStairsCell[i] === 1) continue;
+		// no moonlit grates in the forest, outdoors, or in hell (its caves are lit only by fire)
+		if (theme === "forest" || theme === "hell" || theme === "rock" || level.outdoor[i] === 1 || level.pit[i] === 1 || level.slopeDir[i] !== 0 || level.isStairsCell[i] === 1) continue;
 		const x = (cx + .5) * cs, z = (cz + .5) * cs;
 		if (level.inTowerArea && level.inTowerArea(x, z)) continue;
 		const fy = level.floorY[i], cy = level.ceil[i];
@@ -9870,6 +9871,7 @@ var PropsView = class {
 				lava.rotation.x = -Math.PI / 2;
 				lava.position.set((b.x0 + b.x1) / 2, b.y + .5, (b.z0 + b.z1) / 2);
 				this.group.add(lava);
+				(this.lavaRects ||= []).push({ x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1, y: b.y + .5 });
 				continue;
 			}
 			const pool = new Mesh(geo, bloodMat);
@@ -10165,8 +10167,68 @@ var PropsView = class {
 			}
 		}
 	}
+	/** Bubbling, splashing lava: bubbles swell up out of the surface and pop, throwing glowing droplets. */
+	_lavaFX(time, px, pz) {
+		if (!this.lavaRects || !this.lavaRects.length) return;
+		const dt = Math.min(.05, Math.max(0, time - (this._lavaT ?? time)));
+		this._lavaT = time;
+		if (!this.bubbles) {
+			const NB = 48, ND = 220;
+			const bubMat = new MeshBasicMaterial({ color: new Color(1.5, .75, .25), map: this.lavaTex });
+			this.bubbles = new InstancedMesh(new SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), bubMat, NB);
+			this.drops = new InstancedMesh(new SphereGeometry(1, 5, 4), new MeshBasicMaterial({ color: new Color(1.8, .8, .2) }), ND);
+			for (const m of [this.bubbles, this.drops]) { m.frustumCulled = false; m.count = 0; this.group.add(m); }
+			this.bubList = []; this.dropList = [];
+			this._dummy = new Object3D();
+		}
+		// new bubbles on lava near the player
+		const near = this.lavaRects.filter((r) => Math.hypot((r.x0 + r.x1) / 2 - px, (r.z0 + r.z1) / 2 - pz) < 55);
+		if (near.length) for (let k = 0; k < 3; k++) if (Math.random() < dt * 7 && this.bubList.length < 48) {
+			const r = near[Math.floor(Math.random() * near.length)];
+			this.bubList.push({ x: r.x0 + .5 + Math.random() * (r.x1 - r.x0 - 1), z: r.z0 + .5 + Math.random() * (r.z1 - r.z0 - 1), y: r.y, t: 0, dur: .8 + Math.random() * 1.4, R: .25 + Math.random() * .7 });
+		}
+		const d = this._dummy;
+		let nb = 0;
+		for (let i = this.bubList.length - 1; i >= 0; i--) {
+			const b = this.bubList[i];
+			b.t += dt;
+			const k = b.t / b.dur;
+			if (k >= 1) {
+				// pop: a splash of glowing droplets
+				const n = 5 + Math.floor(b.R * 12);
+				for (let j = 0; j < n && this.dropList.length < 220; j++) {
+					const a = Math.random() * Math.PI * 2, sp = 1 + Math.random() * 3 * (.5 + b.R);
+					this.dropList.push({ x: b.x, y: b.y + b.R * .3, z: b.z, vx: Math.cos(a) * sp * .45, vy: 2 + Math.random() * 3.5 * (.4 + b.R), vz: Math.sin(a) * sp * .45, s: .05 + Math.random() * .09 * (.5 + b.R), floor: b.y });
+				}
+				this.bubList.splice(i, 1);
+				continue;
+			}
+			const grow = Math.sin(Math.min(1, k * 1.15) * Math.PI * .5);
+			d.position.set(b.x, b.y - .02, b.z);
+			d.rotation.set(0, 0, 0);
+			d.scale.set(b.R * grow, b.R * grow * (.7 + .3 * Math.sin(time * 9 + i)), b.R * grow);
+			d.updateMatrix();
+			this.bubbles.setMatrixAt(nb++, d.matrix);
+		}
+		this.bubbles.count = nb;
+		this.bubbles.instanceMatrix.needsUpdate = true;
+		let nd = 0;
+		for (let i = this.dropList.length - 1; i >= 0; i--) {
+			const p = this.dropList[i];
+			p.vy -= 14 * dt;
+			p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+			if (p.y < p.floor) { this.dropList.splice(i, 1); continue; }
+			d.position.set(p.x, p.y, p.z);
+			d.scale.setScalar(p.s);
+			d.updateMatrix();
+			this.drops.setMatrixAt(nd++, d.matrix);
+		}
+		this.drops.count = nd;
+		this.drops.instanceMatrix.needsUpdate = true;
+	}
 	update(time, px, pz, range) {
 		if (this.lavaTex) this.lavaTex.offset.set(time * .012, time * .007);
+		this._lavaFX(time, px, pz);
 		for (const f of this.flames) {
 			const near = Math.hypot(f.flame.position.x - px, f.flame.position.z - pz) < range;
 			f.flame.visible = near;
