@@ -1,5 +1,20 @@
-import { InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
+import { ShaderChunk, InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
 import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS } from "./config.js";
+// FAR FADE (Johnny: "graphic and lighting cutoff"): fog is off, so from high up (title camera, tower tops) you could
+// see the floors of the whole joined world run out to a hard edge against the sky. Things beyond FAR_FADE_START
+// now melt smoothly into the night air (the scene fog colour); nearby rooms are untouched. The far mountains opt out.
+var FAR_FADE_START = 150, FAR_FADE_END = 560, FAR_FADE_MAX = .96;
+ShaderChunk.fog_fragment = `
+#ifdef USE_FOG
+	#ifdef FOG_EXP2
+		float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+	#else
+		float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+	#endif
+	fogFactor = max( fogFactor, ${FAR_FADE_MAX.toFixed(3)} * smoothstep( ${FAR_FADE_START.toFixed(1)}, ${FAR_FADE_END.toFixed(1)}, vFogDepth ) );
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+#endif
+`;
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Level } from "./game/rng.js";
 import { CELL_SIZE, ENEMY_SCALE, FLYERS, HIP_JOINT, PART_NAMES, PIVOT_Y } from "./game/constants.js";
@@ -7275,9 +7290,11 @@ var ExteriorWorld = class {
 			pos.setXYZ(i, wx, wy, wz);
 			const n = fbm(wx * .025, wz * .025, 2);
 			const rocky = Math.max(0, Math.min(1, (wy - 6) / 22));
-			colors[i * 3] = .055 + n * .03 + rocky * .05;
-			colors[i * 3 + 1] = .085 + n * .045 + rocky * .035;
-			colors[i * 3 + 2] = .075 + n * .03 + rocky * .075;
+			// dim moonlit grass + rock: bright enough that the land clearly carries on past the castle edge
+			// (it was ~7% grey and read as a black void / "cut-off" world next to the lit castle stone)
+			colors[i * 3] = .15 + n * .06 + rocky * .08;
+			colors[i * 3 + 1] = .2 + n * .08 + rocky * .05;
+			colors[i * 3 + 2] = .17 + n * .05 + rocky * .1;
 		}
 		geo.setAttribute("color", new BufferAttribute(colors, 3));
 		geo.computeVertexNormals();
@@ -7476,6 +7493,7 @@ var ExteriorWorld = class {
 			metalness: .04,
 			flatShading: true,
 			emissive: new Color(791588),
+			fog: false, // the far mountain ring stays a clear silhouette (FAR FADE skips it)
 			emissiveIntensity: .65
 		});
 		const mesh = new Mesh(geo, mat);
@@ -8229,6 +8247,22 @@ function buildLevelMesh(level, field) {
 		[0, -1]
 	];
 	const forest = prepareForestEdges(level);
+	// cap the solid stone between indoor rooms at the height of the tallest indoor room beside it (roof, see ROOF below)
+	for (let cz = 0; cz < level.size; cz++) for (let cx = 0; cx < level.size; cx++) {
+		if (!level.isSolid(cx, cz)) continue;
+		let top = -1e9, th = null, skip = false;
+		for (let a = -1; a <= 1 && !skip; a++) for (let b = -1; b <= 1; b++) {
+			const nx = cx + a, nz = cz + b;
+			if (!level.inBounds(nx, nz) || level.isSolid(nx, nz)) continue;
+			const j = level.idx(nx, nz);
+			if (level.outdoor[j] === 1 || level.theme[j] === "forest") { skip = true; break; }
+			const t = level.wallTopAt(nx, nz);
+			if (t > top) { top = t; th = level.theme[j]; }
+		}
+		const wx = cx * cs, wz = cz * cs;
+		if (skip || th === null || level.inTowerArea(wx + cs / 2, wz + cs / 2)) continue;
+		emitQuad("wall_" + th, wx, top + .03, wz, 0, 0, cs, cs, 0, 0, 1, 1, [0, 1, 0], wx + cs / 2, wz + cs / 2, uvFlat);
+	}
 	for (let cz = 0; cz < level.size; cz++) for (let cx = 0; cx < level.size; cx++) {
 		if (level.isSolid(cx, cz)) continue;
 		const i = level.idx(cx, cz);
@@ -8574,6 +8608,9 @@ function buildLevelMesh(level, field) {
 			-1,
 			0
 		], midX, midZ, uvFlat);
+		// ROOF (Johnny's "graphic cutoff"): the top side of an indoor ceiling, so a room seen from above (title camera,
+		// tower tops, outdoor courtyards) is a solid stone roof instead of an open box with its top sliced off
+		if (!isOut && theme !== "forest" && !level.inTowerArea(midX, midZ)) emitQuad("wall_" + theme, wx, wallTop + .03, wz, 0, 0, cs, cs, 0, 0, 1, 1, [0, 1, 0], midX, midZ, uvFlat);
 		// level 3: the round tower wall replaces grid walls inside the wall ring
 		// (sky-bridges too: their parapets are drawn as one clean piece by buildBridgeMesh)
 		level._bridgeIds ||= new Set(level.regions.filter((r) => r.bridge).map((r) => r.id));
@@ -11562,10 +11599,16 @@ var GameRenderer = class {
 			// the castle (level 1) sits at its own offset inside the connected world
 			const o = world.level.subs ? world.level.subs[1].offset : { dx: 0, dz: 0 };
 			const cx = (38 + o.dx) * world.level.cell + sway * 14;
-			const cy = 11.2 + Math.sin(elapsed * .28) * 1.4;
 			const cz = (59 + o.dz) * world.level.cell + drift * 7.5;
+			// stay under the ceiling of whatever room the camera drifts over (it used to rise through 7-13 m ceilings
+			// and show rooms with their tops sliced off: Johnny's "graphic and lighting cutoff")
+			const cy0 = 11.2 + Math.sin(elapsed * .28) * 1.4;
+			const roof = world.level.ceilAt(cx, cz) - 1.4;
+			const want = Math.min(cy0, roof);
+			this.tourCy = this.tourCy == null || Math.abs(this.tourCy - want) > 6 ? want : this.tourCy + (want - this.tourCy) * Math.min(1, dt * 2.5);
+			const cy = Math.min(this.tourCy, roof);
 			cam.position.set(cx, cy, cz);
-			this.tourLookTarget.set((36 + o.dx) * world.level.cell - sway * 6, 9.8, (22 + o.dz) * world.level.cell);
+			this.tourLookTarget.set((36 + o.dx) * world.level.cell - sway * 6, 9.8 - (cy0 - cy) * .9, (22 + o.dz) * world.level.cell);
 			cam.lookAt(this.tourLookTarget);
 			this.skybox.follow(cx, cy, cz);
 			const fog = this.scene.fog;
