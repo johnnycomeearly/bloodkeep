@@ -2094,27 +2094,53 @@ void main() { vec4 t = texture2D(tPuff, gl_PointCoord); gl_FragColor = vec4(vec3
 			const a = (k / 14 - .5) * Math.PI * 1.1;
 			add(new ConeGeometry(.35, 4.5, 6), gold, GX + Math.sin(a) * 3.6, y + 11 + Math.cos(a) * 3.6, GZ - 2.75, 0, 0, -a);
 		}
-		// the seated figure (about twice human size): robes, hands on the armrests, white hair and beard, a halo
-		const lathe = (pts) => new LatheGeometry(pts.map(([a, b]) => new Vector2(a, b)), 16);
-		add(lathe([[0, 0], [1.9, 0], [1.75, 1.2], [1.25, 2.6], [1.05, 4.2], [.75, 5.3], [0, 5.5]]), robe, GX, y + 4, GZ - 1.1);
-		add(new BoxGeometry(3.2, 1.2, 3.2), robe, GX, y + 4.3, GZ + .4);
-		for (const sx of [-1, 1]) {
-			add(new CylinderGeometry(.45, .55, 3.2, 10), robe, GX + sx * .8, y + 2.5, GZ + 1.8);
-			add(new SphereGeometry(.42, 10, 8), skin, GX + sx * .8, y + .95, GZ + 2.1, 0, 0, 0, 1, .6, 1.4);
-			add(new CylinderGeometry(.42, .5, 2.6, 10), robe, GX + sx * 1.9, y + 7.2, GZ - .5, .35, 0, sx * .45);
-			add(new CylinderGeometry(.38, .42, 2.2, 10), robe, GX + sx * 2.5, y + 5.6, GZ + .4, -1.2, 0, 0);
-			add(new SphereGeometry(.42, 10, 8), skin, GX + sx * 2.5, y + 5.2, GZ + 1.6);
+		// God, modelled in Blender (tools/blender/models/god.py): an androgynous figure with long hair, a long white
+		// robe and a red sash, seated on the throne at about 3.6x human size, facing the hall
+		const GS = 3.6, gy = y + 2.0, gz = GZ - .53;
+		const godMats = {
+			robe: createRetroMaterial({ map: getTextures().floor_cloud, roughness: .9, metalness: 0, tint: [1.12, 1.1, 1.05] }),
+			skin: createRetroMaterial({ map: getTextures().floor_cloud, roughness: .8, metalness: 0, tint: [1.0, .78, .62] }),
+			hair: createRetroMaterial({ map: getTextures().floor_cloud, roughness: .9, metalness: 0, tint: [.82, .62, .38] }),
+			sash: createRetroMaterial({ map: getTextures().floor_cloud, roughness: .85, metalness: 0, tint: [.85, .08, .06] }),
+			eye: new MeshBasicMaterial({ color: new Color(.25, .38, .6) }),
+			dark: createRetroMaterial({ map: getTextures().floor_cloud, roughness: .9, metalness: 0, tint: [.3, .2, .14] })
+		};
+		// glowing aura: a soft golden shell just outside the body, brightest at the silhouette, gently pulsing
+		const auraMat = new ShaderMaterial({
+			uniforms: { uTime: SHARED_UNIFORMS.uTime, uColor: { value: new Color(1, .86, .5) } },
+			vertexShader: `varying vec3 vN; varying vec3 vV;
+				void main() { vec4 mv = modelViewMatrix * vec4(position + normal * 0.035, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+			fragmentShader: `uniform float uTime; uniform vec3 uColor; varying vec3 vN; varying vec3 vV;
+				void main() { float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.2); float pulse = 0.8 + 0.2 * sin(uTime * 1.6);
+					gl_FragColor = vec4(uColor * (0.25 + 1.6 * f) * pulse, (0.12 + 0.75 * f) * pulse); }`,
+			transparent: true, depthWrite: false, blending: 2
+		});
+		this.mats.push(auraMat);
+		for (const [slot, mat] of Object.entries(godMats)) {
+			const data = ENEMY_MESHES[`god|body|main|${slot}`];
+			this.mats.push(mat);
+			if (!data) continue;
+			const geo = decodeBakedMesh(data, 1.2);
+			const m = add(geo, mat, GX, gy, gz, 0, Math.PI, 0);
+			m.scale.setScalar(GS);
+			if (slot === "eye" || slot === "dark") continue;
+			const aura = add(geo, auraMat, GX, gy, gz, 0, Math.PI, 0);
+			aura.scale.setScalar(GS);
+			aura.renderOrder = 5;
 		}
-		add(new SphereGeometry(1.05, 16, 12), skin, GX, y + 10.3, GZ - .9, 0, 0, 0, .95, 1.1, 1);
-		add(new SphereGeometry(1.1, 16, 12), hair, GX, y + 10.6, GZ - 1.2, 0, 0, 0, 1, 1.05, .95);
-		add(new ConeGeometry(.95, 2.8, 14), hair, GX, y + 8.6, GZ - .35, Math.PI + .15, 0, 0);
-		for (const sx of [-1, 1]) add(new SphereGeometry(.13, 8, 6), new MeshBasicMaterial({ color: new Color(.55, .75, 1).multiplyScalar(1.6) }), GX + sx * .36, y + 10.45, GZ + .05);
-		const halo = add(new TorusGeometry(1.8, .16, 8, 32), new MeshBasicMaterial({ color: new Color(1, .86, .45).multiplyScalar(1.5) }), GX, y + 11.2, GZ - 1.9);
+		// a wide warm light glowing round the whole figure
+		const auraGlowMat = new SpriteMaterial({ map: getTextures().glow, color: new Color(1, .88, .55), blending: 2, depthWrite: false, transparent: true, opacity: .3 });
+		const auraGlow = new Sprite(auraGlowMat);
+		auraGlow.scale.set(9, 11, 1);
+		auraGlow.position.set(GX, gy + 3.2, gz + .4);
+		this.group.add(auraGlow);
+		this.mats.push(auraGlowMat);
+		const halo = add(new TorusGeometry(1.3, .12, 8, 32), new MeshBasicMaterial({ color: new Color(1, .86, .45).multiplyScalar(1.5) }), GX, y + 8.3, GZ - 1.3);
 		this.halo = halo;
 		const glowMat = new SpriteMaterial({ map: getTextures().glow, color: new Color(1, .9, .6), blending: 2, depthWrite: false, transparent: true, opacity: .35 });
 		const glow = new Sprite(glowMat);
 		glow.scale.set(11, 11, 1);
-		glow.position.set(GX, y + 9, GZ - 1.5);
+		glow.position.set(GX, y + 7.2, GZ - 1.2);
 		this.group.add(glow);
 		this.mats.push(glowMat);
 	}
