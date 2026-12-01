@@ -8473,7 +8473,9 @@ function buildLevelMesh(level, field) {
 			0
 		], midX, midZ, uvFlat);
 		// level 3: the round tower wall replaces grid walls inside the wall ring
-		const towerCell = level._towerCellIds && level._towerCellIds.has(level.regionOf[i]);
+		// (sky-bridges too: their parapets are drawn as one clean piece by buildBridgeMesh)
+		level._bridgeIds ||= new Set(level.regions.filter((r) => r.bridge).map((r) => r.id));
+		const towerCell = (level._towerCellIds && level._towerCellIds.has(level.regionOf[i])) || level._bridgeIds.has(level.regionOf[i]);
 		for (const [dx, dz] of dirs) {
 			if (towerCell) continue;
 			const nxCell = cx + dx;
@@ -8975,12 +8977,13 @@ function buildBridgeMesh(level) {
 		const alongX = b.x1 - b.x0 > b.z1 - b.z0;
 		const t = .45; // parapet thickness (stands just outside the walkable strip)
 		const top = b.y + b.parapet;
+		// parapets run 1 m into the tower walls at both ends, so there is no gap against the curved wall
 		if (alongX) {
-			box(b.x0, b.y - 1.2, b.z0 - t, b.x1, top, b.z0);
-			box(b.x0, b.y - 1.2, b.z1, b.x1, top, b.z1 + t);
+			box(b.x0 - 1, b.y - 1.2, b.z0 - t, b.x1 + 1, top, b.z0);
+			box(b.x0 - 1, b.y - 1.2, b.z1, b.x1 + 1, top, b.z1 + t);
 		} else {
-			box(b.x0 - t, b.y - 1.2, b.z0, b.x0, top, b.z1);
-			box(b.x1, b.y - 1.2, b.z0, b.x1 + t, top, b.z1);
+			box(b.x0 - t, b.y - 1.2, b.z0 - 1, b.x0, top, b.z1 + 1);
+			box(b.x1, b.y - 1.2, b.z0 - 1, b.x1 + t, top, b.z1 + 1);
 		}
 		// the deck's underside slab
 		box(b.x0 - (alongX ? 0 : t), b.y - 1.2, b.z0 - (alongX ? t : 0), b.x1 + (alongX ? 0 : t), b.y - .05, b.z1 + (alongX ? t : 0));
@@ -9001,6 +9004,45 @@ function buildBridgeMesh(level) {
 	geo.computeBoundingSphere();
 	const mesh = new Mesh(geo, createRetroMaterial({ map: atlas.wall_stone, roughness: .9, metalness: .04, bumpScale: .04 }));
 	group.add(mesh);
+	// iron-bar cages (the same boxes the physics uses): upright bars + rails on the sides, a barred roof
+	const bars = [];
+	const bar = (x0, y0, z0, x1, y1, z1) => {
+		const g = new BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+		g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+		bars.push(g.toNonIndexed());
+	};
+	const R = .028, GAP = .42;
+	for (const c of level.cageBoxes()) {
+		const alongX = c.maxX - c.minX >= c.maxZ - c.minZ;
+		const mx = (c.minX + c.maxX) / 2, mz = (c.minZ + c.maxZ) / 2;
+		if (c.roof) {
+			// cross bars every GAP across the short side, two long rails
+			const y = c.minY + .05;
+			if (alongX) {
+				for (let x = c.minX + .1; x <= c.maxX; x += GAP) bar(x - R, y - R, c.minZ, x + R, y + R, c.maxZ);
+				for (const z of [c.minZ + .05, mz, c.maxZ - .05]) bar(c.minX, y - .05, z - .04, c.maxX, y + .05, z + .04);
+			} else {
+				for (let z = c.minZ + .1; z <= c.maxZ; z += GAP) bar(c.minX, y - R, z - R, c.maxX, y + R, z + R);
+				for (const x of [c.minX + .05, mx, c.maxX - .05]) bar(x - .04, y - .05, c.minZ, x + .04, y + .05, c.maxZ);
+			}
+			continue;
+		}
+		// side wall: upright bars along its centre line, with a rail at the top and the bottom
+		const y0 = c.minY + .1, y1 = c.maxY;
+		if (alongX) {
+			for (let x = c.minX + .1; x <= c.maxX; x += GAP) bar(x - R, y0, mz - R, x + R, y1, mz + R);
+			for (const y of [y0 + .04, y1 - .04, (y0 + y1) / 2]) bar(c.minX, y - .04, mz - .045, c.maxX, y + .04, mz + .045);
+		} else {
+			for (let z = c.minZ + .1; z <= c.maxZ; z += GAP) bar(mx - R, y0, z - R, mx + R, y1, z + R);
+			for (const y of [y0 + .04, y1 - .04, (y0 + y1) / 2]) bar(mx - .045, y - .04, c.minZ, mx + .045, y + .04, c.maxZ);
+		}
+	}
+	if (bars.length) {
+		const bg = mergeGeometries(bars);
+		bars.forEach((g) => g.dispose());
+		bg.computeBoundingSphere();
+		group.add(new Mesh(bg, createRetroMaterial({ map: atlas.iron, roughness: .6, metalness: .5 })));
+	}
 	return group;
 }
 

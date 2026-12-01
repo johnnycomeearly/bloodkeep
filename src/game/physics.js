@@ -110,6 +110,8 @@ var Physics = class {
 		});
 		// support columns under catwalks and ramps are solid (bodies, shots, sight)
 		if (level.supportPillars) for (const b of level.supportPillars()) this.obstacleBoxes.push(b);
+		// iron-bar cages over the tower bridges: they stop bodies, but shots and sight pass between the bars
+		if (level.cageBoxes) for (const b of level.cageBoxes()) this.obstacleBoxes.push(b);
 		// closed exit doors between levels block bodies, shots and sight until they slide open
 		for (const g of level.gates || []) {
 			if (g.final) continue;
@@ -277,7 +279,7 @@ var Physics = class {
 		const rdx = dx * invD;
 		const rdy = dy * invD;
 		const rdz = dz * invD;
-		for (let i = 0; i < this.obstacleBoxes.length; i++) if ((!this.obstacleBoxes[i].gate || this.obstacleBoxes[i].gate.open <= .8) && intersectRayAabb(x1, y1, z1, rdx, rdy, rdz, this.obstacleBoxes[i], dist - .1)) return false;
+		for (let i = 0; i < this.obstacleBoxes.length; i++) if (!this.obstacleBoxes[i].cage && (!this.obstacleBoxes[i].gate || this.obstacleBoxes[i].gate.open <= .8) && intersectRayAabb(x1, y1, z1, rdx, rdy, rdz, this.obstacleBoxes[i], dist - .1)) return false;
 		const steps = Math.min(28, Math.max(2, Math.ceil(horiz / 1.8)));
 		for (let i = 1; i < steps; i++) {
 			const t = i / steps;
@@ -338,6 +340,7 @@ var Physics = class {
 			}
 		}
 		for (let i = 0; i < this.obstacleBoxes.length; i++) {
+			if (this.obstacleBoxes[i].cage) continue;
 			if (this.obstacleBoxes[i].gate && this.obstacleBoxes[i].gate.open > .8) continue;
 			const limit = best ? best.t : maxDist;
 			const hit = intersectRayAabb(ox, oy, oz, dx, dy, dz, this.obstacleBoxes[i], limit);

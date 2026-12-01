@@ -790,8 +790,9 @@ function generateTower(rng) {
 		const from = d.sgn > 0 ? C + OUT - .2 : C - OUT + .2;
 		// north-west exits leave from the corner landing, which sits further out
 		const to = d.sgn > 0 ? C + reach : C - reach;
-		if (d.ax === "x") cw(Math.min(from, to), d.line - bw, Math.max(from, to), d.line + bw, { y0: y });
-		else cw(d.line - bw, Math.min(from, to), d.line + bw, Math.max(from, to), { y0: y });
+		// caged in iron bars (sides + roof) so nobody flies off it
+		if (d.ax === "x") cw(Math.min(from, to), d.line - bw, Math.max(from, to), d.line + bw, { y0: y, cage: true });
+		else cw(d.line - bw, Math.min(from, to), d.line + bw, Math.max(from, to), { y0: y, cage: true });
 	};
 	// ---- the sky-bridges: tower n's top deck -> tower n+1's floor (same height) ----
 	const links = [["E", 2.25, "W"], ["N", -2.25, "S"], ["W", -6.75, "E"]];
@@ -805,7 +806,7 @@ function generateTower(rng) {
 		const [ax0, az0] = dA.cellAt(dA.k);
 		const [bx0, bz0] = dB.cellAt(dB.k);
 		const x0 = Math.min(ax0, bx0), x1 = Math.max(ax0, bx0), z0 = Math.min(az0, bz0), z1 = Math.max(az0, bz0);
-		const r = addRegion({ id: "tw_bridge_" + n, x: x0, z: z0, w: x1 - x0 + 1, h: z1 - z0 + 1, floor: y, ceil: y + TW.PARAPET, theme: "stone", name: "Sky Bridge", outdoor: true, noTorches: true, corridor: true });
+		const r = addRegion({ id: "tw_bridge_" + n, x: x0, z: z0, w: x1 - x0 + 1, h: z1 - z0 + 1, floor: y, ceil: y + TW.PARAPET, theme: "stone", name: "Sky Bridge", outdoor: true, noTorches: true, corridor: true, bridge: true });
 		g.bridges.push({ x0: r.x * cs, z0: r.z * cs, x1: (r.x + r.w) * cs, z1: (r.z + r.h) * cs, y, parapet: TW.PARAPET });
 		// a knight guards every bridge, and lanterns hang over both ends
 		sp("knight", (r.x + r.w / 2) * cs, (r.z + r.h / 2) * cs, y);

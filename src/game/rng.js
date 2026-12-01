@@ -27,6 +27,8 @@ var Rng = class {
 		return items[Math.floor(this.next() * items.length)];
 	}
 };
+/** height of the iron-bar cage roof above a tower bridge / walkway floor */
+var CAGE_H = 3.6;
 function slopeCode(dir) {
 	if (dir === "N") return 1;
 	if (dir === "S") return 2;
@@ -275,6 +277,10 @@ var Level = class {
 				if (ob.minY >= feetY + .5 && ob.minY < best) best = ob.minY;
 			}
 		}
+		// barred cage roofs over the tower bridges / walkways
+		if (this.towerBridges.length) for (const c of this.cageBoxes()) {
+			if (c.roof && x >= c.minX && x <= c.maxX && z >= c.minZ && z <= c.maxZ && c.minY >= feetY + .5 && c.minY < best) best = c.minY;
+		}
 		return best;
 	}
 	wallTopAt(cx, cz) {
@@ -370,6 +376,39 @@ var Level = class {
 			if (plat.theme) this.theme[i] = plat.theme;
 		}
 	}
+	/** Iron-bar cages over the tower sky-bridges and the walkways out of the towers: solid side walls of bars
+	* (above the parapet on bridges, from the deck up on walkways) and a barred roof, so nobody flies off.
+	* Each box: {minX, maxX, minZ, maxZ, minY, maxY, cage: true, roof?: true}. */
+	cageBoxes() {
+		if (this._cages) return this._cages;
+		const H = CAGE_H, out = [];
+		const add = (x0, z0, x1, z1, y0, y1, roof = false) => out.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, minY: y0, maxY: y1, cage: true, roof });
+		for (const b of this.towerBridges) {
+			const alongX = b.x1 - b.x0 > b.z1 - b.z0, t = .45, top = b.y + b.parapet;
+			if (alongX) {
+				add(b.x0 - 1, b.z0 - t, b.x1 + 1, b.z0, top - .1, b.y + H);
+				add(b.x0 - 1, b.z1, b.x1 + 1, b.z1 + t, top - .1, b.y + H);
+				add(b.x0 - 1, b.z0 - t, b.x1 + 1, b.z1 + t, b.y + H, b.y + H + .2, true);
+			} else {
+				add(b.x0 - t, b.z0 - 1, b.x0, b.z1 + 1, top - .1, b.y + H);
+				add(b.x1, b.z0 - 1, b.x1 + t, b.z1 + 1, top - .1, b.y + H);
+				add(b.x0 - t, b.z0 - 1, b.x1 + t, b.z1 + 1, b.y + H, b.y + H + .2, true);
+			}
+		}
+		for (const cw of this.catwalks) {
+			if (!cw.cage) continue;
+			const alongX = cw.x1 - cw.x0 > cw.z1 - cw.z0, y = cw.y0, t = .12;
+			if (alongX) {
+				add(cw.x0, cw.z0 - t, cw.x1, cw.z0 + t, y - .1, y + H);
+				add(cw.x0, cw.z1 - t, cw.x1, cw.z1 + t, y - .1, y + H);
+			} else {
+				add(cw.x0 - t, cw.z0, cw.x0 + t, cw.z1, y - .1, y + H);
+				add(cw.x1 - t, cw.z0, cw.x1 + t, cw.z1, y - .1, y + H);
+			}
+			add(cw.x0 - t, cw.z0 - t, cw.x1 + t, cw.z1 + t, y + H, y + H + .2, true);
+		}
+		return (this._cages = out);
+	}
 	/** Solid boxes for the support columns drawn under catwalks / ramps with `pillars` (same spots as the drawing in
 	* visuals.js buildLevelMesh). Each: {minX, maxX, minZ, maxZ, minY, maxY}. */
 	supportPillars() {
@@ -425,6 +464,7 @@ var Level = class {
 			thickness: spec.thickness ?? .6,
 			railings: spec.railings !== false,
 			pillars: !!spec.pillars,
+			cage: !!spec.cage,
 			theme: spec.theme ?? "stone"
 		});
 		for (const ob of g.obstacles) this.obstacles.push({
