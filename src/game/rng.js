@@ -500,6 +500,46 @@ var Level = class {
 	/** Iron-bar cages over the tower sky-bridges and the walkways out of the towers: solid side walls of bars
 	* (from the floor up on bridges and walkways) and a barred roof, so nobody flies off.
 	* Each box: {minX, maxX, minZ, maxZ, minY, maxY, cage: true, roof?: true}. */
+	/** The short stretch of every tower doorway that lies OUTSIDE the round wall, up to the next room / bridge
+	* (grid cells of the tower region). {T, d, ax, sgn, line, half, a0, a1, floor, top, kind}: a0/a1 = along-axis
+	* coordinates of the outer wall face and of the next region's edge; kind "bridge" (sky-bridge beyond: open air,
+	* caged), "tunnel" (indoor room beyond: stone passage) or "none". */
+	towerStubs() {
+		if (this._stubs) return this._stubs;
+		const out = [];
+		for (const T of this.towers) for (const d of T.doors) {
+			const C = d.ax === "x" ? T.cx : T.cz, line = (d.ax === "x" ? T.cz : T.cx) + d.t;
+			const at = (a) => (d.ax === "x" ? [a, line] : [line, a]);
+			const a0 = C + d.sgn * T.ROUT;
+			let a = a0, n = 0;
+			const isTowerCell = (aa) => {
+				const [x, z] = at(aa);
+				const r = this.regionAt(x, z);
+				return !!r && this._towerCellIds.has(r.id);
+			};
+			while (n++ < 60 && isTowerCell(a + d.sgn * .05)) a += d.sgn * .25;
+			// snap to the cell edge
+			const cs = this.cell;
+			const a1 = d.sgn > 0 ? Math.ceil((a - .01) / cs) * cs : Math.floor((a + .01) / cs) * cs;
+			const [nx, nz] = at(a1 + d.sgn * .3);
+			const next = this.regionAt(nx, nz);
+			const kind = next && next.bridge ? "bridge" : next && !next.outdoor && !this._towerCellIds.has(next.id) ? "tunnel" : "none";
+			// the passage's real width: the doorway strip, trimmed to the open (non-solid) grid cells it crosses
+			const am = (a0 + a1) / 2;
+			const span = (dir) => {
+				let w = 0;
+				while (w < d.half) {
+					const c = line + dir * (w + .05);
+					const [x, z] = d.ax === "x" ? [am, c] : [c, am];
+					if (this.isSolid(Math.floor(x / cs), Math.floor(z / cs))) break;
+					w += .05;
+				}
+				return Math.min(d.half, w);
+			};
+			out.push({ T, d, ax: d.ax, sgn: d.sgn, line, half: d.half, w0: line - span(-1), w1: line + span(1), a0, a1: Math.abs(a1 - a0) < .2 ? a0 : a1, floor: d.y0 + .35, top: d.y1, kind, next });
+		}
+		return (this._stubs = out);
+	}
 	cageBoxes() {
 		if (this._cages) return this._cages;
 		const H = CAGE_H, out = [];
@@ -507,27 +547,31 @@ var Level = class {
 		for (const b of this.towerBridges) {
 			// bars stand right on the bridge floor (no stone parapet under them any more)
 			const alongX = b.x1 - b.x0 > b.z1 - b.z0, t = .45, top = b.y;
+			// exactly over the bridge itself (the stretches out of the towers are caged below, never inside a room)
 			if (alongX) {
-				add(b.x0 - 1, b.z0 - t, b.x1 + 1, b.z0, top - .1, b.y + H);
-				add(b.x0 - 1, b.z1, b.x1 + 1, b.z1 + t, top - .1, b.y + H);
-				add(b.x0 - 1, b.z0 - t, b.x1 + 1, b.z1 + t, b.y + H, b.y + H + .2, true);
+				add(b.x0, b.z0 - t, b.x1, b.z0, top - .1, b.y + H);
+				add(b.x0, b.z1, b.x1, b.z1 + t, top - .1, b.y + H);
+				add(b.x0, b.z0 - t, b.x1, b.z1 + t, b.y + H, b.y + H + .2, true);
 			} else {
-				add(b.x0 - t, b.z0 - 1, b.x0, b.z1 + 1, top - .1, b.y + H);
-				add(b.x1, b.z0 - 1, b.x1 + t, b.z1 + 1, top - .1, b.y + H);
-				add(b.x0 - t, b.z0 - 1, b.x1 + t, b.z1 + 1, b.y + H, b.y + H + .2, true);
+				add(b.x0 - t, b.z0, b.x0, b.z1, top - .1, b.y + H);
+				add(b.x1, b.z0, b.x1 + t, b.z1, top - .1, b.y + H);
+				add(b.x0 - t, b.z0, b.x1 + t, b.z1, b.y + H, b.y + H + .2, true);
 			}
 		}
-		for (const cw of this.catwalks) {
-			if (!cw.cage) continue;
-			const alongX = cw.x1 - cw.x0 > cw.z1 - cw.z0, y = cw.y0, t = .12;
-			if (alongX) {
-				add(cw.x0, cw.z0 - t, cw.x1, cw.z0 + t, y - .1, y + H);
-				add(cw.x0, cw.z1 - t, cw.x1, cw.z1 + t, y - .1, y + H);
+		// the open-air walk from a tower's outer wall to its sky-bridge: caged from the wall face to the bridge
+		for (const st of this.towerStubs()) {
+			if (st.kind !== "bridge" || st.a1 === st.a0) continue;
+			const lo = Math.min(st.a0 - st.sgn * .3, st.a1), hi = Math.max(st.a0 - st.sgn * .3, st.a1), y = st.floor, t = .45;
+			const w0 = st.line - st.half, w1 = st.line + st.half;
+			if (st.ax === "x") {
+				add(lo, w0 - t, hi, w0, y - .1, y + H);
+				add(lo, w1, hi, w1 + t, y - .1, y + H);
+				add(lo, w0 - t, hi, w1 + t, y + H, y + H + .2, true);
 			} else {
-				add(cw.x0 - t, cw.z0, cw.x0 + t, cw.z1, y - .1, y + H);
-				add(cw.x1 - t, cw.z0, cw.x1 + t, cw.z1, y - .1, y + H);
+				add(w0 - t, lo, w0, hi, y - .1, y + H);
+				add(w1, lo, w1 + t, hi, y - .1, y + H);
+				add(w0 - t, lo, w1 + t, hi, y + H, y + H + .2, true);
 			}
-			add(cw.x0 - t, cw.z0 - t, cw.x1 + t, cw.z1 + t, y + H, y + H + .2, true);
 		}
 		return (this._cages = out);
 	}

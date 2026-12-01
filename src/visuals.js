@@ -1998,7 +1998,8 @@ const _stalDown = new Vector3(0, -1, 0), _stalDir = new Vector3();
 /** A rough, knobbly rock spike: base at y 0, tip at y -1 (scaled per spike). Shared. */
 function stalactiteGeometry() {
 	if (_stalGeo) return _stalGeo;
-	const geo = new ConeGeometry(1, 1, 7, 6, true);
+	// closed at its broad end (solid rock, not a hollow shell)
+	const geo = new ConeGeometry(1, 1, 7, 6, false);
 	geo.rotateX(Math.PI);
 	geo.translate(0, -.5, 0);
 	const pos = geo.attributes.position;
@@ -5924,10 +5925,28 @@ var EnemyView = class {
 		this.ragAcc = 0;
 		this.ragScale = scale;
 	}
+	/** Where a skewered / spiked body's shoulders are fastened right now (null if free). */
+	_ragPin() {
+		const e = this.e, st = e.pinned;
+		if (st && st.attach === e && (st.state === 7 || st.state === 8)) {
+			const back = (e.radius || .4) + .35;
+			return { x: st.px - st.dx * back, y: st.py - st.dy * back + .15, z: st.pz - st.dz * back };
+		}
+		// castle pit spike: run through the middle of the body, which drapes limp over it
+		if (e.impaledOn) return { x: e.impaledOn.tx, y: e.impaledOn.ty - .05, z: e.impaledOn.tz, drape: true };
+		return null;
+	}
 	_ragUpdate(dt) {
 		const w = this.world;
 		this.rag.visible = !this.e.removed;
-		if (this.ragT < 7) {
+		const pin = this._ragPin();
+		// sinking in lava: the whole ragdoll goes down with the body
+		if (this.e.lavaT !== undefined) {
+			const dy = this.e.y - (this._ragLavaY ?? this.e.y);
+			this._ragLavaY = this.e.y;
+			if (dy) for (const p of this.rp) { p.y += dy; p.py += dy; }
+		}
+		if (this.ragT < 7 || (pin && this.ragT < 30)) {
 			this.ragT += dt;
 			this.ragAcc = Math.min(this.ragAcc + dt, .05);
 			const h = 1 / 60;
@@ -5948,6 +5967,40 @@ var EnemyView = class {
 					const k = (d - c.len) / d * .5;
 					A.x += dx * k; A.y += dy * k; A.z += dz * k;
 					B.x -= dx * k; B.y -= dy * k; B.z -= dz * k;
+				}
+				if (pin && pin.drape) {
+					// the spike goes through the belly: keep the middle of the torso (shoulders + hips) on the tip
+					let mx = 0, my = 0, mz = 0;
+					for (const i of [0, 1, 2, 3]) { mx += P[i].x / 4; my += P[i].y / 4; mz += P[i].z / 4; }
+					const dx = pin.x - mx, dy = pin.y - my, dz = pin.z - mz;
+					for (const i of [0, 1, 2, 3]) {
+						const q = P[i];
+						q.x += dx; q.y += dy; q.z += dz;
+						q.px += dx * .5; q.py += dy * .5; q.pz += dz * .5;
+					}
+				} else if (pin) {
+					// run through and carried / pinned: the shoulders stay on the spike, the rest hangs off them
+					for (const i of [0, 1]) {
+						const q = P[i], o = P[1 - i];
+						const mx = (q.x + o.x) / 2, my = (q.y + o.y) / 2, mz = (q.z + o.z) / 2;
+						const dx = pin.x - mx, dy = pin.y - my, dz = pin.z - mz;
+						q.x += dx; q.y += dy; q.z += dz;
+						q.px += dx * .5; q.py += dy * .5; q.pz += dz * .5;
+						if (i === 1) break;
+						o.x += dx; o.y += dy; o.z += dz;
+						o.px += dx * .5; o.py += dy * .5; o.pz += dz * .5;
+						break;
+					}
+				}
+				if (this.e.lavaT !== undefined) {
+					// burning in lava: it lies on a "floor" that sinks with the body, sluggish in the molten rock
+					const fy = this.e.y + .07;
+					for (const p of P) {
+						p.x = p.px + (p.x - p.px) * .5;
+						p.z = p.pz + (p.z - p.pz) * .5;
+						if (p.y < fy) { p.y = fy; p.py = fy; }
+					}
+					continue;
 				}
 				for (const p of P) {
 					const r = w.physics.moveCircle(p.px, p.pz, p.x - p.px, p.z - p.pz, .12, p.y - .3, .3, false);
@@ -8766,7 +8819,9 @@ function buildLevelMesh(level, field) {
 			for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
 				const x0 = wx + a * st, z0 = wz + b * st;
 				// tiles in a doorway tunnel through the wall stay (its floor runs right out to the outer face)
-				const inDoor = Math.hypot(x0 + st / 2 - ringT.cx, z0 + st / 2 - ringT.cz) < ringT.ROUT && level.towerOpenAt(x0 + st / 2, z0 + st / 2, undefined, ringT);
+				// tiles in a doorway (through the wall and out to the next room) stay, but only for a doorway at this
+				// floor's own height (a high deck doorway must not leave a strip of floor jutting out at ground level)
+				const inDoor = level.towerOpenAt(x0 + st / 2, z0 + st / 2, y + .4, ringT);
 				if (!inDoor && [[x0, z0], [x0 + st, z0], [x0, z0 + st], [x0 + st, z0 + st]].some(([x, z]) => Math.hypot(x - ringT.cx, z - ringT.cz) > lim)) continue;
 				if (ny > 0) emitQuad(key, x0, y, z0 + st, st, 0, 0, 0, 0, -st, 1, 1, [0, 1, 0], midX, midZ, uvFlat);
 				else emitQuad(key, x0, y, z0, st, 0, 0, 0, 0, st, 1, 1, [0, -1, 0], midX, midZ, uvFlat);
@@ -9657,50 +9712,114 @@ function buildBridgeMesh(level) {
 			box(px - hw, -2, pz - hw, px + hw, b.y - 1.2, pz + hw);
 		}
 	}
+	// the bit of every doorway OUTSIDE the round wall (up to the next room or bridge): no more see-through gaps
+	for (const st of level.towerStubs ? level.towerStubs() : []) {
+		if (st.kind === "none" || st.a1 === st.a0) continue;
+		const lo = Math.min(st.a0 - st.sgn * .6, st.a1), hi = Math.max(st.a0 - st.sgn * .6, st.a1);
+		// exact outer-wall line (lo2/hi2) for the parts that would otherwise poke back into the wall's own tunnel
+		const lo2 = Math.min(st.a0, st.a1), hi2 = Math.max(st.a0, st.a1);
+		const inA = Math.min(st.a0 - st.sgn * .6, st.a0), inB = Math.max(st.a0 - st.sgn * .6, st.a0);
+		const W0 = st.line - st.half, W1 = st.line + st.half, w0 = st.w0 ?? W0, w1 = st.w1 ?? W1, y = st.floor;
+		const B = (a0, a1, c0, c1, y0, y1) => (st.ax === "x" ? box(a0, y0, c0, a1, y1, c1) : box(c0, y0, a0, c1, y1, a1));
+		if (st.kind === "bridge") {
+			// stone deck under the walkway (the bars come from cageBoxes)
+			B(lo, hi, w0 - .45, w1 + .45, y - 1.2, y - .05);
+		} else {
+			// a stone passage fitted to the open floor: floor slab, side walls, ceiling
+			const top = st.top;
+			B(lo2, hi2, w0 - .6, w1 + .6, y - .8, y - .03);
+			B(lo2, hi2, w0 - .6, w0, y - .8, top + .5);
+			B(lo2, hi2, w1, w1 + .6, y - .8, top + .5);
+			B(lo2, hi2, w0 - .6, w1 + .6, top, top + .5);
+			// short pieces back into the curved wall, just outside its doorway tunnel, so no daylight gets in
+			B(inA, inB, W0 - .6, W0, y - .8, top + .5);
+			B(inA, inB, W1, W1 + .6, y - .8, top + .5);
+			// close the room's wall round the passage mouth (where it faces the tower's cells, not solid ones)
+			const r = st.next;
+			if (r) {
+				const cs = CELL_SIZE, a = st.a1 - st.sgn * .04, ceil = r.ceil ?? top + 2;
+				const c0 = (st.ax === "x" ? r.z : r.x) * cs, c1 = c0 + (st.ax === "x" ? r.h : r.w) * cs;
+				const face = (q0, q1, y0, y1) => { if (q1 - q0 > .02 && y1 - y0 > .02) B(Math.min(a, a - st.sgn * .3), Math.max(a, a - st.sgn * .3), q0, q1, y0, y1); };
+				face(c0, w0 - .6, y - .03, ceil);
+				face(w1 + .6, c1, y - .03, ceil);
+				face(w0 - .6, w1 + .6, top + .5, ceil);
+			}
+		}
+	}
 	if (!parts.length) return group;
 	const geo = mergeGeometries(parts);
 	parts.forEach((g) => g.dispose());
 	geo.computeBoundingSphere();
 	const mesh = new Mesh(geo, createRetroMaterial({ map: atlas.wall_stone, roughness: .9, metalness: .04, bumpScale: .04 }));
 	group.add(mesh);
-	// iron-bar cages (the same boxes the physics uses): upright bars + rails on the sides, a barred roof
+	// WROUGHT-IRON cages (the same boxes the physics uses): black hand-forged iron, twisted square uprights with
+	// collars, double rails, C-scrolls along the top band, rivets where bars cross, and a barred roof
 	const bars = [];
-	const bar = (x0, y0, z0, x1, y1, z1) => {
-		const g = new BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
-		g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-		bars.push(g.toNonIndexed());
+	const put = (g, x, y, z, ry = 0, rx = 0, rz = 0) => {
+		g.rotateX(rx); g.rotateZ(rz); g.rotateY(ry);
+		g.translate(x, y, z);
+		bars.push(g.index ? g.toNonIndexed() : g);
 	};
-	const R = .028, GAP = .42;
+	const twisted = (len, w, turns) => {
+		const g = new BoxGeometry(w, len, w, 1, Math.max(4, Math.round(len * 6)), 1);
+		const pos = g.attributes.position;
+		for (let i = 0; i < pos.count; i++) {
+			const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+			const a = (y / len + .5) * turns * Math.PI * 2, c = Math.cos(a), s2 = Math.sin(a);
+			pos.setXYZ(i, x * c - z * s2, y, x * s2 + z * c);
+		}
+		g.computeVertexNormals();
+		return g;
+	};
+	const rod = (x0, y0, z0, x1, y1, z1, w = .05, h = .04) => {
+		const g = new BoxGeometry(Math.max(w, x1 - x0), Math.max(h, y1 - y0), Math.max(w, z1 - z0));
+		put(g, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+	};
+	const W = .034, GAP = .42;
 	for (const c of level.cageBoxes()) {
 		const alongX = c.maxX - c.minX >= c.maxZ - c.minZ;
 		const mx = (c.minX + c.maxX) / 2, mz = (c.minZ + c.maxZ) / 2;
 		if (c.roof) {
-			// cross bars every GAP across the short side, two long rails
 			const y = c.minY + .05;
 			if (alongX) {
-				for (let x = c.minX + .1; x <= c.maxX; x += GAP) bar(x - R, y - R, c.minZ, x + R, y + R, c.maxZ);
-				for (const z of [c.minZ + .05, mz, c.maxZ - .05]) bar(c.minX, y - .05, z - .04, c.maxX, y + .05, z + .04);
+				for (let x = c.minX + .1; x <= c.maxX; x += GAP) put(twisted(c.maxZ - c.minZ, W, 2), x, y, mz, 0, Math.PI / 2);
+				for (const z of [c.minZ + .05, mz, c.maxZ - .05]) rod(c.minX, y - .03, z - .035, c.maxX, y + .03, z + .035);
 			} else {
-				for (let z = c.minZ + .1; z <= c.maxZ; z += GAP) bar(c.minX, y - R, z - R, c.maxX, y + R, z + R);
-				for (const x of [c.minX + .05, mx, c.maxX - .05]) bar(x - .04, y - .05, c.minZ, x + .04, y + .05, c.maxZ);
+				for (let z = c.minZ + .1; z <= c.maxZ; z += GAP) put(twisted(c.maxX - c.minX, W, 2), mx, y, z, 0, 0, Math.PI / 2);
+				for (const x of [c.minX + .05, mx, c.maxX - .05]) rod(x - .035, y - .03, c.minZ, x + .035, y + .03, c.maxZ);
 			}
 			continue;
 		}
-		// side wall: upright bars along its centre line, with a rail at the top and the bottom
-		const y0 = c.minY + .1, y1 = c.maxY;
-		if (alongX) {
-			for (let x = c.minX + .1; x <= c.maxX; x += GAP) bar(x - R, y0, mz - R, x + R, y1, mz + R);
-			for (const y of [y0 + .04, y1 - .04, (y0 + y1) / 2]) bar(c.minX, y - .04, mz - .045, c.maxX, y + .04, mz + .045);
-		} else {
-			for (let z = c.minZ + .1; z <= c.maxZ; z += GAP) bar(mx - R, y0, z - R, mx + R, y1, z + R);
-			for (const y of [y0 + .04, y1 - .04, (y0 + y1) / 2]) bar(mx - .045, y - .04, c.minZ, mx + .045, y + .04, c.maxZ);
+		// side wall: twisted uprights along the centre line, a double top rail, a bottom rail, scrolls in the top band
+		const y0 = c.minY + .1, y1 = c.maxY, H = y1 - y0;
+		const a0 = alongX ? c.minX : c.minZ, a1 = alongX ? c.maxX : c.maxZ, m = alongX ? mz : mx;
+		const P = (a, y, g) => (alongX ? put(g, a, y, m) : put(g, m, y, a, Math.PI / 2));
+		const rail = (y, h = .045) => (alongX ? rod(a0, y - h / 2, m - .03, a1, y + h / 2, m + .03) : rod(m - .03, y - h / 2, a0, m + .03, y + h / 2, a1));
+		const bandLo = y1 - .45;
+		for (let a = a0 + .1; a <= a1; a += GAP) {
+			P(a, y0 + H / 2, twisted(H, W, Math.max(2, Math.round(H * 1.5))));
+			// forged collars on each upright, rivet knobs at the rails
+			for (const yy of [y0 + .25, bandLo - .08]) P(a, yy, new BoxGeometry(.062, .05, .062));
+			for (const yy of [y0 + .04, bandLo, y1 - .04]) P(a, yy, new SphereGeometry(.024, 5, 4));
+		}
+		rail(y0 + .04);
+		rail(bandLo);
+		rail(y1 - .04);
+		// C-scrolls back to back between each pair of uprights, in the band under the top rail
+		for (let a = a0 + .1; a + GAP <= a1 + .01; a += GAP) {
+			const r = GAP / 4, cy = (bandLo + y1 - .04) / 2;
+			for (const side of [-1, 1]) {
+				const g = new TorusGeometry(r * .92, .011, 4, 10, Math.PI * 1.5);
+				g.rotateZ(side > 0 ? -Math.PI * .25 : Math.PI * .75);
+				P(a + GAP / 2 + side * r, cy, g);
+			}
 		}
 	}
 	if (bars.length) {
 		const bg = mergeGeometries(bars);
 		bars.forEach((g) => g.dispose());
 		bg.computeBoundingSphere();
-		group.add(new Mesh(bg, createRetroMaterial({ map: atlas.iron, roughness: .6, metalness: .5 })));
+		group.add(new Mesh(bg, createRetroMaterial({ map: atlas.iron, tint: [.3, .29, .3], roughness: .5, metalness: .6, bumpScale: .03 })));
 	}
 	return group;
 }
@@ -9853,7 +9972,9 @@ function buildTowerMesh(level, T) {
 			const [y0, y1] = o;
 			const up = [0, 1, 0], dn = [0, -1, 0];
 			const ru0 = T.R / uvS, ru1 = T.ROUT / uvS;
-			quad(stone, P(a0, T.R, y0), P(a0, T.ROUT, y0), P(a1, T.ROUT, y0), P(a1, T.R, y0), up, up, up, up, [u0, ru0], [u0, ru1], [u1, ru1], [u1, ru0]);
+			// a doorway's sill sits a few cm under the floor tiles that run through it (same height = flicker)
+			const ys = o[2] === "d" ? y0 - .06 : y0;
+			quad(stone, P(a0, T.R, ys), P(a0, T.ROUT, ys), P(a1, T.ROUT, ys), P(a1, T.R, ys), up, up, up, up, [u0, ru0], [u0, ru1], [u1, ru1], [u1, ru0]);
 			quad(stone, P(a1, T.R, y1), P(a1, T.ROUT, y1), P(a0, T.ROUT, y1), P(a0, T.R, y1), dn, dn, dn, dn, [u1, ru0], [u1, ru1], [u0, ru1], [u0, ru0]);
 			const prev = cols[(j - 1 + SEG) % SEG], next = cols[(j + 1) % SEG];
 			if (!sameOpen(o, prev)) {
@@ -12360,7 +12481,7 @@ var GameRenderer = class {
 		// overall brightness: base exposure raised for the whole game, times the BRIGHTNESS setting
 		// hell is lit only by fire and lava: open the exposure up there so the rock still reads
 		const hellLift = world.levelIndex === 5 ? 1.55 : 1;
-		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : 1.45) * BASE_BRIGHTNESS * hellLift * (1 - .5 * (this.dayBlend || 0)) + world.slowMoStrength * .08) * this.brightness;
+		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : world.level.index === 1 ? 1.3 : 1.45) * BASE_BRIGHTNESS * hellLift * (1 - .5 * (this.dayBlend || 0)) + world.slowMoStrength * .08) * this.brightness;
 		const deadDrop = player.alive ? 0 : Math.min(1, player.deathT * 1.5);
 		this.dip *= Math.max(0, 1 - 7 * simDt);
 		cam.rotation.order = "YXZ";
