@@ -119,6 +119,7 @@ function defaultSettings() {
 		shadowsEnabled: true,
 		godMode: false,
 		renderRes: "auto",
+		brightness: 1,
 		bindings: { ...DEFAULT_BINDINGS }
 	};
 }
@@ -142,6 +143,7 @@ function sanitize(raw, base = defaultSettings()) {
 	if (typeof obj.shadowsEnabled === "boolean") out.shadowsEnabled = obj.shadowsEnabled;
 	if (typeof obj.godMode === "boolean") out.godMode = obj.godMode;
 	if (RES_OPTIONS.some((o) => o.id === obj.renderRes)) out.renderRes = obj.renderRes;
+	if (typeof obj.brightness === "number" && Number.isFinite(obj.brightness)) out.brightness = clamp$1(Math.round(obj.brightness * 20) / 20, .5, 2);
 	if (obj.bindings && typeof obj.bindings === "object") {
 		const rawB = obj.bindings;
 		for (const action of ALL_BIND_KEYS) {

@@ -89,6 +89,8 @@ Test by opening the HTML in Chrome.
 - Player: `pgrunt1..10` (normal) + `pgrunt_hard1..4` (hits of 15+), male voice actors; `playerGrunt(dmg)` on `player:hurt`, random, never twice in a row.
 
 ## Other settings / HUD
-- GOD MODE toggle in Settings > General (row 10; saved as `godMode` in settings.js). `world.godMode`: full health + 8 shells every frame, hits never cost health.
-- INTERNAL RESOLUTION in Settings > General (row 11, after God Mode; Standalone download = 12, Back = 12/13): `RES_OPTIONS` in settings.js (auto, 240..1080, native), saved as `renderRes`. `renderer.setRenderRes(id, h)`; `_chosenHeight()` = fixed rows, or "auto" (240 with PS1 look / baseRenderHeight without), never above the screen's real pixel rows.
+- Settings > General rows: 1-4 sensitivities, 5 invert Y, 6 audio, 7 music volume, 8 fullscreen, 9 GOD MODE, 10 INTERNAL RESOLUTION, 11 BRIGHTNESS, (12 standalone download when shown), then Back. The old SHADOWS switch was removed (shadow maps are never used).
+- GOD MODE (saved `godMode`): `world.godMode` = full health + 8 shells every frame, hits never cost health.
+- INTERNAL RESOLUTION: `RES_OPTIONS` in settings.js (auto, 240..1080, native), saved as `renderRes`. `renderer.setRenderRes(id, h)`; `_chosenHeight()` = fixed rows, or "auto" (270 with PS1 look / baseRenderHeight without), never above the screen's real pixel rows.
+- BRIGHTNESS (saved `brightness`, .5-2, 10% steps): `renderer.setBrightness(v)`; exposure = base (1.45 castle/tower, 1.75 forest) x `BASE_BRIGHTNESS` (1.3, the whole game was made brighter) x brightness.
 - Johnny asked for no instruction words on screen: no level intro/objective, key, "gate sealed", chasm, grab/harpoon tips. Only short feedback messages remain (+health, arm torn off, PS1/audio/invert toggles). Don't add new instruction text.

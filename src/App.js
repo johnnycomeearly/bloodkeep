@@ -41,6 +41,7 @@ function App() {
 	const [shadowsEnabled, setShadowsEnabled] = (0, import_react.useState)(initialSettings.shadowsEnabled);
 	const [godMode, setGodMode] = (0, import_react.useState)(!!initialSettings.godMode);
 	const [renderRes, setRenderRes] = (0, import_react.useState)(initialSettings.renderRes || "auto");
+	const [brightness, setBrightness] = (0, import_react.useState)(initialSettings.brightness ?? 1);
 	const [summary, setSummary] = (0, import_react.useState)({
 		kills: 0,
 		total: 29,
@@ -193,12 +194,6 @@ function App() {
 		eng.input.toggleFullscreen();
 		setIsFullscreen(eng.input.isFullscreen);
 	}, []);
-	const handleToggleShadows = (0, import_react.useCallback)(() => {
-		const eng = engineRef.current;
-		if (!eng) return;
-		const next = eng.renderer.toggleShadows();
-		setShadowsEnabled(next);
-	}, []);
 	// God mode (settings): unlimited health and ammo; remembered between visits
 	const handleToggleGodMode = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
@@ -207,6 +202,15 @@ function App() {
 		eng.world.godMode = next;
 		saveSettings({ godMode: next });
 		setGodMode(next);
+	}, []);
+	// Brightness (settings): 50% - 200% in 10% steps; remembered between visits
+	const handleAdjustBrightness = (0, import_react.useCallback)((delta) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const next = Math.max(.5, Math.min(2, Math.round(((eng.renderer.brightness ?? 1) + delta) * 10) / 10));
+		eng.renderer.setBrightness(next);
+		saveSettings({ brightness: next });
+		setBrightness(next);
 	}, []);
 	// Internal resolution (settings): step through RES_OPTIONS; remembered between visits
 	const handleCycleRes = (0, import_react.useCallback)((dir) => {
@@ -252,6 +256,7 @@ function App() {
 			setRenderRes(o.id);
 		};
 		applyRes(initialSettings.renderRes);
+		renderer.setBrightness(initialSettings.brightness ?? 1);
 		const audio = new SoundEngine(world);
 		const input = new InputManager(canvas);
 		const unbindRumble = bindRumble(world, input);
@@ -284,6 +289,8 @@ function App() {
 			world.godMode = !!restored.godMode;
 			setGodMode(world.godMode);
 			applyRes(restored.renderRes);
+			renderer.setBrightness(restored.brightness ?? 1);
+			setBrightness(renderer.brightness);
 			syncReactFromEngine();
 		});
 		const onEnd = (next) => {
@@ -643,8 +650,8 @@ function App() {
 				padSensMult,
 				bindings,
 				isFullscreen,
-				shadowsEnabled,
 				godMode,
+				brightnessPct: Math.round(brightness * 100),
 				renderResLabel: (RES_OPTIONS.find((o) => o.id === renderRes) || RES_OPTIONS[0]).label,
 				summary,
 				onStart: beginGame,
@@ -662,9 +669,9 @@ function App() {
 				onResetBindings: handleResetBindings,
 				onCapturingChange: handleCapturingChange,
 				onToggleFullscreen: handleToggleFullscreen,
-				onToggleShadows: handleToggleShadows,
 				onToggleGodMode: handleToggleGodMode,
 				onCycleRes: handleCycleRes,
+				onAdjustBrightness: handleAdjustBrightness,
 				onUiMove: handleUiMove,
 				onUiSelect: handleUiSelect
 			})

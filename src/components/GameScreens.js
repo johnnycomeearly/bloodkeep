@@ -10,7 +10,7 @@ function formatTime(sec) {
 	const s = total % 60;
 	return `${m}:${String(s).padStart(2, "0")}`;
 }
-var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, muted, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, shadowsEnabled, godMode, renderResLabel, summary, onStart, onResume, onRestart, onReturnTitle, onToggleMute, onAdjustMusicVolume, onToggleInvertY, onAdjustSens, onAdjustSensX, onAdjustSensY, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleShadows, onToggleGodMode, onCycleRes, onUiMove, onUiSelect }, ref) {
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, muted, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, renderResLabel, brightnessPct, summary, onStart, onResume, onRestart, onReturnTitle, onToggleMute, onAdjustMusicVolume, onToggleInvertY, onAdjustSens, onAdjustSensX, onAdjustSensY, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onCycleRes, onAdjustBrightness, onUiMove, onUiSelect }, ref) {
 	const showDownload = typeof window !== "undefined" && window.location.protocol !== "file:";
 	const downloadRef = (0, import_react.useRef)(null);
 	const settingsScrollRef = (0, import_react.useRef)(null);
@@ -193,9 +193,9 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onAdjustPadSens,
 		onResetBindings,
 		onToggleFullscreen,
-		onToggleShadows,
 		onToggleGodMode,
 		onCycleRes,
+		onAdjustBrightness,
 		onUiMove,
 		onUiSelect
 	});
@@ -216,9 +216,9 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onAdjustPadSens,
 		onResetBindings,
 		onToggleFullscreen,
-		onToggleShadows,
 		onToggleGodMode,
 		onCycleRes,
+		onAdjustBrightness,
 		onUiMove,
 		onUiSelect
 	};
@@ -278,16 +278,16 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							p.onAdjustMusicVolume(stepDir * .1);
 							p.onUiSelect?.();
 						} else if (cur === 8) {
-							p.onToggleShadows();
-							p.onUiSelect?.();
-						} else if (cur === 9) {
 							p.onToggleFullscreen();
 							p.onUiSelect?.();
-						} else if (cur === 10) {
+						} else if (cur === 9) {
 							p.onToggleGodMode();
 							p.onUiSelect?.();
-						} else if (cur === 11) {
+						} else if (cur === 10) {
 							p.onCycleRes(stepDir);
+							p.onUiSelect?.();
+						} else if (cur === 11) {
+							p.onAdjustBrightness(stepDir * .1);
 							p.onUiSelect?.();
 						}
 					}
@@ -346,10 +346,10 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					else if (cur === 5) p.onToggleInvertY();
 					else if (cur === 6) p.onToggleMute();
 					else if (cur === 7) p.onAdjustMusicVolume(.1);
-					else if (cur === 8) p.onToggleShadows();
-					else if (cur === 9) p.onToggleFullscreen();
-					else if (cur === 10) p.onToggleGodMode();
-					else if (cur === 11) p.onCycleRes(1);
+					else if (cur === 8) p.onToggleFullscreen();
+					else if (cur === 9) p.onToggleGodMode();
+					else if (cur === 10) p.onCycleRes(1);
+					else if (cur === 11) p.onAdjustBrightness(.1);
 					else if (p.showDownload && cur === 12) downloadRef.current?.click();
 					else closeSettings();
 					return;
@@ -723,17 +723,17 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: focusIdx === 8 ? "text-[#e6b368]" : "opacity-0",
 										children: "▸"
-									}), "SHADOWS"]
+									}), "FULLSCREEN"]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									type: "button",
 									tabIndex: -1,
 									onMouseDown: preventNativeFocus,
 									onClick: () => {
 										onUiSelect?.();
-										onToggleShadows();
+										onToggleFullscreen();
 									},
 									className: toggleBtnCls(8),
-									children: shadowsEnabled ? "ON" : "OFF"
+									children: isFullscreen ? "ON" : "OFF"
 								})]
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -745,17 +745,17 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: focusIdx === 9 ? "text-[#e6b368]" : "opacity-0",
 										children: "▸"
-									}), "FULLSCREEN"]
+									}), "GOD MODE"]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									type: "button",
 									tabIndex: -1,
 									onMouseDown: preventNativeFocus,
 									onClick: () => {
 										onUiSelect?.();
-										onToggleFullscreen();
+										onToggleGodMode();
 									},
 									className: toggleBtnCls(9),
-									children: isFullscreen ? "ON" : "OFF"
+									children: godMode ? "ON" : "OFF"
 								})]
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -766,28 +766,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 									className: "tracking-[0.12em] flex items-center gap-1.5",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: focusIdx === 10 ? "text-[#e6b368]" : "opacity-0",
-										children: "▸"
-									}), "GOD MODE"]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-									type: "button",
-									tabIndex: -1,
-									onMouseDown: preventNativeFocus,
-									onClick: () => {
-										onUiSelect?.();
-										onToggleGodMode();
-									},
-									className: toggleBtnCls(10),
-									children: godMode ? "ON" : "OFF"
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-menu-row": 11,
-								className: rowCls(11, showDownload),
-								onMouseEnter: () => setFocus(11, true),
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "tracking-[0.12em] flex items-center gap-1.5",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: focusIdx === 11 ? "text-[#e6b368]" : "opacity-0",
 										children: "▸"
 									}), "INTERNAL RESOLUTION"]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -801,7 +779,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 												onUiSelect?.();
 												onCycleRes(-1);
 											},
-											className: stepBtnCls(11),
+											className: stepBtnCls(10),
 											children: "-"
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
@@ -815,6 +793,48 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 											onClick: () => {
 												onUiSelect?.();
 												onCycleRes(1);
+											},
+											className: stepBtnCls(10),
+											children: "+"
+										})
+									]
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 11,
+								className: rowCls(11, showDownload),
+								onMouseEnter: () => setFocus(11, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 11 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "BRIGHTNESS"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onClick: () => {
+												onUiSelect?.();
+												onAdjustBrightness(-.1);
+											},
+											className: stepBtnCls(11),
+											children: "-"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "w-12 text-center tabular-nums",
+											children: [brightnessPct, "%"]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onClick: () => {
+												onUiSelect?.();
+												onAdjustBrightness(.1);
 											},
 											className: stepBtnCls(11),
 											children: "+"

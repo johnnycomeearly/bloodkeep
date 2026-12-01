@@ -9853,6 +9853,8 @@ var GreyViewmodel = class {
 
 // ===== GameRenderer =====
 var BASE_FOV = 68;
+// the whole game is drawn this much brighter than before (the Settings slider multiplies on top)
+var BASE_BRIGHTNESS = 1.3;
 var GREY_SKY_COLOR = 3092271;
 function detectSoftwareWebGL(renderer) {
 	try {
@@ -9907,7 +9909,8 @@ var GameRenderer = class {
 		this.shadowsEnabled = false;
 		this.renderer.outputColorSpace = SRGBColorSpace;
 		this.renderer.toneMapping = GREYBOX_MODE ? 0 : 4;
-		this.renderer.toneMappingExposure = 1.45;
+		this.brightness = 1;
+		this.renderer.toneMappingExposure = 1.45 * BASE_BRIGHTNESS;
 		this.renderer.shadowMap.enabled = false;
 		this.renderer.shadowMap.type = this.isSoftwareGl ? 1 : 2;
 		this.renderer.autoClear = false;
@@ -10133,6 +10136,10 @@ var GameRenderer = class {
 		}
 		if (redraw) this.resize();
 	}
+	/** Brightness from Settings (1 = normal, .5 - 2). */
+	setBrightness(v) {
+		this.brightness = Math.max(.5, Math.min(2, v || 1));
+	}
 	/** Internal resolution from Settings: "auto" (240 rows with the PS1 look, else the default), a fixed row count, or "native". */
 	setRenderRes(choice, h) {
 		this.resChoice = choice;
@@ -10181,6 +10188,7 @@ var GameRenderer = class {
 			const fog = this.scene.fog;
 			fog.color.copy(this.outdoorFogCol);
 			fog.density = .0044 * FOG_AMOUNT;
+			this.renderer.toneMappingExposure = 1.45 * BASE_BRIGHTNESS * this.brightness;
 			if (Math.abs(cam.fov - BASE_FOV) > .05) {
 				cam.fov = BASE_FOV;
 				cam.updateProjectionMatrix();
@@ -10229,7 +10237,8 @@ var GameRenderer = class {
 		if (world.level.inTowerArea(player.x, player.z) && !GREYBOX_MODE) fog.density = Math.min(fog.density, .0085);
 		fog.density *= FOG_AMOUNT; // fog setting in config.js (0 = no fog)
 		// the forest is a touch brighter than the castle (more exposure, lighter mist)
-		this.renderer.toneMappingExposure = (world.level.index === 2 ? 1.75 : 1.45) + world.slowMoStrength * .08;
+		// overall brightness: base exposure raised for the whole game, times the BRIGHTNESS setting
+		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : 1.45) * BASE_BRIGHTNESS + world.slowMoStrength * .08) * this.brightness;
 		const deadDrop = player.alive ? 0 : Math.min(1, player.deathT * 1.5);
 		this.dip *= Math.max(0, 1 - 7 * simDt);
 		cam.rotation.order = "YXZ";
