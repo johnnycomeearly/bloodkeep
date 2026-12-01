@@ -298,3 +298,47 @@ def split_by_hinge(groups, part, hinge_y):
             y = s.sp["y"] if s.sp["kind"] != "capsule" else (s.sp["a"][1] + s.sp["b"][1]) / 2
             (l if y < hinge_y else m).setdefault(slot, []).append(s)
     return m, l
+
+# ------------------------------------------------------------------ thin membranes (wings, cloaks)
+class Tri(Shape):
+    """a thin triangular slab (wing membrane / cloth panel): distance to the triangle minus half the thickness"""
+    def __init__(self, a, b, c, t=.012, k=.01, op="add"):
+        self.sp = {"kind": "tri"}; self.k = k; self.op = op
+        self.a, self.b, self.c, self.t = np.array(a, float), np.array(b, float), np.array(c, float), t
+        pts = np.stack([self.a, self.b, self.c])
+        self.lo, self.hi = pts.min(0) - t, pts.max(0) + t
+    def dist(self, p):
+        a, b, c = self.a, self.b, self.c
+        ba, pa, cb, pb, ac, pc = b - a, p - a, c - b, p - b, a - c, p - c
+        nor = np.cross(ba, ac)
+        def dot2(v): return np.sum(v * v, axis=-1)
+        s = (np.sign(np.sum(np.cross(ba, nor) * pa, -1)) + np.sign(np.sum(np.cross(cb, nor) * pb, -1)) + np.sign(np.sum(np.cross(ac, nor) * pc, -1)))
+        e1 = dot2(ba[None] * np.clip(np.sum(ba * pa, -1) / dot2(ba), 0, 1)[..., None] - pa)
+        e2 = dot2(cb[None] * np.clip(np.sum(cb * pb, -1) / dot2(cb), 0, 1)[..., None] - pb)
+        e3 = dot2(ac[None] * np.clip(np.sum(ac * pc, -1) / dot2(ac), 0, 1)[..., None] - pc)
+        face = np.sum(nor * pa, -1) ** 2 / np.dot(nor, nor)
+        d = np.sqrt(np.where(s < 2, np.minimum(np.minimum(e1, e2), e3), face))
+        return d - self.t / 2
+
+def bat_wing(side, root, wrist, tips, foot, bone_r=.022, t=.012, scallop=True):
+    """bat wing in drawn coords: arm bone root->wrist, finger struts wrist->tips, membrane between the fingers and
+    down to `foot` on the body side; scalloped trailing edge; thumb claw. Returns {skin, cloth, bone}."""
+    skin, cloth, bone = [], [], []
+    skin += [sh(cone(root, wrist, bone_r * 1.6, bone_r), .01), sh(E(wrist, (bone_r * 1.4,) * 3), .008)]
+    for tp in tips:
+        mid = tuple(np.array(wrist) + (np.array(tp) - np.array(wrist)) * .5)
+        skin += [sh(cone(wrist, mid, bone_r * .8, bone_r * .55), .006), sh(E(mid, (bone_r * .65,) * 3), .004),
+                 sh(cone(mid, tp, bone_r * .55, bone_r * .25), .004)]
+    pts = [wrist] + list(tips) + [foot]
+    for i in range(1, len(pts) - 1):
+        cloth.append(Tri(wrist, pts[i], pts[i + 1], t))
+    cloth.append(Tri(root, wrist, foot, t))
+    if scallop:
+        for i in range(1, len(pts) - 1):
+            a, b = np.array(pts[i]), np.array(pts[i + 1])
+            mid = (a + b) / 2 + (np.array(wrist) - (a + b) / 2) * .08
+            r = np.linalg.norm(b - a) * .28
+            cloth.append(cut(E(tuple(mid), (r, r, r)), .01))
+    thumb = tuple(np.array(wrist) + np.array([0, .06, -.02]))
+    bone.append(sh(claw(wrist, thumb, bone_r * .7), .004))
+    return {"skin": skin, "cloth": cloth, "bone": bone}
