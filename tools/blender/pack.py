@@ -5,7 +5,12 @@ import sys, json, base64, struct, os
 Q = 16000
 out = {}
 for path in sys.argv[1:]:
-    for key, m in json.load(open(path)).items():
+    data = json.load(open(path))
+    # a later file that holds a type (e.g. a model built from scratch) replaces ALL earlier meshes of that type
+    for t in {k.split("|")[0] for k in data}:
+        for k in [k for k in out if k.split("|")[0] == t]:
+            del out[k]
+    for key, m in data.items():
         v, f = m["v"], m["f"]
         if not f:
             continue

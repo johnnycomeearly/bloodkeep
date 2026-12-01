@@ -4354,7 +4354,7 @@ function buildGoreModel(name) {
 /** The Blender-remodelled skins for one part segment, per material slot (or null if it was never remodelled). */
 function bakedSlotGeometries(bakedKey) {
 	let out = null;
-	for (const slot of ["skin", "cloth", "bone", "dark", "metal", "wood"]) {
+	for (const slot of ["skin", "cloth", "bone", "dark", "metal", "wood", "eye"]) {
 		const data = ENEMY_MESHES[`${bakedKey}|${slot}`];
 		if (!data) continue;
 		(out ||= {})[slot] = decodeBakedMesh(data);
@@ -4366,7 +4366,7 @@ function getMergedSpecsGeometries(cacheKey, specs, bulk, bakedKey = cacheKey) {
 	if (cached) return cached;
 	// Blender-remodelled body: its thick pieces are replaced by the fused skin, the crisp details stay
 	const baked = bakedSlotGeometries(bakedKey);
-	if (baked) specs = specs.filter((sp) => !isFusable(sp));
+	if (baked) specs = FULL_MODELS.has(bakedKey.split("|")[0]) ? [] : specs.filter((sp) => !isFusable(sp));
 	scratchBulkMat4.makeScale(bulk, 1, bulk);
 	const prims = [];
 	for (const spec of specs) {
@@ -4487,6 +4487,9 @@ function getPartGeometries(type, part) {
 }
 // ---- BLENDER REMODEL: thick body pieces are fused into one smooth sculpted skin in Blender (tools/blender);
 // thin or pointy pieces (claws, teeth, spikes, flaps, wing skin, eyes, rings) stay crisp procedural shapes ----
+// Enemies modelled completely from scratch in Blender (tools/blender/models/<type>.py): none of their old
+// blueprint shapes are drawn, only the new model.
+var FULL_MODELS = new Set(["ghoul"]);
 function isFusable(sp) {
 	if (sp.slot === "eye" || sp.kind === "tri" || sp.kind === "torus" || sp.kind === "cone") return false;
 	const T = .03;
@@ -4799,6 +4802,7 @@ var EnemyView = class {
 			neck.position.set(hj[0], hj[1] - HIP_JOINT[1] + .02 + (type === "fiend" ? .1 : 0), hj[2] + (type === "fiend" ? -.06 : 0));
 			this.g.torso.add(neck);
 			this.neck = neck;
+			if (FULL_MODELS.has(type)) neck.visible = false; // a from-scratch model has its own neck
 		}
 		const ribs = new Group();
 		const tc = this.sk.torso.rc;
