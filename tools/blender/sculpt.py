@@ -77,7 +77,9 @@ class Shape:
             return
         self.R = euler_xyz(sp.get("rx", 0), sp.get("ry", 0), sp.get("rz", 0))
         self.c = np.array([sp["x"], sp["y"], sp["z"]])
-        ext = 0.5 * math.sqrt(sp["sx"] ** 2 + sp["sy"] ** 2 + sp["sz"] ** 2)
+        # tight box around the rotated shape (a long thin staff must not get a huge cube of space)
+        h = 0.5 * np.array([sp["sx"], sp["sy"], sp["sz"]]) + .004
+        ext = np.abs(self.R) @ h
         self.lo, self.hi = self.c - ext, self.c + ext
 
     def dist(self, p):  # p: (..., 3) unbulked model coords
@@ -205,16 +207,16 @@ def evaluate(shapes, bulk):
     lo_b, hi_b = lo * [bulk, 1, bulk], hi * [bulk, 1, bulk]
     n = np.maximum(np.ceil((hi_b - lo_b) / VOX).astype(int) + 1, 4)
     axes = [lo_b[i] + np.arange(n[i]) * VOX for i in range(3)]
-    field = np.full(n, 1.0, dtype=np.float64)
+    field = np.full(n, 1.0, dtype=np.float32)
     for s in shapes:  # adds first, then cuts (the list is ordered that way)
         m = s.k * 2 + .01
         a = [np.searchsorted(axes[i], (s.lo[i] - m) * (bulk if i != 1 else 1)) for i in range(3)]
         b = [np.searchsorted(axes[i], (s.hi[i] + m) * (bulk if i != 1 else 1)) for i in range(3)]
         if any(b[i] <= a[i] for i in range(3)):
             continue
-        g = np.stack(np.meshgrid(axes[0][a[0]:b[0]], axes[1][a[1]:b[1]], axes[2][a[2]:b[2]], indexing="ij"), -1)
-        g = g / np.array([bulk, 1, bulk])
-        d = s.dist(g) * min(bulk, 1.0)
+        g = np.stack(np.meshgrid(axes[0][a[0]:b[0]].astype(np.float32), axes[1][a[1]:b[1]].astype(np.float32), axes[2][a[2]:b[2]].astype(np.float32), indexing="ij"), -1)
+        g = g / np.array([bulk, 1, bulk], dtype=np.float32)
+        d = (s.dist(g) * min(bulk, 1.0)).astype(np.float32)
         sub = field[a[0]:b[0], a[1]:b[1], a[2]:b[2]]
         field[a[0]:b[0], a[1]:b[1], a[2]:b[2]] = smin(sub, d, s.k) if s.op == "add" else ssub(sub, d, s.k)
     return field, lo_b, axes

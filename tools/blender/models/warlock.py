@@ -12,6 +12,10 @@ OLD = BP[T]
 
 def bp(part, idx=None, filt=None):
     specs = OLD[part] if idx is None else [OLD[part][i] for i in idx]
+    # the old staff shaft leaned back while its skull sat in front: lean it forward so they meet
+    specs = [dict(s, rx=-abs(s["rx"])) if s["slot"] == "wood" and s["kind"] == "cyl" else s for s in specs]
+    if part == "torso":  # the old torso was shorter than where the game draws the shoulders: lift its upper ornaments
+        specs = [dict(s, y=s["y"] + .28) if s["y"] > -.05 else s for s in specs]
     if filt: specs = [s for s in specs if filt(s)]
     return from_blueprint(specs, T, part)
 
@@ -72,4 +76,4 @@ def build_model():
     return m
 
 if __name__ == "__main__":
-    build(T, build_model(), sys.argv[1])
+    build(T, build_model(), sys.argv[1], vox_override={("torso", "cloth"): .0075, ("legL", "cloth"): .0065, ("legR", "cloth"): .0065})

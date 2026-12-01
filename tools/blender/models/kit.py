@@ -228,7 +228,7 @@ def surface(shapes, vox):
     v, f, _, _ = marching_cubes(pad, level=0.0, spacing=(vox,) * 3, gradient_direction="ascent")
     return v - vox + lo, f
 
-def build(type_, model, dst, scale_vox=1.0):
+def build(type_, model, dst, scale_vox=1.0, vox_override=None):
     """model: part -> seg -> material -> shapes (drawn body coordinates)."""
     sk = SK[type_ if type_ != "knight_armor" else "knight"]["parts"]
     res, body = {}, {}
@@ -238,6 +238,8 @@ def build(type_, model, dst, scale_vox=1.0):
                 if not any(s.op == "add" for s in shapes):
                     continue
                 vox = VOX.get(part if part.startswith("wing") or part in ("head", "torso") else f"{part}_{seg}", .0045) * scale_vox
+                if vox_override and (part, slot) in vox_override:
+                    vox = vox_override[(part, slot)]
                 if slot in ("bone", "eye", "dark", "metal"):
                     vox = min(vox, .0034 * scale_vox)
                 surf = surface(shapes, vox)
