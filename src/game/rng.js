@@ -59,6 +59,7 @@ var Level = class {
 		this.forest = index === 2;
 		this.towers = [];
 		this.towerBridges = [];
+		this.temples = [];
 		this.catwalks = [];
 		this.obstacles = [];
 		this.torches = [];
@@ -448,6 +449,7 @@ var Level = class {
 		this.forest = g.forest;
 		this.towers = g.towers || (g.tower ? [g.tower] : []);
 		this.towerBridges = g.bridges || [];
+		this.temples = g.temples || [];
 		this._towerCellIds = new Set(g.regions.filter((r) => r.noWalls).map((r) => r.id));
 		for (const r of this.regions) this._carveRegion(r);
 		const cs = this.cell;
@@ -758,6 +760,7 @@ function tryStitch(seed) {
 	W.forest = false;
 	W.towers = [];
 	W.towerBridges = [];
+	W.temples = [];
 	W.subs = [];
 	const cs = CELL_SIZE;
 	for (let i = 0; i < subsL.length; i++) {
@@ -793,6 +796,7 @@ function tryStitch(seed) {
 		for (const b of L.bloodPits) W.bloodPits.push({ ...b, x0: b.x0 + mx, x1: b.x1 + mx, z0: b.z0 + mz, z1: b.z1 + mz });
 		for (const sp of L.pitSpikes) W.pitSpikes.push(mv(sp));
 		for (const k of L.impaled) W.impaled.push(mv(k));
+		for (const t of L.temples || []) W.temples.push({ ...t, x0: t.x0 + mx, x1: t.x1 + mx, z0: t.z0 + mz, z1: t.z1 + mz, cx: t.cx + mx, cz: t.cz + mz });
 		if (L.towers.length) {
 			for (const T of L.towers) W.towers.push({ ...T, cx: T.cx + mx, cz: T.cz + mz, hangers: T.hangers.map((h) => ({ ...h, x: h.x + mx, z: h.z + mz })) });
 			for (const b of L.towerBridges) W.towerBridges.push({ ...b, x0: b.x0 + mx, x1: b.x1 + mx, z0: b.z0 + mz, z1: b.z1 + mz });

@@ -908,13 +908,14 @@ function generateHeaven(rng) {
 	const j = (v, a) => v + rng.range(-a, a);
 	// ---- the walking route up to the key: six clouds going north, each 4 m higher, joined by cloud ramps ----
 	// (plain spans x 90..279 m, z 99..315 m)
-	const route = [];
+	const route = [], ramps = [];
 	let cx = j(150, 25), cz = 292, y = H;
 	for (let k = 0; k < 6; k++) {
 		const R = k === 5 ? 9 : 7, y1 = y + 4, L = 12, half = 2.6;
 		// ramp from the previous cloud's north edge (or the plain) north to this cloud
 		const rz0 = k === 0 ? cz : cz;
 		cw(cx - half, rz0 - L, cx + half, rz0, { y0: y, y1, slope: "N" });
+		ramps.push({ x0: cx - half, z0: rz0 - L, x1: cx + half, z1: rz0 });
 		const ncx = cx + rng.range(-(R - 3.5), R - 3.5), ncz = rz0 - L - R;
 		cw(ncx - R, ncz - R, ncx + R, ncz + R, { y0: y1 });
 		route.push({ x: ncx, z: ncz, y: y1, R });
@@ -922,10 +923,47 @@ function generateHeaven(rng) {
 		cz = ncz - R;
 		y = y1;
 	}
-	// the large golden key rests on the highest cloud
+	// ---- golden temples of random sizes standing on the cloud plain (one of them may hold the key) ----
+	// each: two broad golden steps, a ring of solid columns, a roof slab (drawn with a pediment + dome on top)
+	g.temples = [];
+	const clearOf = (x0, z0, x1, z1, pad) => !ramps.some((r) => x1 + pad > r.x0 && x0 - pad < r.x1 && z1 + pad > r.z0 && z0 - pad < r.z1)
+		&& !route.some((r) => x1 + pad > r.x - r.R && x0 - pad < r.x + r.R && z1 + pad > r.z - r.R && z0 - pad < r.z + r.R)
+		&& !g.temples.some((t) => x1 + pad > t.x0 && x0 - pad < t.x1 && z1 + pad > t.z0 && z0 - pad < t.z1);
+	const ob = (o) => g.obstacles.push({ id: "tp_" + g.obstacles.length, theme: "gold", ...o, cx0: m2c(o.x0), cz0: m2c(o.z0), cx1: m2c(o.x1), cz1: m2c(o.z1) });
+	const want = 3 + Math.floor(rng.next() * 3);
+	for (let tries = 0; tries < 60 && g.temples.length < want; tries++) {
+		const w = rng.range(9, 18), d = rng.range(9, 15), colH = rng.range(5, 9);
+		const x0 = rng.range(98, 270 - w), z0 = rng.range(115, 300 - d), x1 = x0 + w, z1 = z0 + d;
+		// stay out from under the high clouds and ramps (roof + dome need about colH + 6 m of sky)
+		if (!clearOf(x0, z0, x1, z1, 4)) continue;
+		if (x1 > 160 && x0 < 210 && z0 < 112) continue;          // keep the way to the golden gate clear
+		const s1 = .4, s2 = .8, inset = 1.2;   // steps under 0.47 m so you can walk straight up them
+		ob({ kind: "temple_step", x0, z0, x1, z1, minY: H - .3, maxY: H + s1 });
+		ob({ kind: "temple_step", x0: x0 + inset, z0: z0 + inset, x1: x1 - inset, z1: z1 - inset, minY: H - .3, maxY: H + s2 });
+		const ix0 = x0 + inset + .6, iz0 = z0 + inset + .6, ix1 = x1 - inset - .6, iz1 = z1 - inset - .6;
+		const roofY = H + s2 + colH, cr = .55;
+		// columns along all four sides, with a doorway gap in the middle of the south side
+		const nx = Math.max(2, Math.round((ix1 - ix0) / 3.2)), nz = Math.max(2, Math.round((iz1 - iz0) / 3.2));
+		const col = (x, z) => ob({ kind: "temple_column", x0: x - cr, z0: z - cr, x1: x + cr, z1: z + cr, minY: H + s2, maxY: roofY });
+		for (let k = 0; k <= nx; k++) {
+			const x = ix0 + (ix1 - ix0) * k / nx;
+			col(x, iz0);
+			if (Math.abs(x - (ix0 + ix1) / 2) > 1.8) col(x, iz1);
+		}
+		for (let k = 1; k < nz; k++) { const z = iz0 + (iz1 - iz0) * k / nz; col(ix0, z); col(ix1, z); }
+		ob({ kind: "temple_roof", x0: x0 + inset * .5, z0: z0 + inset * .5, x1: x1 - inset * .5, z1: z1 - inset * .5, minY: roofY, maxY: roofY + .8 });
+		g.temples.push({ x0, z0, x1, z1, floorY: H + s2, roofY: roofY + .8, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2 });
+	}
+	// the large golden key: on the highest cloud, or inside one of the temples
 	const top = route[route.length - 1];
-	g.keyPos = { cx: m2c(top.x), cz: m2c(top.z) };
-	g.pickups.push({ kind: "key", cx: m2c(top.x), cz: m2c(top.z), y: top.y });
+	let key = { x: top.x, z: top.z, y: top.y };
+	if (g.temples.length && rng.next() < .5) {
+		const t = g.temples[Math.floor(rng.next() * g.temples.length)];
+		key = { x: t.cx, z: t.cz, y: t.floorY };
+		t.hasKey = true;
+	}
+	g.keyPos = { cx: m2c(key.x), cz: m2c(key.z) };
+	g.pickups.push({ kind: "key", cx: m2c(key.x), cz: m2c(key.z), y: key.y });
 	// ---- more floating clouds to fly to (perches for the angels and cherubs) ----
 	const free = [];
 	for (let i = 0; i < 14; i++) {

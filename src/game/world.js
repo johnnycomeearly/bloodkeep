@@ -2338,7 +2338,9 @@ var GameWorld = class {
 		const player = this.player;
 		if (!player.alive) return;
 		for (const item of this.pickups) {
-			if (item.taken || Math.hypot(item.x - player.x, item.z - player.z) > 1.3 || Math.abs(item.y - player.y) > 1.6) continue;
+			// the big golden key of Heaven can be picked up from further away (it is drawn much larger)
+			const reach = item.kind === "key" && item.level === 4 ? 2.4 : 1.3;
+			if (item.taken || Math.hypot(item.x - player.x, item.z - player.z) > reach || Math.abs(item.y - player.y) > 1.6) continue;
 			let took = false;
 			let text = "";
 			if (item.kind === "health") {

@@ -1891,7 +1891,7 @@ var HeavenView = class {
 		const puffGeo = new IcosahedronGeometry(1, 2);
 		this.geos.push(puffGeo);
 		const puffs = [];
-		const puff = (x, y, z, r, sy = .75) => puffs.push({ x, y, z, r, sy });
+		const puff = (x, y, z, r, sy = .75, rim = false) => puffs.push({ x, y, z, r, sy, rim });
 		let seed = 77;
 		const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
 		// 1) walkable clouds: puffs around the rim and underneath, so slabs read as clouds
@@ -1902,7 +1902,7 @@ var HeavenView = class {
 			const per = 2.2;
 			const edge = (x, z) => {
 				const r = 1.4 + rnd() * 1.1, t = topAt(x, z);
-				puff(x, t - r * .62, z, r);
+				puff(x, t - r * .62, z, r, .75, true);
 			};
 			for (let x = cw.x0; x <= cw.x1; x += per) { edge(x, cw.z0); edge(x, cw.z1); }
 			for (let z = cw.z0 + per; z < cw.z1; z += per) { edge(cw.x0, z); edge(cw.x1, z); }
@@ -1936,6 +1936,8 @@ var HeavenView = class {
 			dummy.scale.set(p.r * 1.25, p.r * p.sy, p.r * 1.1);
 			dummy.updateMatrix();
 			mesh.setMatrixAt(k, dummy.matrix);
+			// the puffs round the rim of a walkable cloud are tinted gold, so its edge stands out against the plain
+			mesh.setColorAt(k, p.rim ? new Color(1.05, .86, .52) : new Color(1, 1, 1));
 		});
 		mesh.instanceMatrix.needsUpdate = true;
 		mesh.computeBoundingSphere();
@@ -1993,6 +1995,69 @@ void main() { vec4 t = texture2D(tPuff, gl_PointCoord); gl_FragColor = vec4(vec3
 		// 5) the throne room: golden pillars, the throne, and God
 		const tr = level.regions.find((r) => r.throne);
 		if (tr) this._throne(level, tr);
+		// 6) golden temples on the cloud plain
+		if (level.temples && level.temples.length) this._temples(level);
+	}
+	_temples(level) {
+		const gold = createRetroMaterial({ map: getTextures().wall_gold, roughness: .35, metalness: .8, bumpScale: .02, tint: [.95, .84, .66] });
+		const marble = createRetroMaterial({ map: getTextures().floor_cloud, roughness: .6, metalness: 0, tint: [1.08, 1.03, .92] });
+		this.mats.push(gold, marble);
+		const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+			const m = new Mesh(geo, mat);
+			m.position.set(x, y, z);
+			m.rotation.set(rx, ry, rz);
+			this.group.add(m);
+			this.geos.push(geo);
+			return m;
+		};
+		// columns: round fluted shafts with a square base and a flared capital
+		for (const ob of level.obstacles) {
+			if (ob.kind !== "temple_column") continue;
+			const x = (ob.x0 + ob.x1) / 2, z = (ob.z0 + ob.z1) / 2, h = ob.maxY - ob.minY, r = (ob.x1 - ob.x0) / 2;
+			add(new CylinderGeometry(r * .82, r * .92, h - .8, 16, 4), marble, x, ob.minY + .4 + (h - .8) / 2, z);
+			add(new BoxGeometry(r * 2.3, .4, r * 2.3), gold, x, ob.minY + .2, z);
+			add(new CylinderGeometry(r * 1.25, r * .85, .4, 16), gold, x, ob.maxY - .2, z);
+		}
+		for (const t of level.temples) {
+			const w = t.x1 - t.x0, d = t.z1 - t.z0, ry = t.roofY;
+			// gold cornice band round the roof slab
+			add(new BoxGeometry(w - .3, .3, d - .3), gold, t.cx, ry + .15, t.cz);
+			if (Math.min(w, d) > 12) {
+				// big temples: a round drum and a golden dome with a spire
+				const R = Math.min(w, d) * .3;
+				add(new CylinderGeometry(R, R, 1.6, 24), marble, t.cx, ry + 1.1, t.cz);
+				add(new SphereGeometry(R, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), gold, t.cx, ry + 1.9, t.cz);
+				add(new ConeGeometry(.35, 2.4, 8), gold, t.cx, ry + 1.9 + R + 1.1, t.cz);
+			} else {
+				// smaller temples: a triangular pediment roof along the long side
+				const alongX = w >= d, span = (alongX ? d : w) - .4, len = (alongX ? w : d) - .4, hh = span * .28;
+				// triangular prism: ridge along the long axis
+				const hx = alongX ? len / 2 : span / 2, hz = alongX ? span / 2 : len / 2, y0 = ry + .3;
+				const P = alongX
+					? [[-hx, 0, -hz], [-hx, 0, hz], [-hx, hh, 0], [hx, 0, -hz], [hx, 0, hz], [hx, hh, 0]]
+					: [[-hx, 0, -hz], [hx, 0, -hz], [0, hh, -hz], [-hx, 0, hz], [hx, 0, hz], [0, hh, hz]];
+				const tri = [[0, 2, 1], [3, 4, 5], [0, 3, 5], [0, 5, 2], [1, 2, 5], [1, 5, 4], [0, 1, 4], [0, 4, 3]];
+				const pos = [];
+				for (const [a1, b1, c1] of tri) for (const k of [a1, b1, c1]) pos.push(P[k][0], P[k][1], P[k][2]);
+				const pg = new BufferGeometry();
+				pg.setAttribute("position", new Float32BufferAttribute(pos, 3));
+				pg.computeVertexNormals();
+				const uv = new Float32Array(pos.length / 3 * 2);
+				for (let i = 0; i < pos.length / 3; i++) { uv[i * 2] = (pos[i * 3] + pos[i * 3 + 2]) / 3.2; uv[i * 2 + 1] = pos[i * 3 + 1] / 3.2; }
+				pg.setAttribute("uv", new BufferAttribute(uv, 2));
+				const pm = add(pg, gold, t.cx, y0, t.cz);
+				pm.material.side = 2;
+			}
+			// the temple holding the key glows softly from inside
+			if (t.hasKey) {
+				const glowMat = new SpriteMaterial({ map: getTextures().glow, color: new Color(1, .85, .4), blending: 2, depthWrite: false, transparent: true, opacity: .14 });
+				const gl = new Sprite(glowMat);
+				gl.scale.set(6, 6, 1);
+				gl.position.set(t.cx, t.floorY + 2, t.cz);
+				this.group.add(gl);
+				this.mats.push(glowMat);
+			}
+		}
 	}
 	_throne(level, r) {
 		const cs = level.cell, y = r.floor ?? 0;
@@ -6661,7 +6726,7 @@ var PickupView = class {
 			g.add(beacon);
 		} else if (item.level === 4 || item.y > 50) {
 			// the large golden key of Heaven: ornate bow, long shaft, big bit
-			const goldOpts = { metalness: .95, roughness: .15, emissive: .55 };
+			const goldOpts = { metalness: .95, roughness: .15, emissive: .12 };
 			const G = [.98, .8, .32];
 			const ring = new Mesh(new TorusGeometry(.13, .035, 8, 18), mat(G, goldOpts));
 			ring.position.y = .28;
@@ -6675,12 +6740,9 @@ var PickupView = class {
 			box(.16, .06, .05, G, .08, -.26, 0, goldOpts);
 			box(.12, .06, .05, G, .06, -.15, 0, goldOpts);
 			box(.07, .08, .05, G, .02, -.33, 0, goldOpts);
-			g.scale.setScalar(3.2);
-			g.add(this._glow(new Color(1, .88, .4), 1.2, .9));
-			const beacon = this._glow(new Color(1, .85, .3), 1, .35);
-			beacon.scale.set(.3, 3, 1);
-			beacon.position.y = 1;
-			g.add(beacon);
+			g.scale.setScalar(6);  // big, so it is easy to spot from across the clouds
+			g.add(this._glow(new Color(1, .88, .4), .7, .35));
+			g.userData.lift = 1.9;   // float it higher: the bigger key would otherwise touch the floor
 		} else {
 			const goldOpts = {
 				metalness: .92,
@@ -6717,7 +6779,7 @@ var PickupView = class {
 			beacon.position.y = 3;
 			g.add(beacon);
 		}
-		const baseY = item.y + .65;
+		const baseY = item.y + .65 + (g.userData.lift || 0);
 		g.position.set(item.x, baseY, item.z);
 		this.group.add(g);
 		this.items.set(item.id, {
@@ -8091,6 +8153,8 @@ function buildLevelMesh(level, field) {
 			}
 			return;
 		}
+		// temple columns and roofs are drawn as round shapes by HeavenView (the boxes are only for collision)
+		if (ob.kind === "temple_column") return;
 		const wallKey = ob.kind === "iron_truss" ? "iron" : "wall_" + ob.theme;
 		emitBoxBlock(wallKey, cx, ob.minY, cz, w, h, d, cx, cz, true);
 		if (ob.kind === "arch_beam") {
