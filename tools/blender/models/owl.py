@@ -50,7 +50,7 @@ def head(m):
             sk.append(sh(claw(p0, p1, .02), .012))
     cl.append(sh(C((0, hy + .03, X(-.115)), (0, hy - .03, X(-.12)), .014), .012))           # pale ridge between the discs
     # hooked upper beak
-    dark += chainS([(0, hy - .015, X(-.118)), (0, hy - .035, X(-.14)), (0, hy - .058, X(-.137)), (0, hy - .07, X(-.126))], .017, .012, .004)
+    dark += chainS([(0, hy - .005, X(-.115)), (0, hy - .02, X(-.135)), (0, hy - .04, X(-.138)), (0, hy - .055, X(-.128))], .02, .014, .004)
     add(m, "head", "segM", "skin", sk); add(m, "head", "segM", "cloth", cl)
     add(m, "head", "segM", "dark", dark); add(m, "head", "segM", "eye", eye)
     # lower beak (jaw hinge)
@@ -65,8 +65,8 @@ def body(m):
     add(m, "torso", "segM", "skin", [Noisy(E((0, 1.36, X(.0)), (X(.2), .34, X(.15))), .06, amp=.004, freq=22, seed=13),
                                      sh(E((0, 1.1, X(-.01)), (X(.17), .14, X(.13))), .06)])
     # pale barred breast (the whole front, belly to throat)
-    bx, by, bz, rx, ry, rz = 0, 1.34, X(-.035), X(.175), .34, X(.13)
-    add(m, "torso", "segM", "cloth", [Noisy(E((bx, by, bz), (rx, ry, rz)), .04, amp=.003, freq=30, seed=12)])
+    bx, by, bz, rx, ry, rz = 0, 1.32, X(-.06), X(.14), .3, X(.12)
+    add(m, "torso", "segM", "cloth", [Noisy(E((bx, by, bz), (rx, ry, rz)), .07, amp=.003, freq=30, seed=12)])
     bars = []
     for row in range(11):
         y = 1.6 - row * .055
@@ -108,34 +108,40 @@ def body(m):
         add(m, part, "segM", "skin", f)
 
 def wings(m):
+    """one solid feathered wing: a single surface from the arm bone down to a jagged feather edge, five long separate
+    'finger' primaries at the tip, a pale covert band along the top and dark bars across the flight feathers"""
     for part, side in (("wingL", -1), ("wingR", 1)):
         f = lambda x, y, z: W(side * x, y, z)
+        A = lambda p: np.array(p, float)
         root, elbow, wrist, hand = f(.45, .42, .22), f(.72, .62, .3), f(.98, .74, .36), f(1.22, .76, .39)
-        skin, cloth = [], []
+        skin, cloth, dark = [], [], []
         skin += [sh(cone(root, elbow, .05, .04), .02), sh(cone(elbow, wrist, .04, .032), .015),
                  sh(cone(wrist, hand, .032, .02), .01), sh(E(wrist, (.04, .04, .04)), .01)]
-        # primaries: long fingers of feathers off the hand, sweeping from straight out to down-and-out
-        tips = [(1.6, .7), (1.55, .6), (1.47, .5), (1.36, .42), (1.24, .36), (1.12, .33), (1.02, .32)]
-        for i, (tx, ty) in enumerate(tips):
-            u = i / (len(tips) - 1)
-            base = np.array(hand) * (1 - u) + np.array(wrist) * u
-            tgt = cloth if i % 2 else skin
-            tgt += feather(tuple(base), f(tx, ty, .4 + .004 * i), .15, .01)
-        # secondaries: hang down off the forearm and upper arm
-        for i in range(7):
-            u = i / 6
-            base = np.array(wrist) * (1 - u) + np.array(root) * u + np.array([0, -.02, 0])
-            tip = base + np.array([side * .02, -.42 + .1 * u, .03])
-            (skin if i % 2 else cloth).extend(feather(tuple(base), tuple(tip), .19, .01))
-        # coverts: short overlapping feathers over the top of the wing
-        for i in range(8):
-            u = i / 7
-            base = np.array(hand) * (1 - u) + np.array(root) * u + np.array([0, .02, -.012])
-            skin += feather(tuple(base), tuple(base + np.array([side * .03, -.17, -.004])), .15, .012)
-        # the wing's inner web, so the feathers sit on one surface
-        cloth += [Tri(root, wrist, f(.98, .4, .38), .01), Tri(wrist, hand, f(1.2, .42, .4), .01), Tri(wrist, f(1.2, .42, .4), f(.98, .4, .38), .01),
-                  Tri(root, f(.98, .4, .38), f(.45, .1, .3), .01)]
-        add(m, part, "W", "skin", skin); add(m, part, "W", "cloth", cloth)
+        # outline of the wing surface (behind the arm): hand tip -> round the outer edge -> along the trailing edge -> body
+        edge = [f(1.3, .72, .4), f(1.32, .58, .4), f(1.24, .44, .4), f(1.1, .34, .39), f(.95, .26, .37), f(.8, .2, .34),
+                f(.66, .16, .31), f(.54, .14, .28), f(.46, .2, .25)]
+        for a, b in zip(edge, edge[1:]):
+            skin.append(Tri(wrist, a, b, .014))
+        skin += [Tri(wrist, hand, edge[0], .014), Tri(root, wrist, edge[-1], .014), Tri(elbow, wrist, edge[-3], .014),
+                 Tri(root, elbow, edge[-1], .014), Tri(elbow, edge[-3], edge[-1], .014)]
+        # five long finger primaries fanning off the wing tip
+        for i, (tx, ty) in enumerate([(1.62, .72), (1.6, .62), (1.53, .52), (1.44, .43), (1.33, .36)]):
+            base = A(edge[0]) * (1 - i / 4) + A(edge[3]) * (i / 4) + A(f(-.1, 0, 0)) - A(f(0, 0, 0))
+            tip = A(f(tx, ty, .405))
+            skin += feather(tuple(base), tuple(tip), .085, .012)
+            for k in (.45, .7):                                   # dark bars across each finger
+                p = base + (tip - base) * k
+                dark.append(sh(E(tuple(p), (.03, .03, .009)), .004))
+        # jagged trailing edge: the tips of the secondaries
+        for a, b in zip(edge[3:-1], edge[4:]):
+            mid = (A(a) + A(b)) / 2
+            skin += feather(tuple(mid + np.array([0, .08, 0])), tuple(mid + np.array([side * .015, -.07, .0])), .13, .012)
+        # dark bars across the flight feathers (parallel to the trailing edge)
+        for a, b in zip(edge[3:-2], edge[4:-1]):
+            for k in (.25, .5):
+                pa, pb = A(a) + (A(wrist) - A(a)) * k, A(b) + (A(wrist) - A(b)) * k
+                dark.append(sh(C(tuple(pa + [0, 0, .006]), tuple(pb + [0, 0, .006]), .011), .004))
+        add(m, part, "W", "skin", skin); add(m, part, "W", "dark", dark)
 
 def build_model():
     m = new_model()
@@ -145,4 +151,4 @@ def build_model():
     return m
 
 if __name__ == "__main__":
-    build(T, build_model(), sys.argv[1], vox_override={(w, sl): .0042 for w in ('wingL', 'wingR') for sl in ('skin', 'cloth')})
+    build(T, build_model(), sys.argv[1], vox_override={(w, sl): .0042 for w in ('wingL', 'wingR') for sl in ('skin', 'cloth', 'dark')})

@@ -975,6 +975,20 @@ function makeClothCanvas(seed, base, dirt = .2) {
 		return c;
 	});
 }
+/** owl plumage: rows of overlapping scalloped feathers (dark tip edge, lighter centre shaft, fine streaks); no stains */
+function makeFeatherCanvas(seed, base) {
+	return makeCanvas(64, 64, (x, y) => {
+		const row = Math.floor(y / 8);
+		const u = (x + (row % 2) * 4) % 8, v = y % 8;
+		const d = Math.hypot(u - 3.5, (v - 7.5) * .95) / 4.6; // distance from the rounded tip of this feather
+		const n = fbm$1(x, y, 64, seed, 4, 3);
+		let k = .62 + n * .55 + (1 - v / 8) * .12;
+		if (d > .82 && d < 1.02) k *= .55; // dark rim along each feather tip
+		if (Math.abs(u - 3.5) < .6 && v < 6) k *= 1.12; // pale shaft
+		if (fbm$1(x, y, 64, seed + 7, 6, 3) > .66 && v % 4 === 1) k *= .6; // fine barring
+		return scaleRgb(base, k);
+	});
+}
 function makeMetalCanvas(seed, base) {
 	return makeCanvas(64, 64, (x, y) => {
 		let c = scaleRgb(base, .6 + fbm$1(x, y, 64, seed, 4, 3) * .7);
@@ -1525,8 +1539,8 @@ function getTextures() {
 		wolf_fur: toTexture(makeSkinCanvas(71, { base: [86, 88, 98], blotch: [34, 36, 44], vein: 0, veinC: [0, 0, 0] })),
 		wolf_dark: toTexture(makeSolidCanvas(28, 28, 34)),
 		sasq_fur: toTexture(makeSkinCanvas(72, { base: [104, 68, 40], blotch: [52, 30, 16], vein: 0, veinC: [0, 0, 0] })),
-		owl_feather: toTexture(makeClothCanvas(73, [128, 96, 62], .3)),
-		owl_belly: toTexture(makeClothCanvas(74, [200, 178, 136], .15)),
+		owl_feather: toTexture(makeFeatherCanvas(73, [128, 96, 62])),
+		owl_belly: toTexture(makeFeatherCanvas(74, [200, 178, 136])),
 		flesh: toTexture(makeSkinCanvas(61, {
 			base: [
 				150,
@@ -4582,7 +4596,7 @@ function getPartGeometries(type, part) {
 // thin or pointy pieces (claws, teeth, spikes, flaps, wing skin, eyes, rings) stay crisp procedural shapes ----
 // Enemies modelled completely from scratch in Blender (tools/blender/models/<type>.py): none of their old
 // blueprint shapes are drawn, only the new model.
-var FULL_MODELS = new Set(["ghoul", "knight", "knight_armor", "fiend", "stalker", "warlock", "juggernaut", "gargoyle", "archer", "wolf"]);
+var FULL_MODELS = new Set(["ghoul", "knight", "knight_armor", "fiend", "stalker", "warlock", "juggernaut", "gargoyle", "archer", "wolf", "owl"]);
 function isFusable(sp) {
 	if (sp.slot === "eye" || sp.kind === "tri" || sp.kind === "torus" || sp.kind === "cone") return false;
 	const T = .03;
