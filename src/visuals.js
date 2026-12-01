@@ -199,6 +199,9 @@ function torchFlicker(time, seed) {
 	#pragma unroll_loop_start
 	for ( int i = 0; i < NUM_${kind}_LIGHTS; i ++ ) {
 		get${kind === "POINT" ? "Point" : "Spot"}LightInfo( ${arr}[ i ], mvPosition.xyz, bkInc );
+		#ifdef BK_LIGHT_CAP
+		bkInc.color = bkInc.color / ( 1.0 + bkInc.color / BK_LIGHT_CAP );
+		#endif
 		bkNdotL = dot( bkN, bkInc.direction );
 		#ifdef DOUBLE_SIDED
 		bkNdotL = abs( bkNdotL );
@@ -234,8 +237,8 @@ var VertexLitMaterial = class extends MeshLambertMaterial {
 		super(rest);
 	}
 };
-var POINT_POOL = 10;
-var SPOT_POOL = 6;
+var POINT_POOL = 20;
+var SPOT_POOL = 12;
 var TORCH_RANGE = 21;
 var LightRig = class {
 	constructor() {
@@ -290,10 +293,13 @@ var LightRig = class {
 		// ---- level torches: braziers are point lights, wall torches are spotlights ----
 		const braz = [];
 		const wall = [];
+		// lights in front of the player count as "closer", so the room you are looking into is lit before you walk up
+		const fx = -Math.sin(player.yaw ?? 0), fz = -Math.cos(player.yaw ?? 0);
+		const view = (x, z, d) => d * ((x - px) * fx + (z - pz) * fz > -2 ? 1 : 1.7);
 		for (const t of level.torches) {
-			const d = Math.hypot(t.x - px, t.z - pz) + (t.lantern ? Math.abs(t.y - py) * .6 : 0);
-			if (d > 45) continue;
-			(t.brazier || t.lantern ? braz : wall).push({ t, d });
+			const d0 = Math.hypot(t.x - px, t.z - pz) + (t.lantern ? Math.abs(t.y - py) * .6 : 0);
+			if (d0 > 70) continue;
+			(t.brazier || t.lantern ? braz : wall).push({ t, d: view(t.x, t.z, d0) });
 		}
 		if (level.towers && level.towers.length) {
 			if (this._moonFor !== level) {
@@ -1788,7 +1794,8 @@ float bkBayer4(vec2 p) { return (bkM2(p) * 4.0 + bkM2(floor(p * 0.5))) / 16.0; }
       {
         // cool-blue rim: edges facing away from the camera catch a thin blue line so silhouettes pop against dark walls
         float bkF = 1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0);
-        totalEmissiveRadiance += vec3(0.30, 0.48, 1.0) * pow(bkF, 3.0) * uRim;
+        float bkLitHere = clamp(dot(vVertexLight, vec3(0.3, 0.59, 0.11)) * 1.5, 0.0, 1.0);
+        totalEmissiveRadiance += vec3(0.30, 0.48, 1.0) * pow(bkF, 3.0) * uRim * bkLitHere;
       }
       ` : ""}
       `);
@@ -4575,17 +4582,19 @@ function createPartMaterial(type, slot, seed) {
 	const tex = getTextures()[texKey];
 	const isEye = slot === "eye";
 	const isMetal = slot === "metal";
-	return createRetroMaterial({
+	const mat = createRetroMaterial({
 		map: tex,
 		seed,
 		damage: !isEye,
 		full: isEye ? 1 : 0,
 		emissive: type === "fiend" && slot === "skin" ? 1 : 0,
-		rim: isEye ? 0 : .32,
+		rim: isEye ? 0 : .1,
 		roughness: isMetal ? .28 : slot === "bone" ? .52 : slot === "wood" ? .72 : .74,
 		metalness: isMetal ? .86 : .05,
 		bumpScale: isMetal ? .028 : isEye ? 0 : .024
 	});
+	mat.defines = { ...(mat.defines || {}), BK_LIGHT_CAP: "3.5" };
+	return mat;
 }
 function buildGeoGroup(geos, mats) {
 	const g = new Group();
@@ -4826,12 +4835,16 @@ var EnemyView = class {
 			if (list) for (const h of list) h.rotation.x = x;
 		};
 		const ak = e.attackKind, at = e.attackT || 0;
-		const elbow = (armX) => Math.min(1.5, .2 + .42 * Math.max(0, armX - posture.a));
-		let eL = elbow(armLX), eR = elbow(armRX);
-		let kL = -walkAmt * .75 * Math.max(0, Math.cos(phase)) - .06;
-		let kR = -walkAmt * .75 * Math.max(0, -Math.cos(phase)) - .06;
+		// elbows: always a little bent, bend a lot as the arm comes forward in a stride or rises to strike
+		const elbow = (armX, swing) => Math.min(1.7, .38 + .7 * Math.max(0, armX - posture.a) + walkAmt * .45 * (.5 + .5 * swing));
+		let eL = elbow(armLX, Math.sin(phase)), eR = elbow(armRX, -Math.sin(phase));
+		// knees: the swinging leg folds right up as the foot passes under the body, the standing leg stays slightly bent
+		let kL = -.14 - walkAmt * 1.15 * Math.max(0, Math.cos(phase));
+		let kR = -.14 - walkAmt * 1.15 * Math.max(0, -Math.cos(phase));
 		const breathe = .5 + .5 * Math.sin(time * 1.7 + e.id);
-		let jaw = .04 + .05 * breathe;
+		let jaw = .06 + .07 * breathe;
+		// hunting: snarling, chomping jaw while it chases
+		if (e.alive && e.alert && !e.attackKind) jaw = Math.max(jaw, .16 + .14 * Math.max(0, Math.sin(time * 7 + e.id)));
 		if (!e.alive) {
 			eL = eR = .35;
 			kL = kR = -.25;
@@ -4849,7 +4862,7 @@ var EnemyView = class {
 			}
 			if (ak === "roar" || ak === "screech" || ak === "howl") jaw = Math.max(jaw, .75 * smooth01(at * 4));
 			else if (ak === "bite" || ak === "snap" || ak === "peck") jaw = Math.max(jaw, at < .45 ? .8 * smooth01(at / .3) : .8 * (1 - smooth01((at - .45) / .12)));
-			else if (ak) jaw = Math.max(jaw, .5 * Math.sin(Math.min(1, at) * Math.PI));
+			else if (ak) jaw = Math.max(jaw, .7 * Math.sin(Math.min(1, at) * Math.PI));
 			if (ak === "lunge" || ak === "pounce") {
 				kL = kR = at > .4 && at < .8 ? -.15 : -.7 * Math.sin(Math.min(1, at) * Math.PI);
 			}
@@ -4943,6 +4956,7 @@ var EnemyView = class {
 		this.ribs.visible = !this.sever.torso && torso.hp / torso.max < .5;
 	}
 	update(time, dt) {
+		this.lastDt = dt;
 		const e = this.e;
 		const g = this.g;
 		this.root.visible = !e.removed;
@@ -5397,6 +5411,16 @@ var EnemyView = class {
 		g.armL.rotation.set(armLX, 0, armLZ);
 		g.armR.rotation.set(armRX, 0, armRZ);
 		g.torso.rotation.set(torsoX, torsoY, torsoZ);
+		if (e.alive && !e.exec && !e.flung && this.world && this.world.player) {
+			// the head turns on the neck to follow the player (limited, smoothed)
+			const p = this.world.player;
+			const want = Math.atan2(-(p.x - e.x), -(p.z - e.z));
+			let d = want - e.yaw;
+			d = Math.atan2(Math.sin(d), Math.cos(d));
+			const target = e.alert || e.distP < 14 ? Math.max(-1, Math.min(1, d)) : Math.sin(time * .6 + e.id) * .45;
+			this.headTurn = (this.headTurn || 0) + (target - (this.headTurn || 0)) * Math.min(1, 6 * (this.lastDt || .016));
+			headY += this.headTurn;
+		}
 		g.head.rotation.set(headX, headY, headZ);
 		this._poseHinges(e, armLX, armRX, legLX, legRX, posture, phase, walkAmt, time);
 		if (this.wings) {
