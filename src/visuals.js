@@ -278,11 +278,10 @@ var LightRig = class {
 			if (d > 45) continue;
 			(t.brazier || t.lantern ? braz : wall).push({ t, d });
 		}
-		if (level.tower) {
+		if (level.towers && level.towers.length) {
 			if (this._moonFor !== level) {
 				this._moonFor = level;
-				const T = level.tower;
-				this._moon = T.windows.map((w) => ({ x: T.cx + Math.cos(w.a) * (T.R - .3), y: (w.y0 + w.y1) / 2 - .35, z: T.cz + Math.sin(w.a) * (T.R - .3), nx: -Math.cos(w.a), nz: -Math.sin(w.a), color: COOL_MOON, intensity: 1, moon: true }));
+				this._moon = level.towers.flatMap((T) => T.windows.map((w) => ({ x: T.cx + Math.cos(w.a) * (T.R - .3), y: (w.y0 + w.y1) / 2 - .35, z: T.cz + Math.sin(w.a) * (T.R - .3), nx: -Math.cos(w.a), nz: -Math.sin(w.a), color: COOL_MOON, intensity: 1, moon: true })));
 			}
 			// windows count as close when they are near in height too
 			for (const t of this._moon) {
@@ -6119,9 +6118,16 @@ var ExteriorWorld = class {
 		let castleMaxZ = (maxCz + 1.2) * level.cell;
 		// keep-out boxes: the ground sinks and no trees grow inside these (one per level + each passage)
 		const towerRect = () => {
-			// the Moon Tower stands alone in the forest: its grounds are just the tower, trees grow up close
-			const T = level.tower, r = T.ROUT + 2;
-			return { minX: T.cx - r, maxX: T.cx + r, minZ: T.cz - r, maxZ: T.cz + r };
+			// the towers stand alone in the forest: their grounds are just the towers and bridges, trees grow up close
+			let a = 1e9, b = -1e9, c = 1e9, d = -1e9;
+			for (const T of level.towers) {
+				const r = T.ROUT + 2;
+				a = Math.min(a, T.cx - r); b = Math.max(b, T.cx + r); c = Math.min(c, T.cz - r); d = Math.max(d, T.cz + r);
+			}
+			for (const br of level.towerBridges || []) {
+				a = Math.min(a, br.x0 - 2); b = Math.max(b, br.x1 + 2); c = Math.min(c, br.z0 - 2); d = Math.max(d, br.z1 + 2);
+			}
+			return { minX: a, maxX: b, minZ: c, maxZ: d };
 		};
 		const regionRect = (list) => {
 			let a = 1e9, b = -1e9, c = 1e9, d = -1e9;
@@ -7532,7 +7538,8 @@ function buildLevelMesh(level, field) {
 						nz
 					], midX, midZ, (x, y, z) => [(x * Math.abs(nz) + z * Math.abs(nx)) / uvScale, y / uvScale]);
 				}
-				if (isOut) {
+				// battlements on outdoor walls, but not on the towers' low sky-bridge parapets
+				if (isOut && !(level.regionOf[i] || "").includes("tw_bridge_")) {
 					const merlonW = dx !== 0 ? .65 : 1.55;
 					const merlonD = dz !== 0 ? .65 : 1.55;
 					const mxBase = dx !== 0 ? edgeX + dx * .3 : wx + cs * .5;
@@ -7560,7 +7567,8 @@ function buildLevelMesh(level, field) {
 					0,
 					nz
 				], midX, midZ, (x, y, z) => [(x * Math.abs(nz) + z * Math.abs(nx)) / uvScale, y / uvScale]);
-				if (isOut) {
+				// battlements on outdoor walls, but not on the towers' low sky-bridge parapets
+				if (isOut && !(level.regionOf[i] || "").includes("tw_bridge_")) {
 					const merlonW = dx !== 0 ? .65 : 1.55;
 					const merlonD = dz !== 0 ? .65 : 1.55;
 					const mxBase = dx !== 0 ? edgeX + dx * .3 : wx + cs * .5;
@@ -7650,7 +7658,8 @@ function buildLevelMesh(level, field) {
 		mesh.frustumCulled = true;
 		group.add(mesh);
 	}
-	if (level.tower) group.add(buildTowerMesh(level));
+	for (const T of level.towers || []) group.add(buildTowerMesh(level, T));
+	if (level.towerBridges && level.towerBridges.length) group.add(buildBridgeMesh(level));
 	if (forest.edges.length || forest.islands.length) group.add(buildForestTrees(level, forest));
 	const debris = buildForestDebris(level);
 	if (debris) group.add(debris);
@@ -7958,9 +7967,63 @@ function buildForestTrees(level, forest) {
 	return group;
 }
 
+// ===== level 3: stone sky-bridges between the towers =====
+/**
+ * The bridges are raised grid corridors (floor + parapets come from the normal level mesh). This adds what the grid
+ * does not draw: the outer faces of the parapets, the bridge's stone sides and underside, and arched piers down to the ground.
+ */
+function buildBridgeMesh(level) {
+	const atlas = getTextures();
+	const group = new Group();
+	group.name = "tower_bridges";
+	const parts = [];
+	const box = (x0, y0, z0, x1, y1, z1) => {
+		const g = new BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+		g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+		// world-scale texture coordinates so the stone blocks keep their size
+		const pos = g.attributes.position, nrm = g.attributes.normal, uv = g.attributes.uv;
+		for (let i = 0; i < uv.count; i++) {
+			const ax = Math.abs(nrm.getX(i)), ay = Math.abs(nrm.getY(i));
+			const u = ax > .5 ? pos.getZ(i) : pos.getX(i), v = ay > .5 ? pos.getZ(i) : pos.getY(i);
+			uv.setXY(i, u / 3.2, v / 3.2);
+		}
+		parts.push(g.toNonIndexed());
+	};
+	for (const b of level.towerBridges) {
+		const alongX = b.x1 - b.x0 > b.z1 - b.z0;
+		const t = .45; // parapet thickness (stands just outside the walkable strip)
+		const top = b.y + b.parapet;
+		if (alongX) {
+			box(b.x0, b.y - 1.2, b.z0 - t, b.x1, top, b.z0);
+			box(b.x0, b.y - 1.2, b.z1, b.x1, top, b.z1 + t);
+		} else {
+			box(b.x0 - t, b.y - 1.2, b.z0, b.x0, top, b.z1);
+			box(b.x1, b.y - 1.2, b.z0, b.x1 + t, top, b.z1);
+		}
+		// the deck's underside slab
+		box(b.x0 - (alongX ? 0 : t), b.y - 1.2, b.z0 - (alongX ? t : 0), b.x1 + (alongX ? 0 : t), b.y - .05, b.z1 + (alongX ? t : 0));
+		// piers every ~9 m down to the ground
+		const len = alongX ? b.x1 - b.x0 : b.z1 - b.z0;
+		const n = Math.max(1, Math.round(len / 9));
+		for (let k = 1; k < n + 1; k++) {
+			const f = k / (n + 1);
+			const px = alongX ? b.x0 + (b.x1 - b.x0) * f : (b.x0 + b.x1) / 2;
+			const pz = alongX ? (b.z0 + b.z1) / 2 : b.z0 + (b.z1 - b.z0) * f;
+			const hw = 1.1;
+			box(px - hw, -2, pz - hw, px + hw, b.y - 1.2, pz + hw);
+		}
+	}
+	if (!parts.length) return group;
+	const geo = mergeGeometries(parts);
+	parts.forEach((g) => g.dispose());
+	geo.computeBoundingSphere();
+	const mesh = new Mesh(geo, createRetroMaterial({ map: atlas.wall_stone, roughness: .9, metalness: .04, bumpScale: .04 }));
+	group.add(mesh);
+	return group;
+}
+
 // ===== level 3: the round tower wall (smooth cylinder with deep window slots and doorway tunnels) =====
-function buildTowerMesh(level) {
-	const T = level.tower;
+function buildTowerMesh(level, T) {
 	const atlas = getTextures();
 	const group = new Group();
 	group.name = "tower";
@@ -8080,7 +8143,7 @@ function buildTowerMesh(level) {
 			group.add(bar);
 		}
 		// light shaft: a tapered beam from the window, angled down into the tower
-		const len = 22, drop = 13;
+		const len = Math.min(22, T.R * .85), drop = len * .55;
 		const wx = T.cx + c * T.R, wz = T.cz + s * T.R, wy = (w.y0 + w.y1) / 2;
 		const ex = wx - c * len, ez = wz - s * len, ey = wy - drop;
 		const hw0 = w.half * .9, hh0 = (w.y1 - w.y0) * .45, hw1 = hw0 * 2.3, hh1 = hh0 * 2.3;

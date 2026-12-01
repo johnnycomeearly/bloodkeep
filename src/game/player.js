@@ -189,7 +189,8 @@ var Player = class {
 				this.onGround = true;
 			}
 		}
-		const outdoorCap = this.level.isOutdoorAt(this.x, this.z) ? WING_CFG.maxFlightHeight : ceilHere;
+		// outdoors the wings' height limit counts from the ground below (high sky-bridges are not "too high")
+		const outdoorCap = this.level.isOutdoorAt(this.x, this.z) ? this.level.floorAt(this.x, this.z) + WING_CFG.maxFlightHeight : ceilHere;
 		const headMax = Math.min(ceilHere, outdoorCap) - (PLAYER_CFG.eye + .18);
 		if (this.y > headMax) {
 			this.y = headMax;

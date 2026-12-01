@@ -370,7 +370,8 @@ var GameWorld = class {
 		if (spawn) {
 			// starting part-way through (level select / retry): the earlier doors are already open
 			for (const g of W.gates) {
-				g.unlocked = g.level < n;
+				// the last door (top of the towers) never needs a key
+				g.unlocked = g.level < n || g.final;
 				g.open = g.level < n ? 1 : 0;
 			}
 			this.player.hasKey = false;

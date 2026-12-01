@@ -55,7 +55,8 @@ var Level = class {
 		this.regions = [];
 		this.boneSpots = [];
 		this.forest = index === 2;
-		this.tower = null;
+		this.towers = [];
+		this.towerBridges = [];
 		this.catwalks = [];
 		this.obstacles = [];
 		this.torches = [];
@@ -115,23 +116,26 @@ var Level = class {
 		const cz = Math.floor(z / this.cell);
 		return this.isPit(cx, cz);
 	}
+	/** The first tower (or null): kept for code that only asks "is this the tower level?". */
+	get tower() {
+		return this.towers.length ? this.towers[0] : null;
+	}
 	isSolidAt(x, z) {
-		if (this.tower && this.inTowerShell(x, z)) return true;
+		if (this.towers.length && this.inTowerShell(x, z)) return true;
 		return this.isSolid(Math.floor(x / this.cell), Math.floor(z / this.cell));
 	}
 	/** Is this spot part of the Moon Tower level (tower, its side rooms and bridges)? */
 	inTowerArea(x, z) {
-		if (!this.tower) return false;
+		if (!this.towers.length) return false;
 		if (!this.subs) return true;
 		const r = this.regionAt(x, z);
 		if (r) return r.level === this.towerLevel;
-		return Math.hypot(x - this.tower.cx, z - this.tower.cz) < this.tower.ROUT + 2;
+		return this.towers.some((T) => Math.hypot(x - T.cx, z - T.cz) < T.ROUT + 2);
 	}
 	// ---------------- level 3: the round tower wall (not grid cells) ----------------
 	/** Is (x, z[, feet y]) inside one of the doorway tunnels through the tower wall? */
-	towerOpenAt(x, z, y) {
-		const T = this.tower;
-		for (const d of T.doors) {
+	towerOpenAt(x, z, y, only = null) {
+		for (const T of only ? [only] : this.towers) for (const d of T.doors) {
 			const rel = d.ax === "x" ? z - T.cz : x - T.cx;
 			if (Math.abs(rel - d.t) > d.half) continue;
 			const out = d.ax === "x" ? (x - T.cx) * d.sgn : (z - T.cz) * d.sgn;
@@ -143,10 +147,15 @@ var Level = class {
 	}
 	/** Solid tower masonry: the wall ring itself, plus the open grid cells left between the wall and the side rooms. */
 	inTowerShell(x, z, y, pad = 0) {
-		const T = this.tower;
-		const d = Math.hypot(x - T.cx, z - T.cz);
-		if (d <= T.R - pad) return false;
-		if (d >= T.ROUT + pad) {
+		// inside any tower's room: open; inside any tower's wall ring: solid unless a doorway
+		let ring = null;
+		for (const T of this.towers) {
+			const d = Math.hypot(x - T.cx, z - T.cz);
+			if (d <= T.R - pad) return false;
+			if (d < T.ROUT + pad) ring = T;
+		}
+		if (!ring) {
+			// grid cells of a tower that lie outside its wall ring are solid masonry too
 			const cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell);
 			const r = this.inBounds(cx, cz) ? this.regionOf[this.idx(cx, cz)] : null;
 			if (!r || !this._towerCellIds.has(r)) return false;
@@ -155,9 +164,9 @@ var Level = class {
 	}
 	/** First hit of a horizontal ray with the round wall (null if none before maxT). dx/dz must be normalised. */
 	towerRayHit(ox, oz, dx, dz, maxT, oy, dyh) {
-		const T = this.tower;
-		const px = ox - T.cx, pz = oz - T.cz;
 		let best = null;
+		for (const T of this.towers) {
+		const px = ox - T.cx, pz = oz - T.cz;
 		for (const R of [T.R, T.ROUT]) {
 			const b = px * dx + pz * dz;
 			const c = px * px + pz * pz - R * R;
@@ -168,7 +177,7 @@ var Level = class {
 				if (t <= 1e-4 || t > maxT || best && t >= best.t) continue;
 				const hx = px + dx * t, hz = pz + dz * t;
 				const y = oy === undefined ? undefined : oy + dyh * t;
-				if (this.towerOpenAt(hx + T.cx, hz + T.cz, y)) continue;
+				if (this.towerOpenAt(hx + T.cx, hz + T.cz, y, T)) continue;
 				let nx = hx / R, nz = hz / R;
 				if (dx * nx + dz * nz > 0) {
 					nx = -nx;
@@ -176,6 +185,7 @@ var Level = class {
 				}
 				best = { t, x: hx + T.cx, z: hz + T.cz, nx, nz, cx: Math.floor((hx + T.cx) / this.cell), cz: Math.floor((hz + T.cz) / this.cell), tower: true };
 			}
+		}
 		}
 		return best;
 	}
@@ -367,7 +377,8 @@ var Level = class {
 		this.gen = g;
 		this.regions = g.regions;
 		this.forest = g.forest;
-		this.tower = g.tower || null;
+		this.towers = g.towers || (g.tower ? [g.tower] : []);
+		this.towerBridges = g.bridges || [];
 		this._towerCellIds = new Set(g.regions.filter((r) => r.noWalls).map((r) => r.id));
 		for (const r of this.regions) this._carveRegion(r);
 		const cs = this.cell;
@@ -531,7 +542,7 @@ var Level = class {
 		if (len < 1e-8) return null;
 		dx /= len;
 		dz /= len;
-		if (this.tower) {
+		if (this.towers.length) {
 			const tw = this.towerRayHit(ox, oz, dx, dz, maxDist, oy, dyh);
 			const gr = this._castGridCells(ox, oz, dx, dz, tw ? tw.t : maxDist);
 			return gr || tw;
@@ -670,7 +681,8 @@ function tryStitch(seed) {
 	W.enemySpawns = [];
 	W.pickupSpawns = [];
 	W.forest = false;
-	W.tower = null;
+	W.towers = [];
+	W.towerBridges = [];
 	W.subs = [];
 	const cs = CELL_SIZE;
 	for (let i = 0; i < subsL.length; i++) {
@@ -706,8 +718,9 @@ function tryStitch(seed) {
 		for (const b of L.bloodPits) W.bloodPits.push({ ...b, x0: b.x0 + mx, x1: b.x1 + mx, z0: b.z0 + mz, z1: b.z1 + mz });
 		for (const sp of L.pitSpikes) W.pitSpikes.push(mv(sp));
 		for (const k of L.impaled) W.impaled.push(mv(k));
-		if (L.tower) {
-			W.tower = { ...L.tower, cx: L.tower.cx + mx, cz: L.tower.cz + mz, hangers: L.tower.hangers.map((h) => ({ ...h, x: h.x + mx, z: h.z + mz })) };
+		if (L.towers.length) {
+			for (const T of L.towers) W.towers.push({ ...T, cx: T.cx + mx, cz: T.cz + mz, hangers: T.hangers.map((h) => ({ ...h, x: h.x + mx, z: h.z + mz })) });
+			for (const b of L.towerBridges) W.towerBridges.push({ ...b, x0: b.x0 + mx, x1: b.x1 + mx, z0: b.z0 + mz, z1: b.z1 + mz });
 			W.towerLevel = n;
 		}
 		const er = L.getRegion(L.gen.exitId);
@@ -737,7 +750,7 @@ function tryStitch(seed) {
 		W._carveRegion(r);
 	}
 	// exit gates: closed and locked until that level's key is found
-	W.gates = W.subs.filter(Boolean).map((s) => ({ level: s.index, x: s.exit.x, z: s.exit.z, y: s.exit.y, nx: s.exit.nx, nz: s.exit.nz, unlocked: false, open: 0, final: s.index === LEVEL_COUNT }));
+	W.gates = W.subs.filter(Boolean).map((s) => ({ level: s.index, x: s.exit.x, z: s.exit.z, y: s.exit.y, nx: s.exit.nx, nz: s.exit.nz, unlocked: s.index === LEVEL_COUNT, open: 0, final: s.index === LEVEL_COUNT }));
 	W._regionById = new Map(W.regions.map((r) => [r.id, r]));
 	W.info = W.subs[1].info;
 	W.playerStart = W.subs[1].start;

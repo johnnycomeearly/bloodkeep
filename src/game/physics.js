@@ -196,8 +196,8 @@ var Physics = class {
 				rx = out.x;
 				rz = out.z;
 			}
-			if (this.level.tower) {
-				const out = this._towerPush(rx, rz, radius, feetY);
+			for (const T of this.level.towers) {
+				const out = this._towerPush(rx, rz, radius, feetY, T);
 				rx = out.x;
 				rz = out.z;
 			}
@@ -222,8 +222,7 @@ var Physics = class {
 		};
 	}
 	/** Level 3: push a body out of the round tower wall. Inside a doorway tunnel it is kept between the tunnel's sides. */
-	_towerPush(x, z, radius, feetY) {
-		const level = this.level, T = level.tower;
+	_towerPush(x, z, radius, feetY, T) {
 		const dx = x - T.cx, dz = z - T.cz;
 		const d = Math.hypot(dx, dz) || 1e-6;
 		if (d < T.R - radius) return { x, z };
