@@ -108,6 +108,8 @@ var Physics = class {
 			minY: ob.minY,
 			maxY: ob.maxY
 		});
+		// support columns under catwalks and ramps are solid (bodies, shots, sight)
+		if (level.supportPillars) for (const b of level.supportPillars()) this.obstacleBoxes.push(b);
 		// closed exit doors between levels block bodies, shots and sight until they slide open
 		for (const g of level.gates || []) {
 			if (g.final) continue;

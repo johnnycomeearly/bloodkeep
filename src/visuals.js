@@ -266,7 +266,7 @@ var LightRig = class {
 		const view = (x, z, d) => d * ((x - px) * fx + (z - pz) * fz > -2 ? 1 : 1.7);
 		for (const t of level.torches) {
 			const d0 = Math.hypot(t.x - px, t.z - pz) + (t.lantern ? Math.abs(t.y - py) * .6 : 0);
-			if (d0 > 70) continue;
+			if (d0 > 95) continue;
 			(t.brazier || t.lantern ? braz : wall).push({ t, d: view(t.x, t.z, d0) });
 		}
 		if (level.towers && level.towers.length) {
@@ -311,7 +311,7 @@ var LightRig = class {
 			l.position.set(t.x, ly, t.z);
 			l.color.setRGB(tc[0], tc[1], tc[2]);
 			l.intensity = it;
-			l.distance = TORCH_RANGE;
+			l.distance = 0; // no cut-off: light fades out naturally with distance
 			l.decay = 2;
 			this.active.push({ x: t.x, y: ly, z: t.z, r: tc[0], g: tc[1], b: tc[2], i: it, range: TORCH_RANGE });
 		}
@@ -346,7 +346,7 @@ var LightRig = class {
 			else l.target.position.set(sx + t.nx * 1.6, sy - 2.6, sz + t.nz * 1.6);
 			l.angle = t.moon ? .55 : 1.3;
 			l.penumbra = t.moon ? .6 : 1;
-			l.distance = t.moon ? 34 : TORCH_RANGE;
+			l.distance = 0;
 			const tc = t.moon ? COOL_MOON : torchColorOf(t);
 			l.color.setRGB(tc[0], tc[1], tc[2]);
 			l.intensity = it;
@@ -355,8 +355,8 @@ var LightRig = class {
 		// ---- the player's lantern and the moon ----
 		this.lantern.position.set(px, py + .15, pz);
 		this.lantern.intensity = 24;
-		this.lantern.distance = 26;
-		this.hemi.intensity = 1 + 1.5 * (this.day || 0);
+		this.lantern.distance = 0;
+		this.hemi.intensity = 1.7 + 1.5 * (this.day || 0);
 		this.active.push({ x: px, y: py + .15, z: pz, r: 1, g: .82, b: .62, i: 24, range: 26 });
 		const out = level.isOutdoorAt(px, pz) ? 1 : 0;
 		this.outdoor += (out - this.outdoor) * Math.min(1, dt * 3);
@@ -5989,8 +5989,45 @@ var DecalView = class {
 		const fx = Math.floor((x + nx * .3) / cs), fz = Math.floor((z + nz * .3) / cs);
 		return L.inBounds(fx, fz) && !L.isSolid(fx, fz) && L.theme[L.idx(fx, fz)] === "forest" && L.isSolidAt(x - nx * .3, z - nz * .3);
 	}
+	/** Where the wall really is behind a splat: slide the point straight back (against the wall's normal) onto the
+	* wall face (castle/tower wall, or a cover block). Returns the snapped point, or null when there is no wall face
+	* within reach (then the splat would hang in the air, so it is not drawn). */
+	_snapToWall(x, z, nx, nz) {
+		const L = this.level;
+		const back = .45, reach = 1.1;
+		const ox = x + nx * back, oz = z + nz * back;
+		const hit = L.castGrid(ox, oz, -nx, -nz, reach);
+		let best = hit ? hit.t : Infinity;
+		for (const ob of L.obstacles) {
+			// ray against the block's box (2D slab test)
+			let t0 = 0, t1 = reach;
+			const ax = [[ox, -nx, ob.x0, ob.x1], [oz, -nz, ob.z0, ob.z1]];
+			let ok = true;
+			for (const [o, d, lo, hi] of ax) {
+				if (Math.abs(d) < 1e-6) { if (o < lo || o > hi) { ok = false; break; } continue; }
+				let a = (lo - o) / d, b = (hi - o) / d;
+				if (a > b) [a, b] = [b, a];
+				t0 = Math.max(t0, a); t1 = Math.min(t1, b);
+				if (t0 > t1) { ok = false; break; }
+			}
+			if (ok && t0 < best) best = t0;
+		}
+		if (!isFinite(best) || best > reach) return null;
+		return { x: ox - nx * best, z: oz - nz * best };
+	}
 	wall(x, y, z, nx, nz, size) {
 		if (this._forestEdge(x, z, nx, nz)) return;
+		// every wall splat sits flat ON a real wall face (blood drops and gibs report where they were, which can be
+		// up to ~30 cm in front of the wall)
+		const nl = Math.hypot(nx, nz);
+		if (nl < 1e-3) return;
+		nx /= nl; nz /= nl;
+		const snap = this._snapToWall(x, z, nx, nz);
+		if (!snap) return;
+		// cloud areas draw no walls at all: nothing to stick to there
+		const rg = this.level.regionAt(snap.x + nx * .3, snap.z + nz * .3);
+		if (rg && rg.cloudy) return;
+		x = snap.x; z = snap.z;
 		// keep the splat inside the real height of what it is stuck to (never above a wall top or a cover block)
 		const [lo, hi] = this._wallSpan(x, z, nx, nz);
 		const room = hi - lo;
@@ -7626,9 +7663,12 @@ function buildLevelMesh(level, field) {
 		const midX = (cw.x0 + cw.x1) * .5;
 		const midZ = (cw.z0 + cw.z1) * .5;
 		const thick = cw.thickness;
-		const topAt = (x, z) => level.catwalkTopAt(cw, x, z, 0) ?? cw.y0;
+		// each walkway's surface sits a few mm higher than the last, so two that overlap at the same height never
+		// fight over the same pixels (that flickered at the tower decks)
+		const zLift = (level.catwalks.indexOf(cw) % 5 + 1) * .006;
+		const topAt = (x, z) => (level.catwalkTopAt(cw, x, z, 0) ?? cw.y0) + zLift;
 		if (cw.slope === 0) {
-			const yTop = cw.y0;
+			const yTop = cw.y0 + zLift;
 			const yBot = yTop - thick;
 			const w = cw.x1 - cw.x0;
 			const d = cw.z1 - cw.z0;
@@ -11054,7 +11094,8 @@ var GameRenderer = class {
 		} else {
 			this.envTex = null;
 		}
-		this.camera = new PerspectiveCamera(BASE_FOV, 16 / 9, .05, 860);
+		// near plane .12 (not .05): 2.4x more depth precision, so walkways/walls no longer flicker against each other
+		this.camera = new PerspectiveCamera(BASE_FOV, 16 / 9, .12, 860);
 		this.camera.rotation.order = "YXZ";
 		this.lights = new LightRig();
 		this.field = new LightField(world.level, this.lights);

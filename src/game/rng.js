@@ -370,6 +370,35 @@ var Level = class {
 			if (plat.theme) this.theme[i] = plat.theme;
 		}
 	}
+	/** Solid boxes for the support columns drawn under catwalks / ramps with `pillars` (same spots as the drawing in
+	* visuals.js buildLevelMesh). Each: {minX, maxX, minZ, maxZ, minY, maxY}. */
+	supportPillars() {
+		if (this._supports) return this._supports;
+		const out = [];
+		const box = (x, z, half, y0, y1) => out.push({ minX: x - half, maxX: x + half, minZ: z - half, maxZ: z + half, minY: y0, maxY: y1, support: true });
+		for (const cw of this.catwalks) {
+			if (!cw.pillars) continue;
+			const w = cw.x1 - cw.x0, d = cw.z1 - cw.z0, midX = (cw.x0 + cw.x1) / 2, midZ = (cw.z0 + cw.z1) / 2;
+			const top = (x, z) => this.catwalkTopAt(cw, x, z, 0) ?? cw.y0;
+			if (!cw.slope) {
+				const yBot = cw.y0 - cw.thickness;
+				const ew = w >= d, len = ew ? w : d, count = Math.max(2, Math.round(len / 24) + 1);
+				for (let k = 0; k < count; k++) {
+					const t = 1.1 + (len - 2.2) * k / Math.max(1, count - 1);
+					const px = ew ? cw.x0 + t : midX, pz = ew ? midZ : cw.z0 + t;
+					const g = this.floorAt(px, pz);
+					if (yBot - g > .4) box(px, pz, .5, g - .1, yBot);
+				}
+			} else {
+				const highZ = cw.slope === 1 ? cw.z0 + 1 : cw.z1 - 1;
+				const hy = top(midX, highZ) - cw.thickness, g1 = this.floorAt(midX, highZ);
+				if (hy - g1 > .5) box(midX, highZ, .55, g1 - .1, hy);
+				const my = top(midX, midZ) - cw.thickness, g2 = this.floorAt(midX, midZ);
+				if (my - g2 > 1.2) box(midX, midZ, .45, g2 - .1, my);
+			}
+		}
+		return (this._supports = out);
+	}
 	_pillar(cx, cz) {
 		if (this.inBounds(cx, cz)) this.grid[this.idx(cx, cz)] = 1;
 	}
