@@ -1498,6 +1498,8 @@ function getTextures() {
 		gold_metal: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([236, 176, 70], .72 + fbm$1(x, y, 64, 56, 6, 3) * .4 + (y % 16 < 1 ? -.2 : 0)))),
 		cherub_skin: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([226, 164, 138], .9 + fbm$1(x, y, 64, 57, 4, 3) * .16))),
 		eye_blue: toTexture(makeSolidCanvas(120, 196, 255)),
+		husk_skin: toTexture(makeCanvas(64, 64, (x, y) => { const n = fbm$1(x, y, 64, 81, 4, 4), b = fbm$1(x, y, 64, 82, 3, 3), v = fbm$1(x * 2, y * 2, 64, 83, 6, 3); let c = scaleRgb([186, 136, 112], .78 + n * .28); if (b > .64) c = scaleRgb([150, 104, 104], .78 + n * .26); if (Math.abs(v - .5) < .02) c = scaleRgb([130, 84, 88], 1); if (n > .82) c = scaleRgb([120, 40, 32], .9); return c; })),
+		rag_cloth: toTexture(makeCanvas(64, 64, (x, y) => { const n = fbm$1(x, y, 64, 84, 5, 3); const weave = (x % 3 === 0 || y % 3 === 0) ? -.08 : 0; const stain = fbm$1(x, y, 64, 85, 3, 3) > .64 ? -.32 : 0; return scaleRgb([96, 84, 66], .74 + n * .34 + weave + stain); })),
 		satan_skin: toTexture(makeCanvas(64, 64, (x, y) => { const n = fbm$1(x, y, 64, 61, 4, 4), v = fbm$1(x * 2, y * 2, 64, 62, 6, 3); return scaleRgb([150, 28, 20], .62 + n * .5 - (Math.abs(v - .5) < .03 ? .3 : 0)); })),
 		satan_fur: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([46, 26, 20], .6 + .4 * Math.abs(Math.sin(y * 1.3 + fbm$1(x, y, 64, 63, 4, 3) * 8))))),
 		satan_horn: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([70, 56, 44], .7 + ((y % 6) < 1 ? -.25 : 0) + fbm$1(x, y, 64, 64, 5, 3) * .3))),
@@ -3521,6 +3523,256 @@ PART_BLUEPRINTS.satan = {
 	head: DEMON.satanHead()
 };
 
+// ================= HELL FLESH DEMONS: damned humans fused with demons (husk, three-armed brute, crawler) =================
+DEMON.fleshTeeth = (n, w, y, z, len, lower) => {
+	const o = [];
+	for (let i = 0; i < n; i++) {
+		const x = (i / (n - 1) - .5) * w;
+		const zz = z + Math.abs(x) * .55;
+		o.push(spk("bone", [x, y, zz], [x * 1.04, y - len * (i % 2 ? .7 : 1), zz - .004], .012, 4));
+		if (lower) o.push(spk("bone", [x, lower, zz + .004], [x, lower + len * (i % 2 ? 1 : .7), zz], .011, 4));
+	}
+	return o;
+};
+DEMON.huskLeg = (s) => [
+	...hLeg(s, { m: "skin", j: "skin", f: "skin", c: "bone", t0: .105, t1: .078, s0: .075, s1: .052, toes: 3, toeLen: .1, heel: .04 }),
+	// tattered trouser leg, torn off at different heights
+	lmb("cloth", [0, .34, .0], [0, .1, -.03], .122, .102, { seg: 8 }),
+	flap("cloth", s * .07, .05, -.08, .07, .12, .2, s * .12),
+	flap("cloth", -s * .05, .03, .06, .06, .14, -.15, -s * .1),
+	bll("dark", [s * .02, -.12, -.06], .03, .045, .02, { seg: 6 }),
+	bll("bone", [0, .0, -.075], .04, .045, .03, { seg: 7 })
+];
+DEMON.huskArm = (s) => [
+	...hArm(s, { m: "skin", j: "skin", c: "bone", sh: .125, u0: .085, u1: .066, f0: .07, f1: .05, claws: 4, clawLen: .2 }),
+	// rag sleeve hanging in strips
+	lmb("cloth", [0, .32, 0], [0, .16, -.01], .112, .1, { seg: 7 }),
+	flap("cloth", s * .06, .12, -.04, .05, .12, .12, s * .2),
+	// bone spur pushing out of the elbow, open sore on the forearm
+	spk("bone", [0, -.02, .05], [s * .02, -.02, .16], .022, 4),
+	bll("dark", [s * .05, -.16, -.05], .025, .05, .02, { seg: 6 })
+];
+DEMON.huskTorso = () => {
+	const o = [
+		bll("skin", [0, .16, .01], .22, .21, .145, { seg: 11 }),
+		bll("skin", [-.23, .27, 0], .11, .095, .105, { seg: 9 }),
+		bll("skin", [.23, .27, 0], .11, .095, .105, { seg: 9 }),
+		lmb("skin", [0, .04, .01], [0, -.22, .01], .15, .14, { seg: 10 }),
+		// torn open belly wound
+		bll("dark", [.04, -.06, -.12], .08, .06, .04, { seg: 8 }),
+		bll("skin", [.02, -.08, -.115], .04, .035, .03, { seg: 6, rz: .4 }),
+		bll("skin", [.08, -.05, -.118], .03, .03, .025, { seg: 6 }),
+		bll("skin", [0, -.27, 0], .16, .09, .12, { seg: 9 }),
+		// what is left of a shirt: a collar and shreds across the back and one shoulder
+		p("cloth", "torus", .2, .2, .2, 0, .34, 0, Math.PI / 2, 0, 0, { seg: 10, tube: .026 }),
+		p("cloth", "box", .38, .34, .028, 0, .17, .145, -.05, 0, 0),
+		flap("cloth", -.16, .14, -.13, .14, .3, .05, .08),
+		flap("cloth", -.1, -.03, -.135, .08, .14, .1, -.2),
+		flap("cloth", .19, .2, -.12, .07, .14, .02, -.15),
+		// trousers held up by rope
+		p("cloth", "cyl", .34, .12, .26, 0, -.3, 0, 0, 0, 0, { seg: 9 }),
+		p("wood", "torus", .17, .17, .17, 0, -.25, 0, Math.PI / 2, 0, 0, { seg: 10, tube: .014 }),
+		flap("cloth", .1, -.42, -.12, .1, .14, .1, .1)
+	];
+	// ribs showing through the skin on the bare side
+	for (let i = 0; i < 4; i++) {
+		const y = .26 - i * .06;
+		o.push(...crv("bone", [[.03, y, -.15], [.12, y - .015, -.135], [.2, y - .04, -.06]], .016, .012, { seg: 5 }));
+	}
+	// demon spines sprouting down the back
+	for (let i = 0; i < 5; i++) o.push(spk("bone", [0, .3 - i * .08, .14], [0, .32 - i * .08, .22 + (i % 2) * .03], .024, 5));
+	return o;
+};
+DEMON.huskHead = () => {
+	const o = [
+		// bald lumpy skull, swollen on one side
+		bll("skin", [0, .075, .015], .125, .14, .145, { seg: 12 }),
+		bll("skin", [.06, .13, .03], .08, .07, .08, { seg: 9 }),
+		bll("skin", [-.07, .03, .06], .06, .07, .07, { seg: 8 }),
+		p("skin", "box", .22, .045, .07, 0, .12, -.11, .15, 0, 0),
+		// two sunken human eyes, plus a third splitting the forehead
+		bll("dark", [-.055, .065, -.118], .04, .035, .028, { seg: 7 }),
+		bll("dark", [.06, .06, -.118], .046, .04, .03, { seg: 7 }),
+		bll("eye", [-.055, .065, -.137], .02, .017, .013, { seg: 6 }),
+		bll("eye", [.06, .06, -.14], .024, .02, .014, { seg: 6 }),
+		bll("dark", [0, .16, -.13], .03, .04, .024, { seg: 7 }),
+		bll("eye", [0, .16, -.146], .018, .026, .012, { seg: 6 }),
+		bll("dark", [0, .015, -.135], .016, .02, .012, { seg: 5 }),
+		// stub horns breaking through the scalp
+		spk("bone", [-.08, .17, -.02], [-.12, .25, .0], .028, 5),
+		spk("bone", [.09, .18, .0], [.14, .24, .03], .022, 5),
+		// mouth torn wide, back to the ears
+		p("dark", "box", .2, .07, .12, 0, -.06, -.08),
+		p("skin", "box", .19, .045, .17, 0, -.12, -.05, .22, 0, 0),
+		lmb("dark", [-.1, -.05, -.08], [-.13, .0, -.03], .012, .008, { seg: 4 }),
+		lmb("dark", [.1, -.05, -.08], [.13, .0, -.03], .012, .008, { seg: 4 }),
+		lmb("skin", [0, -.12, .04], [0, -.21, .05], .055, .06, { seg: 7 }),
+		...DEMON.fleshTeeth(7, .17, -.03, -.135, .04, -.105)
+	];
+	return o;
+};
+PART_BLUEPRINTS.husk = {
+	legL: DEMON.huskLeg(-1),
+	legR: DEMON.huskLeg(1),
+	torso: DEMON.huskTorso(),
+	armL: DEMON.huskArm(-1),
+	armR: DEMON.huskArm(1),
+	head: DEMON.huskHead()
+};
+// ---- BRUTE: swollen, stitched-together hulk with a third arm and a meat cleaver ----
+DEMON.bruteLeg = (s) => [
+	...hLeg(s, { m: "skin", j: "skin", f: "skin", c: "bone", t0: .135, t1: .1, s0: .095, s1: .066, toes: 3, toeLen: .1, heel: .05 }),
+	lmb("cloth", [0, .34, .0], [0, .14, -.02], .15, .13, { seg: 8 }),
+	flap("cloth", s * .08, .1, -.1, .08, .12, .2, s * .1),
+	// stitched seam down the thigh
+	...[.24, .18, .12, .06].map((y) => p("dark", "box", .05, .008, .01, 0, y, -.13, 0, 0, .4))
+];
+DEMON.bruteArm = (s) => {
+	const o = [
+		...hArm(s, { m: "skin", j: "skin", c: "bone", sh: .17, u0: .12, u1: .09, f0: .1, f1: .068, claws: 3, clawLen: .14 }),
+		// stitched-on shoulder of a different skin tone
+		bll("dark", [-s * .02, .33, 0], .1, .03, .1, { seg: 8 }),
+		...[-.08, -.03, .02, .07].map((z) => p("bone", "box", .008, .03, .008, -s * .02, .345, z)),
+		bll("cloth", [-s * .02, .3, 0], .16, .1, .15, { seg: 8 })
+	];
+	if (s > 0) o.push(
+		// meat cleaver gripped in the right hand
+		p("wood", "cyl", .04, .2, .04, 0, -.44, -.08, Math.PI / 2, 0, 0, { seg: 6 }),
+		p("metal", "box", .03, .24, .3, 0, -.56, -.22),
+		p("dark", "box", .032, .06, .3, 0, -.45, -.22),
+		bll("dark", [0, -.62, -.26], .02, .04, .05, { seg: 5 })
+	);
+	return o;
+};
+DEMON.bruteTorso = () => {
+	const o = [
+		bll("skin", [0, .14, .01], .3, .26, .2, { seg: 12 }),
+		bll("skin", [-.28, .26, 0], .15, .13, .14, { seg: 9 }),
+		bll("skin", [.28, .26, 0], .15, .13, .14, { seg: 9 }),
+		bll("skin", [0, .3, .1], .26, .12, .14, { seg: 10 }),
+		lmb("skin", [0, .02, .01], [0, -.22, .01], .24, .22, { seg: 11, ez: .85 }),
+		bll("skin", [0, -.08, -.1], .2, .15, .12, { seg: 10 }),
+		bll("skin", [0, -.28, 0], .22, .1, .16, { seg: 10 }),
+		// stained leather apron
+		p("cloth", "box", .36, .5, .03, 0, -.12, -.215, .1, 0, 0),
+		p("wood", "torus", .25, .25, .25, 0, -.2, 0, Math.PI / 2, 0, 0, { seg: 12, tube: .02 }),
+		lmb("wood", [-.16, .2, -.17], [-.24, .36, -.02], .012, .012, { seg: 4 }),
+		lmb("wood", [.16, .2, -.17], [.24, .36, -.02], .012, .012, { seg: 4 }),
+		bll("dark", [-.08, -.18, -.235], .06, .05, .01, { seg: 6 }),
+		p("cloth", "cyl", .44, .14, .32, 0, -.32, 0, 0, 0, 0, { seg: 10 }),
+		// THIRD ARM: a smaller arm grown out of the right side of the ribs
+		bll("skin", [.27, .06, -.02], .09, .08, .08, { seg: 8 }),
+		lmb("skin", [.27, .06, -.02], [.38, -.12, -.1], .07, .055, { seg: 9 }),
+		bll("skin", [.38, -.12, -.1], .057, .057, .057, { seg: 7 }),
+		lmb("skin", [.38, -.12, -.1], [.35, -.34, -.2], .055, .04, { seg: 8 }),
+		bll("skin", [.35, -.37, -.21], .045, .05, .035, { seg: 7 }),
+		spk("bone", [.33, -.39, -.22], [.31, -.5, -.26], .014, 4),
+		spk("bone", [.35, -.4, -.22], [.35, -.51, -.27], .014, 4),
+		spk("bone", [.37, -.39, -.22], [.4, -.5, -.26], .014, 4),
+		spk("bone", [.39, -.12, -.06], [.42, -.1, .02], .02, 4),
+		// stitches where the third arm was sewn in
+		...[0, 1, 2, 3, 4].map((i) => p("dark", "box", .05, .008, .01, .22 + i * .015, .14 - i * .04, -.11, 0, 0, .9))
+	];
+	// long stitched scar across the chest
+	for (let i = 0; i < 7; i++) o.push(p("dark", "box", .008, .05, .01, -.2 + i * .06, .24 - i * .025, -.19 + Math.abs(i - 3) * .006));
+	o.push(lmb("dark", [-.21, .25, -.188], [.17, .09, -.188], .006, .006, { seg: 4 }));
+	// demon hump of spines
+	for (let i = 0; i < 4; i++) o.push(spk("bone", [(i - 1.5) * .07, .34, .2], [(i - 1.5) * .09, .46, .28], .03, 5));
+	return o;
+};
+DEMON.bruteHead = () => [
+	bll("skin", [0, .07, .0], .135, .13, .14, { seg: 12 }),
+	p("skin", "box", .25, .05, .08, 0, .1, -.11, .2, 0, 0),
+	bll("dark", [-.06, .055, -.118], .036, .03, .025, { seg: 7 }),
+	bll("dark", [.06, .055, -.118], .036, .03, .025, { seg: 7 }),
+	bll("eye", [-.06, .055, -.135], .017, .014, .012, { seg: 6 }),
+	bll("eye", [.06, .055, -.135], .017, .014, .012, { seg: 6 }),
+	bll("skin", [0, .01, -.14], .03, .03, .03, { seg: 6 }),
+	// huge underbite jaw with tusks
+	p("skin", "box", .24, .09, .2, 0, -.08, -.05, -.08, 0, 0),
+	p("dark", "box", .17, .025, .02, 0, -.04, -.148),
+	spk("bone", [-.08, -.05, -.14], [-.1, .04, -.15], .022, 5),
+	spk("bone", [.08, -.05, -.14], [.1, .04, -.15], .022, 5),
+	...DEMON.fleshTeeth(5, .12, -.035, -.145, .025, -.05),
+	// curved ram horns
+	...crv("bone", [[-.1, .14, -.02], [-.18, .2, .02], [-.22, .16, .1], [-.2, .06, .1]], .034, .012, { seg: 6, tip: true }),
+	...crv("bone", [[.1, .14, -.02], [.18, .2, .02], [.22, .16, .1], [.2, .06, .1]], .034, .012, { seg: 6, tip: true }),
+	// stitched seam across the scalp
+	lmb("dark", [-.11, .16, -.04], [.11, .17, .03], .006, .006, { seg: 4 }),
+	...[-.08, -.03, .02, .07].map((x) => p("dark", "box", .008, .03, .01, x, .175, -.02 + x * .3))
+];
+PART_BLUEPRINTS.brute = {
+	legL: DEMON.bruteLeg(-1),
+	legR: DEMON.bruteLeg(1),
+	torso: DEMON.bruteTorso(),
+	armL: DEMON.bruteArm(-1),
+	armR: DEMON.bruteArm(1),
+	head: DEMON.bruteHead()
+};
+// ---- CRAWLER: an emaciated human running on all fours, spine split open, jaw stretched long ----
+DEMON.crawlerLeg = (s) => [
+	...hLeg(s, { m: "skin", j: "bone", f: "skin", c: "bone", t0: .09, t1: .066, s0: .066, s1: .044, toes: 4, toeLen: .14, heel: .1 }),
+	flap("cloth", s * .06, .22, -.09, .1, .16, .15, s * .1),
+	lmb("cloth", [0, .34, 0], [0, .22, -.01], .108, .1, { seg: 7 })
+];
+DEMON.crawlerArm = (s) => [
+	...hArm(s, { m: "skin", j: "bone", c: "bone", sh: .11, u0: .075, u1: .056, f0: .06, f1: .045, claws: 4, clawLen: .24 }),
+	spk("bone", [0, -.02, .04], [s * .02, .0, .15], .02, 4),
+	bll("dark", [-s * .04, .08, -.06], .025, .05, .02, { seg: 6 })
+];
+DEMON.crawlerTorso = () => {
+	const o = [
+		bll("skin", [0, .16, .01], .19, .2, .13, { seg: 11 }),
+		bll("skin", [-.21, .27, 0], .1, .09, .1, { seg: 9 }),
+		bll("skin", [.21, .27, 0], .1, .09, .1, { seg: 9 }),
+		lmb("skin", [0, .04, .01], [0, -.22, .02], .11, .105, { seg: 9 }),
+		bll("dark", [0, -.04, -.07], .08, .07, .04, { seg: 8 }),
+		bll("skin", [0, -.27, 0], .14, .08, .11, { seg: 9 }),
+		// a few rags still clinging on
+		flap("cloth", .08, .14, -.12, .14, .22, .05, -.1),
+		flap("cloth", -.12, -.05, .12, .1, .2, -.1, .15),
+		p("cloth", "cyl", .3, .07, .23, 0, -.31, 0, 0, 0, 0, { seg: 8 })
+	];
+	for (let i = 0; i < 5; i++) {
+		const y = .27 - i * .06;
+		for (const s of [-1, 1]) o.push(...crv("bone", [[s * .02, y, -.13], [s * .11, y - .015, -.12], [s * .18, y - .04, -.05]], .016, .012, { seg: 5 }));
+	}
+	// spine split open: a long ridge of exposed vertebrae and spikes
+	o.push(bll("dark", [0, .04, .13], .05, .3, .03, { seg: 8 }));
+	for (let i = 0; i < 9; i++) {
+		const y = .34 - i * .075;
+		o.push(bll("bone", [0, y, .14], .034, .03, .032, { seg: 6 }));
+		o.push(spk("bone", [0, y, .16], [0, y + .03, .25 + (i % 3 === 1 ? .06 : 0)], .02, 5));
+	}
+	return o;
+};
+DEMON.crawlerHead = () => [
+	bll("skin", [0, .08, .03], .12, .13, .14, { seg: 12 }),
+	// stretched snout-like jaw full of needle teeth
+	lmb("skin", [0, .04, -.06], [0, .02, -.26], .09, .065, { seg: 9, ex: 1.15 }),
+	p("dark", "box", .12, .05, .2, 0, -.02, -.17),
+	lmb("skin", [0, -.05, -.02], [0, -.07, -.26], .07, .05, { seg: 8, ex: 1.15 }),
+	...DEMON.fleshTeeth(9, .12, .0, -.24, .035, -.05),
+	...[-.06, -.13, -.2].flatMap((z) => [-1, 1].map((s) => spk("bone", [s * .05, .0, z], [s * .055, -.04, z], .011, 4))),
+	// long tongue lolling out
+	...crv("dark", [[0, -.04, -.22], [0, -.08, -.3], [.02, -.16, -.33], [.03, -.24, -.3]], .022, .012, { seg: 5 }),
+	// sunken human eyes high on the skull
+	bll("dark", [-.05, .1, -.1], .035, .03, .025, { seg: 7 }),
+	bll("dark", [.05, .1, -.1], .035, .03, .025, { seg: 7 }),
+	bll("eye", [-.05, .1, -.118], .017, .014, .012, { seg: 6 }),
+	bll("eye", [.05, .1, -.118], .017, .014, .012, { seg: 6 }),
+	// matted strands of hair
+	...[[-.08, .05], [-.03, .1], [.04, .1], [.09, .04]].flatMap(([x, z]) => crv("dark", [[x, .18, z], [x * 1.3, .1, z + .08], [x * 1.4, -.02, z + .1]], .011, .005, { seg: 4 }))
+];
+PART_BLUEPRINTS.crawler = {
+	legL: DEMON.crawlerLeg(-1),
+	legR: DEMON.crawlerLeg(1),
+	torso: DEMON.crawlerTorso(),
+	armL: DEMON.crawlerArm(-1),
+	armR: DEMON.crawlerArm(1),
+	head: DEMON.crawlerHead()
+};
+
 // ================= ANGEL: tall winged warrior in a flowing white robe, golden breastplate, halo, golden sword =================
 DEMON.angelLeg = (s) => [
 	...hLeg(s, { m: "skin", j: "skin", f: "skin", c: "skin", t0: .085, t1: .066, s0: .064, s1: .046, toes: 4, toeLen: .07, heel: .07, kneeSpike: 0 }),
@@ -3924,6 +4176,9 @@ var SLOT_TEXTURES = {
 	wolf: { skin: "wolf_fur", cloth: "wolf_dark", bone: "bone", dark: "wolf_dark", eye: "eye_crimson", metal: "iron", wood: "wood" },
 	owl: { skin: "owl_feather", cloth: "owl_belly", bone: "bone", dark: "knight_dark", eye: "eye_yellow", metal: "iron", wood: "wood" },
 	sasquatch: { skin: "sasq_fur", cloth: "sasq_fur", bone: "bone", dark: "wolf_dark", eye: "eye_orange", metal: "iron", wood: "wood" },
+	husk: { skin: "husk_skin", cloth: "rag_cloth", bone: "bone", dark: "fiend_dark", eye: "eye_crimson", metal: "iron", wood: "wood" },
+	brute: { skin: "husk_skin", cloth: "rag_cloth", bone: "bone", dark: "fiend_dark", eye: "eye_crimson", metal: "iron", wood: "wood" },
+	crawler: { skin: "husk_skin", cloth: "rag_cloth", bone: "bone", dark: "fiend_dark", eye: "eye_crimson", metal: "iron", wood: "wood" },
 	satan: { skin: "satan_skin", cloth: "satan_fur", bone: "satan_horn", dark: "satan_wing", eye: "eye_orange", metal: "iron", wood: "satan_horn" },
 	angel: { skin: "angel_skin", cloth: "angel_robe", bone: "angel_hair", dark: "knight_dark", eye: "eye_blue", metal: "gold_metal", wood: "angel_feather" },
 	cherub: { skin: "cherub_skin", cloth: "angel_robe", bone: "angel_hair", dark: "knight_dark", eye: "eye_blue", metal: "gold_metal", wood: "angel_feather" },
@@ -4782,6 +5037,10 @@ var EnemyView = class {
 			tx: -.24,
 			hx: .22,
 			a: .45
+		} : type === "crawler" ? {
+			tx: -1.2,
+			hx: 1,
+			a: 1.25
 		} : type === "wolf" ? {
 			tx: -.62,
 			hx: .5,
@@ -10373,6 +10632,9 @@ var GREY_ENEMY_COLORS = {
 	angel: 0xeeeef6,
 	satan: 0x8c1c14,
 	cherub: 0xf4c4ac,
+	husk: 0xc89a84,
+	brute: 0xb07c68,
+	crawler: 0xd0a08a,
 	archer: 0xb03a3a
 };
 var GreyEnemyView = class {

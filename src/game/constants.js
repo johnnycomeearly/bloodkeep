@@ -1431,6 +1431,18 @@ var ENEMY_SCALE = {
 		scale: 3.1,
 		bulk: 1.3
 	},
+	husk: {
+		scale: 1,
+		bulk: .9
+	},
+	brute: {
+		scale: 1.24,
+		bulk: 1.16
+	},
+	crawler: {
+		scale: .96,
+		bulk: .88
+	},
 	cherub: {
 		scale: .62,
 		bulk: 1.28
@@ -1553,6 +1565,30 @@ var ENEMY_DEFS = {
 		hp: { head: 24, torso: 52, arm: 20, leg: 22 },
 		gibAt: 38
 	},
+	husk: {
+		name: "Flesh Husk",
+		speed: 5.2,
+		crawlSpeed: 2.2,
+		radius: .45,
+		hp: { head: 26, torso: 54, arm: 20, leg: 22 },
+		gibAt: 40
+	},
+	brute: {
+		name: "Three-Armed Brute",
+		speed: 4.6,
+		crawlSpeed: 1.8,
+		radius: .58,
+		hp: { head: 40, torso: 110, arm: 34, leg: 38 },
+		gibAt: 70
+	},
+	crawler: {
+		name: "Crawler",
+		speed: 7.4,
+		crawlSpeed: 3,
+		radius: .5,
+		hp: { head: 22, torso: 46, arm: 18, leg: 18 },
+		gibAt: 36
+	},
 	satan: {
 		name: "Satan",
 		speed: 3.8,
@@ -1621,7 +1657,10 @@ var PAIN_THRESHOLD = {
 	sasquatch: 48,
 	angel: 22,
 	cherub: 12,
-	satan: 0
+	satan: 0,
+	husk: 14,
+	brute: 26,
+	crawler: 15
 };
 var EXEC_CFG = {
 	stomp: {

@@ -608,9 +608,12 @@ var TACTIC_WEIGHTS = {
 	stalker: { flank: 4, cover: 2 },
 	juggernaut: { lurk: 4, flank: 2 },
 	wolf: { flank: 4, lurk: 2, cover: 1 },
-	sasquatch: { lurk: 3, flank: 2 }
+	sasquatch: { lurk: 3, flank: 2 },
+	husk: { flank: 3, lurk: 2, cover: 1 },
+	brute: { lurk: 3, flank: 2 },
+	crawler: { flank: 4, lurk: 2 }
 };
-var TACTIC_MIN_DIST = { ghoul: 3.5, knight: 4, fiend: 5, stalker: 4, warlock: 4, juggernaut: 5, wolf: 4, sasquatch: 5 };
+var TACTIC_MIN_DIST = { husk: 3.5, brute: 4.5, crawler: 4, ghoul: 3.5, knight: 4, fiend: 5, stalker: 4, warlock: 4, juggernaut: 5, wolf: 4, sasquatch: 5 };
 /** A spot near the player that the player cannot currently see (behind a pillar or wall) and that is closer than we are. */
 function findHidePoint(e, ctx) {
 	const p = ctx.player;
@@ -2507,6 +2510,11 @@ ENEMY_AIS.sasquatch = {
 	}
 };
 
+// ===== hell =====
+// Flesh husk + three-armed brute: shamble, lunge and claw like the ghoul. Crawler: runs on all fours, pounces and bites like the wolf.
+ENEMY_AIS.husk = ENEMY_AIS.ghoul;
+ENEMY_AIS.brute = ENEMY_AIS.ghoul;
+ENEMY_AIS.crawler = ENEMY_AIS.wolf;
 // ===== the Golden Clouds =====
 // Angel: flies, circles and swoops down on the player like the gargoyle (its sword strike is the swoop).
 ENEMY_AIS.angel = ENEMY_AIS.gargoyle;

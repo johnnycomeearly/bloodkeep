@@ -25,7 +25,10 @@ var ENEMY_VOICE_TUNING = {
 	sasquatch: { rate: .9, vol: .9 },
 	angel: { rate: .95, vol: .8 },
 	cherub: { rate: 1.1, vol: .72 },
-	satan: { rate: .72, vol: 1, lowpass: 2600 }
+	satan: { rate: .72, vol: 1, lowpass: 2600 },
+	husk: { rate: .96, vol: .8 },
+	brute: { rate: .8, vol: .9 },
+	crawler: { rate: 1.08, vol: .8 }
 };
 var ENEMY_VOICES = {};
 for (const key of Object.keys(VOICE_URLS)) {

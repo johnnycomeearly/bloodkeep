@@ -952,7 +952,7 @@ function generateHeaven(rng) {
 // Lava = pit regions (`lava` pits: fall in and you burn, like the castle's blood pits).
 // =====================================================================================
 // enemy types used in hell
-var HELL_FOES = { husk: "ghoul", crawler: "wolf", brute: "ghoul" };
+var HELL_FOES = { husk: "husk", crawler: "crawler", brute: "brute" };
 function generateHell(rng) {
 	const cs = 4.5;
 	const g = {
