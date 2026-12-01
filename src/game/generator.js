@@ -1002,5 +1002,8 @@ function generateHell(rng) {
 	for (let i = 0; i < 3; i++) sp(HELL_FOES.husk, rng.range(166, 202), rng.range(94, 118), 0);
 	g.exitRoom = { region: g.regions.find((r) => r.id === "flesh_gate") };
 	g.arena = { x: 41 * cs, z: 9 * cs, y: 0 };
+	// Satan himself waits at the far (north) end of his pit, facing the flesh door
+	sp("satan", 41.5 * cs, 7 * cs, 0);
+	g.spawns[g.spawns.length - 1].yaw = Math.PI;
 	return g;
 }

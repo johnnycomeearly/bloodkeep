@@ -338,6 +338,8 @@ var GameWorld = class {
 			this.bus.emit("enemy:spawn", enemy);
 		}
 		this.totalEnemies = this.enemies.length;
+		this.boss = this.enemies.find((e) => e.type === "satan") || null;
+		this.winT = null;
 		this.sword.t = -1;
 		this.sword.cool = 0;
 		this.explored.fill(0);
@@ -510,6 +512,7 @@ var GameWorld = class {
 		const th = this.level.subs && this.level.subs[4] && this.level.subs[4].throne;
 		if (!this.cutscene && !this.draggedToHell && this.state === "playing" && this.player.alive && this.levelIndex === 4 && th && Math.hypot(this.player.x - th.x, this.player.z - th.z) < 11) this._startHellDrag(th);
 		if (this.cutscene) this._updateCutscene(simDt);
+		this._updateWin(simDt);
 		this._markExplored();
 		this.aimFriction = this._calcAimFriction();
 		this._updateSword(simDt, !!input.sword);
@@ -1052,6 +1055,17 @@ var GameWorld = class {
 					bestEnemy.hurtFlash = .2;
 					this.bus.emit("player:hitconfirm", { critical: true });
 					this.slowMoEnemy = null;
+					h.phase = "retracting";
+					return;
+				}
+				if (bestEnemy.type === "satan") {
+					// the hook can't drag Satan anywhere: it tears into him and comes straight back
+					bestEnemy.parts.torso.hp -= HARPOON_CFG.unawareDmg * 2;
+					bestEnemy.flinch = .25;
+					bestEnemy.hurtFlash = .2;
+					this.particles.blood(bestHit.px, bestHit.py, bestHit.pz, -h.dx * .5, .45, -h.dz * .5, 14, 4.2, 1.6);
+					this.bus.emit("player:hitconfirm", { critical: true });
+					if (bestEnemy.parts.torso.hp <= 0) this.killEnemy(bestEnemy, "harpoon", { x: h.dx, y: 0, z: h.dz });
 					h.phase = "retracting";
 					return;
 				}
@@ -2055,6 +2069,7 @@ var GameWorld = class {
 			enemy,
 			cause
 		});
+		if (enemy.type === "satan" && !enemy.cutscene) this._bossDefeated(enemy);
 	}
 	gibEnemy(enemy, dir) {
 		if (enemy.gibbed) return;
@@ -2124,6 +2139,7 @@ var GameWorld = class {
 			enemy,
 			cause: "gib"
 		});
+		if (wasAlive && enemy.type === "satan" && !enemy.cutscene) this._bossDefeated(enemy);
 	}
 	_updateCorpse(enemy, dt) {
 		enemy.deathT += dt;
@@ -2178,6 +2194,28 @@ var GameWorld = class {
 	}
 	spawnShockwave(x, y, z, maxRadius, speed, dmg, owner, color = "crimson") {
 		return this.projectiles.spawnShockwave(x, y, z, maxRadius, speed, dmg, owner, color);
+	}
+	/** Satan is dead: let him fall, then the game is won. */
+	_bossDefeated(enemy) {
+		if (this.winT != null) return;
+		this.winT = 3.2;
+		this.bus.emit("enemy:roar", enemy);
+		this.bus.emit("boss:dead", enemy);
+		this.addHitstop(.12);
+	}
+	_updateWin(dt) {
+		if (this.winT == null || this.state !== "playing") return;
+		const b = this.boss;
+		if (b && Math.random() < dt * 9) this.particles.sparks(b.x + (Math.random() - .5) * 5, b.y + Math.random() * 3, b.z + (Math.random() - .5) * 5, 0, 1, 0, 10);
+		this.winT -= dt;
+		if (this.winT > 0 || !this.player.alive) return;
+		this.winT = null;
+		this.state = "won";
+		this.bus.emit("game:won", {
+			kills: this.player.kills,
+			total: this.totalEnemies,
+			time: this.time
+		});
 	}
 	/** Story scene: a huge Satan rises out of the throne room floor, seizes the player and drags them down to hell. */
 	_startHellDrag(th) {

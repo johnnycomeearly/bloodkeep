@@ -2542,4 +2542,158 @@ ENEMY_AIS.cherub = {
 		ctx.world.spawnProjectile("arrow", e.x, by, e.z, dx / d * CHERUB_ARROW_SPEED, dy / d * CHERUB_ARROW_SPEED, dz / d * CHERUB_ARROW_SPEED, 7, e);
 	}
 };
+// ===== SATAN: the final boss in his pit =====
+// Waits on his side of the pit until the player comes in, then roars and stalks them. Three attacks, picked by distance:
+// claw swipe (close), stomp (ground shockwave), and a fan of homing fireballs (far). Under half health he gets angrier:
+// shorter waits, more fireballs, and a ring of fire after each stomp. He is never stunned or pulled by the harpoon.
+var SATAN_REACH = 7;
+ENEMY_AIS.satan = {
+	base: "dormant",
+	init(e, ctx) {
+		e.cool = 1.5;
+		e.fireCool = 3;
+		e.stagger = 0;
+		setState(e, "dormant");
+	},
+	update(e, ctx, dt) {
+		updateSenses(e, ctx, dt);
+		e.stateT += dt;
+		e.cool = (e.cool ?? 0) - dt;
+		e.fireCool = (e.fireCool ?? 0) - dt;
+		// bullets and hooks make him flinch, never stop him
+		e.stagger = 0;
+		e.stunned = false;
+		e.harpooned = false;
+		const player = ctx.player;
+		const torso = e.parts.torso;
+		const rage = torso.hp < torso.max * .5;
+		const dx = player.x - e.x, dz = player.z - e.z;
+		const dist = Math.hypot(dx, dz);
+		const toward = yawToward(dx, dz);
+		const begin = (kind, state) => {
+			e.attackKind = kind;
+			e.attackT = 0;
+			e.hit = false;
+			ctx.bus.emit("enemy:attack", { enemy: e, kind });
+			setState(e, state);
+		};
+		switch (e.state) {
+			case "dormant":
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				const inPit = !!ctx.level.regionAt(player.x, player.z)?.arena;
+				if (player.alive && (inPit || dist < 34) && Math.abs(player.y - e.y) < 8 && ctx.physics.hasLOS(e.x, e.y + 6, e.z, player.x, player.eyeY, player.z)) {
+					e.alert = true;
+					e.attackKind = "roar";
+					e.attackT = 0;
+					ctx.bus.emit("enemy:roar", e);
+					ctx.bus.emit("boss:awake", e);
+					setState(e, "roar");
+				}
+				return;
+			case "roar":
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				turnToward(e, toward, 2, dt);
+				e.attackT = Math.min(1, e.stateT / 2.2);
+				if (e.attackT >= 1) {
+					e.attackKind = null;
+					e.cool = .6;
+					setState(e, "stalk");
+				}
+				return;
+			case "stalk": {
+				e.attackKind = null;
+				if (!player.alive) {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt);
+					return;
+				}
+				const reachable = Math.abs(player.y - e.y) < 4.5;
+				if (e.cool <= 0) {
+					if (dist < SATAN_REACH && reachable && countArms(e) > 0) return begin("swipe", "swipe");
+					if (dist < 12 && reachable && countLegs(e) > 0) return begin("slam", "stomp");
+					if (e.fireCool <= 0 && dist > 9 && e.seesPlayer) return begin("cast", "fire");
+				}
+				if (e.fireCool <= 0 && e.cool <= 0 && e.seesPlayer && !reachable) return begin("cast", "fire");
+				moveToward(e, ctx, player.x, player.z, enemySpeed(e) * (rage ? 1.25 : 1), dt, { stopDist: 4.2, turnRate: 2.4 });
+				return;
+			}
+			case "swipe": {
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				e.attackT = Math.min(1, e.stateT / (rage ? .95 : 1.15));
+				if (e.attackT < .4) turnToward(e, toward, 3, dt);
+				if (!e.hit && e.attackT >= .5) {
+					e.hit = true;
+					const f = forwardXZ(e.yaw);
+					const facing = dist > .01 ? (dx * f[0] + dz * f[1]) / dist : 1;
+					if (player.alive && dist < SATAN_REACH + .6 && facing > .2 && Math.abs(player.y - e.y) < 4.5) ctx.world.hurtPlayer(rage ? 30 : 24, e.x, e.z, 12, e, "heavy");
+					ctx.bus.emit("enemy:crash", e);
+				}
+				if (e.attackT >= 1) {
+					e.attackKind = null;
+					e.cool = rage ? ctx.rng.range(.5, 1.1) : ctx.rng.range(1, 1.8);
+					setState(e, "stalk");
+				}
+				return;
+			}
+			case "stomp": {
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				e.attackT = Math.min(1, e.stateT / 1.6);
+				if (e.attackT < .45) turnToward(e, toward, 2.6, dt);
+				if (!e.hit && e.attackT >= .68) {
+					e.hit = true;
+					const f = forwardXZ(e.yaw);
+					const ix = e.x + f[0] * 3, iz = e.z + f[1] * 3;
+					if (player.alive && Math.hypot(player.x - ix, player.z - iz) < 4 && Math.abs(player.y - e.y) < 3) ctx.world.hurtPlayer(34, ix, iz, 14, e, "heavy");
+					ctx.world.spawnShockwave(ix, e.y + .08, iz, 18, 12, 20, e, "crimson");
+					ctx.bus.emit("enemy:crash", e);
+					ctx.bus.emit("cutscene:fire", { x: ix, y: e.y, z: iz });
+					if (rage) for (let k = 0; k < 10; k++) {
+						const a = k / 10 * Math.PI * 2;
+						ctx.world.spawnProjectile("fireorb", ix + Math.cos(a) * 1.2, e.y + 1.1, iz + Math.sin(a) * 1.2, Math.cos(a) * 10, 0, Math.sin(a) * 10, 10, e, 0);
+					}
+				}
+				if (e.attackT >= 1) {
+					e.attackKind = null;
+					e.cool = rage ? ctx.rng.range(.7, 1.3) : ctx.rng.range(1.4, 2.4);
+					setState(e, "stalk");
+				}
+				return;
+			}
+			case "fire": {
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				e.attackT = Math.min(1, e.stateT / 1.4);
+				turnToward(e, toward, 3, dt);
+				if (!e.hit && e.attackT >= .48) {
+					e.hit = true;
+					const sc = ENEMY_SCALE.satan.scale;
+					const f = forwardXZ(e.yaw);
+					const hx = e.x + f[0] * 1.6, hz = e.z + f[1] * 1.6, hy = e.y + 1.75 * sc;
+					const n = rage ? 5 : 3;
+					for (let k = 0; k < n; k++) {
+						const yaw = e.yaw + (k - (n - 1) / 2) * .2;
+						const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+						const flat = Math.hypot(player.x - hx, player.z - hz) || 1;
+						const vy = (player.eyeY - .4 - hy) / flat;
+						const sp = 14, norm = Math.hypot(1, vy);
+						ctx.world.spawnProjectile("fireorb", hx, hy, hz, fx / norm * sp, vy / norm * sp, fz / norm * sp, 14, e);
+					}
+				}
+				if (e.attackT >= 1) {
+					e.attackKind = null;
+					e.cool = rage ? .6 : 1.2;
+					e.fireCool = rage ? ctx.rng.range(2.5, 4) : ctx.rng.range(4.5, 6.5);
+					setState(e, "stalk");
+				}
+				return;
+			}
+			default:
+				setState(e, "dormant");
+		}
+	}
+};
 export { ledgeGuard, runEnemyAI, gargoyleFly, angleDiff, yawToward, forwardXZ, turnToward, setState, updateSenses, enemyBlockerAt, resolveEnemyOverlap, stepEnemyBody, dampVelocity, moveInDir, moveToward, pickPatrolPoint, scanLook, updateCrawlPitch, handleStagger, heightClose, GhoulAI, KNIGHT_MIN_RANGE, KNIGHT_MAX_RANGE, KNIGHT_AIM_TIME, KNIGHT_RELOAD, KNIGHT_SWORD_REACH, canShootCrossbow, KnightAI, FIEND_CHARGE_SPEED, FIEND_CHARGE_DUR, FIEND_ROAR_DUR, FIEND_STUN_DUR, FIEND_SWIPE_REACH, ENEMY_AIS };

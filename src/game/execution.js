@@ -72,7 +72,7 @@ var ExecutionSystem = class {
 		let best = null;
 		let bestD = Infinity;
 		for (const enemy of world.enemies) {
-			if (!enemy.alive || enemy.gibbed || (enemy.leapY || 0) > 1.2) continue;
+			if (!enemy.alive || enemy.gibbed || (enemy.leapY || 0) > 1.2 || enemy.type === "satan") continue;
 			if (Math.abs(enemy.y - player.y) > 1.65) continue;
 			const dx = enemy.x - player.x;
 			const dz = enemy.z - player.z;

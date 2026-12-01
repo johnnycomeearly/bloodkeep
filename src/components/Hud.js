@@ -18,6 +18,8 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 	const msgRef = (0, import_react.useRef)(null);
 	const chamberRef = (0, import_react.useRef)(null);
 	const killsRef = (0, import_react.useRef)(null);
+	const bossRef = (0, import_react.useRef)(null);
+	const bossFillRef = (0, import_react.useRef)(null);
 	const mapRef = (0, import_react.useRef)(null);
 	const hpValRef = (0, import_react.useRef)(null);
 	const harpoonValRef = (0, import_react.useRef)(null);
@@ -185,6 +187,11 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			st.lastTotal = world.totalEnemies;
 			if (killsRef.current) killsRef.current.textContent = `${p.kills} / ${world.totalEnemies}`;
 		}
+		// Satan's health bar, shown only while the boss fight is on
+		const boss = world.boss;
+		const bossOn = !!(boss && boss.alive && boss.state !== "dormant");
+		if (bossRef.current) bossRef.current.style.opacity = bossOn ? "1" : "0";
+		if (bossOn && bossFillRef.current) bossFillRef.current.style.width = `${(Math.max(0, boss.parts.torso.hp / boss.parts.torso.max) * 100).toFixed(1)}%`;
 		const region = world.level.regionAt(p.x, p.z);
 		const chamberName = region?.name ? region.name.toUpperCase() : st.lastChamber || "CASTLE DRAWBRIDGE";
 		if (chamberName !== st.lastChamber) {
@@ -406,6 +413,22 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 					strokeWidth: "2.2",
 					strokeLinecap: "square"
 				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				ref: bossRef,
+				className: "fixed pointer-events-none",
+				style: { top: "44px", left: "50%", transform: "translateX(-50%)", width: "min(520px, 70vw)", opacity: 0, transition: "opacity .8s ease", textAlign: "center" },
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "font-display font-bold",
+					style: { color: "#e0482e", letterSpacing: ".4em", fontSize: "13px", textShadow: "0 2px 4px #000", marginBottom: "4px" },
+					children: "SATAN"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					style: { height: "9px", background: "rgba(18,8,6,.85)", border: "1px solid #5a1d14", boxShadow: "0 2px 6px rgba(0,0,0,.8)" },
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						ref: bossFillRef,
+						style: { height: "100%", width: "100%", background: "linear-gradient(#e8562c, #8e1a10)", transition: "width .25s ease" }
+					})
+				})]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "fixed top-4 left-4 sm:top-5 sm:left-6 flex items-center gap-2",
