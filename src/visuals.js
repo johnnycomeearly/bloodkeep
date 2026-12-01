@@ -2090,11 +2090,11 @@ var StalactiteView = class {
 
 // ===== the Demon Forest: a very low, thin layer of drifting ground mist =====
 /**
- * Stacked see-through sheets hugging the forest floor (lowest ~0.9 m). Each sheet's mist comes from slowly drifting
+ * Stacked see-through sheets hugging the forest floor (lowest ~1.1 m). Each sheet's mist comes from slowly drifting
  * world-space noise and thins out going up, so together they read as a soft volume of fog. Fades out toward the
  * tree lines and in the distance. Visual only (no effect on gameplay, sight or the global fog setting).
  */
-const FOREST_MIST_LAYERS = [.06, .2, .36, .54, .74];
+const FOREST_MIST_LAYERS = [.08, .27, .48, .72, 1];
 const FOREST_MIST_VERT = `
 attribute float aLayer;
 attribute float aEdge;
@@ -12531,10 +12531,11 @@ var GameRenderer = class {
 			fog.density = Math.max(fog.density, .0055 * this.dayBlend);
 		}
 		// the forest is a touch brighter than the castle (more exposure, lighter mist)
+		// castle and tower always share the same exposure (Johnny: keep them equally bright)
 		// overall brightness: base exposure raised for the whole game, times the BRIGHTNESS setting
 		// hell is lit only by fire and lava: open the exposure up there so the rock still reads
 		const hellLift = world.levelIndex === 5 ? 1.55 : 1;
-		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : world.level.index === 1 ? 1.3 : 1.45) * BASE_BRIGHTNESS * hellLift * (1 - .5 * (this.dayBlend || 0)) + world.slowMoStrength * .08) * this.brightness;
+		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : world.level.index === 1 || world.level.index === 3 ? 1.3 : 1.45) * BASE_BRIGHTNESS * hellLift * (1 - .5 * (this.dayBlend || 0)) + world.slowMoStrength * .08) * this.brightness;
 		const deadDrop = player.alive ? 0 : Math.min(1, player.deathT * 1.5);
 		this.dip *= Math.max(0, 1 - 7 * simDt);
 		cam.rotation.order = "YXZ";
