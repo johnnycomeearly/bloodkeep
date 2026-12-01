@@ -368,9 +368,13 @@ var LightRig = class {
 			this.active.push({ x: sx, y: sy, z: sz, r: tc[0], g: tc[1], b: tc[2], i: it * .55, range: TORCH_RANGE });
 		}
 		// ---- the player's lantern and the moon ----
-		this.lantern.position.set(px, py + .15, pz);
-		this.lantern.intensity = 24;
+		// lifted 2.2 m above the eyes with a gentle (linear) falloff: with per-pixel light an eye-level lantern with
+		// inverse-square falloff turned anything within ~1.5 m pure white (Johnny's video: glowing white ghouls)
+		const roof = level && level.ceilAtForY ? level.ceilAtForY(px, pz, py) : py + 3;
+		this.lantern.position.set(px, Math.max(py + .3, Math.min(py + 2.2, roof - .35)), pz);
+		this.lantern.intensity = 2.6;
 		this.lantern.distance = 0;
+		this.lantern.decay = 1;
 		this.hemi.intensity = 1.7 + 1.5 * (this.day || 0);
 		this.active.push({ x: px, y: py + .15, z: pz, r: 1, g: .82, b: .62, i: 24, range: 26 });
 		const out = level.isOutdoorAt(px, pz) ? 1 : 0;
@@ -2173,8 +2177,10 @@ void main() { vec4 t = texture2D(tPuff, gl_PointCoord); gl_FragColor = vec4(vec3
 		this.group.add(glow);
 		this.mats.push(glowMat);
 	}
-	update(time, camY) {
-		if (this.sea) this.sea.visible = camY > this.y - 12;
+	update(time, camY, camX, camZ, level) {
+		// the sea of clouds is a huge disc at heaven's height: never inside the Moon Tower level (it sliced through
+		// the top of the towers as a white floor), only out on the cloud path and in heaven itself
+		if (this.sea) this.sea.visible = camY > this.y - 12 && !(level && camX != null && level.inTowerArea(camX, camZ));
 		if (this.seaTex) this.seaTex.offset.set(time * .002, time * .0013);
 		if (this.halo) this.halo.rotation.z = Math.sin(time * .5) * .05;
 	}
@@ -7271,6 +7277,12 @@ var ExteriorWorld = class {
 		this._buildMountainRing(centerX, centerZ);
 		if (castleRect) this._buildOuterWatchtowers(castleRect.minX, castleRect.maxX, castleRect.minZ, castleRect.maxZ);
 	}
+	/** bounding box of every level / passage keep-out box */
+	_worldBox() {
+		let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
+		for (const r of this.rects) { minX = Math.min(minX, r.minX); maxX = Math.max(maxX, r.maxX); minZ = Math.min(minZ, r.minZ); maxZ = Math.max(maxZ, r.maxZ); }
+		return { minX, maxX, minZ, maxZ };
+	}
 	/** Is (x, z) inside (or within pad of) any keep-out box? */
 	_inRects(x, z, pad) {
 		for (const r of this.rects) if (x > r.minX - pad && x < r.maxX + pad && z > r.minZ - pad && z < r.maxZ + pad) return true;
@@ -7286,13 +7298,17 @@ var ExteriorWorld = class {
 		if (outDist <= .1) return -16;
 		const ramp = Math.min(1, outDist / 22);
 		const hills = (fbm(x * .011 + 3.1, z * .011 + 7.4, 3) - .35) * 14 * ramp;
-		const radial = Math.hypot(x - centerX, z - centerZ);
-		const foothillLift = Math.max(0, (radial - 220 - this.spread) * .16);
+		// foothills rise with the distance from the NEAREST level, not from the world centre: the joined world is
+		// long, so measuring from its centre raised 100 m hills right behind the castle walls that hid the
+		// mountains and sky (Johnny: "large gray patches" over the castle)
+		const foothillLift = Math.min(28, Math.max(0, (outDist - 140) * .1));
 		return -1.4 + hills + foothillLift;
 	}
 	_buildValleyTerrain(centerX, centerZ, minX, maxX, minZ, maxZ) {
-		const size = 980 + this.spread * 2;
-		const segs = Math.round(size / 13.6);
+		const wb = this._worldBox();
+		centerX = (wb.minX + wb.maxX) / 2; centerZ = (wb.minZ + wb.maxZ) / 2;
+		const size = Math.max(980 + this.spread * 2, Math.max(wb.maxX - wb.minX, wb.maxZ - wb.minZ) + 2 * 560);
+		const segs = Math.min(140, Math.round(size / 13.6));
 		const geo = new PlaneGeometry(size, size, segs, segs);
 		geo.rotateX(-Math.PI / 2);
 		const pos = geo.attributes.position;
@@ -7316,7 +7332,8 @@ var ExteriorWorld = class {
 			vertexColors: true,
 			roughness: .96,
 			metalness: .02,
-			flatShading: true
+			flatShading: true,
+			fog: false // keeps its moonlit colour far away (FAR FADE turned the hills into flat grey patches)
 		});
 		const mesh = new Mesh(geo, mat);
 		mesh.receiveShadow = true;
@@ -7460,18 +7477,27 @@ var ExteriorWorld = class {
 	_buildMountainRing(centerX, centerZ) {
 		const segAngle = 128;
 		const segRadial = 14;
-		const rInner = 250 + this.spread;
+		// the ring follows the real shape of the (long) joined world: it starts ~170 m beyond the edge of the level
+		// boxes in every direction (a round ring round the world centre stood right behind the castle walls and
+		// filled the sky as a huge dark shape: Johnny's "large gray patches")
+		const bb = this._worldBox();
+		centerX = (bb.minX + bb.maxX) / 2; centerZ = (bb.minZ + bb.maxZ) / 2;
+		const edgeAt = (ux, uz) => {
+			const tx = ux > 1e-6 ? (bb.maxX - centerX) / ux : ux < -1e-6 ? (bb.minX - centerX) / ux : 1e9;
+			const tz = uz > 1e-6 ? (bb.maxZ - centerZ) / uz : uz < -1e-6 ? (bb.minZ - centerZ) / uz : 1e9;
+			return Math.min(tx, tz);
+		};
 		const verts = [];
 		const colors = [];
 		const indices = [];
 		for (let ir = 0; ir <= segRadial; ir++) {
 			const fr = ir / segRadial;
-			const radius = rInner + 290 * fr;
 			const ridgeEnv = Math.sin(Math.pow(fr, .82) * Math.PI);
 			for (let ia = 0; ia <= segAngle; ia++) {
 				const ang = ia / segAngle * Math.PI * 2;
 				const ux = Math.cos(ang);
 				const uz = Math.sin(ang);
+				const radius = edgeAt(ux, uz) + 170 + 290 * fr;
 				const wx = centerX + ux * radius;
 				const wz = centerZ + uz * radius;
 				const macroPeak = .55 + .45 * Math.sin(ang * 5 + .8) * Math.cos(ang * 3 - .5);
@@ -11736,7 +11762,7 @@ var GameRenderer = class {
 		this.viewmodel.setLight(this.playerLight);
 		this.viewmodel.update(simDt, world.weapon, player, this.simElapsed, lookYaw, lookPitch, world.exec, world.harpoon, world.sword);
 		this.propViews.update(world.props.list);
-		this.heaven?.update(this.simElapsed, cam.position.y);
+		this.heaven?.update(this.simElapsed, cam.position.y, cam.position.x, cam.position.z, world.level);
 		this.renderer.clear();
 		this.renderer.render(this.scene, cam);
 		this.renderer.clearDepth();
