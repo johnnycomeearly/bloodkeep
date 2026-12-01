@@ -26,7 +26,7 @@ var EMPTY_INPUT = {
 	sword: false
 };
 /** Large enemies: fiend, juggernaut, sasquatch. */
-var isBigEnemy = (type) => type === "fiend" || type === "juggernaut" || type === "sasquatch";
+var isBigEnemy = (type) => type === "fiend" || type === "juggernaut" || type === "sasquatch" || type === "satan";
 /** A fresh random number for a new run, so every playthrough gets new levels and enemies. */
 var randomSeed = () => 1 + Math.floor(Math.random() * 2147483646);
 var GameWorld = class {
@@ -485,8 +485,9 @@ var GameWorld = class {
 			this.player.health = PLAYER_CFG.maxHealth;
 			this.player.shells = PLAYER_CFG.maxShells;
 		}
-		const effectiveInput = this.state === "playing" && !this.exec.active ? input : EMPTY_INPUT;
-		this.player.update(simDt, effectiveInput);
+		const effectiveInput = this.state === "playing" && !this.exec.active && !this.cutscene ? input : EMPTY_INPUT;
+		// during a story scene the scene moves the player itself
+		if (!this.cutscene) this.player.update(simDt, effectiveInput);
 		for (let i = 0; i < this.bloodPools.length; i++) {
 			const pool = this.bloodPools[i];
 			if (pool.age < pool.dur) {
@@ -500,6 +501,10 @@ var GameWorld = class {
 		else if (this.player.bloodyBoots > 0) this.player.bloodyBoots = Math.max(0, this.player.bloodyBoots - simDt * .032);
 		if (this.state === "playing") this.exec.update(simDt, !!input.execute);
 		this._trackLevel();
+		// the Throne of Heaven: come close to God and Satan drags you down to hell
+		const th = this.level.subs && this.level.subs[4] && this.level.subs[4].throne;
+		if (!this.cutscene && !this.draggedToHell && this.state === "playing" && this.player.alive && this.levelIndex === 4 && th && Math.hypot(this.player.x - th.x, this.player.z - th.z) < 11) this._startHellDrag(th);
+		if (this.cutscene) this._updateCutscene(simDt);
 		this._markExplored();
 		this.aimFriction = this._calcAimFriction();
 		this._updateSword(simDt, !!input.sword);
@@ -2169,9 +2174,100 @@ var GameWorld = class {
 	spawnShockwave(x, y, z, maxRadius, speed, dmg, owner, color = "crimson") {
 		return this.projectiles.spawnShockwave(x, y, z, maxRadius, speed, dmg, owner, color);
 	}
+	/** Story scene: a huge Satan rises out of the throne room floor, seizes the player and drags them down to hell. */
+	_startHellDrag(th) {
+		const p = this.player;
+		const dx = th.x - p.x, dz = th.z - p.z, d = Math.hypot(dx, dz) || 1;
+		const sx = p.x + dx / d * 6.5, sz = p.z + dz / d * 6.5;
+		const s = createEnemy("satan", sx, sz, yawToward(p.x - sx, p.z - sz));
+		s.homeLevel = 4;
+		s.ai = null;
+		s.cutscene = true;
+		s.leapY = 0;
+		s.y = p.y - 12;
+		this.enemies.push(s);
+		this.bus.emit("enemy:spawn", s);
+		this.cutscene = { kind: "hell", t: 0, satan: s, floorY: p.y, fade: 0, red: 0, shake: 0, roared: false, grabbed: false, landed: false };
+		this.bus.emit("cutscene:start", { kind: "hell" });
+	}
+	_updateCutscene(dt) {
+		const c = this.cutscene, p = this.player, s = c.satan;
+		c.t += dt;
+		const t = c.t;
+		const smooth = (a, b, x) => {
+			const k = Math.max(0, Math.min(1, (x - a) / (b - a)));
+			return k * k * (3 - 2 * k);
+		};
+		const lookAt = (x, y, z) => {
+			const dx = x - p.x, dz = z - p.z;
+			p.yaw = Math.atan2(-dx, -dz);
+			p.pitch = Math.atan2(y - p.eyeY, Math.hypot(dx, dz) || .01);
+		};
+		if (!c.landed) {
+			// 1) the floor shakes, everything turns red, fire bursts up and Satan rises out of the ground
+			c.red = smooth(0, 1.2, t) * .6;
+			c.shake = .55;
+			s.y = c.floorY - 12 * (1 - smooth(.2, 2, t));
+			if (t > .2 && Math.floor(t * 8) !== Math.floor((t - dt) * 8)) {
+				for (let k = 0; k < 3; k++) {
+					const a = Math.random() * Math.PI * 2, r = 2 + Math.random() * 4;
+					this.particles.sparks(s.x + Math.cos(a) * r, c.floorY + .2, s.z + Math.sin(a) * r, 0, 1, 0, 12);
+				}
+				this.bus.emit("cutscene:fire", { x: s.x, y: c.floorY, z: s.z });
+			}
+			if (!c.roared && t > 1.2) {
+				c.roared = true;
+				this.bus.emit("enemy:roar", s);
+				this.bus.emit("enemy:attack", { enemy: s, kind: "slam" });
+			}
+			const headY = s.y + 7.6;
+			// 2) he lunges and seizes the player...
+			if (t > 2.1 && !c.grabbed) {
+				c.grabbed = true;
+				this.bus.emit("player:hurt", { dmg: 40, rel: 0, health: p.health, x: s.x, z: s.z, scene: true });
+			}
+			if (t > 2.1) {
+				const k = smooth(2.1, 2.6, t);
+				s.x += (p.x - s.x) * k * dt * 2;
+				s.z += (p.z - s.z) * k * dt * 2;
+			}
+			// 3) ...and drags them down through the floor while everything goes black
+			const sink = smooth(2.5, 4.2, t);
+			p.y = c.floorY - sink * 11;
+			s.y = Math.min(s.y, c.floorY - sink * 13);
+			c.fade = smooth(2.9, 4.1, t);
+			c.red = Math.max(c.red, .6 + sink * .3);
+			lookAt(s.x, Math.max(headY, p.eyeY + .5), s.z);
+			if (t > 4.3) {
+				// 4) wake up in hell
+				const st = this.level.subs[5].start;
+				p.x = st.x;
+				p.z = st.z;
+				p.y = this.level.floorAt(st.x, st.z) + 4;
+				p.vy = -6;
+				p.onGround = false;
+				s.alive = false;
+				s.removed = true;
+				c.landed = true;
+				c.landT = t;
+				this.draggedToHell = true;
+			}
+		} else {
+			// falling into hell; the darkness and red lift
+			const lt = t - c.landT;
+			c.shake = Math.max(0, .5 - lt * .4);
+			c.fade = 1 - smooth(.3, 2.2, lt);
+			c.red = .9 * (1 - smooth(.5, 3, lt));
+			this.player.update(dt, EMPTY_INPUT);
+			if (lt > 2.4) {
+				this.cutscene = null;
+				this.bus.emit("cutscene:end", { kind: "hell" });
+			}
+		}
+	}
 	hurtPlayer(dmg, sx, sz, knock = 0, src = null, kind = "melee") {
 		const player = this.player;
-		if (!player.alive || this.state !== "playing") return;
+		if (!player.alive || this.state !== "playing" || this.cutscene) return;
 		if (this.exec.active) return;
 		const dx = player.x - sx;
 		const dz = player.z - sz;

@@ -1427,6 +1427,10 @@ var ENEMY_SCALE = {
 		scale: 1.16,
 		bulk: .94
 	},
+	satan: {
+		scale: 3.1,
+		bulk: 1.3
+	},
 	cherub: {
 		scale: .62,
 		bulk: 1.28
@@ -1549,6 +1553,14 @@ var ENEMY_DEFS = {
 		hp: { head: 24, torso: 52, arm: 20, leg: 22 },
 		gibAt: 38
 	},
+	satan: {
+		name: "Satan",
+		speed: 3.8,
+		crawlSpeed: 1.5,
+		radius: 1.5,
+		hp: { head: 900, torso: 2600, arm: 520, leg: 680 },
+		gibAt: 99999
+	},
 	angel: {
 		name: "Angel",
 		speed: 6.4,
@@ -1608,7 +1620,8 @@ var PAIN_THRESHOLD = {
 	owl: 18,
 	sasquatch: 48,
 	angel: 22,
-	cherub: 12
+	cherub: 12,
+	satan: 0
 };
 var EXEC_CFG = {
 	stomp: {

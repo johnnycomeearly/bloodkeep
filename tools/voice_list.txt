@@ -95,3 +95,9 @@ v_cherub_a3	assets_src/voices/enemies/cherub_a3.wav	1.1
 v_cherub_p1	assets_src/voices/enemies/cherub_p1.wav	1.1
 v_cherub_p2	assets_src/voices/enemies/cherub_p2.wav	1.1
 v_cherub_p3	assets_src/voices/enemies/cherub_p3.wav	1.1
+v_satan_a1	assets_src/voices/enemies/satan_a1.wav	1.8
+v_satan_a2	assets_src/voices/enemies/satan_a2.wav	1.8
+v_satan_a3	assets_src/voices/enemies/satan_a3.wav	1.8
+v_satan_p1	assets_src/voices/enemies/satan_p1.wav	1.8
+v_satan_p2	assets_src/voices/enemies/satan_p2.wav	1.8
+v_satan_p3	assets_src/voices/enemies/satan_p3.wav	1.8

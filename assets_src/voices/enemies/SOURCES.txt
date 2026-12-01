@@ -79,3 +79,9 @@ cherub_a3.wav <- rubber1__cute_05__0
 cherub_p1.wav <- rubber1__cute_07__0
 cherub_p2.wav <- rubber1__cute_09__0
 cherub_p3.wav <- rubber1__cute_10__0
+satan_a1.wav <- beast1__Growl_1__0
+satan_a2.wav <- beast2__Demon_Growl__0
+satan_a3.wav <- beast1__Voice_3__0
+satan_p1.wav <- beast2__Dieing_Beast__0
+satan_p2.wav <- bear__bear_02__0
+satan_p3.wav <- beast1__Growl_2__0

@@ -24,7 +24,8 @@ var ENEMY_VOICE_TUNING = {
 	owl: { rate: 1.05, vol: .7 },
 	sasquatch: { rate: .9, vol: .9 },
 	angel: { rate: .95, vol: .8 },
-	cherub: { rate: 1.1, vol: .72 }
+	cherub: { rate: 1.1, vol: .72 },
+	satan: { rate: .72, vol: 1, lowpass: 2600 }
 };
 var ENEMY_VOICES = {};
 for (const key of Object.keys(VOICE_URLS)) {

@@ -1444,6 +1444,10 @@ function getTextures() {
 		gold_metal: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([236, 176, 70], .72 + fbm$1(x, y, 64, 56, 6, 3) * .4 + (y % 16 < 1 ? -.2 : 0)))),
 		cherub_skin: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([226, 164, 138], .9 + fbm$1(x, y, 64, 57, 4, 3) * .16))),
 		eye_blue: toTexture(makeSolidCanvas(120, 196, 255)),
+		satan_skin: toTexture(makeCanvas(64, 64, (x, y) => { const n = fbm$1(x, y, 64, 61, 4, 4), v = fbm$1(x * 2, y * 2, 64, 62, 6, 3); return scaleRgb([150, 28, 20], .62 + n * .5 - (Math.abs(v - .5) < .03 ? .3 : 0)); })),
+		satan_fur: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([46, 26, 20], .6 + .4 * Math.abs(Math.sin(y * 1.3 + fbm$1(x, y, 64, 63, 4, 3) * 8))))),
+		satan_horn: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([70, 56, 44], .7 + ((y % 6) < 1 ? -.25 : 0) + fbm$1(x, y, 64, 64, 5, 3) * .3))),
+		satan_wing: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([70, 14, 12], .6 + fbm$1(x, y, 64, 65, 3, 3) * .5 - (x % 16 < 1 ? .2 : 0)))),
 		wall_cloud: toTexture(makeCloudCanvas(42)),
 		ceil_cloud: toTexture(makeCloudCanvas(43)),
 		floor_gold: toTexture(makeGoldCanvas(44, false)),
@@ -3378,6 +3382,91 @@ PART_BLUEPRINTS.owl = {
 };
 
 
+// ================= SATAN: huge red horned devil on goat legs and hooves, bat wings, spaded tail, long claws =================
+DEMON.satanLeg = (s) => {
+	const o = [
+		// goat leg: thick thigh, backward knee, furry shin, long pastern, black split hoof
+		lmb("skin", [0, .38, 0], [0, .06, -.09], .19, .14, { seg: 10 }),
+		bll("skin", [0, .06, -.09], .12, .12, .12, { seg: 9 }),
+		lmb("cloth", [0, .06, -.09], [0, -.2, .1], .12, .085, { seg: 9 }),
+		lmb("cloth", [0, -.2, .1], [0, -.39, .02], .075, .06, { seg: 8 }),
+		p("dark", "cyl", .13, .08, .16, 0, -.44, -.01, 0, 0, 0, { seg: 8 }),
+		p("dark", "box", .02, .08, .17, 0, -.44, -.03),
+		...tuftRing("cloth", [0, .02, -.06], 0, 0, 7, .12, .12, .5),
+		spk("bone", [0, .1, -.16], [0, .08, -.28], .04, 5)
+	];
+	return o;
+};
+DEMON.satanArm = (s) => [
+	...hArm(s, { m: "skin", j: "skin", c: "bone", sh: .16, u0: .12, u1: .095, f0: .1, f1: .075, claws: 4, clawLen: .2 }),
+	// spiked bone bracer and shoulder horns
+	lmb("dark", [0, -.1, -.02], [0, -.27, -.035], .1, .09, { seg: 9 }),
+	spk("bone", [-s * .06, -.15, .02], [-s * .2, -.1, .06], .03, 5),
+	spk("bone", [-s * .06, -.22, .02], [-s * .2, -.2, .06], .03, 5),
+	spk("bone", [-s * .02, .38, 0], [-s * .1, .56, .04], .05, 6)
+];
+DEMON.satanTorso = () => {
+	const o = [
+		bll("skin", [0, .17, 0], .24, .24, .16, { seg: 12 }),
+		bll("skin", [-.12, .2, -.11], .12, .11, .07, { seg: 9 }),
+		bll("skin", [.12, .2, -.11], .12, .11, .07, { seg: 9 }),
+		bll("skin", [-.27, .3, 0], .14, .12, .12, { seg: 10 }),
+		bll("skin", [.27, .3, 0], .14, .12, .12, { seg: 10 }),
+		lmb("skin", [0, .02, 0], [0, -.22, 0], .17, .16, { seg: 10 }),
+		...[-.04, -.12, -.2].map((y) => bll("skin", [0, y, -.12], .1, .045, .04, { seg: 8 })),
+		bll("skin", [0, -.27, 0], .18, .1, .13, { seg: 10 }),
+		// loincloth of black fur and a belt of chains
+		p("dark", "cyl", .38, .06, .28, 0, -.2, 0, 0, 0, 0, { seg: 12 }),
+		flap("cloth", -.08, -.4, -.14, .14, .26, .08, .05),
+		flap("cloth", .08, -.41, -.14, .14, .27, .06, -.05),
+		flap("cloth", 0, -.4, .14, .26, .26, -.08, 0)
+	];
+	// spikes down the spine
+	for (let i = 0; i < 6; i++) o.push(spk("bone", [0, .36 - i * .1, .14], [0, .38 - i * .1, .3], .03, 5));
+	// great bat wings from the upper back: bony arm with clawed knuckle and leathery membrane
+	for (const s of [-1, 1]) {
+		const R = [s * .12, .32, .16], E = [s * .5, .62, .34], T = [s * 1.0, .82, .46];
+		o.push(lmb("skin", R, E, .05, .04, { seg: 7 }), lmb("skin", E, T, .04, .025, { seg: 7 }), spk("bone", E, [s * .52, .76, .34], .03, 5));
+		const fingers = [[s * .95, .1, .5], [s * .75, -.15, .44], [s * .45, -.25, .34]];
+		for (const f of fingers) o.push(lmb("skin", E, f, .022, .012, { seg: 5 }));
+		o.push(tri("dark", R, E, fingers[2], .015), tri("dark", E, T, fingers[0], .015), tri("dark", E, fingers[0], fingers[1], .015), tri("dark", E, fingers[1], fingers[2], .015));
+	}
+	// long tail ending in a spade
+	const tail = [[0, -.3, .12], [0, -.5, .35], [.08, -.62, .6], [.18, -.55, .82]];
+	o.push(...crv("skin", tail, .06, .025, { seg: 7 }));
+	o.push(tri("skin", tail[3], [.3, -.48, .94], [.1, -.44, .96], .02), tri("skin", tail[3], [.1, -.44, .96], [.26, -.66, .96], .02));
+	return o;
+};
+DEMON.satanHead = () => {
+	const o = [
+		bll("skin", [0, .07, 0], .14, .15, .15, { seg: 12 }),
+		// heavy brow, glowing eyes, broad nose, jutting jaw full of fangs, pointed goatee
+		p("skin", "box", .24, .05, .08, 0, .11, -.11, .2, 0, 0),
+		bll("eye", [-.055, .075, -.13], .03, .018, .012, { seg: 6 }),
+		bll("eye", [.055, .075, -.13], .03, .018, .012, { seg: 6 }),
+		bll("skin", [0, .02, -.15], .05, .04, .05, { seg: 8 }),
+		p("skin", "box", .17, .07, .14, 0, -.07, -.09, .2, 0, 0),
+		p("dark", "box", .13, .02, .06, 0, -.045, -.15),
+		p("cloth", "cone", .05, .16, .05, 0, -.18, -.12, Math.PI, 0, 0, { seg: 7 }),
+		spk("skin", [-.13, .08, 0], [-.27, .14, .06], .04, 4),
+		spk("skin", [.13, .08, 0], [.27, .14, .06], .04, 4)
+	];
+	for (const s of [-1, 1]) {
+		for (let k = 0; k < 3; k++) o.push(spk("bone", [s * (.02 + k * .03), -.04, -.155], [s * (.02 + k * .03), -.09, -.16], .012, 4));
+		// huge curling ram horns
+		o.push(...crv("bone", [[s * .08, .17, -.04], [s * .2, .3, 0], [s * .33, .3, .12], [s * .36, .16, .18], [s * .3, .05, .1], [s * .26, .08, -.02]], .06, .018, { seg: 7, tip: true }));
+	}
+	return o;
+};
+PART_BLUEPRINTS.satan = {
+	legL: DEMON.satanLeg(-1),
+	legR: DEMON.satanLeg(1),
+	torso: DEMON.satanTorso(),
+	armL: DEMON.satanArm(-1),
+	armR: DEMON.satanArm(1),
+	head: DEMON.satanHead()
+};
+
 // ================= ANGEL: tall winged warrior in a flowing white robe, golden breastplate, halo, golden sword =================
 DEMON.angelLeg = (s) => [
 	...hLeg(s, { m: "skin", j: "skin", f: "skin", c: "skin", t0: .085, t1: .066, s0: .064, s1: .046, toes: 4, toeLen: .07, heel: .07, kneeSpike: 0 }),
@@ -3781,6 +3870,7 @@ var SLOT_TEXTURES = {
 	wolf: { skin: "wolf_fur", cloth: "wolf_dark", bone: "bone", dark: "wolf_dark", eye: "eye_crimson", metal: "iron", wood: "wood" },
 	owl: { skin: "owl_feather", cloth: "owl_belly", bone: "bone", dark: "knight_dark", eye: "eye_yellow", metal: "iron", wood: "wood" },
 	sasquatch: { skin: "sasq_fur", cloth: "sasq_fur", bone: "bone", dark: "wolf_dark", eye: "eye_orange", metal: "iron", wood: "wood" },
+	satan: { skin: "satan_skin", cloth: "satan_fur", bone: "satan_horn", dark: "satan_wing", eye: "eye_orange", metal: "iron", wood: "satan_horn" },
 	angel: { skin: "angel_skin", cloth: "angel_robe", bone: "angel_hair", dark: "knight_dark", eye: "eye_blue", metal: "gold_metal", wood: "angel_feather" },
 	cherub: { skin: "cherub_skin", cloth: "angel_robe", bone: "angel_hair", dark: "knight_dark", eye: "eye_blue", metal: "gold_metal", wood: "angel_feather" },
 	archer: { skin: "fiend_skin", cloth: "stalker_cloth", bone: "fiend_bone", dark: "fiend_dark", eye: "eye_crimson", metal: "iron", wood: "wood" }
@@ -10191,6 +10281,7 @@ var GREY_ENEMY_COLORS = {
 	owl: 0xa8845a,
 	sasquatch: 0x7a4e2a,
 	angel: 0xeeeef6,
+	satan: 0x8c1c14,
 	cherub: 0xf4c4ac,
 	archer: 0xb03a3a
 };
@@ -10652,6 +10743,7 @@ var GameRenderer = class {
 			this.unsubs.push(bus.on(evt, fn));
 		};
 		on("level:loaded", () => this._rebuildLevel());
+		on("cutscene:fire", ({ x, y, z }) => this.lights.flash(x + (Math.random() - .5) * 6, y + 1.5, z + (Math.random() - .5) * 6, 1, .25, .05, 60, 18, .35));
 		on("prop:spawn", (p) => this.propViews.add(p));
 		on("prop:remove", (id) => this.propViews.remove(id));
 		on("world:reset", () => {
@@ -10873,6 +10965,7 @@ var GameRenderer = class {
 		this.simElapsed += simDt;
 		SHARED_UNIFORMS.uTime.value = this.simElapsed;
 		this.shake = Math.max(0, this.shake - simDt * 1.6);
+		if (world.cutscene) this.shake = Math.max(this.shake, world.cutscene.shake);
 		const s = Math.min(.6, this.shake);
 		const sx = (Math.random() - .5) * s * .05;
 		const sy = (Math.random() - .5) * s * .05;
@@ -10960,6 +11053,20 @@ var GameRenderer = class {
 		this.renderer.render(this.scene, cam);
 		this.renderer.clearDepth();
 		this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
+		// story scenes: red tint and fade to black over everything
+		const cs = world.cutscene;
+		if (cs || this._fadeQuad && this._fadeQuad.material.opacity > 0) {
+			if (!this._fadeQuad) {
+				this._fadeScene = new Scene();
+				this._fadeCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+				this._fadeQuad = new Mesh(new PlaneGeometry(2, 2), new MeshBasicMaterial({ color: 0, transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false }));
+				this._fadeScene.add(this._fadeQuad);
+			}
+			const red = cs ? cs.red : 0, fade = cs ? cs.fade : 0;
+			this._fadeQuad.material.color.setRGB(.55 * (1 - fade), .02 * (1 - fade), 0);
+			this._fadeQuad.material.opacity = Math.min(1, Math.max(fade, red * .55));
+			this.renderer.render(this._fadeScene, this._fadeCam);
+		}
 		// glow on fire, lava and bright edges (whole finished frame, weapon included)
 		if (!GREYBOX_MODE) (this.bloom ||= new BloomPost(this.renderer)).render();
 	}
