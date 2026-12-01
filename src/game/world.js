@@ -1117,6 +1117,7 @@ var GameWorld = class {
 					z: target.z
 				});
 			}
+			const handY = player.y + 1.2;
 			if (h.tetherFor !== target) {
 				h.tetherFor = target;
 				h.tAngle = Math.atan2(target.z - player.z, target.x - player.x);
@@ -1127,10 +1128,19 @@ var GameWorld = class {
 				h.tVx = 0;
 				h.tVz = 0;
 				h.tLeap = target.leapY || 0;
+				// rope physics: the enemy's real body height, its vertical speed, and the rope's full (3D) length
+				h.tY = target.y + (target.leapY || 0);
+				h.tVy = 0;
+				h.tRope = Math.max(h.tLen, Math.hypot(h.tLen, h.tY + 1 - handY));
 			}
 			h.tTime += dt;
 			const holdLen = target.radius + HARPOON_CFG.stopDist + .45;
-			if (h.reeling) h.tLen = Math.max(holdLen, h.tLen - HARPOON_CFG.pullSpeed * dt);
+			if (h.reeling) h.tRope = Math.max(holdLen, h.tRope - HARPOON_CFG.pullSpeed * dt);
+			// on a surface the rope holds the enemy out at rope length; off a ledge it only steers it around
+			// (gravity + the rope below decide how far out it hangs, like a real pendulum)
+			const curD = Math.hypot(target.x - player.x, target.z - player.z);
+			const offLedge = h.tY > this._supportUnder(target.x, target.z, h.tY + .3, target.radius * .8, 1.4) + .05;
+			h.tLen = offLedge ? Math.min(h.tRope, curD) : h.tRope;
 			const wantAng = Math.atan2(-Math.cos(player.yaw), -Math.sin(player.yaw));
 			let dAng = wantAng - h.tAngle;
 			dAng = Math.atan2(Math.sin(dAng), Math.cos(dAng));
@@ -1152,9 +1162,11 @@ var GameWorld = class {
 			const prevX = target.x;
 			const prevZ = target.z;
 			if (stepLen > 1e-4) {
-				const chestY = target.y + (target.leapY || 0) + 1;
+				const chestY = h.tY + 1;
 				const rayHit = this.physics.raycast(target.x, chestY, target.z, mvx / stepLen, 0, mvz / stepLen, stepLen + target.radius + .12);
-				const armed = h.tTime > .12 && tSpeed >= 2.5;
+				// dangling off a ledge on the rope: bumping the ledge is not a slam unless swung hard
+				const dangling = h.tY > this._supportUnder(target.x, target.z, h.tY + .3, target.radius * .8, 1.4) + .3;
+				const armed = h.tTime > .12 && tSpeed >= (dangling ? 7 : 2.5);
 				let slam = null;
 				if (armed && rayHit && (rayHit.kind === "wall" || rayHit.kind === "obstacle" || rayHit.kind === "prop")) slam = {
 					nx: rayHit.nx,
@@ -1175,7 +1187,7 @@ var GameWorld = class {
 						other: blocker
 					};
 				}
-				const next = this.physics.moveCircle(target.x, target.z, mvx, mvz, target.radius, target.y, 1.4, false);
+				const next = this.physics.moveCircle(target.x, target.z, mvx, mvz, target.radius, h.tY, 1.4, false);
 				if (!slam && armed && Math.hypot(next.x - target.x, next.z - target.z) < stepLen * .45) {
 					const bl = Math.hypot(mvx, mvz) || 1;
 					slam = {
@@ -1204,12 +1216,48 @@ var GameWorld = class {
 			}
 			h.tVx = dt > 0 ? (target.x - prevX) / dt : 0;
 			h.tVz = dt > 0 ? (target.z - prevZ) / dt : 0;
-			const floorUnder = this.level.floorAtForY(player.x, player.z, player.y, PLAYER_CFG.stepHeight);
-			const airborne = player.wingFlying || !player.onGround && player.y - floorUnder > .35;
-			const supportY = this._supportUnder(target.x, target.z, target.y + .3, target.radius * .8, 1.4);
-			const wantLeap = airborne ? Math.max(0, player.y - 1 - supportY) : 0;
-			h.tLeap += (wantLeap - h.tLeap) * Math.min(1, dt * 9);
-			target.y = supportY;
+			// vertical: walk on whatever is under the body; off a ledge it falls, but never further than the rope allows
+			const supportY = this._supportUnder(target.x, target.z, h.tY + .3, target.radius * .8, 1.4);
+			let bodyY = h.tY;
+			if (bodyY <= supportY + .02) {
+				// stepping up onto a ledge or step: climb onto it quickly but smoothly (no pop)
+				bodyY = supportY - bodyY > .12 ? bodyY + Math.min(supportY - bodyY, 7 * dt) : supportY;
+				h.tVy = 0;
+			} else {
+				h.tVy -= 24 * dt;
+				bodyY = Math.max(supportY, bodyY + h.tVy * dt);
+				if (bodyY <= supportY) h.tVy = 0;
+			}
+			// the rope goes taut: pull the body back onto the rope's reach around the hand (falling becomes swinging under)
+			{
+				const rx = target.x - player.x, rz = target.z - player.z, ry = bodyY + 1 - handY;
+				const len = Math.hypot(rx, ry, rz);
+				if (len > h.tRope && len > 1e-4) {
+					const k = h.tRope / len;
+					const nx = player.x + rx * k, nz = player.z + rz * k;
+					const moved = this.physics.moveCircle(target.x, target.z, nx - target.x, nz - target.z, target.radius, bodyY, .3, false);
+					target.x = moved.x;
+					target.z = moved.z;
+					const hor = Math.hypot(target.x - player.x, target.z - player.z);
+					const lowest = handY - Math.sqrt(Math.max(0, h.tRope * h.tRope - hor * hor)) - 1;
+					if (bodyY < lowest) {
+						// lifted by the rope no faster than it is reeled in (no sudden yank to the hand)
+						bodyY = Math.min(lowest, bodyY + Math.max(.06, HARPOON_CFG.pullSpeed * dt * 1.15));
+						if (h.tVy < 0) h.tVy *= .3;
+					}
+					// the new horizontal spot may have a floor under it again
+					const sup2 = this._supportUnder(target.x, target.z, bodyY + .3, target.radius * .8, .4);
+					if (bodyY < sup2) bodyY = Math.min(sup2, bodyY + 7 * dt);
+				}
+			}
+			// never pulled up through the underside of a ramp or platform
+			const ceilY = this.level.ceilAtForY(target.x, target.z, supportY);
+			const bodyH = 1.75 * ENEMY_SCALE[target.type].scale;
+			if (bodyY + bodyH > ceilY) bodyY = Math.max(supportY, ceilY - bodyH);
+			h.tY = bodyY;
+			// while climbing back onto a ledge the body is briefly below it: draw it where it really is
+			target.y = Math.min(supportY, bodyY);
+			h.tLeap = bodyY - target.y;
 			target.leapY = Math.max(0, h.tLeap);
 			target.vx = h.tVx * .3;
 			target.vz = h.tVz * .3;
@@ -1248,7 +1296,7 @@ var GameWorld = class {
 		const h = this.harpoon;
 		const t = h.target;
 		if (h.phase !== "pulling" || !t || h.tetherFor !== t) return false;
-		return h.tLen <= t.radius + HARPOON_CFG.stopDist + .45 + .2;
+		return (h.tRope ?? h.tLen) <= t.radius + HARPOON_CFG.stopDist + .45 + .2;
 	}
 	/** Shoot a fully reeled-in enemy back out the way the player is looking. */
 	_flingReeled() {
@@ -1441,19 +1489,15 @@ var GameWorld = class {
 	_flingEnemy(enemy, hit) {
 		const h = this.harpoon;
 		const player = this.player;
-		let fx = h.dx + player.vx * .045;
-		let fz = h.dz + player.vz * .045;
-		let hLen = Math.hypot(fx, fz);
-		if (hLen < .25) {
-			fx = -Math.sin(player.yaw);
-			fz = -Math.cos(player.yaw);
-			hLen = Math.hypot(fx, fz) || 1;
-		}
-		fx /= hLen;
-		fz /= hLen;
+		// launch along the full aim direction: straight up, straight down, or anything in between
+		const aim = Math.hypot(h.dx, h.dy, h.dz) || 1;
+		const ax = h.dx / aim, ay = h.dy / aim, az = h.dz / aim;
 		const massScale = enemy.type === "fiend" || enemy.type === "juggernaut" ? .76 : 1;
-		const horizSpeed = HARPOON_CFG.flingHorizSpeed * massScale;
-		const upVy = (HARPOON_CFG.flingUpVy + Math.max(0, player.vy * .35)) * massScale;
+		const speed = HARPOON_CFG.flingHorizSpeed * massScale;
+		const fx = ax + player.vx * .045 / speed * 22, fz = az + player.vz * .045 / speed * 22;
+		const horizSpeed = speed;
+		// a little natural arc when thrown level; none when thrown straight up or down
+		const upVy = ay * speed + HARPOON_CFG.flingUpVy * .4 * (1 - Math.abs(ay)) * massScale + Math.max(0, player.vy * .35);
 		enemy.flung = true;
 		enemy.flungT = 0;
 		enemy.flungVy = upVy;
