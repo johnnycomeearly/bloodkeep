@@ -5,6 +5,7 @@ import { Level } from "./game/rng.js";
 import { CELL_SIZE, ENEMY_SCALE, FLYERS, HIP_JOINT, PART_NAMES, PIVOT_Y } from "./game/constants.js";
 import { getSkeleton, groundedPivotY, localToWorld } from "./game/damage.js";
 import { MAX_PARTICLES } from "./game/particles.js";
+import { ENEMY_MESHES, ENEMY_MESH_Q } from "./enemyMeshes.js";
 
 // ===== skybox =====
 var MOON_DIR = new Vector3(-.34, .52, -.78).normalize();
@@ -4430,38 +4431,62 @@ function fuseEnemyPrimitives(prims) {
 	const area = {};
 	for (const pr of prims) if (solid(pr.spec)) area[pr.spec.slot] = (area[pr.spec.slot] || 0) + pr.g.getAttribute("position").count;
 	const mainSlot = Object.keys(area).sort((a, b) => area[b] - area[a])[0];
-	for (const pr of prims) {
-		if (pr.spec.slot !== mainSlot) continue;
-		const pos = pr.g.getAttribute("position"), nrm = pr.g.getAttribute("normal");
-		const uv = new Float32Array(pos.count * 2), S = FUSE_UV_SCALE;
-		for (let t = 0; t < pos.count; t += 3) {
-			// pick the projection plane from the triangle's average normal
-			let ax = 0, ay = 0, az = 0;
-			for (let v = t; v < t + 3; v++) {
-				ax += Math.abs(nrm.getX(v));
-				ay += Math.abs(nrm.getY(v));
-				az += Math.abs(nrm.getZ(v));
-			}
-			for (let v = t; v < t + 3; v++) {
-				const x = pos.getX(v), y = pos.getY(v), z = pos.getZ(v);
-				if (ax >= ay && ax >= az) {
-					uv[v * 2] = z * S;
-					uv[v * 2 + 1] = y * S;
-				} else if (az >= ay) {
-					uv[v * 2] = x * S;
-					uv[v * 2 + 1] = y * S;
-				} else {
-					uv[v * 2] = x * S;
-					uv[v * 2 + 1] = z * S + .37;
-				}
+	for (const pr of prims) if (pr.spec.slot === mainSlot) boxProjectUV(pr.g);
+}
+/** One box-projected texture mapping (picked per triangle from its normal), shared by every main-material piece. */
+function boxProjectUV(g) {
+	const pos = g.getAttribute("position"), nrm = g.getAttribute("normal");
+	const uv = new Float32Array(pos.count * 2), S = FUSE_UV_SCALE;
+	for (let t = 0; t < pos.count; t += 3) {
+		// pick the projection plane from the triangle's average normal
+		let ax = 0, ay = 0, az = 0;
+		for (let v = t; v < t + 3; v++) {
+			ax += Math.abs(nrm.getX(v));
+			ay += Math.abs(nrm.getY(v));
+			az += Math.abs(nrm.getZ(v));
+		}
+		for (let v = t; v < t + 3; v++) {
+			const x = pos.getX(v), y = pos.getY(v), z = pos.getZ(v);
+			if (ax >= ay && ax >= az) {
+				uv[v * 2] = z * S;
+				uv[v * 2 + 1] = y * S;
+			} else if (az >= ay) {
+				uv[v * 2] = x * S;
+				uv[v * 2 + 1] = y * S;
+			} else {
+				uv[v * 2] = x * S;
+				uv[v * 2 + 1] = z * S + .37;
 			}
 		}
-		pr.g.setAttribute("uv", new BufferAttribute(uv, 2));
 	}
+	g.setAttribute("uv", new BufferAttribute(uv, 2));
 }
-function getMergedSpecsGeometries(cacheKey, specs, bulk) {
+var _b64 = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0)).buffer;
+/** The Blender-remodelled skins for one part segment, per material slot (or null if it was never remodelled). */
+function bakedSlotGeometries(bakedKey) {
+	let out = null;
+	for (const slot of ["skin", "cloth", "bone", "dark", "metal", "wood"]) {
+		const data = ENEMY_MESHES[`${bakedKey}|${slot}`];
+		if (!data) continue;
+		const q = new Int16Array(_b64(data[0])), idx = new Uint16Array(_b64(data[1]));
+		const pos = new Float32Array(q.length);
+		for (let i = 0; i < q.length; i++) pos[i] = q[i] / ENEMY_MESH_Q;
+		let g = new BufferGeometry();
+		g.setAttribute("position", new BufferAttribute(pos, 3));
+		g.setIndex(new BufferAttribute(idx, 1));
+		g.computeVertexNormals();
+		g = normalizeForMerge(g);
+		boxProjectUV(g);
+		(out ||= {})[slot] = g;
+	}
+	return out;
+}
+function getMergedSpecsGeometries(cacheKey, specs, bulk, bakedKey = cacheKey) {
 	const cached = partGeoCache.get(cacheKey);
 	if (cached) return cached;
+	// Blender-remodelled body: its thick pieces are replaced by the fused skin, the crisp details stay
+	const baked = bakedSlotGeometries(bakedKey);
+	if (baked) specs = specs.filter((sp) => !isFusable(sp));
 	scratchBulkMat4.makeScale(bulk, 1, bulk);
 	const prims = [];
 	for (const spec of specs) {
@@ -4472,9 +4497,10 @@ function getMergedSpecsGeometries(cacheKey, specs, bulk) {
 		g.applyMatrix4(scratchMat4);
 		prims.push({ g, spec, inv: scratchMat4.clone().invert() });
 	}
-	fuseEnemyPrimitives(prims);
+	if (prims.length) fuseEnemyPrimitives(prims);
 	const groups = {};
 	for (const pr of prims) if (pr.g.getAttribute("position").count) (groups[pr.spec.slot] ||= []).push(pr.g);
+	if (baked) for (const [slot, g] of Object.entries(baked)) (groups[slot] ||= []).push(g);
 	const merged = {};
 	for (const slot of Object.keys(groups)) {
 		const out = mergeGeometries(groups[slot], false);
@@ -4562,7 +4588,30 @@ function jointCapSpecs(type, part, specs) {
 }
 function getPartGeometries(type, part) {
 	const specs = PART_BLUEPRINTS[type][part];
+	if (part.startsWith("wing")) return getMergedSpecsGeometries(`${type}|${part}`, [...specs, ...jointCapSpecs(type, part, specs)], ENEMY_SCALE[type].bulk, `${type}|${part}|W`);
+	if (ENEMY_MESHES[`${type}|${part}|segM|skin`] || Object.keys(ENEMY_MESHES).some((k) => k.startsWith(`${type}|${part}|segM|`))) {
+		// remodelled part, whole (no hinge): main segment + lower segment together
+		const cacheKey = `${type}|${part}|whole`;
+		const cached = partGeoCache.get(cacheKey);
+		if (cached) return cached;
+		const seg = getPartSegments(type, part);
+		const merged = {};
+		for (const slot of new Set([...Object.keys(seg.main), ...Object.keys(seg.lower || {})])) {
+			const list = [seg.main[slot], seg.lower && seg.lower[slot]].filter(Boolean);
+			merged[slot] = list.length > 1 ? mergeGeometries(list, false) : list[0];
+		}
+		partGeoCache.set(cacheKey, merged);
+		return merged;
+	}
 	return getMergedSpecsGeometries(`${type}|${part}`, [...specs, ...jointCapSpecs(type, part, specs)], ENEMY_SCALE[type].bulk);
+}
+// ---- BLENDER REMODEL: thick body pieces are fused into one smooth sculpted skin in Blender (tools/blender);
+// thin or pointy pieces (claws, teeth, spikes, flaps, wing skin, eyes, rings) stay crisp procedural shapes ----
+function isFusable(sp) {
+	if (sp.slot === "eye" || sp.kind === "tri" || sp.kind === "torus" || sp.kind === "cone") return false;
+	const T = .03;
+	if (sp.kind === "cyl") return Math.min(sp.sx, sp.sz) * Math.min(1, sp.topScale ?? 1) >= T;
+	return Math.min(sp.sx, sp.sy, sp.sz) >= T;
 }
 // ---- HINGES: every arm bends at the elbow, every leg at the knee, every mouth opens on a hinged jaw ----
 // A part's pieces are split into a main piece and a lower piece that swings on a hinge inside the part.
@@ -4887,7 +4936,9 @@ var EnemyView = class {
 			// Neck: a short dark column joining the torso top to the head so there is never a visible gap.
 			const hj = this.sk.head.j;
 			const nr = .095 * scaleCfg.bulk;
-			const neck = new Mesh(new CylinderGeometry(nr * .85, nr, .34, 10), this.mats.head[0]);
+			const headSlots = Object.keys(getPartGeometries(type, "head"));
+			const neckMat = this.mats.head[Math.max(0, headSlots.indexOf("skin"))];
+			const neck = new Mesh(new CylinderGeometry(nr * .85, nr, .34, 10), neckMat);
 			neck.position.set(hj[0], hj[1] - HIP_JOINT[1] + .02 + (type === "fiend" ? .1 : 0), hj[2] + (type === "fiend" ? -.06 : 0));
 			this.g.torso.add(neck);
 			this.neck = neck;
