@@ -4564,6 +4564,75 @@ function getPartGeometries(type, part) {
 	const specs = PART_BLUEPRINTS[type][part];
 	return getMergedSpecsGeometries(`${type}|${part}`, [...specs, ...jointCapSpecs(type, part, specs)], ENEMY_SCALE[type].bulk);
 }
+// ---- HINGES: every arm bends at the elbow, every leg at the knee, every mouth opens on a hinged jaw ----
+// A part's pieces are split into a main piece and a lower piece that swings on a hinge inside the part.
+// Arms: forearm + hand (+ weapon) below the elbow. Legs: shin + foot below the knee. Head: the lower jaw.
+// JAW_RULES[type] = [pieces lower than y, and in front of z, belong to the jaw; jaw hinge point [x, y, z]].
+var ELBOW_Y = -.02, ELBOW_PIVOT = [0, -.02, -.01];
+var KNEE_Y = -.005, KNEE_PIVOT = [0, 0, -.05];
+var NO_KNEE = { warlock: 1 };
+var JAW_RULES = {
+	fiend: [-.06, -.05, [0, -.03, -.08]],
+	gargoyle: [-.055, 0, [0, -.03, -.06]],
+	ghoul: [-.1, .02, [0, -.08, -.02]],
+	knight: [-.07, .02, [0, -.05, 0]],
+	stalker: [-.02, -.1, [0, -.01, -.06]],
+	warlock: [-.01, -.1, [0, 0, -.06]],
+	juggernaut: [-.04, -.1, [0, -.02, -.05]],
+	wolf: [-.06, 0, [0, -.02, -.05]],
+	owl: [-.05, -.2, [0, -.01, -.2]],
+	satan: [-.06, 0, [0, -.02, -.04]],
+	husk: [-.085, 0, [0, -.06, -.02]],
+	brute: [-.06, 0, [0, -.03, -.02]],
+	crawler: [-.03, 0, [0, -.02, -.02]],
+	angel: [-.03, 0, [0, -.02, -.02]],
+	cherub: [-.02, -.1, [0, -.01, -.06]],
+	archer: [-.05, 0, [0, -.02, -.03]],
+	sasquatch: [-.08, 0, [0, -.05, -.04]]
+};
+/** Which hinge a part has: { pivot, isLower(spec) } or null. */
+function hingeRule(type, part) {
+	if (part === "armL" || part === "armR") return { pivot: ELBOW_PIVOT, isLower: (sp) => sp.y < ELBOW_Y };
+	if ((part === "legL" || part === "legR") && !NO_KNEE[type]) return { pivot: KNEE_PIVOT, isLower: (sp) => sp.y < KNEE_Y };
+	if (part === "head" && JAW_RULES[type]) {
+		const [jy, jz, pivot] = JAW_RULES[type];
+		return { pivot, isLower: (sp) => sp.slot !== "eye" && sp.y < jy && sp.z < jz };
+	}
+	return null;
+}
+function splitByHinge(rule, specs) {
+	const main = [], lower = [];
+	for (const sp of specs) (rule && rule.isLower(sp) ? lower : main).push(sp);
+	return { main, lower };
+}
+/** Geometry for a part in two hinged segments: { main, lower (or null), pivot (already scaled by bulk) }. */
+function getPartSegments(type, part, knightArmor = false) {
+	const bulk = knightArmor ? ENEMY_SCALE.knight.bulk : ENEMY_SCALE[type].bulk;
+	const specs = knightArmor ? KNIGHT_ARMOR_BLUEPRINTS[part] : PART_BLUEPRINTS[type][part];
+	const rule = hingeRule(type, part);
+	const { main, lower } = splitByHinge(rule, specs);
+	const key = `${knightArmor ? "knight_armor" : type}|${part}|seg`;
+	const mainAll = knightArmor ? main : [...main, ...jointCapSpecs(type, part, specs)];
+	const out = { main: getMergedSpecsGeometries(key + "M", mainAll, bulk), lower: null, pivot: null };
+	if (rule && lower.length) {
+		out.lower = getMergedSpecsGeometries(key + "L", lower, bulk);
+		out.pivot = [rule.pivot[0] * bulk, rule.pivot[1], rule.pivot[2] * bulk];
+		out.isLower = rule.isLower;
+	}
+	return out;
+}
+/** A part's mesh group with its hinge: returns { group, hinge } (hinge null when the part has none). */
+function buildHingedPart(seg, mats) {
+	const group = buildGeoGroup(seg.main, mats);
+	if (!seg.lower) return { group, hinge: null };
+	const hinge = new Group();
+	hinge.position.set(seg.pivot[0], seg.pivot[1], seg.pivot[2]);
+	const low = buildGeoGroup(seg.lower, mats);
+	low.position.set(-seg.pivot[0], -seg.pivot[1], -seg.pivot[2]);
+	hinge.add(low);
+	group.add(hinge);
+	return { group, hinge };
+}
 function getKnightArmorGeometries(part) {
 	return getMergedSpecsGeometries(`knight_armor|${part}`, KNIGHT_ARMOR_BLUEPRINTS[part], ENEMY_SCALE.knight.bulk);
 }
@@ -4711,6 +4780,8 @@ var EnemyView = class {
 		this.mats = {};
 		this.armorGroups = {};
 		this.stumps = {};
+		this.hinges = {};
+		this.segs = {};
 		this.woundMeshes = [];
 		this.sever = {};
 		this.lightT = Math.random() * .3;
@@ -4743,7 +4814,11 @@ var EnemyView = class {
 				slotMats[slot] = mat;
 				this.mats[part].push(mat);
 			}
-			const meshGroup = buildPartGroup(type, part, slotMats);
+			const seg = getPartSegments(type, part);
+			const built = buildHingedPart(seg, slotMats);
+			const meshGroup = built.group;
+			this.hinges[part] = built.hinge ? [built.hinge] : [];
+			this.segs[part] = seg;
 			const c = this.sk[part].rc;
 			const j = this.sk[part].j;
 			meshGroup.position.set(c[0] - j[0], c[1] - j[1], c[2] - j[2]);
@@ -4760,7 +4835,9 @@ var EnemyView = class {
 					}
 					armorMats[slot] = slotMats[slot];
 				}
-				const armorGrp = buildGeoGroup(armorGeos, armorMats);
+				const armorBuilt = buildHingedPart(getPartSegments(type, part, true), armorMats);
+				const armorGrp = armorBuilt.group;
+				if (armorBuilt.hinge) this.hinges[part].push(armorBuilt.hinge);
 				armorGrp.position.set(c[0] - j[0], c[1] - j[1], c[2] - j[2]);
 				armorGrp.visible = !enemy.parts[part].armorBroken;
 				jointGroup.add(armorGrp);
@@ -4869,12 +4946,69 @@ var EnemyView = class {
 		this.g.torso.add(ribs);
 		this.ribs = ribs;
 	}
+	/** Elbows, knees and jaw. Elbows bend more the further an arm is raised; knees fold as the foot swings
+	* through in a stride; the jaw gapes on attacks, roars and pain, hangs slack in death, and breathes at rest. */
+	_poseHinges(e, armLX, armRX, legLX, legRX, posture, phase, walkAmt, time) {
+		const H = this.hinges;
+		const set = (part, x) => {
+			const list = H[part];
+			if (list) for (const h of list) h.rotation.x = x;
+		};
+		const ak = e.attackKind, at = e.attackT || 0;
+		const elbow = (armX) => Math.min(1.5, .2 + .42 * Math.max(0, armX - posture.a));
+		let eL = elbow(armLX), eR = elbow(armRX);
+		let kL = -walkAmt * .75 * Math.max(0, Math.cos(phase)) - .06;
+		let kR = -walkAmt * .75 * Math.max(0, -Math.cos(phase)) - .06;
+		const breathe = .5 + .5 * Math.sin(time * 1.7 + e.id);
+		let jaw = .04 + .05 * breathe;
+		if (!e.alive) {
+			eL = eR = .35;
+			kL = kR = -.25;
+			jaw = .38;
+		} else if (e.exec) {
+			jaw = .5 + .2 * Math.sin(time * 9);
+			eL = eR = .6;
+		} else {
+			if (e.flung) {
+				eL = .8 + Math.sin(time * 25 + e.id) * .6;
+				eR = .8 - Math.sin(time * 23 + e.id) * .6;
+				kL = -.6 - Math.sin(time * 21) * .4;
+				kR = -.6 + Math.sin(time * 21) * .4;
+				jaw = .65;
+			}
+			if (ak === "roar" || ak === "screech" || ak === "howl") jaw = Math.max(jaw, .75 * smooth01(at * 4));
+			else if (ak === "bite" || ak === "snap" || ak === "peck") jaw = Math.max(jaw, at < .45 ? .8 * smooth01(at / .3) : .8 * (1 - smooth01((at - .45) / .12)));
+			else if (ak) jaw = Math.max(jaw, .5 * Math.sin(Math.min(1, at) * Math.PI));
+			if (ak === "lunge" || ak === "pounce") {
+				kL = kR = at > .4 && at < .8 ? -.15 : -.7 * Math.sin(Math.min(1, at) * Math.PI);
+			}
+			if (ak === "slam") kL = kR = -.35 * Math.sin(Math.min(1, at) * Math.PI);
+			const flinch = Math.min(1, (e.flinch || 0) / .2);
+			jaw = Math.max(jaw, .55 * flinch, (e.hurtFlash || 0) > .05 ? .45 : 0);
+		}
+		if (e.debugJaw != null) jaw = e.debugJaw;
+		set("armL", eL);
+		set("armR", eR);
+		set("legL", kL);
+		set("legR", kR);
+		set("head", -jaw);
+	}
 	addWound(wound) {
 		if (this.sever[wound.part]) return;
-		const parent = this.g[wound.part];
+		let parent = this.g[wound.part];
 		const j = this.sk[wound.part].j;
 		const grp = new Group();
 		grp.position.set(wound.lx - j[0], wound.ly - j[1], wound.lz - j[2]);
+		const seg = this.segs[wound.part], hinge = this.hinges[wound.part] && this.hinges[wound.part][0];
+		if (seg && seg.isLower && hinge) {
+			// wound position in the part's model coordinates (x/z unscaled by bulk, like the blueprint)
+			const rc = this.sk[wound.part].rc, bk = ENEMY_SCALE[this.e.type].bulk;
+			const mx = (wound.lx - rc[0]) / bk, my = wound.ly - rc[1], mz = (wound.lz - rc[2]) / bk;
+			if (seg.isLower({ slot: "skin", x: mx, y: my, z: mz })) {
+				parent = hinge;
+				grp.position.set(wound.lx - rc[0] - seg.pivot[0], wound.ly - rc[1] - seg.pivot[1], wound.lz - rc[2] - seg.pivot[2]);
+			}
+		}
 		grp.rotation.set(wound.lx * 7, wound.ly * 5, wound.lz * 9);
 		const s = wound.size * 1.75;
 		const crater = new Mesh(getGoreDodec(), getWoundMat());
@@ -5434,6 +5568,7 @@ var EnemyView = class {
 		g.armR.rotation.set(armRX, 0, armRZ);
 		g.torso.rotation.set(torsoX, torsoY, torsoZ);
 		g.head.rotation.set(headX, headY, headZ);
+		this._poseHinges(e, armLX, armRX, legLX, legRX, posture, phase, walkAmt, time);
 		if (this.wings) {
 			let flap = 0;
 			if (e.wingLost.L && e.wingLost.R) flap = 0;
