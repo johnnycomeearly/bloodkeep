@@ -67,3 +67,15 @@ sasquatch_a4.wav <- bear__bear_01__0
 sasquatch_p1.wav <- rubber1__grunt_03__0
 sasquatch_p2.wav <- rubber1__hurt_05__0
 sasquatch_p3.wav <- rubber1__misc_09__0
+angel_a1.wav <- beast2__Spirit_Shout__0
+angel_a2.wav <- beast2__Children_Spirit_Sounds__0
+angel_a3.wav <- beast2__Children_Spirit_Sounds__2
+angel_p1.wav <- beast2__Children_Spirit_Sounds__4
+angel_p2.wav <- rubber2__human_08__0
+angel_p3.wav <- rubber2__die_04__0
+cherub_a1.wav <- rubber1__cute_01__0
+cherub_a2.wav <- rubber1__cute_03__0
+cherub_a3.wav <- rubber1__cute_05__0
+cherub_p1.wav <- rubber1__cute_07__0
+cherub_p2.wav <- rubber1__cute_09__0
+cherub_p3.wav <- rubber1__cute_10__0

@@ -1423,6 +1423,14 @@ var ENEMY_SCALE = {
 		scale: 1.12,
 		bulk: 1.05
 	},
+	angel: {
+		scale: 1.16,
+		bulk: .94
+	},
+	cherub: {
+		scale: .62,
+		bulk: 1.28
+	},
 	archer: {
 		scale: 1.04,
 		bulk: .9
@@ -1440,7 +1448,7 @@ var ENEMY_SCALE = {
 		bulk: 1.34
 	}
 };
-var FLYERS = { gargoyle: 1, owl: 1 };
+var FLYERS = { gargoyle: 1, owl: 1, angel: 1, cherub: 1 };
 var ENEMY_DEFS = {
 	ghoul: {
 		name: "Crypt Ghoul",
@@ -1541,6 +1549,22 @@ var ENEMY_DEFS = {
 		hp: { head: 24, torso: 52, arm: 20, leg: 22 },
 		gibAt: 38
 	},
+	angel: {
+		name: "Angel",
+		speed: 6.4,
+		crawlSpeed: 2,
+		radius: .5,
+		hp: { head: 30, torso: 72, arm: 24, leg: 26 },
+		gibAt: 50
+	},
+	cherub: {
+		name: "Cherub",
+		speed: 6.9,
+		crawlSpeed: 2,
+		radius: .38,
+		hp: { head: 18, torso: 40, arm: 14, leg: 14 },
+		gibAt: 30
+	},
 	owl: {
 		name: "Demon Owl",
 		speed: 6.6,
@@ -1582,7 +1606,9 @@ var PAIN_THRESHOLD = {
 	gargoyle: 22,
 	wolf: 15,
 	owl: 18,
-	sasquatch: 48
+	sasquatch: 48,
+	angel: 22,
+	cherub: 12
 };
 var EXEC_CFG = {
 	stomp: {

@@ -2507,4 +2507,31 @@ ENEMY_AIS.sasquatch = {
 	}
 };
 
+// ===== the Golden Clouds =====
+// Angel: flies, circles and swoops down on the player like the gargoyle (its sword strike is the swoop).
+ENEMY_AIS.angel = ENEMY_AIS.gargoyle;
+// Cherub: flits about like the owl, and shoots arrows from its little bow when it has a clear shot.
+var CHERUB_ARROW_SPEED = 26;
+ENEMY_AIS.cherub = {
+	base: ENEMY_AIS.owl.base,
+	init(e, ctx) {
+		ENEMY_AIS.owl.init(e, ctx);
+		e.shootCool = ctx.rng.range(1.5, 3);
+	},
+	update(e, ctx, dt) {
+		ENEMY_AIS.owl.update(e, ctx, dt);
+		if (!e.alive || e.flung || e.harpooned || e.stunned) return;
+		e.shootCool = (e.shootCool ?? 2) - dt;
+		const p = ctx.player;
+		if (!p.alive || !e.seesPlayer || e.shootCool > 0 || countArms(e) === 0) return;
+		const by = e.y + (e.leapY || 0) + 1.05 * ENEMY_SCALE.cherub.scale;
+		const dx = p.x - e.x, dy = p.eyeY - .35 - by, dz = p.z - e.z;
+		const d = Math.hypot(dx, dy, dz);
+		if (d < 5 || d > 26 || !ctx.physics.hasLOS(e.x, by, e.z, p.x, p.eyeY - .2, p.z)) return;
+		e.shootCool = ctx.rng.range(2.4, 3.8);
+		e.yaw = Math.atan2(-dx, -dz);
+		ctx.bus.emit("enemy:attack", { enemy: e, kind: "shoot" });
+		ctx.world.spawnProjectile("arrow", e.x, by, e.z, dx / d * CHERUB_ARROW_SPEED, dy / d * CHERUB_ARROW_SPEED, dz / d * CHERUB_ARROW_SPEED, 7, e);
+	}
+};
 export { ledgeGuard, runEnemyAI, gargoyleFly, angleDiff, yawToward, forwardXZ, turnToward, setState, updateSenses, enemyBlockerAt, resolveEnemyOverlap, stepEnemyBody, dampVelocity, moveInDir, moveToward, pickPatrolPoint, scanLook, updateCrawlPitch, handleStagger, heightClose, GhoulAI, KNIGHT_MIN_RANGE, KNIGHT_MAX_RANGE, KNIGHT_AIM_TIME, KNIGHT_RELOAD, KNIGHT_SWORD_REACH, canShootCrossbow, KnightAI, FIEND_CHARGE_SPEED, FIEND_CHARGE_DUR, FIEND_ROAR_DUR, FIEND_STUN_DUR, FIEND_SWIPE_REACH, ENEMY_AIS };

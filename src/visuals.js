@@ -1437,6 +1437,13 @@ function getTextures() {
 		wall_forest: toTexture(makeBarkCanvas(31, [86, 62, 40])),
 		floor_forest: toTexture(makeForestFloorCanvas(32)),
 		floor_cloud: toTexture(makeCloudCanvas(41)),
+		angel_skin: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([236, 212, 192], .9 + fbm$1(x, y, 64, 51, 4, 3) * .18))),
+		angel_robe: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([238, 238, 246], .78 + .16 * Math.sin(x * .45 + fbm$1(x, y, 64, 52, 3, 3) * 4) * .5 + fbm$1(x, y, 64, 53, 6, 3) * .16))),
+		angel_hair: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([228, 182, 84], .7 + .3 * Math.abs(Math.sin(x * .9 + fbm$1(x, y, 64, 54, 3, 3) * 6))))),
+		angel_feather: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([244, 244, 250], .82 + ((x + y * .4) % 8 < 1 ? -.12 : 0) + fbm$1(x, y, 64, 55, 5, 3) * .14))),
+		gold_metal: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([236, 176, 70], .72 + fbm$1(x, y, 64, 56, 6, 3) * .4 + (y % 16 < 1 ? -.2 : 0)))),
+		cherub_skin: toTexture(makeCanvas(64, 64, (x, y) => scaleRgb([226, 164, 138], .9 + fbm$1(x, y, 64, 57, 4, 3) * .16))),
+		eye_blue: toTexture(makeSolidCanvas(120, 196, 255)),
 		wall_cloud: toTexture(makeCloudCanvas(42)),
 		ceil_cloud: toTexture(makeCloudCanvas(43)),
 		floor_gold: toTexture(makeGoldCanvas(44, false)),
@@ -3370,6 +3377,196 @@ PART_BLUEPRINTS.owl = {
 	head: DEMON.owlHead()
 };
 
+
+// ================= ANGEL: tall winged warrior in a flowing white robe, golden breastplate, halo, golden sword =================
+DEMON.angelLeg = (s) => [
+	...hLeg(s, { m: "skin", j: "skin", f: "skin", c: "skin", t0: .085, t1: .066, s0: .064, s1: .046, toes: 4, toeLen: .07, heel: .07, kneeSpike: 0 }),
+	// the robe falls over the leg, widening toward the hem
+	lmb("cloth", [0, .36, 0], [0, -.08, .01], .13, .15, { seg: 10 }),
+	lmb("cloth", [0, -.08, .01], [0, -.34, .02], .15, .17, { seg: 10 }),
+	p("metal", "cyl", .1, .02, .12, 0, -.4, -.02, 0, 0, 0, { seg: 8 }),
+	lmb("metal", [0, -.4, -.06], [0, -.32, .04], .012, .012, { seg: 4 })
+];
+DEMON.angelArm = (s, sword) => {
+	const o = [
+		...hArm(s, { m: "skin", j: "skin", c: "skin", sh: .11, u0: .07, u1: .056, f0: .058, f1: .045, claws: 3, clawLen: .035 }),
+		// wide robe sleeve and a golden bracer
+		lmb("cloth", [0, .3, 0], [0, .02, -.01], .1, .12, { seg: 9 }),
+		lmb("metal", [0, -.1, -.02], [0, -.26, -.03], .068, .06, { seg: 9 }),
+		bll("metal", [-s * .02, .33, 0], .13, .075, .12, { seg: 9 })
+	];
+	if (sword) {
+		// golden sword held forward; the blade has a pale glowing edge
+		const H = [0, -.42, -.06];
+		o.push(p("metal", "cyl", .035, .14, .035, H[0], H[1], H[2] + .02, Math.PI / 2, 0, 0, { seg: 6 }));
+		o.push(p("metal", "box", .26, .035, .05, H[0], H[1], H[2] - .07));
+		o.push(bll("metal", [H[0], H[1], H[2] + .1], .035, .035, .035, { seg: 6 }));
+		o.push(p("metal", "box", .05, .014, .74, H[0], H[1], H[2] - .45));
+		o.push(p("eye", "box", .012, .02, .7, H[0], H[1] + .004, H[2] - .46));
+		o.push(spk("metal", [H[0], H[1], H[2] - .82], [H[0], H[1], H[2] - .92], .025, 4));
+	}
+	return o;
+};
+DEMON.angelTorso = () => {
+	const o = [
+		bll("cloth", [0, .16, 0], .19, .21, .135, { seg: 11 }),
+		bll("cloth", [-.23, .28, 0], .1, .095, .095, { seg: 9 }),
+		bll("cloth", [.23, .28, 0], .1, .095, .095, { seg: 9 }),
+		lmb("cloth", [0, .02, 0], [0, -.22, 0], .14, .15, { seg: 10 }),
+		// golden breastplate and plated belt
+		bll("metal", [0, .18, -.07], .17, .17, .08, { seg: 10 }),
+		p("metal", "box", .2, .05, .04, 0, .02, -.12),
+		p("metal", "cyl", .32, .06, .25, 0, -.18, 0, 0, 0, 0, { seg: 12 }),
+		bll("metal", [0, -.18, -.13], .045, .045, .025, { seg: 7 }),
+		// robe skirt flaring down to the knees, and a cloak hanging from the shoulders
+		p("cloth", "cyl", .36, .3, .3, 0, -.36, 0, 0, 0, 0, { seg: 12, topScale: .82 }),
+		tri("cloth", [-.25, .34, .12], [.25, .34, .12], [0, -.62, .22], .02),
+		tri("cloth", [-.25, .34, .12], [-.28, -.55, .2], [0, -.62, .22], .02),
+		tri("cloth", [.25, .34, .12], [.28, -.55, .2], [0, -.62, .22], .02),
+		// a sash across the chest
+		p("metal", "box", .05, .5, .025, 0, .14, -.15, 0, 0, .55)
+	];
+	return o;
+};
+DEMON.angelHead = () => [
+	bll("skin", [0, .06, 0], .115, .135, .125, { seg: 12 }),
+	// long golden hair over the crown and down the back
+	bll("bone", [0, .11, .03], .13, .12, .13, { seg: 11 }),
+	lmb("bone", [0, .08, .09], [0, -.2, .12], .11, .09, { seg: 9 }),
+	lmb("bone", [-.1, .06, .02], [-.11, -.14, .05], .04, .035, { seg: 7 }),
+	lmb("bone", [.1, .06, .02], [.11, -.14, .05], .04, .035, { seg: 7 }),
+	// calm face: glowing blue eyes, straight nose, closed lips
+	bll("eye", [-.045, .07, -.112], .024, .014, .01, { seg: 6 }),
+	bll("eye", [.045, .07, -.112], .024, .014, .01, { seg: 6 }),
+	p("skin", "box", .025, .055, .03, 0, .035, -.125),
+	p("dark", "box", .05, .008, .01, 0, -.01, -.118),
+	bll("skin", [0, -.05, -.07], .07, .045, .06, { seg: 8 }),
+	// golden halo floating above the head
+	p("metal", "torus", .17, .17, .17, 0, .27, .02, Math.PI / 2 - .25, 0, 0, { seg: 16, tube: .014 })
+];
+DEMON.angelWing = (s) => {
+	const P = [s * .45, .42, .22], E = [s * .8, .78, .32], W = [s * 1.18, .92, .42];
+	const o = [
+		lmb("wood", P, E, .065, .05, { seg: 7 }),
+		lmb("wood", E, W, .05, .038, { seg: 7 }),
+		bll("wood", E, .055, .055, .055, { seg: 7 }),
+		tri("wood", P, W, [s * .8, .48, .36], .03),
+		tri("cloth", [s * .5, .36, .26], [s * 1.1, .74, .4], [s * .82, .2, .34], .02)
+	];
+	for (let i = 0; i < 7; i++) {
+		const a = .2 + i * .24, len = .95 - i * .06;
+		const tip = [W[0] + s * Math.cos(a) * len, W[1] - Math.sin(a) * len + .1, W[2] + .05];
+		const root = _lerp3(W, E, i * .07), back = _lerp3(W, E, i * .07 + .2);
+		o.push(tri("wood", root, [back[0], back[1] - .12, back[2]], tip, .016));
+		o.push(tri("cloth", root, tip, [tip[0] - s * .06, tip[1] + .07, tip[2]], .012));
+	}
+	for (let i = 0; i < 5; i++) {
+		const root = _lerp3(P, E, .2 + i * .17);
+		o.push(tri("wood", root, [root[0] + s * .08, root[1] - .55 + i * .03, root[2] + .03], [root[0] - s * .06, root[1] - .5 + i * .03, root[2] + .03], .014));
+	}
+	return o;
+};
+PART_BLUEPRINTS.angel = {
+	legL: DEMON.angelLeg(-1),
+	legR: DEMON.angelLeg(1),
+	torso: DEMON.angelTorso(),
+	wingL: DEMON.angelWing(-1),
+	wingR: DEMON.angelWing(1),
+	armL: DEMON.angelArm(-1, false),
+	armR: DEMON.angelArm(1, true),
+	head: DEMON.angelHead()
+};
+// ================= CHERUB: chubby winged child with golden curls, a white sash, a golden bow and a quiver =================
+DEMON.cherubLeg = (s) => [
+	bll("skin", [0, .26, 0], .13, .16, .13, { seg: 10 }),
+	bll("skin", [0, .02, .01], .11, .13, .11, { seg: 10 }),
+	bll("skin", [0, -.2, .01], .085, .12, .09, { seg: 9 }),
+	bll("skin", [0, -.38, -.04], .07, .05, .11, { seg: 8 }),
+	...[-.03, 0, .03].map((x) => bll("skin", [x, -.39, -.14], .022, .02, .025, { seg: 5 }))
+];
+DEMON.cherubArm = (s, bow) => {
+	const o = [
+		bll("skin", [0, .3, 0], .1, .1, .1, { seg: 9 }),
+		bll("skin", [0, .14, 0], .085, .12, .085, { seg: 9 }),
+		bll("skin", [0, -.08, -.01], .075, .12, .075, { seg: 9 }),
+		bll("skin", [0, -.28, -.02], .06, .085, .06, { seg: 8 }),
+		bll("skin", [0, -.4, -.05], .055, .05, .06, { seg: 8 })
+	];
+	if (bow) {
+		const H = [0, -.42, -.06];
+		const top = [[0, -.42, -.06], [0, -.38, -.22], [0, -.3, -.36], [0, -.2, -.44]];
+		const bot = [[0, -.42, -.06], [0, -.38, .1], [0, -.3, .24], [0, -.2, .32]];
+		o.push(...crv("metal", top, .024, .012, { seg: 6 }), ...crv("metal", bot, .024, .012, { seg: 6 }));
+		o.push(lmb("cloth", top[3], bot[3], .004, .004, { seg: 4 }));
+		o.push(bll("metal", top[3], .025, .025, .025, { seg: 5 }), bll("metal", bot[3], .025, .025, .025, { seg: 5 }));
+	}
+	return o;
+};
+DEMON.cherubTorso = () => {
+	const o = [
+		bll("skin", [0, .1, 0], .24, .27, .21, { seg: 12 }),
+		bll("skin", [0, -.12, -.05], .2, .17, .16, { seg: 11 }),
+		bll("skin", [0, -.28, 0], .2, .13, .17, { seg: 10 }),
+		bll("skin", [-.22, .26, 0], .1, .1, .1, { seg: 9 }),
+		bll("skin", [.22, .26, 0], .1, .1, .1, { seg: 9 }),
+		bll("skin", [0, -.06, -.2], .02, .02, .015, { seg: 5 }),
+		// white sash from the shoulder to the hip, knotted at the side
+		p("cloth", "box", .09, .62, .03, 0, .02, -.2, 0, 0, .6),
+		p("cloth", "box", .09, .62, .03, 0, .02, .2, 0, 0, -.6),
+		flap("cloth", .2, -.24, 0, .1, .2, 0, .3),
+		// quiver of golden arrows on the back
+		lmb("cloth", [.1, -.16, .22], [-.06, .3, .24], .055, .05, { seg: 8 })
+	];
+	for (let i = 0; i < 4; i++) {
+		const ox = -.08 + (i % 2) * .03, base = [ox, .27, .24], tip = [ox - .08, .46, .26];
+		o.push(lmb("wood", base, tip, .006, .006, { seg: 4 }));
+		o.push(tri("cloth", tip, [tip[0] + .03, tip[1] - .07, tip[2]], [tip[0] - .03, tip[1] - .06, tip[2]], .006));
+	}
+	return o;
+};
+DEMON.cherubHead = () => {
+	const o = [
+		bll("skin", [0, .07, 0], .16, .17, .16, { seg: 12 }),
+		// round rosy cheeks, button nose, little smile, big blue eyes
+		bll("skin", [-.08, .02, -.12], .05, .045, .04, { seg: 7 }),
+		bll("skin", [.08, .02, -.12], .05, .045, .04, { seg: 7 }),
+		bll("skin", [0, .05, -.16], .025, .022, .02, { seg: 6 }),
+		p("dark", "box", .05, .008, .01, 0, -.03, -.15),
+		bll("eye", [-.055, .09, -.145], .03, .026, .012, { seg: 7 }),
+		bll("eye", [.055, .09, -.145], .03, .026, .012, { seg: 7 }),
+		bll("dark", [-.055, .09, -.153], .012, .012, .006, { seg: 5 }),
+		bll("dark", [.055, .09, -.153], .012, .012, .006, { seg: 5 })
+	];
+	// golden curls all over the head
+	for (let i = 0; i < 14; i++) {
+		const a = i / 14 * Math.PI * 2, r = .14;
+		o.push(bll("bone", [Math.cos(a) * r * .85, .17 + Math.sin(i * 1.7) * .03, Math.sin(a) * r * .85 + .02], .055, .05, .055, { seg: 7 }));
+	}
+	o.push(bll("bone", [0, .22, .02], .1, .06, .1, { seg: 9 }));
+	return o;
+};
+DEMON.cherubWing = (s) => {
+	const P = [s * .45, .42, .22], E = [s * .66, .6, .28], W = [s * .86, .66, .32];
+	const o = [lmb("wood", P, E, .045, .035, { seg: 6 }), lmb("wood", E, W, .035, .028, { seg: 6 }), tri("wood", P, W, [s * .66, .38, .3], .02)];
+	for (let i = 0; i < 5; i++) {
+		const a = .3 + i * .28, len = .42 - i * .03;
+		const tip = [W[0] + s * Math.cos(a) * len, W[1] - Math.sin(a) * len + .08, W[2] + .03];
+		const root = _lerp3(W, E, i * .1);
+		o.push(tri("wood", root, [root[0], root[1] - .1, root[2]], tip, .014));
+	}
+	return o;
+};
+PART_BLUEPRINTS.cherub = {
+	legL: DEMON.cherubLeg(-1),
+	legR: DEMON.cherubLeg(1),
+	torso: DEMON.cherubTorso(),
+	wingL: DEMON.cherubWing(-1),
+	wingR: DEMON.cherubWing(1),
+	armL: DEMON.cherubArm(-1, true),
+	armR: DEMON.cherubArm(1, false),
+	head: DEMON.cherubHead()
+};
+
 // ================= DEMON ARCHER: lean horned demon in a leather hood and harness, bone-tipped longbow, quiver =================
 DEMON.archerLeg = (s) => [
 	...hLeg(s, { m: "skin", j: "skin", f: "skin", c: "bone", t0: .1, t1: .074, s0: .074, s1: .05, toes: 3, toeLen: .15, heel: .08, kneeSpike: .1 }),
@@ -3584,6 +3781,8 @@ var SLOT_TEXTURES = {
 	wolf: { skin: "wolf_fur", cloth: "wolf_dark", bone: "bone", dark: "wolf_dark", eye: "eye_crimson", metal: "iron", wood: "wood" },
 	owl: { skin: "owl_feather", cloth: "owl_belly", bone: "bone", dark: "knight_dark", eye: "eye_yellow", metal: "iron", wood: "wood" },
 	sasquatch: { skin: "sasq_fur", cloth: "sasq_fur", bone: "bone", dark: "wolf_dark", eye: "eye_orange", metal: "iron", wood: "wood" },
+	angel: { skin: "angel_skin", cloth: "angel_robe", bone: "angel_hair", dark: "knight_dark", eye: "eye_blue", metal: "gold_metal", wood: "angel_feather" },
+	cherub: { skin: "cherub_skin", cloth: "angel_robe", bone: "angel_hair", dark: "knight_dark", eye: "eye_blue", metal: "gold_metal", wood: "angel_feather" },
 	archer: { skin: "fiend_skin", cloth: "stalker_cloth", bone: "fiend_bone", dark: "fiend_dark", eye: "eye_crimson", metal: "iron", wood: "wood" }
 };
 var partGeoCache = /* @__PURE__ */ new Map();
@@ -9991,6 +10190,8 @@ var GREY_ENEMY_COLORS = {
 	wolf: 0x5a5e6e,
 	owl: 0xa8845a,
 	sasquatch: 0x7a4e2a,
+	angel: 0xeeeef6,
+	cherub: 0xf4c4ac,
 	archer: 0xb03a3a
 };
 var GreyEnemyView = class {

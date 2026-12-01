@@ -22,7 +22,9 @@ var ENEMY_VOICE_TUNING = {
 	gargoyle: { rate: .95, vol: .8 },
 	wolf: { rate: 1, vol: .85 },
 	owl: { rate: 1.05, vol: .7 },
-	sasquatch: { rate: .9, vol: .9 }
+	sasquatch: { rate: .9, vol: .9 },
+	angel: { rate: .95, vol: .8 },
+	cherub: { rate: 1.1, vol: .72 }
 };
 var ENEMY_VOICES = {};
 for (const key of Object.keys(VOICE_URLS)) {

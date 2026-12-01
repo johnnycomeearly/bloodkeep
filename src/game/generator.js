@@ -887,7 +887,7 @@ function generateTower(rng) {
 // =====================================================================================
 var HEAVEN_Y = 56;
 // enemy types used in the clouds
-var HEAVEN_FOES = { angel: "gargoyle", cherub: "owl" };
+var HEAVEN_FOES = { angel: "angel", cherub: "cherub" };
 function generateHeaven(rng) {
 	const cs = 4.5, H = HEAVEN_Y;
 	const g = {
