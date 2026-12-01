@@ -44,8 +44,8 @@ for t in types.split(","):
         lo.rotation_euler = (math.atan2(math.hypot(loc[0], loc[1]), loc[2] - 1), 0, math.atan2(loc[1], loc[0]) + math.pi / 2)
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); sc.collection.objects.link(cam); sc.camera = cam
     for i, ang in enumerate((0.35, math.pi / 2, math.pi)):
-        r = 3.4; cam.location = (math.sin(ang) * -r * -1, -math.cos(ang) * r, 1.15)
+        r = 2.9; cam.location = (math.sin(ang) * r, -math.cos(ang) * r, 1.2)
         cam.rotation_euler = (math.radians(88), 0, ang)
-        cam.data.lens = 50
+        cam.data.lens = 45
         sc.render.filepath = f"{out_prefix}_{t}_{i}.png"; bpy.ops.render.render(write_still=True)
         print("rendered", sc.render.filepath, flush=True)
