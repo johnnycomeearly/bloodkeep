@@ -370,8 +370,8 @@ var GameWorld = class {
 		if (spawn) {
 			// starting part-way through (level select / retry): the earlier doors are already open
 			for (const g of W.gates) {
-				// the last door (top of the towers) never needs a key
-				g.unlocked = g.level < n || g.final;
+				// the tower's golden gate never needs a key
+				g.unlocked = g.level < n || g.level === 3;
 				g.open = g.level < n ? 1 : 0;
 			}
 			this.player.hasKey = false;
@@ -2244,16 +2244,7 @@ var GameWorld = class {
 		if (!player.alive || this.state !== "playing") return;
 		for (const g of this.level.gates) {
 			if (Math.hypot(player.x - g.x, player.z - g.z) >= 3.2 || Math.abs(player.y - g.y) >= 2) continue;
-			if (g.unlocked) {
-				if (g.final) {
-					this.state = "won";
-					this.bus.emit("game:won", {
-						kills: player.kills,
-						total: this.totalEnemies,
-						time: this.time
-					});
-				}
-			}
+			// (the game is won by defeating Satan, not by a door)
 		}
 	}
 };

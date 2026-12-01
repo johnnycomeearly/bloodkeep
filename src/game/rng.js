@@ -253,7 +253,8 @@ var Level = class {
 		const cz = Math.floor(z / this.cell);
 		if (!this.inBounds(cx, cz)) return 6;
 		const i = this.idx(cx, cz);
-		if (this.outdoor[i] === 1) return 80;
+		// open sky: 80 m above the ground (the cloud level is high in the sky itself)
+		if (this.outdoor[i] === 1) return this.floorY[i] + 80;
 		return this.ceil[i];
 	}
 	/**
@@ -598,7 +599,7 @@ var Level = class {
 	}
 };
 
-var LEVEL_COUNT = 3;
+var LEVEL_COUNT = 5;
 function openBounds(L) {
 	let minX = 1e9, maxX = -1, minZ = 1e9, maxZ = -1;
 	for (let cz = 0; cz < L.size; cz++) for (let cx = 0; cx < L.size; cx++) {
@@ -631,7 +632,8 @@ function tryStitch(seed) {
 		const dx = off[n - 1].dx + exitCol - startCol;
 		const dz = off[n - 1].dz + B[n - 1].minZ - 3 - B[n].maxZ;
 		off.push({ dx, dz });
-		passages.push({ from: n, col: off[n - 1].dx + exitCol, z0: dz + sr.z + sr.h, z1: off[n - 1].dz + er.z - 1, floor: prev.floorAtCell(exitCol, er.z), floorEnd: next.floorAtCell(startCol, sr.z + sr.h - 1) });
+		// level 5 (hell) has no passage: the player is dragged down into it
+		if (n !== 4) passages.push({ from: n, col: off[n - 1].dx + exitCol, z0: dz + sr.z + sr.h, z1: off[n - 1].dz + er.z - 1, floor: prev.floorAtCell(exitCol, er.z), floorEnd: next.floorAtCell(startCol, sr.z + sr.h - 1) });
 	}
 	// normalise so everything sits inside the grid with a margin
 	let minX = 1e9, minZ = 1e9, maxX = -1e9, maxZ = -1e9;
@@ -732,6 +734,8 @@ function tryStitch(seed) {
 			info: L.info,
 			forest: n === 2,
 			tower: n === 3,
+			heaven: n === 4,
+			hell: n === 5,
 			offset: { dx, dz },
 			// later levels: start in line with the passage that leads in, so walking straight back finds it
 			start: { ...L.playerStart, x: n === 1 ? L.playerStart.x + mx : (startColOf(L) + .5) * cs + mx, z: L.playerStart.z + mz },
@@ -746,11 +750,14 @@ function tryStitch(seed) {
 		for (let z = p.z0; z <= p.z1; z++) if (!W.grid[z * S + p.col]) return null;
 		const sloped = Math.abs(p.floorEnd - p.floor) > .01;
 		const r = { id: "passage_" + p.from, x: p.col, z: p.z0, w: 1, h: p.z1 - p.z0 + 1, floor: p.floor, floorEnd: p.floorEnd, slope: sloped ? "N" : undefined, ceil: Math.max(p.floor, p.floorEnd) + 5, theme: "stone", corridor: true, name: "Passage", level: p.from + 1 };
+		// out of the tower's golden gate straight onto a path of cloud
+		if (p.from === 3) Object.assign(r, { theme: "cloud", outdoor: true, cloudy: true, ceil: p.floor + 30, name: "The Golden Clouds" });
 		W.regions.push(r);
 		W._carveRegion(r);
 	}
 	// exit gates: closed and locked until that level's key is found
-	W.gates = W.subs.filter(Boolean).map((s) => ({ level: s.index, x: s.exit.x, z: s.exit.z, y: s.exit.y, nx: s.exit.nx, nz: s.exit.nz, unlocked: s.index === LEVEL_COUNT, open: 0, final: s.index === LEVEL_COUNT }));
+	// gate styles: 1-2 iron, 3 = ornate golden gate out of the tower (always open), 4 = huge golden gate (golden key), 5 = door of sewn flesh (skull key)
+	W.gates = W.subs.filter(Boolean).map((s) => ({ level: s.index, x: s.exit.x, z: s.exit.z, y: s.exit.y, nx: s.exit.nx, nz: s.exit.nz, unlocked: s.index === 3, open: 0, final: false, style: s.index === 3 ? "gold" : s.index === 4 ? "goldHuge" : s.index === 5 ? "flesh" : "iron" }));
 	W._regionById = new Map(W.regions.map((r) => [r.id, r]));
 	W.info = W.subs[1].info;
 	W.playerStart = W.subs[1].start;

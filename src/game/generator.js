@@ -42,6 +42,8 @@ export function generateLevel(index, rng) {
 
 function tryGenerate(index, rng) {
 	if (index === 3) return generateTower(rng);
+	if (index === 4) return generateHeaven(rng);
+	if (index === 5) return generateHell(rng);
 	const forest = index === 2;
 	const g = {
 		forest,
@@ -871,5 +873,95 @@ function generateTower(rng) {
 	g.keyPos = { cx: 0, cz: 0 };
 	g.rooms = [];
 	g.exitRoom = { region: ex };
+	return g;
+}
+
+
+// =====================================================================================
+// LEVEL 4: THE GOLDEN CLOUDS — out of the last tower's golden gate onto a vast plain of cloud high
+// in the sky (floor = the tower top, 56 m), under a blazing overhead sun. Big white clouds float
+// above the plain: some are joined by sloping cloud-ramps you can walk up, others you reach with
+// your wings. The large golden key rests on the highest cloud. The huge golden gate at the far
+// (north) end opens into the Throne of Heaven, where God sits on a throne of gold.
+// Cloud regions are "cloudy": no visible walls (the solid cells at the edges are hidden by cloud banks).
+// =====================================================================================
+var HEAVEN_Y = 56;
+// enemy types used in the clouds
+var HEAVEN_FOES = { angel: "gargoyle", cherub: "owl" };
+function generateHeaven(rng) {
+	const cs = 4.5, H = HEAVEN_Y;
+	const g = {
+		forest: false, heaven: true, regions: [], catwalks: [], obstacles: [], pillars: [], braziers: [], lanterns: [],
+		props: [], spawns: [], pickups: [], bones: [], startId: "heaven_gate", exitId: "gate_court", keyRoom: null, rooms: []
+	};
+	const cloud = { theme: "cloud", outdoor: true, cloudy: true, noTorches: true };
+	g.regions.push({ id: "heaven_gate", x: 37, z: 70, w: 8, h: 6, floor: H, ceil: H + 30, name: "The Golden Clouds", ...cloud });
+	g.regions.push({ id: "cloud_plain", x: 20, z: 22, w: 42, h: 48, floor: H, ceil: H + 30, name: "The Golden Clouds", ...cloud });
+	g.regions.push({ id: "gate_court", x: 35, z: 14, w: 12, h: 8, floor: H, ceil: H + 30, name: "The Golden Gate", ...cloud });
+	// beyond the huge golden gate: a short golden porch, then the throne room (open to the sky)
+	g.regions.push({ id: "gate_porch", x: 41, z: 13, w: 1, h: 1, floor: H, ceil: H + 14, theme: "gold", outdoor: true, noTorches: true, corridor: true, name: "Throne of Heaven" });
+	g.regions.push({ id: "throne_room", x: 33, z: 2, w: 16, h: 11, floor: H, ceil: H + 22, theme: "gold", outdoor: true, noTorches: true, name: "Throne of Heaven", throne: true });
+	const m2c = (m) => m / cs;
+	const cw = (x0, z0, x1, z1, o) => g.catwalks.push({ id: "cl_" + g.catwalks.length, cx0: m2c(x0), cz0: m2c(z0), cx1: m2c(x1), cz1: m2c(z1), thickness: 1.4, railings: false, pillars: false, theme: "cloud", cloud: true, ...o });
+	const sp = (type, x, z, y) => g.spawns.push({ type, cx: m2c(x), cz: m2c(z), y, yaw: rng.range(0, Math.PI * 2) });
+	const j = (v, a) => v + rng.range(-a, a);
+	// ---- the walking route up to the key: six clouds going north, each 4 m higher, joined by cloud ramps ----
+	// (plain spans x 90..279 m, z 99..315 m)
+	const route = [];
+	let cx = j(150, 25), cz = 292, y = H;
+	for (let k = 0; k < 6; k++) {
+		const R = k === 5 ? 9 : 7, y1 = y + 4, L = 12, half = 2.6;
+		// ramp from the previous cloud's north edge (or the plain) north to this cloud
+		const rz0 = k === 0 ? cz : cz;
+		cw(cx - half, rz0 - L, cx + half, rz0, { y0: y, y1, slope: "N" });
+		const ncx = cx + rng.range(-(R - 3.5), R - 3.5), ncz = rz0 - L - R;
+		cw(ncx - R, ncz - R, ncx + R, ncz + R, { y0: y1 });
+		route.push({ x: ncx, z: ncz, y: y1, R });
+		cx = ncx;
+		cz = ncz - R;
+		y = y1;
+	}
+	// the large golden key rests on the highest cloud
+	const top = route[route.length - 1];
+	g.keyPos = { cx: m2c(top.x), cz: m2c(top.z) };
+	g.pickups.push({ kind: "key", cx: m2c(top.x), cz: m2c(top.z), y: top.y });
+	// ---- more floating clouds to fly to (perches for the angels and cherubs) ----
+	const free = [];
+	for (let i = 0; i < 14; i++) {
+		const fx = rng.range(100, 270), fz = rng.range(110, 300), fy = H + rng.range(5, 20), R = rng.range(4, 9);
+		if (route.some((r) => Math.hypot(r.x - fx, r.z - fz) < r.R + R + 6)) continue;
+		if (free.some((r) => Math.hypot(r.x - fx, r.z - fz) < r.R + R + 5)) continue;
+		cw(fx - R, fz - R, fx + R, fz + R, { y0: fy });
+		free.push({ x: fx, z: fz, y: fy, R });
+	}
+	// ---- enemies: angels sweep over the plain, cherubs shoot from the clouds ----
+	for (let i = 0; i < 9; i++) sp(HEAVEN_FOES.angel, rng.range(110, 260), rng.range(120, 290), H);
+	for (const r of route) if (rng.next() < .6) sp(HEAVEN_FOES.cherub, r.x + rng.range(-2, 2), r.z + rng.range(-2, 2), r.y);
+	for (const r of free) sp(rng.next() < .55 ? HEAVEN_FOES.cherub : HEAVEN_FOES.angel, r.x, r.z, r.y);
+	for (let i = 0; i < 3; i++) sp(HEAVEN_FOES.angel, rng.range(170, 200), rng.range(70, 92), H);
+	g.exitRoom = { region: g.regions.find((r) => r.id === "gate_court") };
+	g.throne = { x: (33 + 8) * cs, z: 3.6 * cs, y: H };
+	return g;
+}
+
+// =====================================================================================
+// LEVEL 5: HELL (placeholder layout, replaced by the full hell level)
+// =====================================================================================
+function generateHell(rng) {
+	const g = {
+		forest: false, hell: true, regions: [], catwalks: [], obstacles: [], pillars: [], braziers: [], lanterns: [],
+		props: [], spawns: [], pickups: [], bones: [], startId: "hell_start", exitId: "flesh_gate", keyRoom: null, rooms: []
+	};
+	g.regions.push({ id: "hell_start", x: 36, z: 62, w: 10, h: 10, floor: 0, ceil: 16, theme: "blood", name: "Hell" });
+	g.regions.push({ id: "hell_cavern", x: 26, z: 26, w: 30, h: 36, floor: 0, ceil: 24, theme: "blood", name: "Hell" });
+	g.regions.push({ id: "flesh_gate", x: 36, z: 18, w: 10, h: 8, floor: 0, ceil: 14, theme: "blood", name: "The Flesh Door" });
+	g.regions.push({ id: "flesh_pass", x: 41, z: 17, w: 1, h: 1, floor: 0, ceil: 8, theme: "blood", corridor: true, name: "Satan's Pit" });
+	g.regions.push({ id: "satan_arena", x: 30, z: 3, w: 22, h: 14, floor: 0, ceil: 30, theme: "blood", name: "Satan's Pit", arena: true });
+	g.keyPos = { cx: 30, cz: 30 };
+	g.pickups.push({ kind: "key", cx: 30, cz: 30 });
+	for (const [cx, cz] of [[30, 40], [50, 40], [40, 30], [44, 50]]) g.braziers.push({ cx, cz });
+	for (let i = 0; i < 8; i++) g.spawns.push({ type: "ghoul", cx: rng.range(28, 54), cz: rng.range(28, 58), yaw: rng.range(0, 6.28) });
+	g.exitRoom = { region: g.regions.find((r) => r.id === "flesh_gate") };
+	g.arena = { x: 41 * 4.5, z: 9 * 4.5, y: 0 };
 	return g;
 }

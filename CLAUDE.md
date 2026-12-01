@@ -61,6 +61,13 @@ Test by opening the HTML in Chrome.
 - World: `newRun(index)`/`loadLevel(index)` build the whole world and spawn at subs[index].start (earlier gates pre-opened). `_trackLevel` switches `levelIndex`, `level.index/info/exit/playerStart` from the room the player stands in. No more level transitions. Enemies more than ~110 m away (x+z distance) skip their AI.
 - Per-level checks: `level.inTowerArea(x,z)` (any tower or a region of the tower level: fog, cull range, ledgeGuard); forest fog via `level.index === 2` (kept current). ExteriorWorld uses keep-out boxes per level + passage (`this.rects`) and pushes the forest ring/mountains out with `this.spread`. Title-screen camera and catwalk railing skip add the L1/L2 offsets; bone piles use `level.boneSpots`.
 
+## Levels 4-5 (in progress)
+- MAX_LEVEL / LEVEL_COUNT = 5. buildWorld stitches L4 north of the tower (passage_3 is an outdoor "cloud" path, flat at 56 m) and L5 north of L4 with NO passage (the player is dragged to hell by a scene). Gates: `style` iron (L1-2), "gold" (L3 tower exit, always unlocked), "goldHuge" (L4, golden key), "flesh" (L5, skull key). No gate wins the game any more: defeating Satan does.
+- L4 `generateHeaven` (generator.js, `HEAVEN_Y` 56): regions heaven_gate -> cloud_plain (42x48 cells) -> gate_court (exit) -> gate_porch -> throne_room (`g.throne` = God's spot). Regions/catwalks with theme "cloud" (`cloudy` regions draw no walls). Six cloud ramps + clouds rise north 4 m each to the golden key at 80 m; 14 extra free-floating clouds to fly to. Foes from `HEAVEN_FOES`.
+- Outdoor "sky ceiling" = floor + 80 (`Level.ceilAt`), so high clouds are not under a fixed 80 m ceiling.
+- L5 `generateHell`: placeholder layout (hell_start, hell_cavern, flesh_gate exit, flesh_pass, satan_arena; `g.arena`).
+- Title test buttons: Castle, Forest, Tower, Heaven, Hell (title focus 0-6).
+
 ## Night sky
 - `NightSkybox` in visuals.js is drawn per pixel by a shader (`SKY_FRAG`), not a texture: same deep-blue palette and moon position (`MOON_DIR`) as before, pinpoint stars (3 `starLayer`s; counts/brightness tuned for the low PS1 resolution, keep them sparse and faint), Milky Way band with dust lanes, drifting moonlit clouds, moon with seas/craters/limb darkening + soft halo. Twinkle/cloud drift use `SHARED_UNIFORMS.uTime`.
 
