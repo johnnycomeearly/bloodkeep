@@ -4955,6 +4955,10 @@ var EnemyView = class {
 			const flinch = Math.min(1, (e.flinch || 0) / .2);
 			jaw = Math.max(jaw, .55 * flinch, (e.hurtFlash || 0) > .05 ? .45 : 0);
 		}
+		if (ak === "grab") {
+			eL = eR = .45;   // nearly straight arms, a slight bend at the elbows
+			jaw = .55 + .15 * Math.sin(time * 6);
+		}
 		if (e.debugJaw != null) jaw = e.debugJaw;
 		set("armL", eL);
 		set("armR", eR);
@@ -5388,6 +5392,13 @@ var EnemyView = class {
 					armRZ = .85 * wp;
 					torsoX = at < .65 ? .25 * wp : -.55;
 					bobY = at < .65 ? .22 * wp : -.1;
+				} else if (ak === "grab") {
+					// drag to hell: leaning in, both arms reaching forward and down, hands clamped round the player
+					primary = secondary = 1.0;
+					armLZ = .38;   // (positive left / negative right = arms swing IN toward each other)
+					armRZ = -.38;
+					torsoX = -.42;
+					headX = .25;
 				} else if (ak === "slam") {
 					if (at < .62) {
 						const p0 = smooth01(at / .62);

@@ -26,6 +26,9 @@ var EMPTY_INPUT = {
 	sword: false
 };
 /** Large enemies: fiend, juggernaut, sasquatch. */
+/** Drag to hell: Satan holds the player this far in front of his centre, with the player's feet this high above his. */
+var GRAB_REACH = 3.1;
+var GRAB_HEIGHT = 3.0;
 var isBigEnemy = (type) => type === "fiend" || type === "juggernaut" || type === "sasquatch" || type === "satan";
 /** A fresh random number for a new run, so every playthrough gets new levels and enemies. */
 var randomSeed = () => 1 + Math.floor(Math.random() * 2147483646);
@@ -2263,23 +2266,37 @@ var GameWorld = class {
 				this.bus.emit("enemy:attack", { enemy: s, kind: "slam" });
 			}
 			const headY = s.y + 7.6;
-			// 2) he lunges and seizes the player...
+			// 2) he leans in, reaches out and seizes the player in both hands (he does NOT walk onto the player)...
+			s.yaw = Math.atan2(-(p.x - s.x), -(p.z - s.z));
+			if (t > 1.8) {
+				s.attackKind = "grab";
+				s.attackT = .5;
+			}
 			if (t > 2.1 && !c.grabbed) {
 				c.grabbed = true;
+				c.p0 = { x: p.x, y: p.y, z: p.z };
 				this.bus.emit("player:hurt", { dmg: 40, rel: 0, health: p.health, x: s.x, z: s.z, scene: true });
 			}
-			if (t > 2.1) {
-				const k = smooth(2.1, 2.6, t);
-				s.x += (p.x - s.x) * k * dt * 2;
-				s.z += (p.z - s.z) * k * dt * 2;
-			}
-			// 3) ...and drags them down through the floor while everything goes black
-			const sink = smooth(2.5, 4.2, t);
-			p.y = c.floorY - sink * 11;
+			// where his hands are: in front of him at chest height (his scale is 3.1)
+			const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw);
+			const hold = { x: s.x + fx * GRAB_REACH, z: s.z + fz * GRAB_REACH, y: s.y + GRAB_HEIGHT };
+			// 3) ...lifts them into his grip, then drags them down through the floor with him while all goes black
+			const sink = smooth(2.6, 4.2, t);
 			s.y = Math.min(s.y, c.floorY - sink * 13);
+			if (c.grabbed) {
+				const k = smooth(2.1, 2.55, t);
+				const held = { x: hold.x, y: s.y + GRAB_HEIGHT, z: hold.z };
+				p.x = c.p0.x + (held.x - c.p0.x) * k;
+				p.z = c.p0.z + (held.z - c.p0.z) * k;
+				p.y = c.p0.y + (held.y - c.p0.y) * k;
+				// struggling in his grip
+				p.y += Math.sin(t * 17) * .05 * k;
+			}
 			c.fade = smooth(2.9, 4.1, t);
 			c.red = Math.max(c.red, .6 + sink * .3);
-			lookAt(s.x, Math.max(headY, p.eyeY + .5), s.z);
+			// look up into his face, with his hands gripping you in the bottom of the view
+			if (c.grabbed) lookAt(s.x - Math.sin(s.yaw) * 1.2, s.y + 5.0, s.z - Math.cos(s.yaw) * 1.2);
+			else lookAt(s.x, Math.max(headY, p.eyeY + .5), s.z);
 			if (t > 4.3) {
 				// 4) wake up in hell
 				const st = this.level.subs[5].start;
