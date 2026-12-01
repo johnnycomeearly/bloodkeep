@@ -1,6 +1,7 @@
 import { Audio } from "three";
 import { FIGHT_MUSIC } from "./fightMusic.js";
 import { decodeSfxAsset } from "./sfxAssets.js";
+import { HardcoreBand } from "./HardcoreBand.js";
 // src/audio/MusicDirector.ts
 var MUSIC_THEMES = {
 	cathedral_elegy: {
@@ -220,10 +221,38 @@ function classifyMusicState(mode, worldState, intensity, combatTail) {
 	if (intensity >= .2) return "stalking";
 	return "exploration";
 }
+// glide an AudioParam along a fade curve, starting from wherever it is right now (safe even mid-fade)
+function fadeParam(param, to, now, sec) {
+	const from = param.value;
+	if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(now);
+	else param.cancelScheduledValues(now);
+	try {
+		param.setValueCurveAtTime(fadeCurve(from, to), now, sec);
+	} catch {
+		param.cancelScheduledValues(now);
+		param.setValueAtTime(from, now);
+		param.setTargetAtTime(to, now, sec / 3);
+	}
+}
 var MAX_MUSIC_VOICES = 14;
 var LOOKAHEAD_SEC = .14;
 // loudness of the fight track inside the music mix (the music volume setting still applies)
 var FIGHT_MUSIC_LEVEL = 1;
+// how often a fight uses the old synthesized hardcore band instead of Johnny's track (0.35 = about 1 fight in 3)
+var BAND_CHANCE = .35;
+// tempo of the hardcore band (breakdowns play half-time on top of it)
+var METAL_BPM = 128;
+// crossfades between the gothic music and the fight music, in seconds (time constants: ~3x this to fully fade)
+var FIGHT_FADE_IN = 1, FIGHT_FADE_OUT = 1.6;
+// smooth equal-power fade curves (sound natural, no sudden jump at the start or end)
+function fadeCurve(from, to, n = 64) {
+	const c = new Float32Array(n);
+	for (let i = 0; i < n; i++) {
+		const x = i / (n - 1);
+		c[i] = to > from ? from + (to - from) * Math.sin(x * Math.PI / 2) : to + (from - to) * Math.cos(x * Math.PI / 2);
+	}
+	return c;
+}
 /**
 * Procedural Dark-Fantasy Adaptive Music Engine.
 * Synthesizes gothic pipe-organ drones, cathedral choir formant pads, bowed dark cello
@@ -444,6 +473,16 @@ var MusicDirector = class {
 		this.fightGain.connect(musicFilter);
 		this.fightBuf = null;
 		this.fightSrc = null;
+		this.fightKind = null;
+		this.bandUntil = 0;
+		this.bedLevel = 1;
+		// the gothic step instruments (harp, cello, bells, drums...) share one bus so they can fade under the fight music
+		this.stepDry = ctx.createGain();
+		this.stepDry.connect(musicFilter);
+		this.stepWet = ctx.createGain();
+		this.stepWet.connect(reverbSend);
+		// the old fight music: an instrumental hardcore band, synthesized live, used for some fights
+		this.band = new HardcoreBand(ctx, musicFilter, reverbSend, noiseBuf);
 		decodeSfxAsset(ctx, FIGHT_MUSIC.url).then((buf) => {
 			if (this.ctx === ctx) this.fightBuf = buf;
 		}).catch(() => {});
@@ -513,7 +552,8 @@ var MusicDirector = class {
 		this.state = classifyMusicState(mode, this.world.state, this.intensity, this.combatTail);
 		const theme = MUSIC_THEMES[this.themeId];
 		const fighting = this.state === "combat" || this.state === "frenzy";
-		const targetBpm = this.state === "title" ? theme.baseBpm - 4 : this.state === "victory" || this.state === "defeat" ? theme.baseBpm - 8 : theme.baseBpm + (theme.combatBpm - theme.baseBpm) * this.intensity;
+		const bandTempo = this.fightKind === "band" || (this.ctx && this.ctx.currentTime < this.bandUntil - 2.5);
+		const targetBpm = bandTempo && fighting ? METAL_BPM : this.state === "title" ? theme.baseBpm - 4 : this.state === "victory" || this.state === "defeat" ? theme.baseBpm - 8 : theme.baseBpm + (theme.combatBpm - theme.baseBpm) * this.intensity;
 		this.bpm += (targetBpm - this.bpm) * Math.min(1, clampedDt * 1.4);
 		if (this.state === "victory" && this.endCuePlayed !== "victory") {
 			this.endCuePlayed = "victory";
@@ -526,12 +566,21 @@ var MusicDirector = class {
 		if (!ctx || ctx.state !== "running" || !this.musicOut || !this.musicFilter) return;
 		const now = ctx.currentTime;
 		const isPaused = mode === "paused";
+		// bedLevel: 1 = gothic music, 0 = fight music; glides slowly so the two blend into each other
+		const bedTarget = this.fightKind ? 0 : 1;
+		// timed by the audio clock, so the fade takes the same time at any frame rate
+		const bedDt = Math.min(.5, Math.max(0, now - (this.lastBedT ?? now)));
+		this.lastBedT = now;
+		this.bedLevel += (bedTarget - this.bedLevel) * (1 - Math.exp(-bedDt / (bedTarget < this.bedLevel ? FIGHT_FADE_IN : FIGHT_FADE_OUT)));
+		const fightMix = 1 - this.bedLevel;
+		this.stepDry.gain.setTargetAtTime(this.bedLevel, now, .05);
+		this.stepWet.gain.setTargetAtTime(this.bedLevel, now, .05);
 		const slowMo = mode === "playing" ? this.world.slowMoStrength : 0;
 		const baseStateVol = this.state === "title" ? .26 : this.state === "defeat" ? .2 : this.state === "victory" ? .34 : .26 + this.intensity * .22;
 		const pauseMult = isPaused ? .42 : 1;
 		const targetGain = this.volume * baseStateVol * pauseMult;
 		this.musicOut.gain.setTargetAtTime(Math.max(1e-4, targetGain), now, .18);
-		let targetCutoff = fighting ? 9000 : 1150 + this.intensity * 4200;
+		let targetCutoff = 1150 + this.intensity * 4200 + (9000 - 1150 - this.intensity * 4200) * fightMix;
 		if (this.state === "title") targetCutoff = 1450;
 		if (isPaused) targetCutoff = 540;
 		if (slowMo > .01) targetCutoff = targetCutoff * Math.pow(640 / Math.max(640, targetCutoff), slowMo);
@@ -539,12 +588,12 @@ var MusicDirector = class {
 		if (this.droneFilter && this.droneGain) {
 			const droneCut = 155 + this.intensity * 260 + (readout.flying ? 70 : 0);
 			this.droneFilter.frequency.setTargetAtTime(droneCut, now, .35);
-			const dGain = fighting ? .03 : this.state === "defeat" ? .18 : .2 + this.intensity * .14;
+			const dGain = (this.state === "defeat" ? .18 : .2 + this.intensity * .14) * (1 - fightMix) + .03 * fightMix;
 			this.droneGain.gain.setTargetAtTime(dGain, now, .3);
 		}
 		if (this.choirGain && this.choirF1 && this.choirF2) {
 			const flightBoost = readout.flying ? .1 : 0;
-			const cGain = fighting ? .02 : this.state === "title" ? .18 : this.state === "defeat" ? .14 : this.state === "victory" ? .28 : .13 + this.intensity * .19 + flightBoost;
+			const cGain = (this.state === "title" ? .18 : this.state === "defeat" ? .14 : this.state === "victory" ? .28 : .13 + this.intensity * .19 + flightBoost) * (1 - fightMix) + .02 * fightMix;
 			this.choirGain.gain.setTargetAtTime(cGain, now, .45);
 			const vowelOpen = this.intensity * 115 + (readout.flying ? 90 : 0);
 			this.choirF1.frequency.setTargetAtTime(theme.choirFormants[0] + vowelOpen * .65, now, .4);
@@ -572,15 +621,28 @@ var MusicDirector = class {
 			}
 		}
 	}
-	/** A fight kicks in: the fight track starts from the top of its loop with a quick fade-in, looping seamlessly. */
+	/** A fight kicks in: either Johnny's track or (sometimes) the old hardcore band fades in over the gothic music. */
 	_startFightMusic(now) {
-		if (!this.fightBuf || !this.fightGain) return;
+		// a new fight while the last one's music is still fading out keeps the same music (no sudden switch)
+		const bandFading = this.band && now < this.bandUntil, trackFading = !!this.fightOld && now < this.fightOldEnd;
+		const useBand = this.band && (bandFading || !trackFading && (!this.fightBuf || this._rand() < BAND_CHANCE));
 		// a copy still fading out from the last fight is cut off, so two copies never play at once
 		try {
 			this.fightOld?.stop(now + .02);
 		} catch {}
 		this.fightOld = null;
-		this._stopFightMusic(now, .05);
+		if (!useBand && this.band && bandFading) this.band.setActive(false, now, .05);
+		this.bandUntil = 0;
+		const fadeSec = FIGHT_FADE_IN * 3;
+		if (useBand) {
+			this.fightKind = "band";
+			this.band.section = this.state === "frenzy" ? "breakdown" : "groove";
+			this.band.sectionBar = 0;
+			this.band.setActive(true, now, FIGHT_FADE_IN);
+			this.bandUntil = Infinity;
+			return;
+		}
+		if (!this.fightGain) return;
 		const src = this.ctx.createBufferSource();
 		src.buffer = this.fightBuf;
 		src.loop = true;
@@ -588,21 +650,23 @@ var MusicDirector = class {
 		src.loopEnd = FIGHT_MUSIC.loopEnd;
 		src.connect(this.fightGain);
 		src.start(now + .02, FIGHT_MUSIC.loopStart);
-		this.fightGain.gain.cancelScheduledValues(now);
-		this.fightGain.gain.setValueAtTime(this.fightGain.gain.value, now);
-		this.fightGain.gain.linearRampToValueAtTime(FIGHT_MUSIC_LEVEL, now + .25);
+		fadeParam(this.fightGain.gain, FIGHT_MUSIC_LEVEL, now, fadeSec);
 		this.fightSrc = src;
+		this.fightKind = "track";
 	}
-	/** The fight is over: fade the track out, then stop it. */
-	_stopFightMusic(now, fade = 1.8) {
+	/** The fight is over: the fight music slowly fades out while the gothic music fades back in. */
+	_stopFightMusic(now, fade = FIGHT_FADE_OUT * 3) {
+		if (this.fightKind === "band") {
+			this.band.setActive(false, now, fade / 3);
+			this.bandUntil = now + fade;
+		}
+		this.fightKind = null;
 		const src = this.fightSrc;
 		if (!src) return;
 		this.fightSrc = null;
 		this.fightOld = src;
-		const g = this.fightGain.gain;
-		g.cancelScheduledValues(now);
-		g.setValueAtTime(g.value, now);
-		g.linearRampToValueAtTime(0, now + fade);
+		this.fightOldEnd = now + fade;
+		fadeParam(this.fightGain.gain, 0, now, fade);
 		try {
 			src.stop(now + fade + .05);
 		} catch {}
@@ -650,7 +714,14 @@ var MusicDirector = class {
 		const step = this.stepIndex;
 		const theme = MUSIC_THEMES[this.themeId];
 		const chord = theme.chords[this.chordIndex % theme.chords.length];
-		const state = this.state;
+		let state = this.state;
+		// the hardcore band plays during its fights and keeps playing while it fades out afterwards
+		if (this.band && (this.fightKind === "band" || t < this.bandUntil)) this.band.step(t, stepDur, step, state === "frenzy", () => this._rand());
+		// during fight music the gothic instruments carry on with their tense pattern, fading away under it
+		if ((state === "combat" || state === "frenzy") && this.fightKind) {
+			if (this.bedLevel < .03) return;
+			state = "stalking";
+		}
 		if (state === "defeat" || state === "victory") {
 			if (step === 0 && this.barIndex % 4 === 0) {
 				const note = theme.rootMidi + (state === "victory" ? 28 : 24);
@@ -695,8 +766,6 @@ var MusicDirector = class {
 			return;
 		}
 		const isFrenzy = state === "frenzy";
-		// while the fight track plays, the gothic instruments stay quiet
-		if (this.fightSrc) return;
 		if (step === 0 || step === 8 || isFrenzy && (step === 3 || step === 11 || step === 14)) {
 			const accent = step === 0 ? .62 : step === 8 ? .5 : .36;
 			const pitch = step === 0 ? 112 : step === 8 ? 98 : 88;
@@ -772,8 +841,8 @@ var MusicDirector = class {
 		osc2.connect(g2);
 		g1.connect(filt);
 		g2.connect(filt);
-		filt.connect(this.musicFilter);
-		filt.connect(this.reverbSend);
+		filt.connect(this.stepDry);
+		filt.connect(this.stepWet);
 		const stopAt = t + dur + .03;
 		osc1.onended = () => {
 			try {
@@ -823,8 +892,8 @@ var MusicDirector = class {
 		lp.frequency.setValueAtTime(3400, t);
 		lp.frequency.exponentialRampToValueAtTime(680, t + dur);
 		bus.connect(lp);
-		lp.connect(this.musicFilter);
-		lp.connect(this.reverbSend);
+		lp.connect(this.stepDry);
+		lp.connect(this.stepWet);
 		const oscs = [];
 		const gains = [];
 		for (const [ratio, amp, decayScale] of partials) {
@@ -882,8 +951,8 @@ var MusicDirector = class {
 		sub.connect(subG);
 		subG.connect(filt);
 		filt.connect(g);
-		g.connect(this.musicFilter);
-		g.connect(this.reverbSend);
+		g.connect(this.stepDry);
+		g.connect(this.stepWet);
 		const stopAt = t + dur + .03;
 		saw.onended = () => {
 			try {
@@ -933,8 +1002,8 @@ var MusicDirector = class {
 		o2.connect(filt);
 		o3.connect(filt);
 		filt.connect(g);
-		g.connect(this.musicFilter);
-		g.connect(this.reverbSend);
+		g.connect(this.stepDry);
+		g.connect(this.stepWet);
 		const stopAt = t + dur + .035;
 		o1.onended = () => {
 			try {
@@ -978,12 +1047,12 @@ var MusicDirector = class {
 		nG.gain.exponentialRampToValueAtTime(8e-4, t + .11);
 		nG.gain.linearRampToValueAtTime(0, t + .125);
 		osc.connect(g);
-		g.connect(this.musicFilter);
-		g.connect(this.reverbSend);
+		g.connect(this.stepDry);
+		g.connect(this.stepWet);
 		nSrc.connect(nFilt);
 		nFilt.connect(nG);
-		nG.connect(this.musicFilter);
-		nG.connect(this.reverbSend);
+		nG.connect(this.stepDry);
+		nG.connect(this.stepWet);
 		const stopAt = t + dur + .025;
 		osc.onended = () => {
 			try {
@@ -1017,8 +1086,8 @@ var MusicDirector = class {
 		g.gain.linearRampToValueAtTime(0, t + dur + .01);
 		src.connect(bp);
 		bp.connect(g);
-		g.connect(this.musicFilter);
-		g.connect(this.reverbSend);
+		g.connect(this.stepDry);
+		g.connect(this.stepWet);
 		src.onended = () => {
 			try {
 				src.disconnect();
@@ -1033,6 +1102,10 @@ var MusicDirector = class {
 		const ctx = this.ctx;
 		if (!ctx || ctx.state !== "running" || this.volume <= .01 || this.lastMode !== "playing") return;
 		const now = ctx.currentTime + .02;
+		if (this.fightKind === "band" && (this.state === "combat" || this.state === "frenzy")) {
+			this.band.accent(now);
+			return;
+		}
 		if (this.fightSrc && (this.state === "combat" || this.state === "frenzy")) return;
 		const theme = MUSIC_THEMES[this.themeId];
 		const chord = theme.chords[this.chordIndex % theme.chords.length];
@@ -1096,6 +1169,14 @@ var MusicDirector = class {
 			this.fightGain?.disconnect();
 		} catch {}
 		this.fightGain = null;
+		this.fightKind = null;
+		this.bandUntil = 0;
+		this.band?.dispose();
+		this.band = null;
+		try {
+			this.stepDry?.disconnect();
+			this.stepWet?.disconnect();
+		} catch {}
 		for (const osc of this.droneOscs) try {
 			osc.stop();
 			osc.disconnect();

@@ -2219,8 +2219,16 @@ var HeavenView = class {
 		this.mats.push(cloudMat);
 		const puffGeo = new IcosahedronGeometry(1, 2);
 		this.geos.push(puffGeo);
+		// keep-out boxes: the rooms of the tower level (the Moon Throne room and its corridor sit right against the
+		// cloud path and heaven's entrance), so no cloud ever pokes through their walls or wooden roof
+		const keepOut = level.regions.filter((r) => !r.cloudy && r.level != null && r.level === level.towerLevel).map((r) => ({
+			x0: r.x * cs, x1: (r.x + r.w) * cs, z0: r.z * cs, z1: (r.z + r.h) * cs, y0: (r.floor ?? 0) - 2, y1: (r.ceil ?? (r.floor ?? 0) + 6) + 6
+		}));
+		const blocked = (x, y, z, rx, ry, rz) => keepOut.some((b) => x + rx > b.x0 && x - rx < b.x1 && z + rz > b.z0 && z - rz < b.z1 && y + ry > b.y0 && y - ry < b.y1);
 		const puffs = [];
-		const puff = (x, y, z, r, sy = .75, rim = false) => puffs.push({ x, y, z, r, sy, rim });
+		const puff = (x, y, z, r, sy = .75, rim = false) => {
+			if (!blocked(x, y, z, r * 1.25, r * sy, r * 1.25)) puffs.push({ x, y, z, r, sy, rim });
+		};
 		let seed = 77;
 		const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
 		// 1) walkable clouds: puffs around the rim and underneath, so slabs read as clouds
@@ -2276,8 +2284,11 @@ var HeavenView = class {
 		for (const r of regs) {
 			const n = Math.round(r.w * r.h * .16);
 			for (let k = 0; k < n; k++) {
-				fogPos.push((r.x + rnd() * r.w) * cs, (r.floor ?? 0) + .2 + rnd() * 1.6, (r.z + rnd() * r.h) * cs);
-				fogSeed.push(rnd() * 100, 5 + rnd() * 7);
+				const fx = (r.x + rnd() * r.w) * cs, fy = (r.floor ?? 0) + .2 + rnd() * 1.6, fz = (r.z + rnd() * r.h) * cs, sd = rnd() * 100, sz = 5 + rnd() * 7;
+				// fog puffs drift up to 2.5 m and are drawn several metres wide: keep them well clear of the tower rooms
+				if (blocked(fx, fy, fz, 2.5 + sz * .5, 2, 2.5 + sz * .5)) continue;
+				fogPos.push(fx, fy, fz);
+				fogSeed.push(sd, sz);
 			}
 		}
 		const fogGeo = new BufferGeometry();
@@ -10452,32 +10463,99 @@ var PropsView = class {
 		const gold = createRetroMaterial({ map: getTextures().wall_gold, roughness: .25, metalness: .9, bumpScale: .02, tint: [.9, .78, .6] });
 		const LH = huge ? 11 : 4.5, LW = cs / 2 - .06;
 		const leaves = [];
-		const part = (grp, geo, x, y, z, rx = 0, ry = 0, rz = 0) => {
-			const m = new Mesh(geo, gold);
-			m.position.set(x, y, z);
-			m.rotation.set(rx, ry, rz);
-			grp.add(m);
+		// glowing heavenly jewels set into the ironwork (bright enough for the bloom to catch)
+		const gemMat = new MeshBasicMaterial({ color: new Color(.75, .95, 1.9) });
+		const rubyMat = new MeshBasicMaterial({ color: new Color(1.8, .45, .35) });
+		// every piece of a leaf is merged into one mesh per material (dozens of ornaments, few draw calls)
+		const _m = new Matrix4(), _e = new Euler();
+		let bin = null;
+		const put = (list, geo, x, y, z, rx = 0, ry = 0, rz = 0) => {
+			_e.set(rx, ry, rz);
+			_m.makeRotationFromEuler(_e).setPosition(x, y, z);
+			const gg = geo.index ? geo.toNonIndexed() : geo;
+			if (gg !== geo) geo.dispose();
+			gg.applyMatrix4(_m);
+			for (const k of Object.keys(gg.attributes)) if (k !== "position" && k !== "normal" && k !== "uv") gg.deleteAttribute(k);
+			list.push(gg);
+		};
+		const part = (grp, geo, x, y, z, rx, ry, rz) => put(bin.gold, geo, x, y, z, rx, ry, rz);
+		const gem = (geo, x, y, z, mat = "gem") => put(bin[mat], geo, x, y, z);
+		const flush = (pivot) => {
+			for (const [k, mat] of [["gold", gold], ["gem", gemMat], ["ruby", rubyMat]]) {
+				if (!bin[k].length) continue;
+				const mesh = new Mesh(mergeGeometries(bin[k], false), mat);
+				for (const g2 of bin[k]) g2.dispose();
+				pivot.add(mesh);
+			}
 		};
 		for (const side of [-1, 1]) {
 			const pivot = new Group();
 			pivot.position.set(ex + tx * side * cs / 2, baseY, ez + tz * side * cs / 2);
 			pivot.rotation.y = rotY;
+			bin = { gold: [], gem: [], ruby: [] };
 			const s = -side; // the leaf reaches from its hinge toward the middle
 			const bar = huge ? .14 : .08;
+			const lowY = LH * .2, midY = LH * .55;
+			// the huge gate's top rail sweeps up in a curve toward the middle where the two leaves meet
+			const crest = huge ? 1.6 : 0;
+			const topAt = (x) => LH + crest * Math.sin(Math.min(1, Math.abs(x) / LW) * Math.PI / 2);
+			// rails + stiles
 			part(pivot, new BoxGeometry(LW, bar * 2, bar * 2), s * LW / 2, .15, 0);
 			part(pivot, new BoxGeometry(LW, bar * 2, bar * 2), s * LW / 2, LH, 0);
-			part(pivot, new BoxGeometry(LW, bar * 1.6, bar * 1.6), s * LW / 2, LH * .55, 0);
+			part(pivot, new BoxGeometry(LW, bar * 1.6, bar * 1.6), s * LW / 2, midY, 0);
+			part(pivot, new BoxGeometry(LW, bar * 1.6, bar * 1.6), s * LW / 2, lowY, 0);
 			part(pivot, new BoxGeometry(bar * 2.4, LH, bar * 2.4), 0, LH / 2, 0);
-			part(pivot, new BoxGeometry(bar * 2, LH, bar * 2), s * LW, LH / 2, 0);
-			const nb = huge ? 7 : 6;
-			for (let k = 1; k < nb; k++) {
-				const x = s * LW * k / nb;
-				part(pivot, new CylinderGeometry(bar * .55, bar * .55, LH, 6), x, LH / 2, 0);
-				part(pivot, new ConeGeometry(bar * 1.3, bar * 6, 6), x, LH + bar * 3.5, 0);
+			part(pivot, new BoxGeometry(bar * 2, LH + crest, bar * 2), s * LW, (LH + crest) / 2, 0);
+			if (crest) {
+				// curved crest rail: short straight segments following topAt
+				const n = 10;
+				for (let k = 0; k < n; k++) {
+					const xa = LW * k / n, xb = LW * (k + 1) / n, ya = topAt(xa), yb = topAt(xb);
+					const len = Math.hypot(xb - xa, yb - ya) + bar;
+					part(pivot, new BoxGeometry(len, bar * 1.8, bar * 1.8), s * (xa + xb) / 2, (ya + yb) / 2, 0, 0, 0, s * Math.atan2(yb - ya, xb - xa));
+				}
 			}
-			// scrollwork rings across the middle rail
-			for (let k = 0; k < 3; k++) part(pivot, new TorusGeometry(LW / 8, bar * .45, 6, 14), s * LW * (k + .5) / 3, LH * .55 + LW / 8 + bar, 0);
-			if (huge) part(pivot, new TorusGeometry(LW * .32, bar * .6, 8, 24), s * LW / 2, LH * .8, 0);
+			// knobs where the rails meet the stiles
+			for (const y of [.15, lowY, midY, LH]) for (const x of [0, s * LW]) part(pivot, new SphereGeometry(bar * 1.7, 10, 8), x, y, 0);
+			const nb = huge ? 7 : 6, bay = LW / nb;
+			for (let k = 1; k < nb; k++) {
+				const x = s * LW * k / nb, top = topAt(LW * k / nb);
+				// pickets with a collar near the bottom and a fleur-de-lis finial on top
+				part(pivot, new CylinderGeometry(bar * .55, bar * .55, top, 6), x, top / 2, 0);
+				part(pivot, new TorusGeometry(bar * .9, bar * .3, 6, 10), x, LH * .38, 0, Math.PI / 2);
+				part(pivot, new SphereGeometry(bar * 1.1, 8, 6), x, top + bar * 1.1, 0);
+				part(pivot, new ConeGeometry(bar * 1.3, bar * 6, 6), x, top + bar * 4.5, 0);
+				for (const c of [-1, 1]) part(pivot, new TorusGeometry(bar * 1.3, bar * .38, 6, 10, Math.PI), x + c * bar * 1.3, top + bar * 2, 0);
+			}
+			for (let k = 0; k < nb; k++) {
+				const cx = s * bay * (k + .5);
+				// bottom band: a ring with a gold boss in every bay
+				const rr = Math.min(bay, lowY - .15) * .36;
+				part(pivot, new TorusGeometry(rr, bar * .35, 6, 14), cx, (.15 + lowY) / 2, 0);
+				part(pivot, new SphereGeometry(rr * .35, 8, 6), cx, (.15 + lowY) / 2, 0);
+				// top band: back-to-back C-scrolls in every bay
+				const cr = bay * .26, cy = midY + (LH - midY) * .22;
+				for (const c of [-1, 1]) part(pivot, new TorusGeometry(cr, bar * .35, 6, 12, Math.PI), cx, cy + c * cr * 1.05, 0, 0, 0, c > 0 ? 0 : Math.PI);
+			}
+			// sunburst medallion with a glowing jewel (the huge gate gets a second one lower down)
+			const sun = (cy, R) => {
+				const cx = s * LW / 2;
+				part(pivot, new TorusGeometry(R, bar * .55, 8, 24), cx, cy, 0);
+				part(pivot, new TorusGeometry(R * .55, bar * .4, 8, 18), cx, cy, 0);
+				for (let k = 0; k < 16; k++) {
+					const a = k / 16 * Math.PI * 2, long = k % 2 ? .35 : .6;
+					const r0 = R * .55, r1 = R * (1 + long);
+					part(pivot, new BoxGeometry(bar * .55, r1 - r0, bar * .55), cx + Math.sin(a) * (r0 + r1) / 2, cy + Math.cos(a) * (r0 + r1) / 2, 0, 0, 0, -a);
+				}
+				gem(new IcosahedronGeometry(R * .32, 1), cx, cy, 0);
+				for (let k = 0; k < 4; k++) {
+					const a = k / 4 * Math.PI * 2 + Math.PI / 4;
+					gem(new IcosahedronGeometry(R * .1, 0), cx + Math.sin(a) * R, cy + Math.cos(a) * R, 0, "ruby");
+				}
+			};
+			sun(midY + (LH - midY) * .62, Math.min(LW * .2, (LH - midY) * .2));
+			if (huge) sun(LH * .37, LW * .22);
+			flush(pivot);
 			this.group.add(pivot);
 			leaves.push({ pivot, side, rotY });
 		}
