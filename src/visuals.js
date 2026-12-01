@@ -1,4 +1,4 @@
-import { InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
+import { InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
 import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS } from "./config.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Level } from "./game/rng.js";
@@ -191,54 +191,19 @@ function torchFlicker(time, seed) {
 	const t = time * 9 + seed;
 	return .85 + .15 * Math.sin(t) + .08 * Math.sin(t * 2.7 + 1.3) + .05 * Math.sin(t * 5.1);
 }
-// Patch three's Lambert shader once: light is summed in the vertex shader and interpolated across each triangle.
-(function patchLambertForVertexLighting() {
-	const L = ShaderLib.lambert;
-	const loop = (kind, arr) => `
-	#if NUM_${kind}_LIGHTS > 0
-	#pragma unroll_loop_start
-	for ( int i = 0; i < NUM_${kind}_LIGHTS; i ++ ) {
-		get${kind === "POINT" ? "Point" : "Spot"}LightInfo( ${arr}[ i ], mvPosition.xyz, bkInc );
-		#ifdef BK_LIGHT_CAP
-		bkInc.color = bkInc.color / ( 1.0 + bkInc.color / BK_LIGHT_CAP );
-		#endif
-		bkNdotL = dot( bkN, bkInc.direction );
-		#ifdef DOUBLE_SIDED
-		bkNdotL = abs( bkNdotL );
-		#endif
-		bkLit += saturate( bkNdotL ) * bkInc.color;
-		#ifdef BK_SHINY
-		bkSpec += pow( saturate( dot( bkN, normalize( bkInc.direction + bkV ) ) ), BK_SHININESS ) * bkInc.color * step( 0.0, bkNdotL );
-		#endif
-	}
-	#pragma unroll_loop_end
-	#endif`;
-	L.vertexShader = L.vertexShader.replace("#include <common>", "#include <common>\n#include <lights_pars_begin>\nvarying vec3 vVertexLight;\n#ifdef BK_SHINY\nvarying vec3 vVertexSpec;\n#endif").replace("vViewPosition = - mvPosition.xyz;", `vViewPosition = - mvPosition.xyz;
-	vec3 bkN = normalize( transformedNormal );
-	vec3 bkLit = vec3( 0.0 );
-	#ifdef BK_SHINY
-	vec3 bkSpec = vec3( 0.0 );
-	vec3 bkV = normalize( -mvPosition.xyz );
-	#endif
-	IncidentLight bkInc;
-	float bkNdotL;
-	${loop("POINT", "pointLights")}
-	${loop("SPOT", "spotLights")}
-	vVertexLight = bkLit * RECIPROCAL_PI;
-	#ifdef BK_SHINY
-	vVertexSpec = bkSpec * BK_SPEC_STRENGTH;
-	#endif`);
-	L.fragmentShader = L.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vVertexLight;\n#ifdef BK_SHINY\nvarying vec3 vVertexSpec;\n#endif").replace(/#include <lights_lambert_fragment>[\s\S]*?#include <lights_fragment_end>/, "reflectedLight.directDiffuse = diffuseColor.rgb * vVertexLight;\n\t#ifdef BK_SHINY\n\ttotalEmissiveRadiance += vVertexSpec;\n\t#endif");
-})();
-/** Every lit surface uses this: a Lambert material lit per vertex. Settings for the old shiny materials are ignored. */
-var VertexLitMaterial = class extends MeshLambertMaterial {
+// Lighting is per PIXEL (MeshStandardMaterial): smooth falloff across big walls, no dark patches between vertices.
+
+/** Every lit surface uses this: a per-pixel MeshStandardMaterial, always matte (roughness .9, metalness 0) so
+* stone, wood and metal stay gritty instead of plastic or shiny. Old shiny settings passed in are ignored.
+* (The name is kept from the old per-vertex version so every caller stays the same.) */
+var VertexLitMaterial = class extends MeshStandardMaterial {
 	constructor(params = {}) {
 		const { roughness, metalness, envMapIntensity, roughnessMap, metalnessMap, bumpMap, bumpScale, normalMap, normalScale, envMap, shadowSide, flatShading, ...rest } = params;
-		super(rest);
+		super({ ...rest, roughness: .9, metalness: 0 });
 	}
 };
-var POINT_POOL = 20;
-var SPOT_POOL = 12;
+var POINT_POOL = 16;
+var SPOT_POOL = 10;
 var TORCH_RANGE = 36;
 var LightRig = class {
 	constructor() {
@@ -259,10 +224,9 @@ var LightRig = class {
 		}
 		// the player's own lantern glow, so the area right around you is never pitch black
 		this.lantern = new PointLight(new Color(1, .82, .62), 0, 24, 2);
-		// a faint, very wide fill light that rides above the player: nothing near you ever drops to pure black,
-		// so torch light fades into dim gloom instead of cutting off into darkness (still a real point light)
-		this.fill = new PointLight(new Color(.62, .6, .7), 0, 70, 1);
-		this.group.add(this.fill);
+		// subtle sky/ground fill: cool from above, warm from below, so no corner is ever pure black (Quake-style gloom)
+		this.hemi = new HemisphereLight(new Color(.26, .29, .4), new Color(.16, .11, .08), 1);
+		this.group.add(this.hemi);
 		// moonlight: a wide spotlight high above the player while outdoors
 		this.moon = new SpotLight(new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]), 0, 90, .9, .7, 0);
 		this.moon.target = new Object3D();
@@ -319,7 +283,7 @@ var LightRig = class {
 		// ceiling grates: cool moonlight falling straight down (they share the spotlight pool with torches)
 		for (const g of this.grates) {
 			const d = Math.hypot(g.x - px, g.z - pz) + Math.abs(g.y - py) * .5;
-			if (d < 34) wall.push({ t: g, d: d * 1.15 });
+			if (d < 34) wall.push({ t: g, d: d * .55 });
 		}
 		braz.sort((a, b) => a.d - b.d);
 		wall.sort((a, b) => a.d - b.d);
@@ -390,11 +354,10 @@ var LightRig = class {
 		}
 		// ---- the player's lantern and the moon ----
 		this.lantern.position.set(px, py + .15, pz);
-		this.lantern.intensity = 32;
-		this.fill.position.set(px, py + 6, pz);
-		this.fill.intensity = 9 * (1 - .8 * (this.day || 0));
-		this.active.push({ x: px, y: py + 6, z: pz, r: .62, g: .6, b: .7, i: this.fill.intensity * .3, range: 70 });
-		this.active.push({ x: px, y: py + .15, z: pz, r: 1, g: .82, b: .62, i: 32, range: 24 });
+		this.lantern.intensity = 24;
+		this.lantern.distance = 26;
+		this.hemi.intensity = 1 + 1.5 * (this.day || 0);
+		this.active.push({ x: px, y: py + .15, z: pz, r: 1, g: .82, b: .62, i: 24, range: 26 });
 		const out = level.isOutdoorAt(px, pz) ? 1 : 0;
 		this.outdoor += (out - this.outdoor) * Math.min(1, dt * 3);
 		const day = this.day || 0;
@@ -425,9 +388,10 @@ var LightRig = class {
 		}
 		const m = this.moon.intensity / Math.PI;
 		const mc = this.moon.color;
-		out[0] = Math.min(1.6, r + mc.r * m);
-		out[1] = Math.min(1.6, g + mc.g * m);
-		out[2] = Math.min(1.6, b + mc.b * m);
+		const hs = this.hemi.color, hg = this.hemi.groundColor, hk = this.hemi.intensity / Math.PI;
+		out[0] = Math.min(1.6, r + mc.r * m + (hs.r + hg.r) * .5 * hk);
+		out[1] = Math.min(1.6, g + mc.g * m + (hs.g + hg.g) * .5 * hk);
+		out[2] = Math.min(1.6, b + mc.b * m + (hs.b + hg.b) * .5 * hk);
 		return out;
 	}
 };
@@ -1801,7 +1765,7 @@ float bkBayer4(vec2 p) { return (bkM2(p) * 4.0 + bkM2(floor(p * 0.5))) / 16.0; }
       {
         // cool-blue rim: edges facing away from the camera catch a thin blue line so silhouettes pop against dark walls
         float bkF = 1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0);
-        float bkLitHere = clamp(dot(vVertexLight, vec3(0.3, 0.59, 0.11)) * 1.5, 0.0, 1.0);
+        float bkLitHere = 0.5;
         totalEmissiveRadiance += vec3(0.30, 0.48, 1.0) * pow(bkF, 3.0) * uRim * bkLitHere;
       }
       ` : ""}
@@ -4619,12 +4583,11 @@ function createPartMaterial(type, slot, seed) {
 		damage: !isEye,
 		full: isEye ? 1 : 0,
 		emissive: type === "fiend" && slot === "skin" ? 1 : 0,
-		rim: isEye ? 0 : .1,
+		rim: 0,
 		roughness: isMetal ? .28 : slot === "bone" ? .52 : slot === "wood" ? .72 : .74,
 		metalness: isMetal ? .86 : .05,
 		bumpScale: isMetal ? .028 : isEye ? 0 : .024
 	});
-	mat.defines = { ...(mat.defines || {}), BK_LIGHT_CAP: "3.5" };
 	return mat;
 }
 function buildGeoGroup(geos, mats) {
@@ -7481,7 +7444,7 @@ function buildLevelMesh(level, field) {
 	};
 	const cs = CELL_SIZE;
 	// vertices every 0.9 m: vertex lighting needs enough points to catch torchlight
-	const LIT_SUBDIV = 5;
+	const LIT_SUBDIV = 2;
 	const subStep = cs / LIT_SUBDIV;
 	const uvScale = 3.2;
 	const emitQuad = (bucketKey, x0, y0, z0, ux, uy, uz, vx, vy, vz, su, sv, normal, cellCx, cellCz, uvFn) => {
@@ -10322,7 +10285,7 @@ var Viewmodel = class {
 		this.bloodBlade.visible = false;
 		// polished blade: brighter steel with real-time specular glints from the lights
 		const blade = createRetroMaterial({ tint: [.9, .92, .98], noFog: true });
-		blade.defines = { ...(blade.defines || {}), BK_SHINY: 1, BK_SHININESS: "36.0", BK_SPEC_STRENGTH: "2.2" };
+		blade.roughness = .45; // the sword blade keeps a little steel sheen
 		const swordMats = { steel: this.mats.steel, blade, darkIron: this.mats.darkIron, leather: this.mats.leather, black: this.mats.black };
 		this.dagger = hiddenGroup(makeSteelSword(swordMats));
 		this.dagger.scale.setScalar(.85);
