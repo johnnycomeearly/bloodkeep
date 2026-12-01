@@ -9355,6 +9355,8 @@ function buildLevelMesh(level, field) {
 		lavaMesh.name = "lava_surface";
 		group.add(lavaMesh);
 	}
+	const towerGround = buildTowerGround(level);
+	if (towerGround) group.add(towerGround);
 	const exitHouse = buildTowerExitHouse(level);
 	if (exitHouse) group.add(exitHouse);
 	if (forest.edges.length || forest.islands.length) group.add(buildForestTrees(level, forest));
@@ -9822,6 +9824,57 @@ function buildBridgeMesh(level) {
 		group.add(new Mesh(bg, createRetroMaterial({ map: atlas.iron, tint: [.3, .29, .3], roughness: .5, metalness: .6, bumpScale: .03 })));
 	}
 	return group;
+}
+
+// ===== level 3: the ground round and between the towers =====
+/**
+ * The tower level's area is cut out of the outside valley, and the space between the towers is solid grid cells that
+ * draw nothing, so from the bridges (now open bars) you looked down into an empty sky-coloured void. This lays earthy
+ * ground at y 0 under every cell there that has no floor of its own at ground level (solid cells, raised bridge/tower
+ * cells, the tower cells outside the round walls). Visual only.
+ */
+function buildTowerGround(level) {
+	if (!level.towers || !level.towers.length) return null;
+	const cs = CELL_SIZE, L3 = level.regions.filter((r) => r.level === 3 || (!level.subs && r.noWalls));
+	if (!L3.length) return null;
+	let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+	for (const r of L3) { x0 = Math.min(x0, r.x); z0 = Math.min(z0, r.z); x1 = Math.max(x1, r.x + r.w); z1 = Math.max(z1, r.z + r.h); }
+	x0 -= 3; z0 -= 3; x1 += 3; z1 += 3;
+	const pos = [], col = [], uv = [];
+	for (let cz = z0; cz < z1; cz++) for (let cx = x0; cx < x1; cx++) {
+		if (!level.inBounds(cx, cz)) continue;
+		const mx = (cx + .5) * cs, mz = (cz + .5) * cs;
+		// inside a tower's ring: its own floor / walls cover it
+		if (level.towers.some((T) => Math.hypot(mx - T.cx, mz - T.cz) < T.R - 1)) continue;
+		const i = level.idx(cx, cz), solid = level.isSolid(cx, cz);
+		if (!solid) {
+			const r = level.regionObjAt(cx, cz);
+			// another level's room, or a real floor near the ground already here: leave it
+			if (r && r.level !== undefined && r.level !== 3) continue;
+			const towerCell = r && level._towerCellIds && level._towerCellIds.has(r.id);
+			if (!towerCell && level.floorY[i] < 1) continue;
+		}
+		const wx = cx * cs, wz = cz * cs, y = -.03;
+		const P = [[wx, wz], [wx, wz + cs], [wx + cs, wz + cs], [wx, wz], [wx + cs, wz + cs], [wx + cs, wz]];
+		for (const [px, pz] of P) {
+			pos.push(px, y, pz);
+			uv.push(px / 3.2, pz / 3.2);
+			const n = (Math.sin(px * .11 + pz * .07) + Math.sin(px * .031 - pz * .053)) * .25 + .5;
+			col.push(.55 + n * .2, .62 + n * .2, .5 + n * .15);
+		}
+	}
+	if (!pos.length) return null;
+	const geo = new BufferGeometry();
+	geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
+	geo.setAttribute("uv", new Float32BufferAttribute(uv, 2));
+	geo.setAttribute("color", new Float32BufferAttribute(col, 3));
+	geo.computeVertexNormals();
+	geo.computeBoundingSphere();
+	const mat = createRetroMaterial({ map: getTextures().floor_forest, roughness: .95, metalness: 0, tint: [.55, .7, .5] });
+	mat.vertexColors = true;
+	const mesh = new Mesh(geo, mat);
+	mesh.name = "tower_ground";
+	return mesh;
 }
 
 // ===== level 3: the outside of the Moon Throne room (seen when looking back from Heaven) =====

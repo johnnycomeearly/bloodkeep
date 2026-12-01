@@ -540,6 +540,21 @@ var Level = class {
 		}
 		return (this._stubs = out);
 	}
+	/** How far a row of bars ending at `end` (along x if alongX, else z; `dir` = +1 going out of the high end) must
+	* run on to meet a curved tower wall right there: 0 when no tower wall is within reach of that end. */
+	_wallInset(alongX, end, dir, cross) {
+		for (const T of this.towers) {
+			const C = alongX ? T.cx : T.cz, Cc = alongX ? T.cz : T.cx;
+			const off = Math.abs(cross - Cc);
+			if (off >= T.ROUT - .5) continue;
+			const face = Math.sqrt(T.ROUT * T.ROUT - off * off);
+			// the tower must lie beyond this end, its outer wall surface within 3 m of it
+			const wallAt = dir > 0 ? C - face : C + face;
+			const gap = (wallAt - end) * dir;
+			if (gap >= -.05 && gap < 3) return gap + .3;
+		}
+		return 0;
+	}
 	cageBoxes() {
 		if (this._cages) return this._cages;
 		const H = CAGE_H, out = [];
@@ -547,30 +562,43 @@ var Level = class {
 		for (const b of this.towerBridges) {
 			// bars stand right on the bridge floor (no stone parapet under them any more)
 			const alongX = b.x1 - b.x0 > b.z1 - b.z0, t = .45, top = b.y;
-			// exactly over the bridge itself (the stretches out of the towers are caged below, never inside a room)
+			// exactly over the bridge itself (the stretches out of the towers are caged below, never inside a room);
+			// where a bridge end meets a curved tower wall, each row of bars runs on into the stone (no slot)
+			const A0 = alongX ? b.x0 : b.z0, A1 = alongX ? b.x1 : b.z1;
+			const row = (cross) => [A0 - this._wallInset(alongX, A0, -1, cross), A1 + this._wallInset(alongX, A1, 1, cross)];
 			if (alongX) {
-				add(b.x0, b.z0 - t, b.x1, b.z0, top - .1, b.y + H);
-				add(b.x0, b.z1, b.x1, b.z1 + t, top - .1, b.y + H);
-				add(b.x0, b.z0 - t, b.x1, b.z1 + t, b.y + H, b.y + H + .2, true);
+				const [l0, h0] = row(b.z0 - t / 2), [l1, h1] = row(b.z1 + t / 2);
+				add(l0, b.z0 - t, h0, b.z0, top - .1, b.y + H);
+				add(l1, b.z1, h1, b.z1 + t, top - .1, b.y + H);
+				add(Math.min(l0, l1), b.z0 - t, Math.max(h0, h1), b.z1 + t, b.y + H, b.y + H + .2, true);
 			} else {
-				add(b.x0 - t, b.z0, b.x0, b.z1, top - .1, b.y + H);
-				add(b.x1, b.z0, b.x1 + t, b.z1, top - .1, b.y + H);
-				add(b.x0 - t, b.z0, b.x1 + t, b.z1, b.y + H, b.y + H + .2, true);
+				const [l0, h0] = row(b.x0 - t / 2), [l1, h1] = row(b.x1 + t / 2);
+				add(b.x0 - t, l0, b.x0, h0, top - .1, b.y + H);
+				add(b.x1, l1, b.x1 + t, h1, top - .1, b.y + H);
+				add(b.x0 - t, Math.min(l0, l1), b.x1 + t, Math.max(h0, h1), b.y + H, b.y + H + .2, true);
 			}
 		}
 		// the open-air walk from a tower's outer wall to its sky-bridge: caged from the wall face to the bridge
 		for (const st of this.towerStubs()) {
 			if (st.kind !== "bridge" || st.a1 === st.a0) continue;
-			const lo = Math.min(st.a0 - st.sgn * .3, st.a1), hi = Math.max(st.a0 - st.sgn * .3, st.a1), y = st.floor, t = .45;
+			const y = st.floor, t = .45;
 			const w0 = st.line - st.half, w1 = st.line + st.half;
+			const C = st.ax === "x" ? st.T.cz : st.T.cx;
+			// each row starts inside the curved wall (deeper for the row further from the tower's middle)
+			const span = (cross) => {
+				const off = Math.abs(cross - C), inset = st.T.ROUT - Math.sqrt(Math.max(0, st.T.ROUT * st.T.ROUT - off * off)) + .3;
+				const s0 = st.a0 - st.sgn * inset;
+				return [Math.min(s0, st.a1), Math.max(s0, st.a1)];
+			};
+			const [la, ha] = span(w0 - t / 2), [lb, hb] = span(w1 + t / 2);
 			if (st.ax === "x") {
-				add(lo, w0 - t, hi, w0, y - .1, y + H);
-				add(lo, w1, hi, w1 + t, y - .1, y + H);
-				add(lo, w0 - t, hi, w1 + t, y + H, y + H + .2, true);
+				add(la, w0 - t, ha, w0, y - .1, y + H);
+				add(lb, w1, hb, w1 + t, y - .1, y + H);
+				add(Math.min(la, lb), w0 - t, Math.max(ha, hb), w1 + t, y + H, y + H + .2, true);
 			} else {
-				add(w0 - t, lo, w0, hi, y - .1, y + H);
-				add(w1, lo, w1 + t, hi, y - .1, y + H);
-				add(w0 - t, lo, w1 + t, hi, y + H, y + H + .2, true);
+				add(w0 - t, la, w0, ha, y - .1, y + H);
+				add(w1, lb, w1 + t, hb, y - .1, y + H);
+				add(w0 - t, Math.min(la, lb), w1 + t, Math.max(ha, hb), y + H, y + H + .2, true);
 			}
 		}
 		return (this._cages = out);
