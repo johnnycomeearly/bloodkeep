@@ -507,6 +507,7 @@ function App() {
 			if (!input.capturingBinding) {
 				if (polled.edges.mute) handleToggleMute();
 				if (polled.edges.invert) handleToggleInvertY();
+				if (polled.edges.map && modeRef.current === "playing") hudRef.current?.toggleBigMap();
 			}
 			const curMode = modeRef.current;
 			if (curMode === "title") {

@@ -12,6 +12,7 @@ var emptyEdges = () => ({
 	confirm: false,
 	anyPad: false,
 	invert: false,
+	map: false,
 	execute: false,
 	sword: false,
 	dash: false,
@@ -336,7 +337,8 @@ var InputManager = class {
 			if (start && !this.prevPad.start) this.edges.confirm = true;
 			if (aBtn && !this.prevPad.a) this.edges.confirm = true;
 			const back = btn(8);
-			if (back && !this.prevPad.back) this.edges.invert = true;
+			// Back button: open / close the fullscreen map
+			if (back && !this.prevPad.back) this.edges.map = true;
 			this.prevPad.back = back;
 			const yBtn = btn(3);
 			this.prevPad.y = yBtn;

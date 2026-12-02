@@ -551,6 +551,7 @@ var GameWorld = class {
 		if (this.cutscene) this._updateCutscene(simDt);
 		this._updateWin(simDt);
 		this._markExplored();
+		this._markSeen(dt);
 		this.aimFriction = this._calcAimFriction();
 		this._updateSword(simDt, !!input.sword);
 		this.props.update(simDt);
@@ -654,6 +655,23 @@ var GameWorld = class {
 			if (f < best) best = f;
 		}
 		return best;
+	}
+	/** Exit doors and keys get marked on the map once the player has had a clear look at them. */
+	_markSeen(dt) {
+		this._seenT = (this._seenT || 0) - dt;
+		if (this._seenT > 0) return;
+		this._seenT = .2;
+		const pl = this.player, eyeY = pl.y + 1.6;
+		const look = (x, y, z) => {
+			const d = Math.hypot(x - pl.x, z - pl.z);
+			if (d < 3) return true;
+			return d < 40 && Math.abs(y - pl.y) < 30 && this.physics.hasLOS(pl.x, eyeY, pl.z, x, y, z);
+		};
+		for (const g of this.level.gates || []) {
+			// look at the middle of the doorway, a little in front of it on the player's side
+			if (!g.seen && look(g.x + (g.nx || 0) * .6, (g.y || 0) + 1.5, g.z + (g.nz || 0) * .6) || !g.seen && look(g.x - (g.nx || 0) * .6, (g.y || 0) + 1.5, g.z - (g.nz || 0) * .6)) g.seen = true;
+		}
+		for (const it of this.pickups) if (it.kind === "key" && !it.taken && !it.seen && look(it.x, it.y + .6, it.z)) it.seen = true;
 	}
 	_markExplored() {
 		const lvl = this.level;

@@ -60,25 +60,37 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 		const cv = mapRef.current;
 		if (!cv) return;
 		const ctx = cv.getContext("2d");
-		const W = cv.width;
+		// fullscreen map (Back button): the canvas fills the window, no background, shows a wider area
+		const big = stateRef.current.bigMap;
+		if (big) {
+			const bw = Math.round(window.innerWidth), bh = Math.round(window.innerHeight);
+			if (cv.width !== bw || cv.height !== bh) {
+				cv.width = bw;
+				cv.height = bh;
+			}
+		} else if (cv.width !== 176 || cv.height !== 176) {
+			cv.width = 176;
+			cv.height = 176;
+		}
+		const W = cv.width, H = cv.height;
 		const lvl = world.level;
 		const ex = world.explored;
 		const cell = lvl.cell;
-		const span = 34;
-		const px = W / span;
+		const span = big ? 60 : 34;
+		const px = Math.min(W, H) / span;
 		const p = world.player;
 		const pcx = p.x / cell;
 		const pcz = p.z / cell;
-		ctx.clearRect(0, 0, W, W);
+		ctx.clearRect(0, 0, W, H);
 		ctx.save();
 		ctx.beginPath();
-		ctx.rect(0, 0, W, W);
+		ctx.rect(0, 0, W, H);
 		ctx.clip();
-		ctx.translate(W / 2, W / 2);
+		ctx.translate(W / 2, H / 2);
 		ctx.rotate(-Math.PI / 2 - Math.atan2(-Math.cos(p.yaw), -Math.sin(p.yaw)));
-		ctx.lineWidth = 1.4;
+		ctx.lineWidth = big ? 2.2 : 1.4;
 		ctx.lineCap = "round";
-		const r0 = Math.floor(span * .75);
+		const r0 = Math.ceil(Math.hypot(W, H) / 2 / px) + 1;
 		const cx0 = Math.floor(pcx);
 		const cz0 = Math.floor(pcz);
 		const seg = (x1, z1, x2, z2) => {
@@ -119,28 +131,51 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			if (!lvl.isPit(x + 1, z) && !solid(x + 1, z)) seg(x + 1, z, x + 1, z + 1);
 		}
 		ctx.stroke();
-		// the exit, once found
-		const e = lvl.exit;
-		if (e && lvl.inBounds(e.cx, e.cz) && ex[lvl.idx(e.cx, e.cz)]) {
-			ctx.strokeStyle = "#f2d6a6";
+		// level exit doors, once seen: a thick green bar across the doorway
+		ctx.strokeStyle = "#3dff5a";
+		ctx.lineWidth = Math.max(4, px * .6);
+		ctx.beginPath();
+		for (const g of lvl.gates || []) {
+			if (!g.seen) continue;
+			const gx = (g.x / cell - pcx) * px, gz = (g.z / cell - pcz) * px;
+			const tx = -(g.nz || 0), tz = g.nx || 0;
+			const half = px * .75 / (Math.hypot(tx, tz) || 1);
+			ctx.moveTo(gx - tx * half, gz - tz * half);
+			ctx.lineTo(gx + tx * half, gz + tz * half);
+		}
+		ctx.stroke();
+		// keys, once seen (until picked up): a small gold key
+		ctx.strokeStyle = "#ffd23a";
+		ctx.fillStyle = "#ffd23a";
+		ctx.lineWidth = 2;
+		const ks = Math.max(1, px / 5);
+		for (const it of world.pickups || []) {
+			if (it.kind !== "key" || it.taken || !it.seen) continue;
+			const kx = (it.x / cell - pcx) * px, kz = (it.z / cell - pcz) * px;
+			ctx.save();
+			ctx.translate(kx, kz);
+			ctx.scale(ks, ks);
+			ctx.lineWidth = 2 / ks;
 			ctx.beginPath();
-			const ex0 = (e.cx + .5 - pcx) * px;
-			const ez0 = (e.cz + .5 - pcz) * px;
-			ctx.moveTo(ex0, ez0 - 5);
-			ctx.lineTo(ex0 + 5, ez0);
-			ctx.lineTo(ex0, ez0 + 5);
-			ctx.lineTo(ex0 - 5, ez0);
-			ctx.closePath();
+			ctx.arc(0, -3, 2.6, 0, Math.PI * 2);
+			ctx.moveTo(0, -.4);
+			ctx.lineTo(0, 5);
+			ctx.moveTo(0, 2.6);
+			ctx.lineTo(2.2, 2.6);
+			ctx.moveTo(0, 4.6);
+			ctx.lineTo(2.2, 4.6);
 			ctx.stroke();
+			ctx.restore();
 		}
 		ctx.restore();
 		// you: always in the middle, pointing up
 		ctx.fillStyle = "#ff6a4a";
+		const ms = big ? 1.8 : 1;
 		ctx.beginPath();
-		ctx.moveTo(W / 2, W / 2 - 7);
-		ctx.lineTo(W / 2 + 5, W / 2 + 5);
-		ctx.lineTo(W / 2, W / 2 + 2);
-		ctx.lineTo(W / 2 - 5, W / 2 + 5);
+		ctx.moveTo(W / 2, H / 2 - 7 * ms);
+		ctx.lineTo(W / 2 + 5 * ms, H / 2 + 5 * ms);
+		ctx.lineTo(W / 2, H / 2 + 2 * ms);
+		ctx.lineTo(W / 2 - 5 * ms, H / 2 + 5 * ms);
 		ctx.closePath();
 		ctx.fill();
 	};
@@ -262,6 +297,15 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 				for (const off of unsubs) off();
 			};
 		},
+		/** Back button: switch the minimap between the small corner map and a see-through fullscreen map. */
+		toggleBigMap(force) {
+			const st = stateRef.current;
+			st.bigMap = typeof force === "boolean" ? force : !st.bigMap;
+			const cv = mapRef.current;
+			if (!cv) return;
+			if (st.bigMap) Object.assign(cv.style, { top: "0", left: "0", right: "auto", width: "100vw", height: "100vh", background: "transparent", border: "none", filter: "drop-shadow(0 0 2px #000) drop-shadow(0 0 1px #000)", zIndex: "30" });
+			else Object.assign(cv.style, { top: "", left: "", right: "", width: "", height: "", background: "rgba(10,8,6,0.5)", border: "1px solid #49372a", filter: "", zIndex: "" });
+		},
 		reset(world) {
 			const st = stateRef.current;
 			st.lastHp = -1;
@@ -269,6 +313,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			st.lastHarpoonKey = "";
 			st.lastKills = -1;
 			st.lastLevelKills = "";
+			this.toggleBigMap(false);
 			syncStaticStats(world);
 		},
 		flashMessage,
