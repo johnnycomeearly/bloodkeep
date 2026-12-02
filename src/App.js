@@ -114,6 +114,7 @@ function App() {
 			if (engineRef.current !== eng) return;
 			eng.input.clearInputs();
 			applyMode("playing");
+			eng.showLevelBanner?.(eng.world.levelIndex);
 			if (eng.input.lastDevice !== "pad" && !eng.input.locked) eng.input.requestLock();
 		});
 	}, [applyMode, loadWorld]);
@@ -277,6 +278,31 @@ function App() {
 		const wrap = canvasWrapRef.current;
 		if (!canvas || !wrap) return;
 		const loader = loaderRef.current;
+		// FULLSCREEN BY DEFAULT: try right away; browsers only allow it after a click or key press, so the very
+		// first one (even during the loading screen) switches to fullscreen
+		const fsEl = document.documentElement;
+		const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+		const tryFs = () => {
+			if (isFs()) return;
+			try {
+				const res = fsEl.requestFullscreen ? fsEl.requestFullscreen({ navigationUI: "hide" }) : fsEl.webkitRequestFullscreen?.();
+				res?.then?.(() => {
+					autoFsDoneRef.current = true;
+				}).catch(() => {});
+			} catch (e) {}
+		};
+		const earlyFs = (ev) => {
+			if (autoFsDoneRef.current || isFs()) {
+				window.removeEventListener("pointerdown", earlyFs, true);
+				window.removeEventListener("keydown", earlyFs, true);
+				return;
+			}
+			if (ev instanceof KeyboardEvent && (ev.code === "Escape" || ev.code === "KeyF")) return;
+			tryFs();
+		};
+		window.addEventListener("pointerdown", earlyFs, true);
+		window.addEventListener("keydown", earlyFs, true);
+		tryFs();
 		modeRef.current = "loading";
 		document.body.dataset.state = "loading";
 		await nextFrame();
@@ -383,13 +409,21 @@ function App() {
 			window.clearTimeout(towerBannerTimer);
 			towerBanner.style.opacity = "0";
 		};
+		// big words at the top when a level starts: the tower has its own line, levels with a key to find get theirs
+		const showLevelBanner = (index) => {
+			const hasKey = world.pickups.some((pk) => pk.kind === "key" && pk.level === index && !pk.taken);
+			if (index === 3) towerBanner.textContent = "Forget about a key! Just get to the top!";
+			else if (hasKey) towerBanner.textContent = "Get the key and get out alive!";
+			else return hideTowerBanner();
+			showTowerBanner();
+		};
+		engineRef.current.showLevelBanner = showLevelBanner;
 		const offEnter = world.bus.on("level:enter", ({ index }) => {
-			if (index === 3) showTowerBanner();
-			else hideTowerBanner();
+			showLevelBanner(index);
 		});
 		const offLoaded = world.bus.on("level:loaded", ({ index }) => {
-			if (index === 3) showTowerBanner();
-			else hideTowerBanner();
+			// a new run: the words show once loading is done and play starts (beginGame)
+			hideTowerBanner();
 			fade.textContent = LEVEL_INFO[index]?.title ?? `Level ${index}`;
 			window.clearTimeout(fadeTimer);
 			fadeTimer = window.setTimeout(() => {
@@ -488,7 +522,7 @@ function App() {
 						execute: polled.edges.execute,
 						sword: polled.edges.sword
 					});
-					hudRef.current?.updateFrame(world, dt, input.lastDevice);
+					hudRef.current?.updateFrame(world, dt, input.lastDevice, input.hasPad());
 				}
 				elapsed += dt;
 			}
@@ -655,7 +689,11 @@ function App() {
 			}
 			if (steps === 6) acc = 0;
 			audio.update(rawDt, curMode);
-			hudRef.current?.updateFrame(world, rawDt, input.lastDevice);
+			const padNow = input.hasPad();
+			hudRef.current?.updateFrame(world, rawDt, input.lastDevice, padNow);
+			// no mouse pointer over the game while a controller is plugged in
+			const cur = padNow ? "none" : "";
+			if (canvas.style.cursor !== cur) canvas.style.cursor = cur;
 			renderer.render(rawDt, elapsed, polled.lookYaw, polled.lookPitch, false);
 			scheduleNext();
 		};
@@ -664,6 +702,7 @@ function App() {
 		renderer.render(0, elapsed, 0, 0, firstMode === "title");
 		loader.hide();
 		applyMode(firstMode);
+		if (firstMode === "playing") showLevelBanner(world.levelIndex);
 		lastTime = performance.now();
 		scheduleNext();
 		cleanup = () => {
@@ -673,6 +712,8 @@ function App() {
 			if (endTimerRef.current !== null) window.clearTimeout(endTimerRef.current);
 			ro.disconnect();
 			detachAutoFs();
+			window.removeEventListener("pointerdown", earlyFs, true);
+			window.removeEventListener("keydown", earlyFs, true);
 			window.removeEventListener("pointerdown", onUnlockAudio, true);
 			window.removeEventListener("keydown", onUnlockAudio, true);
 			canvas.removeEventListener("click", onCanvasClick);

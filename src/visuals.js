@@ -12774,6 +12774,26 @@ var GameRenderer = class {
 			this.shockwaves.add({ id, color, x: 0, y: far, z: 0, radius: .1, maxRadius: 3 });
 			this._warmIds.push(["s", id]);
 		} catch (err) {}
+		// Shockwave rings and fireball trails throw their materials away when they end, and the graphics card then
+		// forgets that shader too. Hidden copies of those materials stay in the scene for good, so it is kept.
+		if (!this._shaderKeepers) {
+			this._shaderKeepers = new Group();
+			this._shaderKeepers.name = "shader_keepers";
+			this._shaderKeepers.visible = false;
+			const keepGeo = new PlaneGeometry(.01, .01);
+			const seenKey = /* @__PURE__ */ new Set();
+			const keep = (o) => {
+				if (!o.material || Array.isArray(o.material)) return;
+				const m = o.material;
+				const key = `${o.isSprite ? "S" : "M"}|${m.type}|${m.transparent}|${m.blending}|${m.side}|${m.depthWrite}|${!!m.map}`;
+				if (seenKey.has(key)) return;
+				seenKey.add(key);
+				const c = m.clone();
+				this._shaderKeepers.add(o.isSprite ? new Sprite(c) : new Mesh(keepGeo, c));
+			};
+			for (const g of [this.projectiles.group, this.shockwaves.group]) g.traverse(keep);
+		}
+		if (!this._shaderKeepers.parent) this.scene.add(this._shaderKeepers);
 		return kit;
 	}
 	_clearWarmKit(kit) {

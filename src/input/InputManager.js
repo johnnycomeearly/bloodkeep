@@ -238,6 +238,12 @@ var InputManager = class {
 		const doc = document;
 		return !!(document.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement);
 	}
+	/** Is a controller plugged in (and seen by the browser)? */
+	hasPad() {
+		const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+		for (const p of pads) if (p && p.connected) return true;
+		return false;
+	}
 	async enterFullscreen() {
 		if (this.isFullscreen) return true;
 		const el = document.documentElement;
