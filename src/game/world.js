@@ -331,6 +331,7 @@ var GameWorld = class {
 		this.harpoon.cooldownMax = HARPOON_CFG.cooldown;
 		this.harpoon.recoil = 0;
 		this.harpoon.aimedUnaware = false;
+		this.harpoon.flingHold = false;
 		this.state = "playing";
 		this.time = 0;
 		this.msgCool = 0;
@@ -469,9 +470,16 @@ var GameWorld = class {
 					hp.aimHold = true;
 					hp.aimT = 0;
 				} else if (hp.phase === "pulling") {
-					// Fully reeled in? A second press shoots the enemy back out. Otherwise keep reeling.
-					if (this._reeledIn()) this._flingReeled();
+					// Fully reeled in? Press and HOLD to slow time and aim; letting go shoots the enemy out. Otherwise keep reeling.
+					if (this._reeledIn()) hp.flingHold = true;
 					else hp.reeling = true;
+				}
+			}
+			if (hp.flingHold) {
+				if (!this._reeledIn()) hp.flingHold = false;
+				else if (!harpoonHeld) {
+					hp.flingHold = false;
+					this._flingReeled();
 				}
 			}
 			if (harpoonReleased && hp.aimHold) {
@@ -482,12 +490,16 @@ var GameWorld = class {
 				if (hp.phase === "pulling") this._releaseTether();
 				else if (hp.phase === "flying") hp.phase = "retracting";
 			}
-		} else hp.aimHold = false;
+		} else {
+			hp.aimHold = false;
+			hp.flingHold = false;
+		}
 		if (hp.phase !== "idle" || !rawHeld) hp.aimHold = false;
 		this.slowMoEnemy = null;
 		const execSlow = !!this.exec.active;
 		if (hp.aimHold) hp.aimT = (hp.aimT || 0) + dt;
-		const aimSlow = !!hp.aimHold && hp.aimT < HARPOON_CFG.slowMoMaxSeconds;
+		// slow motion while aiming a shot, and while holding a fully reeled-in enemy ready to launch (lasts until it's launched)
+		const aimSlow = !!hp.aimHold && hp.aimT < HARPOON_CFG.slowMoMaxSeconds || !!hp.flingHold;
 		const wantSlowMo = this.player.alive && this.state === "playing" && (execSlow || aimSlow);
 		const targetScale = execSlow ? HARPOON_CFG.slowMoExecScale : HARPOON_CFG.slowMoAimScale;
 		if (wantSlowMo && !this.slowMoHeld) this.bus.emit("world:slowmo", {
