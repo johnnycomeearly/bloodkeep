@@ -30,6 +30,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 	const wingValRef = (0, import_react.useRef)(null);
 	const wingLabelRef = (0, import_react.useRef)(null);
 	const wingIconRef = (0, import_react.useRef)(null);
+	const keyIconRef = (0, import_react.useRef)(null);
 	const stateRef = (0, import_react.useRef)({
 		hurtT: 0,
 		hurtRel: 0,
@@ -313,6 +314,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			st.lastHarpoonKey = "";
 			st.lastKills = -1;
 			st.lastLevelKills = "";
+			st.keyShown = null;
 			this.toggleBigMap(false);
 			syncStaticStats(world);
 		},
@@ -321,6 +323,18 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			const st = stateRef.current;
 			const p = world.player;
 			syncStaticStats(world);
+			// KEY ICON: shows at the bottom of the screen once this level's key is picked up (gone again in the next level)
+			if (keyIconRef.current) {
+				const has = !!p.hasKey && world.levelIndex !== 3;
+				if (has !== st.keyShown) {
+					st.keyShown = has;
+					const k = keyIconRef.current;
+					// Heaven's key is bright gold, hell's skull key is bone, the rest old gold
+					k.style.color = world.levelIndex === 5 ? "#e6dcc4" : world.levelIndex === 4 ? "#ffe38a" : "#e8b84e";
+					k.style.opacity = has ? "1" : "0";
+					k.style.transform = has ? "scale(1)" : "scale(.4)";
+				}
+			}
 			st.hurtT = Math.max(0, st.hurtT - dt * 1.45);
 			if (damageRef.current) damageRef.current.style.opacity = (st.hurtT * .72).toFixed(3);
 			if (hurtDirRef.current) {
@@ -576,7 +590,23 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "fixed bottom-6 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5",
 				style: { textShadow: "0 2px 6px rgba(0,0,0,0.98)" },
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
+					ref: keyIconRef,
+					width: "52",
+					height: "22",
+					viewBox: "0 0 52 22",
+					fill: "none",
+					stroke: "currentColor",
+					"aria-hidden": "true",
+					style: { opacity: 0, transform: "scale(.4)", transition: "opacity .35s ease, transform .35s cubic-bezier(.3,1.6,.5,1)", filter: "drop-shadow(0 0 5px rgba(255,190,80,.55)) drop-shadow(0 2px 2px #000)", marginBottom: "4px" },
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: "10", cy: "11", r: "6.5", strokeWidth: "3.2" }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: "10", cy: "11", r: "2", fill: "currentColor", stroke: "none" }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M16.5 11H48", strokeWidth: "3.4", strokeLinecap: "round" }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M38 11V18M44.5 11V17", strokeWidth: "3.2", strokeLinecap: "square" }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M22 9V13", strokeWidth: "2", opacity: ".6" })
+					]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex items-center gap-2 font-mono text-[10px] tracking-[0.22em] uppercase",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("svg", {
