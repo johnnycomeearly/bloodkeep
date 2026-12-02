@@ -2431,7 +2431,9 @@ void main() { vec4 t = texture2D(tPuff, gl_PointCoord); gl_FragColor = vec4(vec3
 		this.godPos = new Vector3(GX, y, GZ);
 		add(new BoxGeometry(12, 1, 7), gold, GX, y + .5, GZ - .5);
 		add(new BoxGeometry(9, 1, 5.5), gold, GX, y + 1.5, GZ - .8);
-		add(new BoxGeometry(5.2, 1.2, 3.6), gold, GX, y + 3.4, GZ - .6);
+		// the seat: its front edge stops just behind God's legs (it used to stick out past his knees and sliced
+		// through the robe, so the lap and the lower robe looked like separate pieces); it reaches down to the step
+		add(new BoxGeometry(5.2, 2, 2.4), gold, GX, y + 3, GZ - 1.05);
 		add(new BoxGeometry(5.6, 9, 1), gold, GX, y + 7, GZ - 2.6);
 		for (const sx of [-1, 1]) add(new BoxGeometry(.8, 1.6, 3.4), gold, GX + sx * 2.6, y + 4.6, GZ - .6);
 		for (let k = 0; k < 15; k++) {
