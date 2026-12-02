@@ -39,12 +39,16 @@ function updateSenses(e, ctx, dt) {
 	}
 	let sees = false;
 	// Crypt ghouls are dim: they only notice you when you come very close (until something hurts them).
-	const senseRange = e.type === "ghoul" && !e.alert ? 6.5 : 54;
+	// Flesh husks see with their third eye: all the way round, but only fairly close.
+	const senseRange = !e.alert && e.type === "ghoul" ? 6.5 : !e.alert && e.type === "husk" ? 11 : 54;
+	const omni = e.type === "husk" && !e.alert;
 	// archers watch up and down the tower
 	if (p.alive && dist < senseRange && Math.abs(dy) < (e.type === "archer" ? 30 : 16)) {
 		const fwd = forwardXZ(e.yaw);
-		if (((dx * fwd[0] + dz * fwd[1]) / (dist || 1) > (e.alert ? -.35 : .15) || dist < 5.5) && ctx.physics.hasLOS(e.x, e.y + 1.45, e.z, p.x, p.eyeY, p.z)) sees = true;
+		if ((omni || (dx * fwd[0] + dz * fwd[1]) / (dist || 1) > (e.alert ? -.35 : .15) || dist < 5.5) && ctx.physics.hasLOS(e.x, e.y + 1.45, e.z, p.x, p.eyeY, p.z)) sees = true;
 	}
+	// Territory: a calm enemy ignores a player it can see far outside its own patch (unless it was just hurt).
+	if (sees && !e.alert && outsideTerritory(e, p) && dist > 7) sees = false;
 	e.seesPlayer = sees;
 	if (sees) {
 		if (!e.alert) {
@@ -608,10 +612,8 @@ var TACTIC_WEIGHTS = {
 	stalker: { flank: 4, cover: 2 },
 	juggernaut: { lurk: 4, flank: 2 },
 	wolf: { flank: 4, lurk: 2, cover: 1 },
-	sasquatch: { lurk: 3, flank: 2 },
-	husk: { flank: 3, lurk: 2, cover: 1 },
-	brute: { lurk: 3, flank: 2 },
-	crawler: { flank: 4, lurk: 2 }
+	sasquatch: { lurk: 3, flank: 2 }
+	// husk, brute and crawler have their own routines (lurching, guarding, hit-and-hide)
 };
 var TACTIC_MIN_DIST = { husk: 3.5, brute: 4.5, crawler: 4, ghoul: 3.5, knight: 4, fiend: 5, stalker: 4, warlock: 4, juggernaut: 5, wolf: 4, sasquatch: 5 };
 /** A spot near the player that the player cannot currently see (behind a pillar or wall) and that is closer than we are. */
@@ -876,8 +878,242 @@ function runThrow(e, ctx, dt) {
 	}
 	return true;
 }
+// ---------------------------------------------------------------------------------------
+// PACK DISCIPLINE: enemies take turns instead of all piling in at once.
+//  - Only MELEE_SLOTS enemies at a time hold an "attack turn". The others can't start a close attack; once they are
+//    near they circle at their own distance (HOLD_RING), waiting, and step in when a turn frees up.
+//  - Two close attacks never start within MELEE_GAP seconds of each other, and two shots / spells / throws never
+//    start within RANGED_GAP seconds, so hits and projectiles come one after another, not all together.
+// TERRITORY: every enemy (except the ones that already hold a post: archer, warlock, Satan, perched foes) has a
+// patch of ground. If the player leaves it, or stays out of sight long enough, it gives up and walks / flies back.
+// Being hurt makes it angry for a while and it follows further.
+// ---------------------------------------------------------------------------------------
+var MELEE_SLOTS = 2;
+var MELEE_GAP = .4;
+var RANGED_GAP = .8;
+var TURN_MAX = 7;
+var HOLD_RING = { ghoul: 4.5, husk: 4.8, brute: 5.6, crawler: 6.5, fiend: 7, stalker: 6, juggernaut: 7, wolf: 6.5, sasquatch: 6.5 };
+var RANGED_KINDS = { shoot: 1, spit: 1, cast: 1, wavecast: 1, throw: 1, screech: 1 };
+var RANGED_TIMERS = { knight: ["reload"], archer: ["reload"], warlock: ["reload", "cool"], fiend: ["spitCool"], juggernaut: ["throwCool"], owl: ["screechCool"] };
+var NOT_ATTACKS = { howl: 1, pound: 1, roar: 1, stun: 1 };
+var RANGED_TYPES = { knight: 1, archer: 1, warlock: 1, cherub: 1 };
+// how far from its own spot an enemy will follow you, and how many seconds out of sight before it gives up
+var LEASH = { ghoul: 20, husk: 17, brute: 14, crawler: 28, knight: 24, fiend: 28, stalker: 34, juggernaut: 20, wolf: 30, sasquatch: 24, gargoyle: 26, owl: 28, angel: 22, cherub: 24 };
+var GIVE_UP = { ghoul: 4, husk: 6, brute: 5, crawler: 9, knight: 8, fiend: 8, stalker: 14, juggernaut: 6, wolf: 10, sasquatch: 7, gargoyle: 7, owl: 7, angel: 6, cherub: 6 };
+// wanderers have no fixed spot: when they give up they just carry on drifting from wherever they are
+var WANDERERS = { ghoul: 1 };
+function outsideTerritory(e, p) {
+	if (!LEASH[e.type] || e.perch || e.postX === void 0 || (e.provokedT || 0) > 0) return false;
+	return Math.hypot(p.x - e.postX, p.z - e.postZ) > LEASH[e.type] + 3;
+}
+function aiDirector(ctx) {
+	const w = ctx.world;
+	if (!w._aiDirector) w._aiDirector = { frame: -1, holders: new Set(), lastMelee: -9, lastShot: -9 };
+	return w._aiDirector;
+}
+function releaseTurn(d, e, rest) {
+	d.holders.delete(e);
+	e.hasTurn = false;
+	e.turnT = 0;
+	e.turnRest = rest;
+}
+/** Once per frame: drop finished turns and hand free ones to the enemies that have waited longest / are closest. */
+function refreshTurns(d, ctx) {
+	const now = ctx.world.time;
+	if (d.frame === now) return;
+	// new run / level (the clock starts again from 0): forget everything from before
+	if (now < d.frame) {
+		for (const e of d.holders) e.hasTurn = false;
+		d.holders.clear();
+		d.lastMelee = -9;
+		d.lastShot = -9;
+	}
+	d.frame = now;
+	const p = ctx.player;
+	for (const e of d.holders) {
+		if (!ctx.enemies.includes(e) || !e.alive || e.removed || e.flung || e.harpooned || e.slumped || !e.alert || e.returning || (e.turnT > TURN_MAX && !e.attackKind)) releaseTurn(d, e, ctx.rng.range(1, 2.2));
+	}
+	if (d.holders.size >= MELEE_SLOTS || !p.alive) return;
+	const cands = [];
+	for (const e of ctx.enemies) {
+		if (!e.alive || !e.ai || e.hasTurn || !e.alert || e.returning || e.flung || e.harpooned || e.slumped || e.type === "satan") continue;
+		if ((e.turnRest || 0) > 0) continue;
+		const dist = Math.hypot(e.x - p.x, e.z - p.z);
+		if (dist > 32 || Math.abs(e.y - p.y) > 8) continue;
+		cands.push({ e, score: dist - (e.seesPlayer ? 3 : 0) - Math.min(6, (e.waitT || 0) * 1.2) + (RANGED_TYPES[e.type] ? 6 : 0) });
+	}
+	cands.sort((a, b) => a.score - b.score);
+	for (const c of cands) {
+		if (d.holders.size >= MELEE_SLOTS) break;
+		d.holders.add(c.e);
+		c.e.hasTurn = true;
+		c.e.turnT = 0;
+		c.e.waitT = 0;
+	}
+}
+/** No turn yet: circle at this enemy's own distance, facing the player, drifting side to side. */
+function waitYourTurn(e, ctx, dt) {
+	updateSenses(e, ctx, dt);
+	updateCrawlPitch(e, dt);
+	e.stateT += dt;
+	if (handleStagger(e, ctx, dt)) return;
+	const p = ctx.player;
+	const R = HOLD_RING[e.type] ?? 6;
+	const dist = e.distP;
+	turnToward(e, yawToward(p.x - e.x, p.z - e.z), 6, dt);
+	e.waitStrafeT = (e.waitStrafeT ?? 0) - dt;
+	if (e.waitStrafeT <= 0) {
+		e.waitStrafe = ctx.rng.next() < .25 ? 0 : ctx.rng.sign();
+		e.waitStrafeT = ctx.rng.range(1.1, 2.6);
+	}
+	const ax = (e.x - p.x) / (dist || 1);
+	const az = (e.z - p.z) / (dist || 1);
+	const s = e.waitStrafe ?? 1;
+	const radial = Math.max(-1, Math.min(1, (dist - R) / 2.5));
+	let mx = -az * s * .6 - ax * radial;
+	let mz = ax * s * .6 - az * radial;
+	const ml = Math.hypot(mx, mz);
+	if (ml < .08) {
+		dampVelocity(e, dt);
+		stepEnemyBody(e, ctx, dt);
+		return;
+	}
+	mx /= ml;
+	mz /= ml;
+	if (ctx.physics.sweepClear(e.x, e.z, mx, mz, 1.6, e.radius, e.y)) moveInDir(e, ctx, mx, mz, enemySpeed(e) * .45, dt, 6, false);
+	else {
+		e.waitStrafe = -s;
+		dampVelocity(e, dt);
+		stepEnemyBody(e, ctx, dt);
+	}
+}
+function startReturn(e, ctx) {
+	e.alert = false;
+	e.lastKnown = null;
+	e.lostT = 0;
+	e.attackKind = null;
+	e.charging = false;
+	if (e.tac) endTactic(e, ctx);
+	if (e.thr) endThrow(e, ctx);
+	if (e.hasTurn) releaseTurn(aiDirector(ctx), e, 1);
+	e.patrolPt = null;
+	e.returnT = 0;
+	if (WANDERERS[e.type]) {
+		e.returning = false;
+		e.postX = e.x;
+		e.postZ = e.z;
+	} else e.returning = true;
+	setState(e, "idle");
+}
+/** Walk (or fly) back to its own spot. Returns true while still on the way. */
+function returnHome(e, ctx, dt) {
+	updateSenses(e, ctx, dt);
+	updateCrawlPitch(e, dt);
+	e.returnT = (e.returnT || 0) + dt;
+	if (e.alert) {
+		// saw the player inside its patch again: back to the fight
+		e.returning = false;
+		return false;
+	}
+	if (handleStagger(e, ctx, dt)) return true;
+	const dx = e.postX - e.x;
+	const dz = e.postZ - e.z;
+	const d = Math.hypot(dx, dz);
+	const speed = enemySpeed(e);
+	if (FLYERS[e.type] && countLegs(e) > 0 && !(e.wingLost && (e.wingLost.L || e.wingLost.R))) {
+		const ceil = ctx.level.ceilAt(e.x, e.z);
+		const maxH = Math.max(0, ceil - e.y - 2.4);
+		e.leapY = (e.leapY || 0) + (Math.min(maxH, e.cruiseH ?? 3.5) - (e.leapY || 0)) * Math.min(1, 2 * dt);
+		e.leapVy = 0;
+		if (d > 1.5) gargoyleFly(e, ctx, dx / d, dz / d, speed * .7, dt);
+		else {
+			dampVelocity(e, dt);
+			stepEnemyBody(e, ctx, dt, true);
+		}
+	} else if (d > 1.2) moveToward(e, ctx, e.postX, e.postZ, speed * .55, dt, { stopDist: 1.2, turnRate: 3 });
+	if (d <= 1.5 || e.returnT > 25) {
+		e.returning = false;
+		e.homeX = e.postX;
+		e.homeZ = e.postZ;
+		e.patrolPt = null;
+		setState(e, "idle");
+		return false;
+	}
+	return true;
+}
+/** Territory check for an alert enemy in its normal state: give up when the player is lost or far outside its patch. */
+function checkGiveUp(e, ctx) {
+	if (!LEASH[e.type] || e.perch || !e.alert || e.attackKind || e.state !== e.ai.base || e.flung || e.harpooned) return false;
+	const p = ctx.player;
+	const lost = (e.lostT || 0) > GIVE_UP[e.type];
+	const tooFar = (e.provokedT || 0) <= 0 && Math.hypot(e.x - e.postX, e.z - e.postZ) > LEASH[e.type] && Math.hypot(p.x - e.postX, p.z - e.postZ) > LEASH[e.type] + 4 && e.distP > 6;
+	if (!p.alive || lost || tooFar) {
+		startReturn(e, ctx);
+		return true;
+	}
+	return false;
+}
+/** Hold back attacks that would pile on (no turn, or another enemy just started one). */
+function gateAttacks(e, ctx, d) {
+	const now = ctx.world.time;
+	if (e.type === "satan") return;
+	// point-blank and nobody else swung a moment ago: it may hit back even without a turn
+	const pointBlank = e.distP < 2.1 && now - d.lastMelee > 1.1;
+	if ((!e.hasTurn && !pointBlank) || now - d.lastMelee < MELEE_GAP) e.cool = Math.max(e.cool ?? 0, .2);
+	if (now - d.lastShot < RANGED_GAP) {
+		const ts = RANGED_TIMERS[e.type];
+		if (ts) for (const f of ts) if ((e[f] ?? 0) < .15) e[f] = ctx.rng.range(.2, .7);
+		if ((e.shootCool ?? 1) < .15) e.shootCool = ctx.rng.range(.2, .7);
+	}
+}
+/** Should this enemy hang back and circle instead of closing in? */
+function shouldWait(e, ctx) {
+	const p = ctx.player;
+	if (e.hasTurn || !HOLD_RING[e.type] || !e.alert || !e.seesPlayer || !p.alive) return false;
+	if (e.state !== e.ai.base || e.attackKind || e.tac || e.thr || e.stunned || e.stagger > 0 || (e.leapY || 0) > .2) return false;
+	if (countLegs(e) === 0 || !heightClose(e, p, 2.5) || e.distP < 2.1) return false;
+	return e.distP < HOLD_RING[e.type] + 1.5;
+}
+function rangedSlotFree(ctx) {
+	return ctx.world.time - aiDirector(ctx).lastShot >= RANGED_GAP;
+}
+function claimRangedSlot(ctx) {
+	aiDirector(ctx).lastShot = ctx.world.time;
+}
 /** The one entry point the world calls each frame for every living, free enemy. */
 function runEnemyAI(e, ctx, dt) {
+	const d = aiDirector(ctx);
+	refreshTurns(d, ctx);
+	if (e.postX === void 0) {
+		e.postX = e.x;
+		e.postZ = e.z;
+	}
+	if (WANDERERS[e.type] && !e.alert) {
+		e.postX = e.x;
+		e.postZ = e.z;
+	}
+	if (e.turnRest > 0) e.turnRest -= dt;
+	if (e.hasTurn) e.turnT = (e.turnT || 0) + dt;
+	e.provokedT = Math.max(0, (e.provokedT || 0) - dt);
+	if ((e.hurtFlash || 0) > .1 || e.harpooned) {
+		e.provokedT = 7;
+		if (e.returning) {
+			e.returning = false;
+			e.alert = true;
+			e.lastKnown = { x: ctx.player.x, z: ctx.player.z };
+		}
+	}
+	const wasKind = e.attackKind;
+	runEnemyBrain(e, ctx, dt, d);
+	// note when a new attack starts, so the next one waits its turn
+	if (e.attackKind && e.attackKind !== wasKind) {
+		if (RANGED_KINDS[e.attackKind]) d.lastShot = ctx.world.time;
+		else if (!NOT_ATTACKS[e.attackKind]) d.lastMelee = ctx.world.time;
+	}
+	// a finished attack hands the turn on to someone else
+	if (wasKind && !e.attackKind && e.hasTurn && !RANGED_KINDS[wasKind] && wasKind !== "howl" && wasKind !== "pound" && wasKind !== "roar") releaseTurn(d, e, ctx.rng.range(1.2, 2.6));
+}
+function runEnemyBrain(e, ctx, dt, d) {
 	if (e.slumped) {
 		e.slumpT = (e.slumpT || 0) + dt;
 		const k = Math.min(1, e.slumpT / .7);
@@ -905,8 +1141,16 @@ function runEnemyAI(e, ctx, dt) {
 			return;
 		}
 	}
-	if (runThrow(e, ctx, dt)) return;
-	if (!runTactics(e, ctx, dt)) e.ai.update(e, ctx, dt);
+	let handled = false;
+	if (e.returning) handled = returnHome(e, ctx, dt);
+	else if (checkGiveUp(e, ctx) && e.returning) handled = returnHome(e, ctx, dt) || true;
+	if (!handled) {
+		if (e.alert && !e.hasTurn) e.waitT = (e.waitT || 0) + dt;
+		gateAttacks(e, ctx, d);
+		if (runThrow(e, ctx, dt)) handled = true;
+		else if (shouldWait(e, ctx)) waitYourTurn(e, ctx, dt);
+		else if (!runTactics(e, ctx, dt)) e.ai.update(e, ctx, dt);
+	}
 	if (guard) ledgeGuard(e, ctx, px, pz, py);
 	// perched enemies (forest canopy walkways) never leave their walkway on their own: no step, lunge or pounce off it
 	if (e.perch) perchGuard(e, ctx, px, pz, py);
@@ -2564,38 +2808,830 @@ ENEMY_AIS.sasquatch = {
 	}
 };
 
+// ===== shared helper for the new routines =====
+/** One melee blow: lands if the player is in reach, at the right height and in front. */
+function meleeHit(e, ctx, reach, dmg, knock, dot = .3, kind) {
+	const p = ctx.player;
+	const dx = p.x - e.x;
+	const dz = p.z - e.z;
+	const dist = Math.hypot(dx, dz);
+	const fwd = forwardXZ(e.yaw);
+	if (p.alive && heightClose(e, p) && dist < reach && (dx * fwd[0] + dz * fwd[1]) / (dist || 1) > dot) {
+		ctx.world.hurtPlayer(dmg, e.x, e.z, knock, e, kind);
+		return true;
+	}
+	ctx.bus.emit("enemy:whiff", e);
+	return false;
+}
+/** Shared "lost sight of the player" walk: head to the last place it saw them and look around there. */
+function huntLastKnown(e, ctx, dt, speed) {
+	const lk = e.lastKnown;
+	if (!lk) {
+		e.alert = false;
+		setState(e, "idle");
+		return;
+	}
+	if (moveToward(e, ctx, lk.x, lk.z, speed, dt, { stopDist: 1.4 })) {
+		dampVelocity(e, dt);
+		stepEnemyBody(e, ctx, dt);
+		scanLook(e, dt);
+	}
+}
+function openSpot(ctx, e, x, z) {
+	const L = ctx.level;
+	return ctx.nav.isWalkable(Math.floor(x / L.cell), Math.floor(z / L.cell)) && Math.abs(L.floorAt(x, z) - e.y) <= 1.2;
+}
+
 // ===== hell =====
-// Flesh husk + three-armed brute: shamble, lunge and claw like the ghoul. Crawler: runs on all fours, pounces and bites like the wolf.
-ENEMY_AIS.husk = ENEMY_AIS.ghoul;
-ENEMY_AIS.brute = ENEMY_AIS.ghoul;
-ENEMY_AIS.crawler = ENEMY_AIS.wolf;
-// ===== the Golden Clouds =====
-// Angel: flies, circles and swoops down on the player like the gargoyle (its sword strike is the swoop).
-ENEMY_AIS.angel = ENEMY_AIS.gargoyle;
-// Cherub: flits about like the owl, and shoots arrows from its little bow when it has a clear shot.
-var CHERUB_ARROW_SPEED = 26;
-ENEMY_AIS.cherub = {
-	base: ENEMY_AIS.owl.base,
+// FLESH HUSK: stands mourning on its spot, swaying, now and then shuffling a step or two and staring somewhere else.
+// Its third eye notices you all the way round, but only close by. On noticing you it SHRIEKS, which wakes the other
+// husks nearby, then comes at you in jerky lurches with twitching pauses, rakes twice or springs at you, and recoils
+// after every attack before lurching in again.
+var HuskAI = {
+	base: "lurch",
 	init(e, ctx) {
-		ENEMY_AIS.owl.init(e, ctx);
-		e.shootCool = ctx.rng.range(1.5, 3);
+		e.homeX = e.x;
+		e.homeZ = e.z;
+		e.patrolPt = null;
+		e.cool = ctx.rng.range(.4, 1);
+		e.hit = false;
+		e.lurchT = ctx.rng.range(0, .6);
+		e.mournT = ctx.rng.range(3, 9);
+		e.shrieked = false;
 	},
 	update(e, ctx, dt) {
-		ENEMY_AIS.owl.update(e, ctx, dt);
-		if (!e.alive || e.flung || e.harpooned || e.stunned) return;
-		e.shootCool = (e.shootCool ?? 2) - dt;
+		updateSenses(e, ctx, dt);
+		updateCrawlPitch(e, dt);
+		e.stateT += dt;
+		e.cool = (e.cool ?? 0) - dt;
+		if (handleStagger(e, ctx, dt)) return;
 		const p = ctx.player;
-		if (!p.alive || !e.seesPlayer || e.shootCool > 0 || countArms(e) === 0) return;
-		const by = e.y + (e.leapY || 0) + 1.05 * ENEMY_SCALE.cherub.scale;
-		const dx = p.x - e.x, dy = p.eyeY - .35 - by, dz = p.z - e.z;
-		const d = Math.hypot(dx, dy, dz);
-		if (d < 5 || d > 26 || !ctx.physics.hasLOS(e.x, by, e.z, p.x, p.eyeY - .2, p.z)) return;
-		e.shootCool = ctx.rng.range(2.4, 3.8);
-		e.yaw = Math.atan2(-dx, -dz);
-		ctx.bus.emit("enemy:attack", { enemy: e, kind: "shoot" });
-		ctx.world.spawnProjectile("arrow", e.x, by, e.z, dx / d * CHERUB_ARROW_SPEED, dy / d * CHERUB_ARROW_SPEED, dz / d * CHERUB_ARROW_SPEED, 7, e);
+		const speed = enemySpeed(e);
+		const legless = countLegs(e) === 0;
+		const arms = countArms(e);
+		const start = (kind, state) => {
+			e.attackKind = kind;
+			e.attackT = 0;
+			e.hit = false;
+			e.fired = false;
+			ctx.bus.emit("enemy:attack", { enemy: e, kind });
+			setState(e, state);
+		};
+		switch (e.state) {
+			case "idle": {
+				e.attackKind = null;
+				if (e.alert) {
+					if (!e.shrieked && !e.parts.head.severed && p.alive) {
+						e.shrieked = true;
+						e.fired = false;
+						return setState(e, "shriek");
+					}
+					return setState(e, "lurch");
+				}
+				// mourning: stand and sway; every so often shuffle a couple of steps and turn to stare elsewhere
+				if (e.patrolPt) {
+					if (moveToward(e, ctx, e.patrolPt.x, e.patrolPt.z, speed * .16, dt, { stopDist: .6, turnRate: 1.2 }) || e.stateT > 6) e.patrolPt = null;
+					return;
+				}
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				e.yaw += Math.sin(e.stateT * .9 + e.id) * dt * .35;
+				e.mournT -= dt;
+				if (e.mournT <= 0) {
+					e.mournT = ctx.rng.range(6, 13);
+					e.stateT = 0;
+					const a = ctx.rng.range(0, Math.PI * 2);
+					const r = ctx.rng.range(1.5, 3.5);
+					const tx = e.homeX + Math.cos(a) * r;
+					const tz = e.homeZ + Math.sin(a) * r;
+					if (openSpot(ctx, e, tx, tz)) e.patrolPt = { x: tx, z: tz };
+				}
+				return;
+			}
+			case "shriek":
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				e.attackKind = "roar";
+				e.attackT = Math.min(1, e.stateT / .95);
+				turnToward(e, yawToward(p.x - e.x, p.z - e.z), 6, dt);
+				if (!e.fired && e.attackT >= .3) {
+					e.fired = true;
+					ctx.bus.emit("enemy:roar", e);
+					// the other husks close by hear it and come too
+					for (const o of ctx.enemies) {
+						if (o === e || !o.alive || o.type !== "husk" || o.alert || o.returning) continue;
+						if (Math.hypot(o.x - e.x, o.z - e.z) > 18) continue;
+						o.alert = true;
+						o.shrieked = true;
+						o.lastKnown = { x: p.x, z: p.z };
+					}
+				}
+				if (e.attackT >= 1) {
+					e.attackKind = null;
+					setState(e, "lurch");
+				}
+				return;
+			case "lurch": {
+				e.attackKind = null;
+				if (!p.alive) {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt);
+					return;
+				}
+				let tx = p.x;
+				let tz = p.z;
+				if (!e.seesPlayer) {
+					const lk = e.lastKnown;
+					if (!lk) {
+						e.alert = false;
+						return setState(e, "idle");
+					}
+					if (Math.hypot(lk.x - e.x, lk.z - e.z) <= 1.4) {
+						dampVelocity(e, dt);
+						stepEnemyBody(e, ctx, dt);
+						scanLook(e, dt);
+						return;
+					}
+					tx = lk.x;
+					tz = lk.z;
+				}
+				const reach = legless ? 1.5 : 1.9;
+				if (e.seesPlayer && heightClose(e, p) && e.distP < reach + .3 && e.cool <= 0) {
+					if (arms > 0) return start("combo", "rake");
+					if (!e.parts.head.severed) return start("bite", "rake");
+				}
+				if (e.seesPlayer && countLegs(e) === 2 && heightClose(e, p, 1.5) && e.distP > 3 && e.distP < 6.5 && e.cool <= 0 && ctx.rng.float() < dt * 1.2 && ctx.physics.sweepClear(e.x, e.z, p.x - e.x, p.z - e.z, e.distP, e.radius, e.y)) return start("lunge", "spring");
+				// jerky lurches: a burst forward, then a twitching pause
+				e.lurchT -= dt;
+				if (e.lurchT <= -.4 - (e.id % 3) * .08) e.lurchT = ctx.rng.range(.55, .85);
+				if (e.lurchT > 0 || legless) moveToward(e, ctx, tx, tz, speed * (legless ? 1 : 1.2), dt, { stopDist: reach * .7, turnRate: 9 });
+				else {
+					dampVelocity(e, dt * 2);
+					stepEnemyBody(e, ctx, dt);
+					turnToward(e, yawToward(tx - e.x, tz - e.z), 3, dt);
+					e.yaw += Math.sin(e.stateT * 23 + e.id) * dt * .8;
+				}
+				return;
+			}
+			case "rake": {
+				// two quick rakes (or one bite without arms)
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				const bite = e.attackKind === "bite";
+				e.attackT = Math.min(1, e.stateT / (bite ? .9 : 1));
+				turnToward(e, yawToward(p.x - e.x, p.z - e.z), 7, dt);
+				if (!e.hit && e.attackT >= (bite ? .45 : .32)) {
+					e.hit = true;
+					meleeHit(e, ctx, 2.3, bite ? 6 : 5, 1.8, .25);
+				}
+				if (!bite && !e.fired && e.attackT >= .68) {
+					e.fired = true;
+					meleeHit(e, ctx, 2.3, 7, 2.4, .25);
+				}
+				if (e.attackT >= 1) {
+					e.cool = ctx.rng.range(.9, 1.5);
+					e.attackKind = null;
+					setState(e, legless ? "lurch" : "recoil");
+				}
+				return;
+			}
+			case "spring": {
+				const t = e.stateT;
+				if (t < .4) {
+					e.attackT = t / .4 * .4;
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt);
+					turnToward(e, yawToward(p.x - e.x, p.z - e.z), 9, dt);
+					if (t + dt >= .4) {
+						const fwd = forwardXZ(e.yaw);
+						e.vx = fwd[0] * 11;
+						e.vz = fwd[1] * 11;
+						ctx.bus.emit("enemy:lunge", e);
+					}
+				} else if (t < .8) {
+					e.attackT = .4 + (t - .4) / .4 * .4;
+					stepEnemyBody(e, ctx, dt);
+					if (!e.hit && p.alive && heightClose(e, p) && Math.hypot(p.x - e.x, p.z - e.z) < e.radius + .75) {
+						e.hit = true;
+						ctx.world.hurtPlayer(9, e.x, e.z, 2.5, e);
+					}
+				} else {
+					e.attackT = .8 + Math.min(.2, (t - .8) / .4 * .2);
+					dampVelocity(e, dt * 2);
+					stepEnemyBody(e, ctx, dt);
+					if (t > 1.2) {
+						e.cool = ctx.rng.range(1.4, 2.2);
+						e.attackKind = null;
+						setState(e, "recoil");
+					}
+				}
+				return;
+			}
+			case "recoil": {
+				// stumbles back a few steps, twitching, still facing the player
+				const dx = e.x - p.x;
+				const dz = e.z - p.z;
+				const d = Math.hypot(dx, dz) || 1;
+				turnToward(e, yawToward(p.x - e.x, p.z - e.z), 6, dt);
+				e.yaw += Math.sin(e.stateT * 19) * dt * .6;
+				if (ctx.physics.sweepClear(e.x, e.z, dx / d, dz / d, 1.6, e.radius, e.y)) moveInDir(e, ctx, dx / d, dz / d, speed * .5, dt, 6, false);
+				else {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt);
+				}
+				if (e.stateT > .75) setState(e, "lurch");
+				return;
+			}
+		}
 	}
 };
+
+// THREE-ARMED BRUTE: a heavy guard. Calm, it paces a fixed beat back and forth near its spot, stopping at each end
+// to look around. Alerted, it walks (never runs) straight at you: an overhead CLEAVER CHOP up close, a wide SWEEP of
+// its arms if you are beside it, and if you keep backing away out of reach it lowers its shoulder and RUSHES you
+// (and is left dazed if it rams a wall). It guards a small patch and soon goes back to its beat.
+var BruteAI = {
+	base: "advance",
+	init(e, ctx) {
+		e.homeX = e.x;
+		e.homeZ = e.z;
+		e.patrolPt = null;
+		e.cool = ctx.rng.range(.8, 1.6);
+		e.rushCool = ctx.rng.range(3, 6);
+		e.kiteT = 0;
+		e.beat = null;
+		e.beatDir = 1;
+		e.pauseT = 0;
+		e.hit = false;
+		e.stunned = false;
+	},
+	update(e, ctx, dt) {
+		updateSenses(e, ctx, dt);
+		updateCrawlPitch(e, dt);
+		e.stateT += dt;
+		e.cool = (e.cool ?? 0) - dt;
+		e.rushCool = (e.rushCool ?? 0) - dt;
+		if (e.state !== "chop" && e.state !== "rush" && handleStagger(e, ctx, dt)) return;
+		const p = ctx.player;
+		const speed = enemySpeed(e);
+		const arms = countArms(e);
+		const start = (kind, state) => {
+			e.attackKind = kind;
+			e.attackT = 0;
+			e.hit = false;
+			ctx.bus.emit("enemy:attack", { enemy: e, kind });
+			setState(e, state);
+		};
+		switch (e.state) {
+			case "idle": {
+				e.attackKind = null;
+				if (e.alert) {
+					e.kiteT = 0;
+					return setState(e, "advance");
+				}
+				// guard beat: walk to one end, stop and look around, walk back
+				if (!e.beat || Math.hypot(e.beat.a.x - e.homeX, e.beat.a.z - e.homeZ) > .5) e.beat = { a: { x: e.homeX, z: e.homeZ }, b: pickPatrolPoint(e, ctx) };
+				const end = e.beatDir > 0 ? e.beat.b : e.beat.a;
+				if (e.pauseT > 0) {
+					e.pauseT -= dt;
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt);
+					scanLook(e, dt);
+					if (e.pauseT <= 0) e.beatDir = -e.beatDir;
+					return;
+				}
+				if (moveToward(e, ctx, end.x, end.z, speed * .32, dt, { stopDist: .9, turnRate: 2 })) e.pauseT = ctx.rng.range(2, 3.5);
+				return;
+			}
+			case "advance": {
+				e.attackKind = null;
+				if (!p.alive) {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt);
+					return;
+				}
+				if (!e.seesPlayer) return huntLastKnown(e, ctx, dt, speed * .8);
+				const dist = e.distP;
+				if (heightClose(e, p, 2.2) && e.cool <= 0) {
+					if (arms > 0 && dist < 2.7) return start("slam", "chop");
+					if (dist < 3.3) return start(arms > 0 ? "haymaker" : "bodycheck", "sweep");
+				}
+				// keeps backing off out of reach? lower the shoulder and rush
+				if (dist > 4.5 && dist < 11) e.kiteT += dt;
+				else e.kiteT = Math.max(0, e.kiteT - dt * 2);
+				if (e.kiteT > 2.5 && e.rushCool <= 0 && e.cool <= 0 && countLegs(e) === 2 && heightClose(e, p, 1.5) && ctx.physics.sweepClear(e.x, e.z, p.x - e.x, p.z - e.z, dist, e.radius, e.y)) {
+					e.cdir = [(p.x - e.x) / dist, (p.z - e.z) / dist];
+					e.yaw = yawToward(e.cdir[0], e.cdir[1]);
+					e.charging = true;
+					ctx.bus.emit("enemy:charge", e);
+					return start("charge", "rush");
+				}
+				moveToward(e, ctx, p.x, p.z, speed * .8, dt, { stopDist: 2.2, turnRate: 2.6 });
+				return;
+			}
+			case "chop":
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				e.attackT = Math.min(1, e.stateT / 1.3);
+				if (e.attackT < .45) turnToward(e, yawToward(p.x - e.x, p.z - e.z), 2.6, dt);
+				if (!e.hit && e.attackT >= .6) {
+					e.hit = true;
+					meleeHit(e, ctx, 2.9, 20, 6, .3, "heavy");
+				}
+				if (e.attackT >= 1) {
+					e.cool = ctx.rng.range(1.6, 2.4);
+					e.attackKind = null;
+					setState(e, "advance");
+				}
+				return;
+			case "sweep": {
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				const body = e.attackKind === "bodycheck";
+				e.attackT = Math.min(1, e.stateT / (body ? .9 : 1.1));
+				if (e.attackT < .45) turnToward(e, yawToward(p.x - e.x, p.z - e.z), 3, dt);
+				if (!e.hit && e.attackT >= .55) {
+					e.hit = true;
+					meleeHit(e, ctx, body ? 2.8 : 3.4, body ? 11 : 15, 9, body ? .2 : -.2, "heavy");
+				}
+				if (e.attackT >= 1) {
+					e.cool = ctx.rng.range(1.4, 2);
+					e.attackKind = null;
+					setState(e, "advance");
+				}
+				return;
+			}
+			case "rush": {
+				e.attackT = Math.min(1, e.stateT / .9);
+				const [cx, cz] = e.cdir || [0, -1];
+				const k = Math.min(1, 6 * dt);
+				e.vx += (cx * 10.5 - e.vx) * k;
+				e.vz += (cz * 10.5 - e.vz) * k;
+				const ox = e.x;
+				const oz = e.z;
+				stepEnemyBody(e, ctx, dt);
+				if (!e.hit && p.alive && heightClose(e, p) && Math.hypot(p.x - e.x, p.z - e.z) < e.radius + .8) {
+					e.hit = true;
+					ctx.world.hurtPlayer(16, e.x, e.z, 10, e, "heavy");
+				}
+				const wall = ctx.level.castGrid(e.x, e.z, cx, cz, e.radius + .6);
+				const moved = Math.hypot(e.x - ox, e.z - oz);
+				if (e.stateT > .2 && (wall || moved < 10.5 * dt * .25)) {
+					e.charging = false;
+					e.stunned = true;
+					e.attackKind = "stun";
+					e.vx = -cx * 2;
+					e.vz = -cz * 2;
+					ctx.bus.emit("enemy:crash", e);
+					setState(e, "dazed");
+				} else if (e.stateT > .9) {
+					e.charging = false;
+					e.attackKind = null;
+					e.cool = 1.5;
+					e.rushCool = ctx.rng.range(7, 10);
+					e.kiteT = 0;
+					setState(e, "advance");
+				}
+				return;
+			}
+			case "dazed":
+				e.attackT = Math.min(1, e.stateT / 1.3);
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				if (e.stateT > 1.3) {
+					e.stunned = false;
+					e.attackKind = null;
+					e.cool = ctx.rng.range(.8, 1.4);
+					e.rushCool = ctx.rng.range(7, 10);
+					e.kiteT = 0;
+					setState(e, "advance");
+				}
+				return;
+		}
+	}
+};
+
+// CRAWLER: a skittering ambusher. Calm, it darts a short way on all fours, then freezes dead still for a few
+// seconds, like a spider. Hunting, it comes in zig-zag dashes with sudden freezes, POUNCES from mid range or
+// SNAPS up close (the wolf's leap and bite), then scuttles off out of your sight, waits, and comes again.
+var WOLF_MOVES = { pounce: 1, rake: 1, retreat: 1, recover: 1 };
+var CrawlerAI = {
+	base: "creep",
+	init(e, ctx) {
+		ENEMY_AIS.wolf.init(e, ctx);
+		e.howlCool = 1e9;
+		e.dartT = 0;
+		e.freezeLen = ctx.rng.range(1.5, 3.5);
+		e.zig = ctx.rng.sign();
+		e.hidePt = null;
+		e.hideWait = 0;
+	},
+	update(e, ctx, dt) {
+		// its attacks are the wolf's moves; when they end the wolf hands back "prowl" and the crawler goes to hide
+		if (WOLF_MOVES[e.state]) {
+			ENEMY_AIS.wolf.update(e, ctx, dt);
+			if (e.state === "prowl") setState(e, "hide");
+			return;
+		}
+		if (e.state === "prowl" || e.state === "howl") setState(e, "hide");
+		updateSenses(e, ctx, dt);
+		updateCrawlPitch(e, dt);
+		e.stateT += dt;
+		e.cool = (e.cool ?? 0) - dt;
+		if ((e.leapY ?? 0) > 0) {
+			e.leapVy = (e.leapVy ?? 0) - 24 * dt;
+			e.leapY = Math.max(0, e.leapY + e.leapVy * dt);
+		}
+		if (handleStagger(e, ctx, dt)) return;
+		const p = ctx.player;
+		const speed = enemySpeed(e);
+		const legs = countLegs(e);
+		switch (e.state) {
+			case "idle": {
+				e.attackKind = null;
+				if (e.alert) return setState(e, "creep");
+				// dart, then freeze
+				e.dartT -= dt;
+				if (e.dartT > 0 && e.patrolPt) {
+					if (moveToward(e, ctx, e.patrolPt.x, e.patrolPt.z, speed * .9, dt, { stopDist: .6, turnRate: 12 })) e.dartT = 0;
+					return;
+				}
+				dampVelocity(e, dt * 2);
+				stepEnemyBody(e, ctx, dt);
+				if (e.dartT <= -e.freezeLen) {
+					e.patrolPt = pickPatrolPoint(e, ctx);
+					e.dartT = ctx.rng.range(.35, .7);
+					e.freezeLen = ctx.rng.range(1.5, 4);
+				}
+				return;
+			}
+			case "creep": {
+				e.attackKind = null;
+				if (!p.alive) {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt);
+					return;
+				}
+				if (!e.seesPlayer) return huntLastKnown(e, ctx, dt, speed);
+				const dist = e.distP;
+				const level = heightClose(e, p);
+				if (level && dist < 2.2 && e.cool <= 0) {
+					e.attackKind = countArms(e) > 0 ? "rake" : "snap";
+					e.attackT = 0;
+					e.hit = false;
+					e.fired = false;
+					ctx.bus.emit("enemy:attack", { enemy: e, kind: e.attackKind });
+					return setState(e, "rake");
+				}
+				if (legs === 2 && level && dist > 4 && dist < 9 && e.cool <= 0 && ctx.physics.sweepClear(e.x, e.z, p.x - e.x, p.z - e.z, dist, e.radius, e.y)) {
+					e.attackKind = "pounce";
+					e.attackT = 0;
+					e.hit = false;
+					return setState(e, "pounce");
+				}
+				// zig-zag dashes with sudden freezes
+				e.dartT -= dt;
+				if (e.dartT <= -.3) {
+					e.dartT = ctx.rng.range(.45, .75);
+					e.zig = -e.zig;
+				}
+				if (e.dartT > 0 || legs < 2) {
+					const base = Math.atan2(p.z - e.z, p.x - e.x) + (legs < 2 || dist < 3 ? 0 : e.zig * .6);
+					const mx = Math.cos(base);
+					const mz = Math.sin(base);
+					if (ctx.physics.sweepClear(e.x, e.z, mx, mz, 1.8, e.radius, e.y)) moveInDir(e, ctx, mx, mz, speed * 1.15, dt, 12, true);
+					else moveToward(e, ctx, p.x, p.z, speed, dt, { stopDist: 1.4, turnRate: 12 });
+				} else {
+					dampVelocity(e, dt * 2);
+					stepEnemyBody(e, ctx, dt);
+					turnToward(e, yawToward(p.x - e.x, p.z - e.z), 8, dt);
+				}
+				return;
+			}
+			case "hide": {
+				// scuttle off out of sight, wait a moment, then creep in again
+				e.attackKind = null;
+				if (!p.alive || e.distP < 2.5 || e.stateT > 6 || legs < 2) {
+					e.hidePt = null;
+					return setState(e, "creep");
+				}
+				if (!e.hidePt) {
+					e.hidePt = findCoverPoint(e, ctx);
+					if (!e.hidePt) {
+						const dx = e.x - p.x;
+						const dz = e.z - p.z;
+						const d = Math.hypot(dx, dz) || 1;
+						const tx = e.x + dx / d * 6;
+						const tz = e.z + dz / d * 6;
+						e.hidePt = openSpot(ctx, e, tx, tz) ? { x: tx, z: tz } : { x: e.x, z: e.z };
+					}
+					e.hideWait = ctx.rng.range(1.2, 2.6);
+				}
+				if (moveToward(e, ctx, e.hidePt.x, e.hidePt.z, speed * 1.2, dt, { stopDist: 1, turnRate: 12 })) {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt);
+					turnToward(e, yawToward(p.x - e.x, p.z - e.z), 5, dt);
+					e.hideWait -= dt;
+					if (e.hideWait <= 0) {
+						e.hidePt = null;
+						if (p.alive) e.lastKnown = { x: p.x, z: p.z };
+						setState(e, "creep");
+					}
+				}
+				return;
+			}
+		}
+	}
+};
+ENEMY_AIS.husk = HuskAI;
+ENEMY_AIS.brute = BruteAI;
+ENEMY_AIS.crawler = CrawlerAI;
+
+// ===== the Golden Clouds =====
+// ANGEL: a sentinel. Calm, it keeps VIGIL hovering over its spot, slowly rising and falling and turning to keep
+// watch. Alerted, it rises high and holds a station a good distance from you (on the side of its own post), drifting
+// slowly, then delivers JUDGEMENT: a plunging strike down onto you (rarer than the gargoyle's). Fly up close and it
+// cuts at you with its sword. Grounded (wing or legs gone) it fights on foot like the gargoyle.
+var AngelAI = {
+	base: "fly",
+	init(e, ctx) {
+		ENEMY_AIS.gargoyle.init(e, ctx);
+		e.cruiseH = ctx.rng.range(5, 7);
+		e.vigilH = ctx.rng.range(2.2, 3.4);
+		e.stationR = ctx.rng.range(9, 12);
+		e.cool = ctx.rng.range(2.5, 4);
+		e.side = ctx.rng.sign();
+		e.dived = false;
+	},
+	update(e, ctx, dt) {
+		const grounded = countLegs(e) === 0 || e.wingLost.L || e.wingLost.R;
+		if (grounded || e.state === "dive" || e.state === "claw") {
+			if (e.state === "dive") e.dived = true;
+			return ENEMY_AIS.gargoyle.update(e, ctx, dt);
+		}
+		updateSenses(e, ctx, dt);
+		updateCrawlPitch(e, dt);
+		e.stateT += dt;
+		e.cool = (e.cool ?? 0) - dt;
+		e.hoverT = (e.hoverT ?? 0) + dt;
+		if (e.dived) {
+			// after a plunge it takes its time before the next one
+			e.dived = false;
+			e.cool = Math.max(e.cool, ctx.rng.range(4.5, 6.5));
+		}
+		if (handleStagger(e, ctx, dt)) return;
+		const p = ctx.player;
+		const speed = enemySpeed(e);
+		const maxH = Math.max(0, ctx.level.ceilAt(e.x, e.z) - e.y - 2.4);
+		const hold = (h, k = 2) => {
+			e.leapY = (e.leapY || 0) + (Math.min(maxH, h) - (e.leapY || 0)) * Math.min(1, k * dt);
+			e.leapVy = 0;
+		};
+		switch (e.state) {
+			case "idle":
+				e.attackKind = null;
+				if (e.alert) return setState(e, "fly");
+				hold(e.vigilH + Math.sin(e.hoverT * .8) * .35, 1.5);
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt, true);
+				e.yaw += dt * .25 * e.side;
+				return;
+			case "fly": {
+				e.attackKind = null;
+				const lift = p.alive ? Math.max(0, p.y - e.y) : 0;
+				hold(e.cruiseH + lift + Math.sin(e.hoverT * 1.1) * .3);
+				if (!p.alive) {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt, true);
+					return;
+				}
+				if (!e.seesPlayer) {
+					const lk = e.lastKnown;
+					if (!lk) {
+						e.alert = false;
+						return setState(e, "idle");
+					}
+					const d = Math.hypot(lk.x - e.x, lk.z - e.z);
+					if (d > 2) gargoyleFly(e, ctx, (lk.x - e.x) / d, (lk.z - e.z) / d, speed * .8, dt);
+					else {
+						dampVelocity(e, dt);
+						stepEnemyBody(e, ctx, dt, true);
+						scanLook(e, dt);
+					}
+					return;
+				}
+				const dist = e.distP;
+				turnToward(e, yawToward(p.x - e.x, p.z - e.z), 5, dt);
+				// SWORD CUT when the player is right up at it
+				if (e.cool <= 0 && dist < 2.8 && heightClose(e, p, 2.2) && countArms(e) > 0) {
+					e.attackKind = "sword";
+					e.attackT = 0;
+					e.hit = false;
+					ctx.bus.emit("enemy:attack", { enemy: e, kind: "sword" });
+					return setState(e, "smite");
+				}
+				// JUDGEMENT: the plunging strike
+				if (e.cool <= 0 && dist > 4 && dist < 18 && maxH > 2.2) {
+					e.attackKind = "dive";
+					e.attackT = 0;
+					e.hit = false;
+					e.leapVy = 0;
+					e.cdir = null;
+					ctx.bus.emit("enemy:attack", { enemy: e, kind: "dive" });
+					return setState(e, "dive");
+				}
+				// hold station: a point well away from the player, toward its own post, drifting slowly from side to side
+				let bx = (e.postX ?? e.homeX) - p.x;
+				let bz = (e.postZ ?? e.homeZ) - p.z;
+				if (Math.hypot(bx, bz) < 2) {
+					bx = e.x - p.x;
+					bz = e.z - p.z;
+				}
+				const a = Math.atan2(bz, bx) + e.side * Math.sin(e.hoverT * .25) * .9;
+				const tx = p.x + Math.cos(a) * e.stationR;
+				const tz = p.z + Math.sin(a) * e.stationR;
+				const d = Math.hypot(tx - e.x, tz - e.z);
+				if (d > 1) gargoyleFly(e, ctx, (tx - e.x) / d, (tz - e.z) / d, speed * Math.min(1, d / 4 + .25), dt, false);
+				else {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt, true);
+				}
+				return;
+			}
+			case "smite":
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt, true);
+				e.attackT = Math.min(1, e.stateT / .9);
+				turnToward(e, yawToward(p.x - e.x, p.z - e.z), 6, dt);
+				if (!e.hit && e.attackT >= .55) {
+					e.hit = true;
+					meleeHit(e, ctx, 3.2, 15, 5, .2);
+				}
+				if (e.attackT >= 1) {
+					e.cool = ctx.rng.range(1.5, 2.5);
+					e.attackKind = null;
+					setState(e, "fly");
+				}
+				return;
+		}
+	}
+};
+ENEMY_AIS.angel = AngelAI;
+// CHERUB: a giggling little sniper. Calm, it flits in playful loops round its spot. Alerted, it darts to a spot in the
+// air 10-16 m from you, hovers there and looses an arrow (sometimes a spread of three), then darts to another spot.
+// Get close and it scatters up and away. It never swoops or screeches like the owl; grounded, it hops and pecks.
+var CHERUB_ARROW_SPEED = 26;
+var CherubAI = {
+	base: "fly",
+	init(e, ctx) {
+		ENEMY_AIS.owl.init(e, ctx);
+		e.shootCool = ctx.rng.range(1.2, 2.5);
+		e.cruiseH = ctx.rng.range(3, 5);
+		e.perchPt = null;
+		e.perchT = 0;
+		e.volley = 1;
+	},
+	update(e, ctx, dt) {
+		const grounded = countLegs(e) === 0 || e.wingLost.L || e.wingLost.R;
+		if (grounded) {
+			if (e.state !== "fly" && e.state !== "peck") setState(e, "fly");
+			return ENEMY_AIS.owl.update(e, ctx, dt);
+		}
+		updateSenses(e, ctx, dt);
+		updateCrawlPitch(e, dt);
+		e.stateT += dt;
+		e.cool = (e.cool ?? 0) - dt;
+		e.shootCool = (e.shootCool ?? 0) - dt;
+		e.hoverT = (e.hoverT ?? 0) + dt;
+		if (handleStagger(e, ctx, dt)) return;
+		const p = ctx.player;
+		const speed = enemySpeed(e);
+		const maxH = Math.max(0, ctx.level.ceilAt(e.x, e.z) - e.y - 2.4);
+		const hold = (h, k = 3) => {
+			e.leapY = (e.leapY || 0) + (Math.min(maxH, h) - (e.leapY || 0)) * Math.min(1, k * dt);
+			e.leapVy = 0;
+		};
+		const bowY = () => e.y + (e.leapY || 0) + 1.05 * ENEMY_SCALE.cherub.scale;
+		switch (e.state) {
+			case "idle": {
+				e.attackKind = null;
+				if (e.alert) return setState(e, "fly");
+				hold(2.5 + Math.sin(e.hoverT * 1.3) * .8, 2);
+				const a = e.hoverT * .9 + e.id;
+				const hx = (e.postX ?? e.homeX) + Math.cos(a) * 2.5;
+				const hz = (e.postZ ?? e.homeZ) + Math.sin(a) * 2.5;
+				const d = Math.hypot(hx - e.x, hz - e.z);
+				if (d > .4) gargoyleFly(e, ctx, (hx - e.x) / d, (hz - e.z) / d, speed * .35, dt);
+				else {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt, true);
+				}
+				return;
+			}
+			case "fly": {
+				e.attackKind = null;
+				const lift = p.alive ? Math.max(0, p.y - e.y) : 0;
+				if (!p.alive) {
+					hold(e.cruiseH);
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt, true);
+					return;
+				}
+				if (!e.seesPlayer) {
+					hold(e.cruiseH + lift);
+					const lk = e.lastKnown;
+					if (!lk) {
+						e.alert = false;
+						return setState(e, "idle");
+					}
+					const d = Math.hypot(lk.x - e.x, lk.z - e.z);
+					if (d > 2) gargoyleFly(e, ctx, (lk.x - e.x) / d, (lk.z - e.z) / d, speed, dt);
+					else {
+						dampVelocity(e, dt);
+						stepEnemyBody(e, ctx, dt, true);
+						scanLook(e, dt);
+					}
+					return;
+				}
+				const dist = e.distP;
+				// too close: scatter up and away
+				if (dist < 6) {
+					hold(e.cruiseH + lift + 2.5, 4);
+					const ax = (e.x - p.x) / (dist || 1);
+					const az = (e.z - p.z) / (dist || 1);
+					gargoyleFly(e, ctx, ax - az * .4 * e.strafe, az + ax * .4 * e.strafe, speed * 1.4, dt);
+					e.perchPt = null;
+					return;
+				}
+				hold(e.cruiseH + lift + Math.sin(e.hoverT * 2.3) * .5);
+				turnToward(e, yawToward(p.x - e.x, p.z - e.z), 7, dt);
+				// pick a new spot in the air off to one side, dart there, hover and shoot
+				e.perchT -= dt;
+				if (!e.perchPt || e.perchT <= 0) {
+					for (let i = 0; i < 6; i++) {
+						const a = Math.atan2(e.z - p.z, e.x - p.x) + ctx.rng.range(-1.3, 1.3);
+						const r = ctx.rng.range(10, 16);
+						const tx = p.x + Math.cos(a) * r;
+						const tz = p.z + Math.sin(a) * r;
+						if (ctx.level.castGrid(e.x, e.z, tx - e.x, tz - e.z, Math.hypot(tx - e.x, tz - e.z))) continue;
+						e.perchPt = { x: tx, z: tz };
+						break;
+					}
+					if (!e.perchPt) e.perchPt = { x: e.x, z: e.z };
+					e.perchT = ctx.rng.range(2.2, 3.6);
+					if (ctx.rng.next() < .5) e.strafe = -(e.strafe ?? 1);
+				}
+				const dd = Math.hypot(e.perchPt.x - e.x, e.perchPt.z - e.z);
+				if (dd > 1.2) gargoyleFly(e, ctx, (e.perchPt.x - e.x) / dd, (e.perchPt.z - e.z) / dd, speed * 1.3, dt, false);
+				else {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt, true);
+				}
+				if (dd < 3 && e.shootCool <= 0 && countArms(e) > 0 && dist <= 26 && rangedSlotFree(ctx) && ctx.physics.hasLOS(e.x, bowY(), e.z, p.x, p.eyeY - .2, p.z)) {
+					claimRangedSlot(ctx);
+					e.volley = ctx.rng.next() < .3 ? 3 : 1;
+					e.attackKind = "shoot";
+					e.attackT = 0;
+					e.fired = false;
+					ctx.bus.emit("enemy:attack", { enemy: e, kind: "shoot" });
+					return setState(e, "aim");
+				}
+				return;
+			}
+			case "aim": {
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt, true);
+				e.attackT = Math.min(1, e.stateT / .5);
+				const by = bowY();
+				const dx = p.x - e.x;
+				const dy = p.eyeY - .35 - by;
+				const dz = p.z - e.z;
+				turnToward(e, yawToward(dx, dz), 10, dt);
+				if (!e.fired && e.stateT >= .45) {
+					e.fired = true;
+					const d = Math.hypot(dx, dy, dz) || 1;
+					const n = e.volley || 1;
+					for (let k = 0; k < n; k++) {
+						const s = (k - (n - 1) / 2) * .12;
+						const c = Math.cos(s);
+						const sn = Math.sin(s);
+						const vx = (dx * c - dz * sn) / d;
+						const vz = (dx * sn + dz * c) / d;
+						ctx.world.spawnProjectile("arrow", e.x, by, e.z, vx * CHERUB_ARROW_SPEED, dy / d * CHERUB_ARROW_SPEED, vz * CHERUB_ARROW_SPEED, 7, e);
+					}
+					e.shootCool = ctx.rng.range(2.4, 3.8) + (n > 1 ? 1 : 0);
+				}
+				if (e.stateT > .7) {
+					e.attackKind = null;
+					e.perchT = Math.min(e.perchT, .4);
+					setState(e, "fly");
+				}
+				return;
+			}
+		}
+	}
+};
+ENEMY_AIS.cherub = CherubAI;
 // ===== SATAN: the final boss in his pit =====
 // Waits on his side of the pit until the player comes in, then roars and stalks them. Three attacks, picked by distance:
 // claw swipe (close), stomp (ground shockwave), and a fan of homing fireballs (far). Under half health he gets angrier:
