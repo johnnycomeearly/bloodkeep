@@ -259,9 +259,12 @@ var LightRig = class {
 		this.moon.target = new Object3D();
 		this.group.add(this.lantern, this.moon, this.moon.target);
 		if (REALTIME_SHADOWS) {
-			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 256, 40);
-			for (let i = 0; i < SHADOW_SPOTS; i++) setupShadow(this.spots[i], 512, 45);
+			// shadow reach: only things this close to the light block it (further out its light is weak anyway);
+			// a lamp's shadow redraws everything inside this reach 6 times, so it was the biggest cost at 40 m
+			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 256, 16);
+			for (let i = 0; i < SHADOW_SPOTS; i++) setupShadow(this.spots[i], 512, 22);
 			setupShadow(this.moon, 1024, 120);
+			this.moon.shadow.focus = .7; // moon shadows cover the nearest ~22 m round the player (sharper too)
 			this.moon.shadow.bias = -.0015;
 			this.moon.shadow.normalBias = .08;
 		}
