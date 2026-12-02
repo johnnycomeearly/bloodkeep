@@ -5277,9 +5277,14 @@ var EnemyView = class {
 			eL = eR = .35;
 			kL = kR = -.25;
 			jaw = .38;
-		} else if (e.exec) {
+		} else if (e.exec && !e.slumped) {
 			jaw = .5 + .2 * Math.sin(time * 9);
 			eL = eR = .6;
+		} else if (e.slumped) {
+			const k = Math.min(1, (e.slumpDrop || 0) / Math.max(.01, e.slumpMax || .34));
+			kL = kR = -.14 - 1.42 * k;
+			eL = eR = .3 + (e.exec ? .4 : 0);
+			jaw = e.exec ? .6 + .2 * Math.sin(time * 9) : .3 + .2 * Math.max(0, Math.sin(time * 2.6 + e.id));
 		} else {
 			if (e.flung) {
 				eL = .8 + Math.sin(time * 25 + e.id) * .6;
@@ -5476,6 +5481,24 @@ var EnemyView = class {
 			hx: 0,
 			a: .08
 		};
+		// SLUMPED (a large enemy or the boss, almost dead): on its knees, bent over, head hanging, arms dangling,
+		// heaving for breath. Satan goes down on all fours so his head comes within reach.
+		const slumpBase = () => {
+			const k = Math.min(1, (e.slumpDrop || 0) / Math.max(.01, e.slumpMax || .34));
+			const heave = Math.sin(time * 2.6 + e.id);
+			const sway = Math.sin(time * 1.3 + e.id) * .05;
+			const fours = type === "satan";
+			torsoX = (fours ? -1.25 : -.55) * k - .05 * heave * k;
+			headX = (fours ? .05 : -.55) * k + .06 * heave * k;
+			headZ = sway * 1.5 * k;
+			armLX = (fours ? 1.3 : .55) * k + sway;
+			armRX = (fours ? 1.25 : .5) * k - sway;
+			armLZ = -.12 * k;
+			armRZ = .12 * k;
+			legLX = legRX = 0;
+			torsoZ = sway * .6;
+			bobY = -(e.slumpDrop || 0);
+		};
 		if (!e.alive && e.pinned && e.pinned.attach === e) {
 			// run through by a stalactite and pinned up: hanging limp, arms and legs dangling, head lolling
 			const sway = Math.sin(time * 1.6 + e.id) * .06;
@@ -5513,7 +5536,62 @@ var EnemyView = class {
 				const c = Math.max(0, Math.min(1, x));
 				return c * c * (3 - 2 * c);
 			};
-			if (ex.kind === "stomp" || ex.kind === "curbstomp") {
+			if (ex.kind === "g_heart" || ex.kind === "g_helm" || ex.kind === "g_jaw" || ex.kind === "g_devil") {
+				slumpBase();
+				const fours = type === "satan";
+				if (ex.kind === "g_heart") {
+					// jolted upright by each thrust, claws come up to the chest, then folds over dead as the heart comes out
+					const clutch = sm(hits / 1.2);
+					torsoX += .32 * jolt + .12 * clutch;
+					headX += .4 * jolt + .25 * ache;
+					armLX += .95 * clutch + Math.sin(time * 14) * .12 * clutch;
+					armRX += .9 * clutch + Math.sin(time * 12 + 1) * .12 * clutch;
+					armLZ = -.4 * clutch;
+					armRZ = .4 * clutch;
+					if (hits >= 3) {
+						const fall = sm(since / .3);
+						torsoX = torsoX * (1 - fall) - .95 * fall;
+						headX = headX * (1 - fall) - .85 * fall;
+						armLX = armLX * (1 - fall) + .2 * fall;
+						armRX = armRX * (1 - fall) + .2 * fall;
+					}
+				} else if (ex.kind === "g_helm") {
+					// the helm is hammered down twice, the body reels; the last blow goes straight down through it
+					headX -= .4 * jolt + .2 * ache;
+					torsoX -= .18 * jolt;
+					torsoZ += .16 * jolt * (hits % 2 ? 1 : -1);
+					armLX += .25 * ache;
+					armRX += .2 * ache;
+					if (hits >= 3) {
+						torsoZ = Math.sin(time * 38) * .06 * ache;
+						armLX = .3 + Math.sin(time * 30) * .2 * ache;
+						armRX = .25 - Math.sin(time * 27) * .2 * ache;
+					}
+				} else if (ex.kind === "g_jaw") {
+					// the hand drags its face up by the jaw; the blade goes up under the chin and the head is torn away
+					const lift = sm(pr / .22);
+					headX += (fours ? .3 : 1.05) * lift + .3 * jolt;
+					torsoX += .4 * lift + .15 * jolt;
+					armLX += .8 * lift + Math.sin(time * 16) * .15 * lift;
+					armRX += .75 * lift + Math.sin(time * 15 + 1) * .15 * lift;
+					armLZ = -.35 * lift;
+					armRZ = .35 * lift;
+				} else {
+					// Satan: head hauled up by the horn, stabbed in the eye, wrenched down, the skull split
+					const haul = sm(pr / .14) * (1 - sm((pr - .64) / .12));
+					const wrench = sm((pr - .64) / .12);
+					headX += .12 * haul - .4 * wrench + .22 * jolt;
+					torsoX -= .12 * wrench;
+					torsoZ += .14 * jolt * (hits % 2 ? 1 : -1);
+					armLX += Math.sin(time * 11) * .12 * ache;
+					armRX -= Math.sin(time * 10) * .12 * ache;
+					if (hits >= 4) {
+						const sag = sm(since / .35);
+						torsoX -= .3 * sag;
+						bobY -= .12 * sag;
+					}
+				}
+			} else if (ex.kind === "stomp" || ex.kind === "curbstomp") {
 				const flail = Math.sin(time * 24) * (1 - .3 * hits);
 				armLX = Math.PI * .8 + flail * .55;
 				armRX = Math.PI * .8 - flail * .55;
@@ -5595,6 +5673,8 @@ var EnemyView = class {
 				armRX = posture.a + .55 * pull;
 				torsoZ = Math.sin(time * 30) * .04 * pull;
 			}
+		} else if (e.slumped) {
+			slumpBase();
 		} else if (legs === 0) {
 			const arms = (hasArmL ? 1 : 0) + (hasArmR ? 1 : 0);
 			const crawl = Math.min(1, speed / .9);
@@ -5871,7 +5951,7 @@ var EnemyView = class {
 		g.armL.rotation.set(armLX, 0, armLZ);
 		g.armR.rotation.set(armRX, 0, armRZ);
 		g.torso.rotation.set(torsoX, torsoY, torsoZ);
-		if (e.alive && !e.exec && !e.flung && this.world && this.world.player) {
+		if (e.alive && !e.exec && !e.flung && !e.slumped && this.world && this.world.player) {
 			// the head turns on the neck to follow the player (limited, smoothed)
 			const p = this.world.player;
 			const want = Math.atan2(-(p.x - e.x), -(p.z - e.z));
@@ -11230,6 +11310,37 @@ var FINISHER_TRACKS = {
 		boot: [[0, .08, -.62, -.5, 1.35, .55, 0], [.12, .08, -.33, -.5, 1.42, .55, 0], [.24, .08, -.06, -.52, 1.48, .55, 0], [.34, .08, -.13, -.64, 1.48, .55, 0], [.4, .08, -.13, -.64, 1.48, .55, 0],
 			[.6, .08, -.06, -.52, 1.48, .55, .05], [.72, .08, -.13, -.64, 1.48, .55, -.1], [.8, .08, -.13, -.64, 1.48, .55, .08], [.88, .08, -.13, -.64, 1.48, .55, -.08], [1, .08, -.62, -.5, 1.35, .55, 0]]
 	},
+	// HEART RIP (fiend): thrust into the chest, twist the blade open, the free hand plunges in and rips the heart out
+	g_heart: {
+		sword: [[0, .16, -.5, -.36, -.3, .18, .35], [.13, .2, -.2, -.3, -.15, .25, .2], [.22, .1, -.15, -.63, -.3, .1, .55], [.27, .1, -.16, -.64, -.32, .1, .6],
+			[.42, .1, -.16, -.64, -.3, .1, 1.25], [.5, .12, -.2, -.62, -.42, .12, 1.65], [.58, .13, -.2, -.6, -.42, .12, 1.6],
+			[.68, .3, -.36, -.42, -.3, .4, .5], [1, .26, -.56, -.36, -.3, .3, .3]],
+		hand: [[0, -.22, -.5, -.4, -.2, .35, 0], [.45, -.21, -.3, -.44, -.2, .35, 0], [.6, -.1, -.15, -.64, -.4, .2, 0], [.72, -.08, -.16, -.68, -.45, .2, 0],
+			[.8, -.09, -.15, -.66, -.4, .2, 0], [.86, -.16, -.06, -.4, .3, .3, .1], [.95, -.15, -.05, -.37, .35, .3, .1], [1, -.17, -.09, -.37, .3, .3, .1]]
+	},
+	// HELM BREAKER (juggernaut): grip the helm, two hammering blows down onto it, raise high, plunge down through the visor
+	g_helm: {
+		hand: [[0, -.22, -.45, -.42, .2, .1, 0], [.12, -.11, -.1, -.5, .42, .1, 0], [.7, -.1, -.11, -.5, .45, .1, 0], [.8, -.12, -.16, -.5, .3, .1, 0], [1, -.22, -.45, -.42, .1, .1, 0]],
+		sword: [[0, .14, -.45, -.36, -.7, -.1, -.05], [.1, .12, .02, -.4, -1.0, -.1, 0],
+			...stabKeys([.2, .4], [.1, .08, -.4, -1.0, -.1, 0], [.04, -.13, -.6, -1.45, -.05, 0], .06),
+			[.5, .08, -.04, -.48, -1.2, -.05, 0], [.66, .04, .14, -.42, -1.55, 0, 0], [.72, .04, .16, -.43, -1.57, 0, 0],
+			[.78, .01, -.24, -.62, -1.57, 0, 0], [.84, .01, -.26, -.63, -1.57, 0, .35], [.92, .01, -.26, -.63, -1.57, 0, .6], [1, .1, -.4, -.45, -.9, -.05, .2]]
+	},
+	// JAW BREAKER (sasquatch): grab the jaw and haul the face up, blade up under the chin, drive deeper, rip the head off upward
+	g_jaw: {
+		hand: [[0, -.2, -.45, -.42, .2, .1, 0], [.16, -.1, -.1, -.52, -.6, .1, 0], [.7, -.1, -.08, -.52, -.65, .1, 0], [.8, -.08, .06, -.48, -.85, .1, 0], [.9, -.1, .02, -.44, -.6, .1, 0], [1, -.2, -.4, -.42, .1, .1, 0]],
+		sword: [[0, .16, -.48, -.38, .2, -.15, 0], [.22, .18, -.45, -.38, .6, -.15, 0], [.3, .06, -.18, -.6, 1.05, -.1, 0], [.36, .06, -.19, -.6, 1.05, -.1, .1],
+			[.44, .07, -.22, -.56, .95, -.1, .1], [.5, .05, -.1, -.64, 1.15, -.1, .3], [.6, .05, -.11, -.64, 1.15, -.1, .5], [.72, .06, -.14, -.6, 1.1, -.1, .5],
+			[.8, .05, .08, -.5, 1.3, -.1, .3], [.88, .1, .04, -.44, 1.0, -.12, .2], [1, .16, -.32, -.38, .4, -.15, 0]]
+	},
+	// DEVIL'S END (Satan): seize a horn, three stabs into the eye, wrench his head down, drive the blade through his skull
+	g_devil: {
+		hand: [[0, -.22, -.45, -.42, .2, .1, 0], [.12, -.14, -.03, -.52, .45, .1, 0], [.64, -.13, -.03, -.52, .48, .1, 0], [.74, -.12, -.2, -.5, .2, .1, 0], [.9, -.12, -.21, -.5, .2, .1, 0], [1, -.22, -.45, -.42, .1, .1, 0]],
+		sword: [[0, .16, -.5, -.36, -.3, .18, .35], [.1, .2, -.14, -.32, -.1, -.2, 0],
+			...stabKeys([.2, .36, .52], [.2, -.01, -.32, .05, -.2, 0], [.07, .04, -.62, .1, -.08, 0], .1),
+			[.62, .14, -.08, -.38, -.4, -.1, 0], [.74, .06, .15, -.42, -1.5, 0, 0], [.78, .05, .17, -.43, -1.55, 0, 0],
+			[.84, .02, -.22, -.66, -1.55, 0, 0], [.9, .02, -.24, -.67, -1.55, 0, .4], [.96, .02, -.24, -.67, -1.55, 0, .7], [1, .1, -.4, -.42, -.7, 0, .2]]
+	},
 	// CLAWED STOMP: raise high, slam, grind the heel in
 	curbstomp: {
 		boot: [[0, .08, -.62, -.5, 1.35, .55, 0], [.3, .08, -.06, -.52, 1.48, .55, 0], [.4, .08, -.05, -.51, 1.48, .55, 0], [.46, .08, -.13, -.64, 1.48, .55, .05],
@@ -11427,6 +11538,27 @@ var Viewmodel = class {
 		this.swordIdle.visible = false;
 		this.scene.add(this.swordIdle);
 		this.leftHand = hiddenGroup(box(.075, .075, .1, "glove", 0, 0, 0), box(.05, .05, .22, "glove", 0, 0, .15));
+		// a torn-out heart for the fiend's HEART RIP finisher (held in front of the glove)
+		{
+			const hg = new IcosahedronGeometry(.052, 1);
+			const hp = hg.attributes.position;
+			for (let i = 0; i < hp.count; i++) {
+				const x = hp.getX(i), y = hp.getY(i), z = hp.getZ(i);
+				// fat at the top, tapering to a point at the bottom, a little lumpy
+				const t = y / .052;
+				const w = 1 + .25 * t - .15 * Math.max(0, -t) + .08 * Math.sin(x * 90 + z * 70);
+				hp.setXYZ(i, x * w, y * 1.25, z * w * .85);
+			}
+			hg.computeVertexNormals();
+			this.heart = new Mesh(hg, this.mats.blood);
+			const vessel = new Mesh(new CylinderGeometry(.012, .016, .05, 6), this.mats.crimson);
+			vessel.position.set(.015, .07, 0);
+			vessel.rotation.z = -.3;
+			this.heart.add(vessel);
+			this.heart.position.set(0, .03, -.09);
+			this.heart.visible = false;
+			this.leftHand.add(this.heart);
+		}
 		// Doc Martens-style boot: polished black leather, chunky sole with yellow welt stitching, laces, heel loop
 		const dmLeather = makeMat("knight_dark", [.14, .13, .13], .3, .1, .01);
 		const dmSole = makeMat("knight_dark", [.045, .04, .04], .85, .05, .02);
@@ -11786,7 +11918,8 @@ var Viewmodel = class {
 		const kind = active ? active.kind : this.lastKind;
 		if (active) this.lastKind = active.kind;
 		const visible = this.ex > .01;
-		const usesDagger = kind === "stab" || kind === "decap" || kind === "spine_rip" || kind === "throat_cleave" || kind === "gut_impale";
+		const giantKind = kind === "g_heart" || kind === "g_helm" || kind === "g_jaw" || kind === "g_devil";
+		const usesDagger = kind === "stab" || kind === "decap" || kind === "spine_rip" || kind === "throat_cleave" || kind === "gut_impale" || giantKind;
 		const usesLeftHand = usesDagger;
 		const usesBoot = kind === "stomp" || kind === "curbstomp" || kind === "gut_impale";
 		this.dagger.visible = visible && usesDagger;
@@ -11818,6 +11951,11 @@ var Viewmodel = class {
 			if (showBoot) place(this.boot, tracks.boot);
 		}
 		this.bloodBlade.visible = usesDagger && hitCount > 0;
+		// HEART RIP: the torn-out heart sits in the gloved hand, still twitching
+		if (this.heart) {
+			this.heart.visible = kind === "g_heart" && hitCount >= 3;
+			if (this.heart.visible) this.heart.scale.setScalar(1 + .12 * Math.max(0, Math.sin(time * 9)));
+		}
 		this.stompBlood.visible = usesBoot && (kind === "gut_impale" ? hitCount >= 4 : hitCount > 0);
 		if (kind === "point_blank") {
 			this.gun.visible = true;

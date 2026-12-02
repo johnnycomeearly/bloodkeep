@@ -137,7 +137,7 @@ function localToWorld(enemy, local, out = {
 	const cy = Math.cos(enemy.yaw);
 	const sy = Math.sin(enemy.yaw);
 	out.x = enemy.x + wxLocal * cy + wzLocal * sy;
-	out.y = enemy.y + (enemy.leapY || 0) + wy;
+	out.y = enemy.y + (enemy.leapY || 0) - (enemy.slumpDrop || 0) * scale + wy;
 	out.z = enemy.z - wxLocal * sy + wzLocal * cy;
 	return out;
 }
@@ -214,7 +214,7 @@ function raycastEnemyParts(enemy, ox, oy, oz, dx, dy, dz, maxDist, includeWings 
 	const cp = Math.cos(-enemy.pitch);
 	const sp = Math.sin(-enemy.pitch);
 	const rx = ox - enemy.x;
-	const ry = oy - (enemy.y + (enemy.leapY || 0));
+	const ry = oy - (enemy.y + (enemy.leapY || 0) - (enemy.slumpDrop || 0) * scale);
 	const rz = oz - enemy.z;
 	let lx = (rx * cy - rz * sy) / scale;
 	let lz = (rx * sy + rz * cy) / scale;

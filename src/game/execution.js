@@ -1,6 +1,6 @@
 import { angleDiff, forwardXZ, yawToward } from "./enemies.js";
 import { countLegs, partWorldCenter } from "./damage.js";
-import { EXEC_CFG, PLAYER_CFG } from "./constants.js";
+import { ENEMY_SCALE, EXEC_CFG, PLAYER_CFG, SLUMP_CFG } from "./constants.js";
 // src/game/execution.ts
 var CRAWLER_FINISHERS = ["curbstomp"];
 var BACKSTAB_FINISHERS = [
@@ -8,6 +8,16 @@ var BACKSTAB_FINISHERS = [
 	"decap",
 	"spine_rip"
 ];
+// giant finishers (large enemies + the boss, only once they are slumped): one of its own per type
+var GIANT_FINISHERS = ["g_heart", "g_helm", "g_jaw", "g_devil"];
+var isGiantKind = (kind) => GIANT_FINISHERS.includes(kind);
+// where a slumped giant's head really is (it leans forward over its knees; Satan is down on all fours):
+// how far in front of its centre, and how high, in metres
+function slumpedHead(enemy) {
+	const sc = ENEMY_SCALE[enemy.type].scale;
+	const fours = enemy.type === "satan";
+	return { fwd: sc * (fours ? .95 : .62), up: sc * (fours ? .8 : 1.36) };
+}
 var FRONT_FINISHERS = [
 	"throat_cleave",
 	"gut_impale",
@@ -30,7 +40,15 @@ var EXEC_CAM = {
 	throat_cleave: [[0, 0, 0, 0], [.24, -.02, -.05, .06], [.4, .02, 0, 0], [.52, .04, -.04, -.02], [.58, -.03, .1, .05], [.75, -.02, .06, .02], [1, 0, 0, 0]],
 	point_blank: [[0, 0, 0, 0], [.24, -.01, 0, .07], [.6, 0, 0, .02], [.62, 0, 0, .02], [.67, .1, -.04, -.08], [.85, .02, 0, 0], [1, 0, 0, 0]],
 	stomp: [[0, 0, 0, 0], [.25, .07, 0, 0], [.34, -.08, .03, .05], [.6, .07, -.02, 0], [.72, -.1, -.04, .06], [.85, -.05, .02, .03], [1, 0, 0, 0]],
-	curbstomp: [[0, 0, 0, 0], [.35, .08, 0, -.02], [.46, -.12, .04, .07], [.6, -.06, -.03, .04], [.75, -.06, .03, .04], [1, 0, 0, 0]]
+	curbstomp: [[0, 0, 0, 0], [.35, .08, 0, -.02], [.46, -.12, .04, .07], [.6, -.06, -.03, .04], [.75, -.06, .03, .04], [1, 0, 0, 0]],
+	// HEART RIP: thrust, twist, the hand goes in; lean back as the heart comes out
+	g_heart: camKeys([[.6, .02, 0, .03], [.9, .07, 0, -.06]], [.22, .5, .82], -.05, .03, .07),
+	// HELM BREAKER: two hammering blows on the helm, rise up, then plunge straight down through the visor
+	g_helm: camKeys([[.62, .08, 0, -.03]], [.2, .4, .78], -.08, .045, .06),
+	// JAW BREAKER: looking up into its face while the blade goes up under the chin
+	g_jaw: camKeys([[.15, .05, 0, .02], [.85, .1, 0, -.03]], [.3, .5, .8], .05, .03, .06),
+	// DEVIL'S END: three stabs into the eye, wrench the horn down, drive the blade through the skull
+	g_devil: camKeys([[.66, .05, 0, -.03]], [.2, .36, .52, .84], -.06, .04, .08)
 };
 function camSpline(keys, p) {
 	const n = keys.length;
@@ -72,11 +90,25 @@ var ExecutionSystem = class {
 		let best = null;
 		let bestD = Infinity;
 		for (const enemy of world.enemies) {
-			if (!enemy.alive || enemy.gibbed || (enemy.leapY || 0) > 1.2 || enemy.type === "satan") continue;
+			if (!enemy.alive || enemy.gibbed || (enemy.leapY || 0) > 1.2) continue;
 			if (Math.abs(enemy.y - player.y) > 1.65) continue;
 			const dx = enemy.x - player.x;
 			const dz = enemy.z - player.z;
 			const dist = Math.hypot(dx, dz);
+			// large enemies and the boss can only be finished off once they have slumped, with their own finisher
+			const giantKind = SLUMP_CFG.finisher[enemy.type];
+			if (giantKind && !enemy.cutscene) {
+				if (!enemy.slumped || enemy.parts.head.severed) continue;
+				if (dist > enemy.radius + 2.6 || dist < .25) continue;
+				if ((dx * pf[0] + dz * pf[1]) / dist < .35) continue;
+				if (!world.physics.hasLOS(player.x, player.eyeY, player.z, enemy.x, enemy.y + 1, enemy.z)) continue;
+				if (dist < bestD) {
+					bestD = dist;
+					best = { enemy, kind: giantKind, context: "giant", label: EXEC_CFG[giantKind].label };
+				}
+				continue;
+			}
+			if (enemy.type === "satan") continue;
 			const isHarpooned = !!enemy.harpooned || (enemy.harpoonedT ?? 0) > 0;
 			if (dist > enemy.radius + (isHarpooned ? 2.55 : 2.15) || dist < .25) continue;
 			if ((dx * pf[0] + dz * pf[1]) / dist < (isHarpooned ? .35 : .45)) continue;
@@ -115,7 +147,9 @@ var ExecutionSystem = class {
 		const cfg = EXEC_CFG[kind];
 		const isCrawler = kind === "stomp" || kind === "curbstomp";
 		const isBackstab = kind === "stab" || kind === "decap" || kind === "spine_rip";
-		const standD = enemy.radius + (isCrawler ? .92 : .96);
+		const giant = isGiantKind(kind);
+		// giants: stand about 1.15 m in front of the slumped head (it sticks out well past the body)
+		const standD = giant ? slumpedHead(enemy).fwd + 1.15 : enemy.radius + (isCrawler ? .92 : .96);
 		const wasHarpooned = !!enemy.harpooned || (enemy.harpoonedT ?? 0) > 0;
 		if (wasHarpooned) {
 			enemy.harpooned = false;
@@ -153,7 +187,14 @@ var ExecutionSystem = class {
 		tx = resolved.x;
 		tz = resolved.z;
 		const targetYaw = yawToward(enemy.x - tx, enemy.z - tz);
-		const targetPitch = isCrawler ? -.78 : kind === "point_blank" ? -.08 : -.14;
+		let targetPitch = isCrawler ? -.78 : kind === "point_blank" ? -.08 : -.14;
+		if (giant) {
+			// look at the slumped head (giants kneel, but are still big)
+			const sh = slumpedHead(enemy);
+			const eye = player.eyeY - player.y;
+			const flat = Math.max(.6, Math.hypot(enemy.x - tx, enemy.z - tz) - sh.fwd);
+			targetPitch = Math.max(-.55, Math.min(.55, Math.atan2(enemy.y + sh.up - (player.y + eye), flat))) - .04;
+		}
 		enemy.exec = {
 			kind,
 			t: 0,
@@ -244,18 +285,29 @@ var ExecutionSystem = class {
 			enemy.exec.hitSec = ex.t;
 			enemy.exec.hits++;
 		}
-		const targetPart = kind === "decap" || kind === "throat_cleave" || kind === "curbstomp" ? "head" : "torso";
+		const targetPart = kind === "decap" || kind === "throat_cleave" || kind === "curbstomp" || kind === "g_helm" || kind === "g_jaw" || kind === "g_devil" ? "head" : "torso";
 		const hitPos = partWorldCenter(enemy, enemy.parts[targetPart].severed ? "torso" : targetPart);
 		world.particles.blood(hitPos.x, hitPos.y, hitPos.z, -pf[0] * .4, .7, -pf[1] * .4, last ? 32 : 16, last ? 6.4 : 4.2, 2.6);
 		world.particles.bloodMist(hitPos.x, hitPos.y, hitPos.z, -pf[0] * .2, .35, -pf[1] * .2, last ? 12 : 5, 2.5, 1.5);
 		if (kind === "point_blank") world.particles.sparks(hitPos.x, hitPos.y, hitPos.z, -pf[0], .5, -pf[1], 14);
+		// the juggernaut's helm rings and sparks under the first blows, then cracks open
+		if (kind === "g_helm" && !last) {
+			world.particles.sparks(hitPos.x, hitPos.y + .15, hitPos.z, -pf[0], .8, -pf[1], 18);
+			const helm = enemy.parts.head;
+			if (idx === 1 && helm.armor > 0 && !helm.armorBroken) {
+				helm.armor = 0;
+				helm.armorBroken = true;
+				world.breakArmor(enemy, "head", { x: -pf[0], y: .6, z: -pf[1] });
+			}
+		}
 		world.bus.emit("blood:splat", {
 			y: enemy.y,
 			x: enemy.x + world.rng.range(-.6, .6),
 			z: enemy.z + world.rng.range(-.6, .6),
 			size: last ? 2.1 : 1.1
 		});
-		enemy.hurtFlash = .2;
+		// giants are huge: a softer hurt flash so the white glow doesn't fill the screen
+		enemy.hurtFlash = isGiantKind(kind) ? .06 : .2;
 		enemy.flinch = .28;
 		if (kind === "stomp" || kind === "curbstomp") {
 			player.kickPitch -= last ? .14 : .08;
@@ -266,6 +318,10 @@ var ExecutionSystem = class {
 		} else if (kind === "point_blank") {
 			player.kickPitch += last ? .18 : .03;
 			player.kickRoll += last ? -.05 : .03;
+		} else if (isGiantKind(kind)) {
+			// giant blows land heavier
+			player.kickPitch += kind === "g_jaw" ? last ? -.12 : -.05 : last ? .14 : .07;
+			player.kickRoll += (idx % 2 ? 1 : -1) * (last ? .1 : .06);
 		} else if (kind === "spine_rip") {
 			player.kickPitch += last ? -.11 : .07;
 			player.kickRoll += last ? .08 : -.04;
@@ -282,7 +338,8 @@ var ExecutionSystem = class {
 			y: hitPos.y,
 			z: hitPos.z
 		});
-		if (last) {
+		if (last && isGiantKind(kind)) this._giantFinish(enemy, kind, pf, hitPos);
+		else if (last) {
 			if (kind === "stomp" || kind === "point_blank" || kind === "spine_rip") world.gibEnemy(enemy, {
 				x: pf[0],
 				y: .45,
@@ -322,6 +379,41 @@ var ExecutionSystem = class {
 			});
 			world.addHitstop(.045);
 		}
+		if (last && isGiantKind(kind)) {
+			const healed = Math.min(PLAYER_CFG.maxHealth, player.health + PLAYER_CFG.executionHeal * 1.5) - player.health;
+			player.health += healed;
+			if (healed > 0) world.bus.emit("hud:message", {
+				text: "+" + Math.round(healed) + " health",
+				time: 1.2
+			});
+			world.addHitstop(.08);
+		}
+	}
+	/** The killing blow of a giant finisher. */
+	_giantFinish(enemy, kind, pf, hitPos) {
+		const world = this.world;
+		const sever = (dir) => {
+			if (enemy.parts.head.severed) return;
+			enemy.parts.head.hp = 0;
+			enemy.parts.head.severed = true;
+			world.severPart(enemy, "head", dir);
+		};
+		if (kind === "g_heart") {
+			// the heart comes out in your hand: a burst of blood and gore from the open chest
+			world.particles.bloodClots(hitPos.x, hitPos.y, hitPos.z, pf[0] * -.6, .7, pf[1] * -.6, 18, 6, 2.6);
+			world.particles.blood(hitPos.x, hitPos.y, hitPos.z, -pf[0] * .8, .5, -pf[1] * .8, 40, 7, 3);
+			enemy.parts.torso.hp = 0;
+			world.killEnemy(enemy, "torso", { x: pf[0], y: 0, z: pf[1] });
+		} else if (kind === "g_helm") {
+			world.particles.bloodClots(hitPos.x, hitPos.y, hitPos.z, 0, 1, 0, 12, 5, 2.2);
+			enemy.parts.torso.hp = 0;
+			world.killEnemy(enemy, "torso", { x: pf[0], y: 0, z: pf[1] });
+		} else {
+			// jaw / devil: the head is torn off (upward for the sasquatch, flung aside for Satan)
+			sever(kind === "g_jaw" ? { x: pf[0] * .2, y: 1.6, z: pf[1] * .2 } : { x: pf[0] * .4 + pf[1] * .8, y: .9, z: pf[1] * .4 - pf[0] * .8 });
+			world.particles.bloodClots(hitPos.x, hitPos.y, hitPos.z, 0, 1.1, 0, 20, 6.5, 3);
+			world.killEnemy(enemy, "decapitated", { x: pf[0], y: 0, z: pf[1] });
+		}
 	}
 	_finish(ex) {
 		const enemy = ex.enemy;
@@ -336,4 +428,4 @@ var ExecutionSystem = class {
 	}
 };
 
-export { CRAWLER_FINISHERS, BACKSTAB_FINISHERS, FRONT_FINISHERS, ExecutionSystem };
+export { CRAWLER_FINISHERS, BACKSTAB_FINISHERS, FRONT_FINISHERS, GIANT_FINISHERS, ExecutionSystem };

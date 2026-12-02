@@ -878,6 +878,18 @@ function runThrow(e, ctx, dt) {
 }
 /** The one entry point the world calls each frame for every living, free enemy. */
 function runEnemyAI(e, ctx, dt) {
+	if (e.slumped) {
+		e.slumpT = (e.slumpT || 0) + dt;
+		const k = Math.min(1, e.slumpT / .7);
+		e.slumpDrop = (e.slumpMax || .34) * k * k * (3 - 2 * k);
+		e.attackKind = null;
+		e.charging = false;
+		e.windup = 0;
+		e.throwArm = null;
+		dampVelocity(e, dt);
+		stepEnemyBody(e, ctx, dt);
+		return;
+	}
 	// in the tower, walking enemies never step off the platform they stand on (archers do this themselves)
 	const guard = ctx.level.tower && !FLYERS[e.type] && ctx.level.inTowerArea(e.x, e.z) && e.type !== "archer";
 	const px = e.x, pz = e.z, py = e.y;

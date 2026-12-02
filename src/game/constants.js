@@ -1713,7 +1713,37 @@ var EXEC_CFG = {
 		dur: .98,
 		hits: [.24, .62],
 		label: "POINT-BLANK BLAST"
+	},
+	// ---- giant finishers: only on a slumped (nearly dead) large enemy or boss, one of its own per type ----
+	g_heart: {
+		dur: 1.55,
+		hits: [.22, .5, .82],
+		label: "HEART RIP"
+	},
+	g_helm: {
+		dur: 1.5,
+		hits: [.2, .4, .78],
+		label: "HELM BREAKER"
+	},
+	g_jaw: {
+		dur: 1.4,
+		hits: [.3, .5, .8],
+		label: "JAW BREAKER"
+	},
+	g_devil: {
+		dur: 2.2,
+		hits: [.2, .36, .52, .84],
+		label: "DEVIL'S END"
 	}
 };
+// Large enemies and bosses: when almost dead they collapse, slumped over on their knees, and wait to be finished off.
+var SLUMP_CFG = {
+	// torso health (share of full) at which they slump; a hit that would kill them outright slumps them instead
+	at: .15,
+	// how far the body sinks (skeleton units, x its scale) when it drops to its knees
+	drop: { fiend: .34, juggernaut: .34, sasquatch: .34, satan: .58 },
+	// each type's own finisher
+	finisher: { fiend: "g_heart", juggernaut: "g_helm", sasquatch: "g_jaw", satan: "g_devil" }
+};
 
-export { CELL_SIZE, PIVOT_Y, HIP_JOINT, PART_NAMES, REGIONS, LEVEL_INFO, REGIONS_L2, PILLARS_L1, PILLARS_L2, CATWALKS, OBSTACLES, PLAYER_CFG, WING_CFG, SHOTGUN_CFG, MAX_LEVEL, HARPOON_CFG, BASE_SKELETON, ENEMY_SCALE, FLYERS, ENEMY_DEFS, PAIN_THRESHOLD, EXEC_CFG };
+export { SLUMP_CFG, CELL_SIZE, PIVOT_Y, HIP_JOINT, PART_NAMES, REGIONS, LEVEL_INFO, REGIONS_L2, PILLARS_L1, PILLARS_L2, CATWALKS, OBSTACLES, PLAYER_CFG, WING_CFG, SHOTGUN_CFG, MAX_LEVEL, HARPOON_CFG, BASE_SKELETON, ENEMY_SCALE, FLYERS, ENEMY_DEFS, PAIN_THRESHOLD, EXEC_CFG };

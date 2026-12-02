@@ -1,4 +1,4 @@
-import { ENEMY_SCALE, FLYERS, HARPOON_CFG, MAX_LEVEL, PAIN_THRESHOLD, PART_NAMES, PLAYER_CFG, SHOTGUN_CFG } from "./constants.js";
+import { SLUMP_CFG, ENEMY_SCALE, FLYERS, HARPOON_CFG, MAX_LEVEL, PAIN_THRESHOLD, PART_NAMES, PLAYER_CFG, SHOTGUN_CFG } from "./constants.js";
 import { EventBus } from "./events.js";
 import { Rng, buildWorld } from "./rng.js";
 import { Physics } from "./physics.js";
@@ -30,6 +30,8 @@ var EMPTY_INPUT = {
 var GRAB_REACH = 3.1;
 var GRAB_HEIGHT = 3.0;
 var isBigEnemy = (type) => type === "fiend" || type === "juggernaut" || type === "sasquatch" || type === "satan";
+// large enemies and the boss collapse when almost dead instead of dying (not Satan's drag-to-hell puppet)
+var canSlump = (e) => isBigEnemy(e.type) && !e.cutscene && !!SLUMP_CFG.finisher[e.type];
 /** A fresh random number for a new run, so every playthrough gets new levels and enemies. */
 var randomSeed = () => 1 + Math.floor(Math.random() * 2147483646);
 var GameWorld = class {
@@ -561,6 +563,7 @@ var GameWorld = class {
 					}
 					// enemies far away in other parts of the world sleep until the player comes near
 					const far = Math.abs(enemy.x - this.player.x) + Math.abs(enemy.z - this.player.z) > 110;
+					if (!enemy.slumped && canSlump(enemy) && enemy.parts.torso.hp <= enemy.parts.torso.max * SLUMP_CFG.at) this._slumpEnemy(enemy);
 					if (!enemy.exec && !enemy.harpooned && enemy.ai && !far) runEnemyAI(enemy, this.ctx, simDt);
 					if (FLYERS[enemy.type]) {
 						// Wing beat: faster when taking off / landing (low or moving vertically), slower when cruising.
@@ -1090,8 +1093,8 @@ var GameWorld = class {
 					h.phase = "retracting";
 					return;
 				}
-				if (bestEnemy.type === "satan") {
-					// the hook can't drag Satan anywhere: it tears into him and comes straight back
+				if (isBigEnemy(bestEnemy.type)) {
+					// large enemies and the boss are too heavy to reel in: the hook tears into them and comes straight back
 					bestEnemy.parts.torso.hp -= HARPOON_CFG.unawareDmg * 2;
 					bestEnemy.flinch = .25;
 					bestEnemy.hurtFlash = .2;
@@ -2187,8 +2190,40 @@ var GameWorld = class {
 			}
 		}
 	}
+	/** A large enemy or the boss is almost dead: it drops to its knees, slumped over, waiting to be finished off. */
+	_slumpEnemy(enemy) {
+		if (enemy.slumped || !enemy.alive) return;
+		enemy.slumped = true;
+		enemy.slumpT = 0;
+		enemy.slumpDrop = 0;
+		enemy.slumpMax = SLUMP_CFG.drop[enemy.type] ?? .34;
+		const torso = enemy.parts.torso;
+		torso.hp = Math.max(1, Math.min(torso.hp, torso.max * SLUMP_CFG.at));
+		enemy.attackKind = null;
+		enemy.charging = false;
+		enemy.windup = 0;
+		enemy.stunned = false;
+		enemy.stagger = 0;
+		enemy.leapY = Math.min(enemy.leapY || 0, 0);
+		enemy.thr = null;
+		enemy.throwArm = null;
+		this.props.dropHeld(enemy);
+		if (this.harpoon.target === enemy) this.releaseHarpoon();
+		enemy.flinch = .3;
+		enemy.hurtFlash = .2;
+		this.bus.emit("enemy:pain", enemy);
+		this.bus.emit("enemy:slump", { enemy });
+	}
+	/** True when this death should become a slump instead (big enemy, not yet slumped, still has its head). */
+	_slumpInstead(enemy, cause) {
+		if (!enemy.alive || enemy.slumped || !canSlump(enemy) || enemy.exec) return false;
+		if (cause === "burned" || cause === "impaled" || enemy.parts.head.severed) return false;
+		this._slumpEnemy(enemy);
+		return true;
+	}
 	killEnemy(enemy, cause, dir) {
 		if (!enemy.alive) return;
+		if (this._slumpInstead(enemy, cause)) return;
 		this.props.dropHeld(enemy);
 		enemy.alive = false;
 		if ((enemy.leapY || 0) < .3) this._clearFromWalls(enemy);
@@ -2213,6 +2248,7 @@ var GameWorld = class {
 	}
 	gibEnemy(enemy, dir) {
 		if (enemy.gibbed) return;
+		if (this._slumpInstead(enemy, "gib")) return;
 		this.props.dropHeld(enemy);
 		const wasAlive = enemy.alive;
 		if (wasAlive) {
