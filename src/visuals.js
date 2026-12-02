@@ -993,7 +993,8 @@ function makeFeatherCanvas(seed, base) {
 		return scaleRgb(base, k);
 	});
 }
-function makeMetalCanvas(seed, base) {
+// clean = no bright rivet dots or white sparkle pixels (Johnny: they showed as white specks on the shotgun, sword guard and knight armour)
+function makeMetalCanvas(seed, base, clean = false) {
 	return makeCanvas(64, 64, (x, y) => {
 		let c = scaleRgb(base, .6 + fbm$1(x, y, 64, seed, 4, 3) * .7);
 		const rust = fbm$1(x, y, 64, seed + 5, 4, 4);
@@ -1003,6 +1004,7 @@ function makeMetalCanvas(seed, base) {
 			c[2] * .4 + 10
 		];
 		if (y % 21 === 0 || x % 21 === 0) c = scaleRgb(c, .6);
+		if (clean) return c;
 		if (x % 21 === 3 && y % 21 === 3) c = [
 			170,
 			170,
@@ -1453,11 +1455,12 @@ function getTextures() {
 			58
 		])),
 		ghoul_bone: toTexture(makeBoneCanvas(33)),
+		// shotgun steel, sword guard + pommel and knight armour: darker, no white specks
 		knight_metal: toTexture(makeMetalCanvas(41, [
-			100,
-			104,
-			112
-		])),
+			80,
+			83,
+			90
+		], true)),
 		knight_cloth: toTexture(makeClothCanvas(42, [
 			112,
 			26,
@@ -11384,11 +11387,12 @@ var Viewmodel = class {
 				.87,
 				.94
 			], .32, .85, .018),
+			// sword guard + pommel: duller so no pale flecks catch the light
 			darkIron: makeMat("knight_metal", [
-				.58,
-				.6,
-				.66
-			], .4, .82, .022),
+				.42,
+				.44,
+				.48
+			], .62, .55, .006),
 			wood: makeMat("wood", [
 				1.1,
 				.88,
@@ -11429,11 +11433,12 @@ var Viewmodel = class {
 				.96,
 				.62
 			], .26, .88, .015),
+			// shotgun steel: duller so no pale flecks catch the light
 			blued: makeMat("knight_metal", [
-				.42,
-				.44,
-				.5
-			], .3, .85, .016),
+				.32,
+				.34,
+				.4
+			], .52, .6, .006),
 			black: makeMat("knight_dark", [
 				.42,
 				.4,
