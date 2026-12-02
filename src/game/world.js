@@ -347,6 +347,8 @@ var GameWorld = class {
 			this.levelTotals[spec.level] = (this.levelTotals[spec.level] || 0) + 1;
 			const enemy = createEnemy(spec.type, spec.x, spec.z, spec.yaw);
 			enemy.homeLevel = spec.level;
+			// perched on a forest canopy walkway: never walks off it on its own
+			enemy.perch = !!spec.perch;
 			enemy.y = spec.y ?? this.level.floorAt(spec.x, spec.z);
 			enemy.leapY = 0;
 			enemy.ai = ENEMY_AIS[spec.type];

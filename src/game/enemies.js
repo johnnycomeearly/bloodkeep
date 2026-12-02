@@ -908,6 +908,8 @@ function runEnemyAI(e, ctx, dt) {
 	if (runThrow(e, ctx, dt)) return;
 	if (!runTactics(e, ctx, dt)) e.ai.update(e, ctx, dt);
 	if (guard) ledgeGuard(e, ctx, px, pz, py);
+	// perched enemies (forest canopy walkways) never leave their walkway on their own: no step, lunge or pounce off it
+	if (e.perch) perchGuard(e, ctx, px, pz, py);
 	// a step that would take it into the throne room is undone
 	if (L.enemyForbiddenAt && !e.flung && !e.harpooned && !e.cutscene && L.enemyForbiddenAt(e.x, e.z)) {
 		e.x = px;
@@ -947,6 +949,26 @@ function ledgeGuard(e, ctx, px, pz, py) {
 		e.vx = 0;
 		e.vz = 0;
 		e.strafe = -(e.strafe ?? 1);
+	}
+}
+/** Keep a perched enemy on the walkway it stands on (only a harpoon pull or a fling takes it off). */
+function perchGuard(e, ctx, px, pz, py) {
+	// pulled or flung off by the player: from then on it is an ordinary enemy
+	if (e.flung || e.harpooned) { e.perch = false; return; }
+	if (!e.alive) return;
+	const sup = ctx.level.floorAtForY(e.x, e.z, py, .6);
+	if (sup < py - .5) {
+		e.x = px;
+		e.z = pz;
+		e.y = py;
+		e.vx = 0;
+		e.vz = 0;
+		e.leapY = 0;
+		e.leapVy = 0;
+		e.strafe = -(e.strafe ?? 1);
+	} else if (e.y < py - .5) {
+		// never sink off it either
+		e.y = py;
 	}
 }
 var ArcherAI = {

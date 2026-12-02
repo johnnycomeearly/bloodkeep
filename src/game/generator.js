@@ -4,7 +4,7 @@
 //         -> corridor -> big arena -> gate corridor -> EXIT room with the sealed gate.
 // Room sizes, positions, kinds, catwalks, trunks/pillars, enemies and items are all random.
 // Level 1 is a castle, level 2 is a demon forest.
-import { REGIONS, OBSTACLES } from "./constants.js";
+import { REGIONS, OBSTACLES, CELL_SIZE } from "./constants.js";
 
 var SIZE = 82;
 
@@ -344,6 +344,63 @@ function tryGenerate(index, rng) {
 		for (let cz = z - 1; cz < z + s + 1; cz++) for (let cx = x - 1; cx < x + s + 1; cx++) if (solidFor.has(cz * SIZE + cx) || walkMask[cz * SIZE + cx]) return true;
 		return false;
 	};
+	// ---------------- forest canopy walkways (Johnny): long wooden walkways high up in the trees, hung between two
+	// giant trunks, no ramps and no posts to the ground. Enemies placed up there never leave them on their own.
+	if (forest) for (const room of rooms) {
+		room.canopy = [];
+		const r = room.region;
+		if (room.role === "key" || room.role === "start" || r.w < 13 || r.h < 13) continue;
+		const want = rng.next() < .4 ? 2 : 1;
+		for (let tries = 0; tries < 120 && room.canopy.length < want; tries++) {
+			const H = Math.round(rng.range(11, 15) * 10) / 10;
+			const wid = 2.2, s3 = tries < 60 ? 3 : 2;
+			const alongX = rng.next() < .5;
+			const span = alongX ? r.w : r.h;
+			const len = Math.min(span - 10, rint(rng, 8, 16));
+			if (len < 7) continue;
+			let x0, z0, x1, z1, tA, tB;
+			if (alongX) {
+				x0 = rint(rng, r.x + 4, r.x + r.w - 4 - len);
+				z0 = rint(rng, r.z + 4, r.z + r.h - 4 - Math.ceil(wid));
+				x1 = x0 + len; z1 = z0 + wid;
+				tA = { x: x0 - s3, z: Math.round(z0 + wid / 2 - s3 / 2), s: s3 };
+				tB = { x: x1, z: tA.z, s: s3 };
+			} else {
+				z0 = rint(rng, r.z + 4, r.z + r.h - 4 - len);
+				x0 = rint(rng, r.x + 4, r.x + r.w - 4 - Math.ceil(wid));
+				z1 = z0 + len; x1 = x0 + wid;
+				tA = { x: Math.round(x0 + wid / 2 - s3 / 2), z: z0 - s3, s: s3 };
+				tB = { x: tA.x, z: z1, s: s3 };
+			}
+			const cellsFree = (x, z, n) => {
+				for (let cz = z; cz < z + n; cz++) for (let cx = x; cx < x + n; cx++) if (walkMask[cz * SIZE + cx] || solidFor.has(cz * SIZE + cx)) return false;
+				return true;
+			};
+			// both trunks inside the room, clear of doors, other walkways and trunks
+			const fits = (t) => t.x >= r.x + 1 && t.z >= r.z + 1 && t.x + t.s <= r.x + r.w - 1 && t.z + t.s <= r.z + r.h - 1 && !nearDoor(room, t.x, t.z, t.s, t.s) && cellsFree(t.x, t.z, t.s);
+			if (!fits(tA) || !fits(tB)) continue;
+			let clash = false;
+			for (let cz = Math.floor(z0) - 1; cz <= Math.ceil(z1) + 1 && !clash; cz++) for (let cx = Math.floor(x0) - 1; cx <= Math.ceil(x1) + 1; cx++) if (solidFor.has(cz * SIZE + cx)) { clash = true; break; }
+			if (clash) continue;
+			const cw = { id: "cw_" + (cwId++), cx0: x0, cz0: z0, cx1: x1, cz1: z1, y0: H, thickness: .5, railings: true, pillars: false, theme: "wood", canopy: true };
+			g.catwalks.push(cw);
+			markWalk(x0, z0, x1, z1, 1);
+			room.trunks.push(tA, tB);
+			// reserve the trunks so later trunks / cover keep their distance
+			markWalk(tA.x, tA.z, tA.x + s3, tA.z + s3, 0);
+			markWalk(tB.x, tB.z, tB.x + s3, tB.z + s3, 0);
+			room.canopy.push({ spine: cw, H, alongX });
+			// hanging lanterns along it so it can be seen from the forest floor
+			g.lanterns ||= [];
+			const nL = Math.max(2, Math.round(len / 5));
+			for (let k = 0; k < nL; k++) {
+				const t = (k + .5) / nL;
+				const lx = alongX ? x0 + t * (x1 - x0) : x0 + .15;
+				const lz = alongX ? z0 + .15 : z0 + t * (z1 - z0);
+				g.lanterns.push({ x: lx * CELL_SIZE, y: H + 2.6, z: lz * CELL_SIZE });
+			}
+		}
+	}
 	for (const room of rooms) {
 		const r = room.region;
 		if (room.role === "key") {
@@ -579,9 +636,9 @@ function placeEnemies(g, rng, rooms, h) {
 	const caps = forest ? { sasquatch: 7 } : { fiend: 5, juggernaut: 3 };
 	const heavy = forest ? { sasquatch: 1 } : { fiend: 1, juggernaut: 1 };
 	const taken = [];
-	const addSpawn = (type, cx, cz, y) => {
+	const addSpawn = (type, cx, cz, y, perch = false) => {
 		counts[type] = (counts[type] || 0) + 1;
-		g.spawns.push({ type, cx, cz, y, yaw: rng.range(0, Math.PI * 2) });
+		g.spawns.push({ type, cx, cz, y, yaw: rng.range(0, Math.PI * 2), perch });
 		taken.push({ cx, cz });
 	};
 	const farEnough = (cx, cz, d) => !taken.some((t) => Math.hypot(t.cx - cx, t.cz - cz) < d);
@@ -614,6 +671,18 @@ function placeEnemies(g, rng, rooms, h) {
 				}
 			}
 			i++;
+		}
+		// forest canopy walkways: 2-3 random non-flying enemies on each, kept up there (perch)
+		for (const c of room.canopy || []) {
+			const sp = c.spine;
+			const n = rint(rng, 2, 3);
+			for (let k = 0; k < n; k++) {
+				const t = (k + .5) / n;
+				const cx = c.alongX ? sp.cx0 + 1 + t * (sp.cx1 - sp.cx0 - 2) : (sp.cx0 + sp.cx1) / 2;
+				const cz = c.alongX ? (sp.cz0 + sp.cz1) / 2 : sp.cz0 + 1 + t * (sp.cz1 - sp.cz0 - 2);
+				const type = rng.next() < .2 && (counts.sasquatch || 0) < caps.sasquatch ? "sasquatch" : "wolf";
+				addSpawn(type, cx, cz, c.H, true);
+			}
 		}
 		// enemies standing on the raised walkways
 		for (const w of room.walk) {
