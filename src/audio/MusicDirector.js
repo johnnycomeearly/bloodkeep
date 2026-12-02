@@ -244,6 +244,8 @@ var BAND_CHANCE = .35;
 var METAL_BPM = 128;
 // crossfades between the gothic music and the fight music, in seconds (time constants: ~3x this to fully fade)
 var FIGHT_FADE_IN = 1, FIGHT_FADE_OUT = 1.6;
+// Johnny's track is split in two layers: the drums fade in over ~2 s when a fight starts, out over ~4 s when it calms down
+var DRUMS_IN = .7, DRUMS_OUT = 1.4;
 // smooth equal-power fade curves (sound natural, no sudden jump at the start or end)
 function fadeCurve(from, to, n = 64) {
 	const c = new Float32Array(n);
@@ -471,12 +473,21 @@ var MusicDirector = class {
 			this.choirOscs.push(osc);
 			this.persistentLFOs.push(vib);
 		}
-		// fight music: Johnny's track, decoded once, played as a seamless loop while fighting
+		// fight music: Johnny's track in two layers (guitars, drums), decoded once, played as sample-locked seamless loops.
+		// fightGain fades the whole track in/out; drumGain brings the drums in when the fight starts.
 		this.fightGain = ctx.createGain();
 		this.fightGain.gain.value = 0;
 		this.fightGain.connect(musicFilter);
-		this.fightBuf = null;
-		this.fightSrc = null;
+		this.guitarGain = ctx.createGain();
+		this.guitarGain.connect(this.fightGain);
+		this.drumGain = ctx.createGain();
+		this.drumGain.gain.value = 0;
+		this.drumGain.connect(this.fightGain);
+		this.drumMix = 0;
+		this.fightBufs = null;
+		this.fightSrcs = null;
+		this.layersStopAt = 0;
+		this.hunted = false;
 		this.fightKind = null;
 		this.bandUntil = 0;
 		this.bedLevel = 1;
@@ -487,8 +498,8 @@ var MusicDirector = class {
 		this.stepWet.connect(reverbSend);
 		// the old fight music: an instrumental hardcore band, synthesized live, used for some fights
 		this.band = new HardcoreBand(ctx, musicFilter, reverbSend, noiseBuf);
-		decodeSfxAsset(ctx, FIGHT_MUSIC.url).then((buf) => {
-			if (this.ctx === ctx) this.fightBuf = buf;
+		Promise.all([decodeSfxAsset(ctx, FIGHT_MUSIC.guitars), decodeSfxAsset(ctx, FIGHT_MUSIC.drums)]).then(([guitars, drums]) => {
+			if (this.ctx === ctx && guitars && drums) this.fightBufs = { guitars, drums };
 		}).catch(() => {});
 		this.nextStepTime = ctx.currentTime + .1;
 	}
@@ -559,7 +570,7 @@ var MusicDirector = class {
 		const noFightMusic = this.world.levelIndex === 4;
 		const fighting = (this.state === "combat" || this.state === "frenzy") && !noFightMusic;
 		const bandTempo = this.fightKind === "band" || (this.ctx && this.ctx.currentTime < this.bandUntil - 2.5);
-		const targetBpm = bandTempo && fighting ? METAL_BPM : this.state === "title" ? theme.baseBpm - 4 : this.state === "victory" || this.state === "defeat" ? theme.baseBpm - 8 : theme.baseBpm + (theme.combatBpm - theme.baseBpm) * this.intensity;
+		const targetBpm = bandTempo && this.hunted ? METAL_BPM : this.state === "title" ? theme.baseBpm - 4 : this.state === "victory" || this.state === "defeat" ? theme.baseBpm - 8 : theme.baseBpm + (theme.combatBpm - theme.baseBpm) * this.intensity;
 		this.bpm += (targetBpm - this.bpm) * Math.min(1, clampedDt * 1.4);
 		if (this.state === "victory" && this.endCuePlayed !== "victory") {
 			this.endCuePlayed = "victory";
@@ -586,7 +597,10 @@ var MusicDirector = class {
 		const pauseMult = isPaused ? .42 : 1;
 		const targetGain = this.volume * baseStateVol * pauseMult;
 		this.musicOut.gain.setTargetAtTime(Math.max(1e-4, targetGain), now, .18);
-		let targetCutoff = 1150 + this.intensity * 4200 + (9000 - 1150 - this.intensity * 4200) * fightMix;
+		// the layered track: guitars alone are muffled (opening a little as it gets tense), the drums open it right up
+		const huntCut = 650 + this.intensity * 1900;
+		const fightCut = huntCut + (9000 - huntCut) * this.drumMix;
+		let targetCutoff = (1150 + this.intensity * 4200) * (1 - fightMix) + fightCut * fightMix;
 		if (this.state === "title") targetCutoff = 1450;
 		if (isPaused) targetCutoff = 540;
 		if (slowMo > .01) targetCutoff = targetCutoff * Math.pow(640 / Math.max(640, targetCutoff), slowMo);
@@ -605,12 +619,29 @@ var MusicDirector = class {
 			this.choirF1.frequency.setTargetAtTime(theme.choirFormants[0] + vowelOpen * .65, now, .4);
 			this.choirF2.frequency.setTargetAtTime(theme.choirFormants[1] + vowelOpen * 1.4, now, .4);
 		}
-		const wasFighting = (prevState === "combat" || prevState === "frenzy") && !this._prevNoFightMusic;
-		this._prevNoFightMusic = noFightMusic;
-		if (fighting && !wasFighting && !isPaused) this._startFightMusic(now);
-		else if (!fighting && wasFighting) this._stopFightMusic(now);
-		// slow motion slows the track down a little too
-		if (this.fightSrc) this.fightSrc.playbackRate.setTargetAtTime(mode === "playing" ? .75 + .25 * this.world.timeScale : 1, now, .08);
+		// HUNTED = stalking or fighting. The guitars come in (muffled) while you are stalked, the drums join when the fight
+		// starts. Johnny's track, or in about 1 hunt in 3 the hardcore band (same layering: guitars + bass, then drums).
+		const hunted = (this.state === "stalking" || fighting) && !noFightMusic;
+		if (hunted && !this.hunted && !isPaused) {
+			this.hunted = true;
+			// still fading out from the last hunt: keep the same music (no sudden switch)
+			const bandFading = this.band && now < this.bandUntil, trackFading = !!this.layersStopAt;
+			this.huntBand = !!this.band && (bandFading || !trackFading && (!this.fightBufs || this._rand() < BAND_CHANCE));
+			if (this.huntBand) this._startBand(now);
+			else this._startLayers(now);
+		} else if (!hunted && this.hunted) {
+			this.hunted = false;
+			this._stopFightMusic(now);
+		}
+		// drums: in while fighting, out again when it calms back down to stalking (audio-clock timed)
+		const drumTarget = this.fightKind && fighting ? 1 : 0;
+		this.drumMix += (drumTarget - this.drumMix) * (1 - Math.exp(-bedDt / (drumTarget > this.drumMix ? DRUMS_IN : DRUMS_OUT)));
+		if (this.drumGain) this.drumGain.gain.setTargetAtTime(this.drumMix, now, .05);
+		if (this.band && this.lastFightKind === "band") this.band.setDrums(this.drumMix, now);
+		// a faded-out track is stopped for good
+		if (this.layersStopAt && now >= this.layersStopAt) this._killLayers();
+		// slow motion slows the track down a little too (both layers together, so they stay in sync)
+		if (this.fightSrcs) for (const src of this.fightSrcs) src.playbackRate.setTargetAtTime(mode === "playing" ? .75 + .25 * this.world.timeScale : 1, now, .08);
 		if (isPaused || this.volume <= .001) {
 			this.nextStepTime = now + .08;
 			return;
@@ -628,60 +659,60 @@ var MusicDirector = class {
 			}
 		}
 	}
-	/** A fight kicks in: either Johnny's track or (sometimes) the old hardcore band fades in over the gothic music. */
-	_startFightMusic(now) {
-		// a new fight while the last one's music is still fading out keeps the same music (no sudden switch)
-		const bandFading = this.band && now < this.bandUntil, trackFading = !!this.fightOld && now < this.fightOldEnd;
-		const useBand = this.band && (bandFading || !trackFading && (!this.fightBuf || this._rand() < BAND_CHANCE));
-		// a copy still fading out from the last fight is cut off, so two copies never play at once
-		try {
-			this.fightOld?.stop(now + .02);
-		} catch {}
-		this.fightOld = null;
-		if (!useBand && this.band && bandFading) this.band.setActive(false, now, .05);
+	/** Hunted: Johnny's track starts, both layers at the exact same moment so they stay sample-locked; only the guitars are heard at first. */
+	_startLayers(now) {
+		if (!this.fightGain || !this.fightBufs) return;
+		// a band tail still fading out is cut short
+		if (this.band && now < this.bandUntil) this.band.setActive(false, now, .05);
 		this.bandUntil = 0;
-		const fadeSec = FIGHT_FADE_IN * 3;
-		if (useBand) {
-			this.fightKind = "band";
-			this.band.section = this.state === "frenzy" ? "breakdown" : "groove";
-			this.band.sectionBar = 0;
-			this.band.setActive(true, now, FIGHT_FADE_IN);
-			this.bandUntil = Infinity;
-			return;
+		if (this.fightSrcs && this.layersStopAt) this.layersStopAt = 0; // still fading out: bring the same loop back up
+		else {
+			this._killLayers();
+			const at = now + .05;
+			this.fightSrcs = [[this.fightBufs.guitars, this.guitarGain], [this.fightBufs.drums, this.drumGain]].map(([buf, gain]) => {
+				const src = this.ctx.createBufferSource();
+				src.buffer = buf;
+				src.loop = true;
+				src.loopStart = FIGHT_MUSIC.loopStart;
+				src.loopEnd = FIGHT_MUSIC.loopEnd;
+				src.connect(gain);
+				src.start(at, FIGHT_MUSIC.loopStart);
+				return src;
+			});
 		}
-		if (!this.fightGain) return;
-		const src = this.ctx.createBufferSource();
-		src.buffer = this.fightBuf;
-		src.loop = true;
-		src.loopStart = FIGHT_MUSIC.loopStart;
-		src.loopEnd = FIGHT_MUSIC.loopEnd;
-		src.connect(this.fightGain);
-		src.start(now + .02, FIGHT_MUSIC.loopStart);
-		fadeParam(this.fightGain.gain, FIGHT_MUSIC_LEVEL, now, fadeSec);
-		this.fightSrc = src;
-		this.fightKind = "track";
+		fadeParam(this.fightGain.gain, FIGHT_MUSIC_LEVEL, now, FIGHT_FADE_IN * 3);
+		this.fightKind = this.lastFightKind = "track";
 	}
-	/** The fight is over: the fight music slowly fades out while the gothic music fades back in. */
+	/** Hunted (band hunt): the hardcore band fades in over the gothic music, guitars + bass only until the fight starts. */
+	_startBand(now) {
+		this.fightKind = this.lastFightKind = "band";
+		this.band.section = this.state === "frenzy" ? "breakdown" : "groove";
+		this.band.sectionBar = 0;
+		this.band.setActive(true, now, FIGHT_FADE_IN);
+		this.bandUntil = Infinity;
+	}
+	/** The hunt is over: the fight music slowly fades out while the gothic music fades back in. */
 	_stopFightMusic(now, fade = FIGHT_FADE_OUT * 3) {
 		if (this.fightKind === "band") {
 			this.band.setActive(false, now, fade / 3);
 			this.bandUntil = now + fade;
 		}
 		this.fightKind = null;
-		const src = this.fightSrc;
-		if (!src) return;
-		this.fightSrc = null;
-		this.fightOld = src;
-		this.fightOldEnd = now + fade;
+		if (!this.fightSrcs || this.layersStopAt) return;
+		this.layersStopAt = now + fade + .05;
 		fadeParam(this.fightGain.gain, 0, now, fade);
-		try {
-			src.stop(now + fade + .05);
-		} catch {}
-		src.onended = () => {
+	}
+	_killLayers() {
+		for (const src of this.fightSrcs || []) {
+			try {
+				src.stop();
+			} catch {}
 			try {
 				src.disconnect();
 			} catch {}
-		};
+		}
+		this.fightSrcs = null;
+		this.layersStopAt = 0;
 	}
 	_onThemeChanged() {
 		this._updateBedHarmony(1.4);
@@ -724,10 +755,10 @@ var MusicDirector = class {
 		let state = this.state;
 		// the hardcore band plays during its fights and keeps playing while it fades out afterwards
 		if (this.band && (this.fightKind === "band" || t < this.bandUntil)) this.band.step(t, stepDur, step, state === "frenzy", () => this._rand());
-		// during fight music the gothic instruments carry on with their tense pattern, fading away under it
-		if ((state === "combat" || state === "frenzy") && this.fightKind) {
+		// under the fight music / guitars the gothic instruments carry on with their tense pattern, fading away under it
+		if (this.fightKind) {
 			if (this.bedLevel < .03) return;
-			state = "stalking";
+			if (state === "combat" || state === "frenzy") state = "stalking";
 		}
 		if (state === "defeat" || state === "victory") {
 			if (step === 0 && this.barIndex % 4 === 0) {
@@ -1113,7 +1144,7 @@ var MusicDirector = class {
 			this.band.accent(now);
 			return;
 		}
-		if (this.fightSrc && (this.state === "combat" || this.state === "frenzy")) return;
+		if (this.fightKind) return;
 		const theme = MUSIC_THEMES[this.themeId];
 		const chord = theme.chords[this.chordIndex % theme.chords.length];
 		if (kind === "brass") {
@@ -1167,15 +1198,16 @@ var MusicDirector = class {
 		this._playBowedCello(now + .1, theme.rootMidi, .26, 3.8);
 	}
 	_teardownAudio() {
-		try {
-			this.fightSrc?.stop();
-		} catch {}
-		this.fightSrc = null;
-		this.fightBuf = null;
+		this._killLayers();
+		this.fightBufs = null;
 		try {
 			this.fightGain?.disconnect();
+			this.guitarGain?.disconnect();
+			this.drumGain?.disconnect();
 		} catch {}
-		this.fightGain = null;
+		this.fightGain = this.guitarGain = this.drumGain = null;
+		this.drumMix = 0;
+		this.hunted = false;
 		this.fightKind = null;
 		this.bandUntil = 0;
 		this.band?.dispose();
@@ -1229,7 +1261,9 @@ var MusicDirector = class {
 	}
 	/** How much of the fight music is playing right now (0 = none, 1 = full fight music). */
 	fightAmount() {
-		return Math.max(0, Math.min(1, 1 - (this.bedLevel ?? 1)));
+		const mix = Math.max(0, Math.min(1, 1 - (this.bedLevel ?? 1)));
+		// the guitars alone (being stalked) don't count as fight music; the drums do
+		return mix * (this.drumMix ?? 0);
 	}
 	/** Dip the music for a moment so a combat sound is heard: deep under the fight music, light under the calm music. */
 	duck(holdSec = .35) {

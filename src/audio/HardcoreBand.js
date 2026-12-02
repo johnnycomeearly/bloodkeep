@@ -3,7 +3,7 @@
 // palm-muted chugs, open power chords, clashing chords and the odd pinch-harmonic squeal, a bass that
 // follows the guitars, punchy kick/snare, hats, crash and china. Songs are built from 4-bar sections:
 // two-step grooves, gallop chugs, d-beat parts and slow half-time breakdowns (kick hits with every chug).
-// MusicDirector calls step() for every 16th note while a fight is on.
+// MusicDirector calls step() for every 16th note while you are hunted: guitars + bass while stalked, drums join in the fight.
 
 var ROOT = 33; // low A (drop-A tuning), 55 Hz
 
@@ -136,7 +136,11 @@ var HardcoreBand = class {
 		const drumLevel = keep(ctx.createGain());
 		drumLevel.gain.value = .85;
 		this.drums.connect(drumLevel);
-		drumLevel.connect(this.bus);
+		// drum layer: silent while you are only being stalked (guitars + bass alone), in when the fight starts
+		this.drumBus = keep(ctx.createGain());
+		this.drumBus.gain.value = 0;
+		drumLevel.connect(this.drumBus);
+		this.drumBus.connect(this.bus);
 		this.section = "groove";
 		this.sectionBar = 0;
 		this.sectionCount = 0;
@@ -150,6 +154,10 @@ var HardcoreBand = class {
 		else this.bus.gain.cancelScheduledValues(t);
 		this.bus.gain.setValueAtTime(v, t);
 		this.bus.gain.setTargetAtTime(on ? 1 : 0, t, ease);
+	}
+	/** How loud the drums are (0 = guitars and bass only, 1 = full band). */
+	setDrums(level, t) {
+		this.drumBus.gain.setTargetAtTime(level, t, .05);
 	}
 	/** The moment a fight kicks in: crash + a big open chord, and a fresh song section. */
 	kickIn(t, frenzy) {
