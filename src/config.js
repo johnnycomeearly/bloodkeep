@@ -12,6 +12,9 @@ export const FOG_AMOUNT = 0;
 // Real-time shadows (TEST): walls, pillars, enemies and walkways block torch/brazier/moon light and cast moving shadows.
 // The build script turns this on only for bloodkeep-shadows.html; the normal build keeps it off.
 export const REALTIME_SHADOWS = false;
+// More-shadows TEST (only bloodkeep-shadows-more.html): on top of the above, bones, chains, spikes, cage rails,
+// Heaven's temples and God, the outer forest, pickups, thrown props and an invisible stand-in for the player cast shadows too.
+export const SHADOW_EXTRA = false;
 
 // ---------------------------------------------------------------------
 //  PS1 LOOK CONTROL PANEL

@@ -1,6 +1,7 @@
 // Builds the game into ONE double-clickable HTML file.
 //   node build.mjs            -> bloodkeep.html + bloodkeep-textured.html (the full-looking game)
 //                                + bloodkeep-shadows.html (TEST: the same game with real-time shadows)
+//                                + bloodkeep-shadows-more.html (TEST: shadows from many more objects + the player)
 //   node build.mjs --greybox  -> also bloodkeep-greybox.html (test-only: enemies as plain hitbox boxes)
 import { build } from "esbuild";
 import { execSync } from "node:child_process";
@@ -10,7 +11,7 @@ const greybox = process.argv.includes("--greybox");
 execSync("npx tailwindcss -i src/styles.css -o .tmp-app.css --minify", { stdio: "ignore" });
 const css = fs.readFileSync(".tmp-app.css", "utf8");
 
-async function make(outName, greyboxOverride, shadows = false) {
+async function make(outName, greyboxOverride, shadows = false, extra = false) {
   const plugins = [];
   plugins.push({
     name: "config-override",
@@ -18,7 +19,8 @@ async function make(outName, greyboxOverride, shadows = false) {
       b.onLoad({ filter: /src[\\/]config\.js$/ }, () => ({
         contents: fs.readFileSync("src/config.js", "utf8")
           .replace(/export const GREYBOX_MODE = (true|false);/, `export const GREYBOX_MODE = ${greyboxOverride};`)
-          .replace(/export const REALTIME_SHADOWS = (true|false);/, `export const REALTIME_SHADOWS = ${shadows};`),
+          .replace(/export const REALTIME_SHADOWS = (true|false);/, `export const REALTIME_SHADOWS = ${shadows};`)
+          .replace(/export const SHADOW_EXTRA = (true|false);/, `export const SHADOW_EXTRA = ${extra};`),
         loader: "js",
       }));
     },
@@ -42,5 +44,6 @@ async function make(outName, greyboxOverride, shadows = false) {
 await make("bloodkeep.html", false);
 await make("bloodkeep-textured.html", false);
 await make("bloodkeep-shadows.html", false, true); // TEST: same game with real-time shadows
+await make("bloodkeep-shadows-more.html", false, true, true); // TEST: real-time shadows + many more things casting them
 if (greybox) await make("bloodkeep-greybox.html", true);
 fs.rmSync(".tmp-app.css", { force: true });

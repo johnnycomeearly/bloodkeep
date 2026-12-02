@@ -1,5 +1,5 @@
 import { ShaderChunk, Shape, ExtrudeGeometry, InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
-import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS, REALTIME_SHADOWS } from "./config.js";
+import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS, REALTIME_SHADOWS, SHADOW_EXTRA } from "./config.js";
 // FAR FADE (Johnny: "graphic and lighting cutoff"): fog is off, so from high up (title camera, tower tops) you could
 // see the floors of the whole joined world run out to a hard edge against the sky. Things beyond FAR_FADE_START
 // now melt smoothly into the night air (the scene fog colour); nearby rooms are untouched. The far mountains opt out.
@@ -2292,6 +2292,7 @@ var HeavenView = class {
 			}
 		}
 		const mesh = new InstancedMesh(puffGeo, cloudMat, puffs.length);
+		mesh.userData.noCast = true; // clouds never darken the sunny clouds below them
 		const dummy = new Object3D();
 		puffs.forEach((p, k) => {
 			dummy.position.set(p.x, p.y, p.z);
@@ -10556,7 +10557,9 @@ var PropsView = class {
 			z
 		], opts));
 		mesh.position.set(x, y, z);
-		mesh.castShadow = opts?.castShadow ?? true;
+		// SHADOW_EXTRA (more-shadows test build): bones, chains, cage rails, straps cast too; only the iron
+		// round a flame (torch/lantern/brazier) never does, since the light sits inside it
+		mesh.castShadow = opts?.lightFixture ? false : SHADOW_EXTRA ? true : opts?.castShadow ?? true;
 		mesh.receiveShadow = opts?.receiveShadow ?? true;
 		this.group.add(mesh);
 		return mesh;
@@ -10589,8 +10592,8 @@ var PropsView = class {
 			let fz = t.z;
 			if (t.lantern) {
 				// iron lantern hanging on a chain
-				this.box(.36, .46, .36, "iron", t.x, t.y, t.z, sample, { castShadow: false });
-				this.box(.44, .06, .44, "iron", t.x, t.y + .26, t.z, sample, { castShadow: false });
+				this.box(.36, .46, .36, "iron", t.x, t.y, t.z, sample, { castShadow: false, lightFixture: true });
+				this.box(.44, .06, .44, "iron", t.x, t.y + .26, t.z, sample, { castShadow: false, lightFixture: true });
 				this.box(.05, 3, .05, "iron", t.x, t.y + 1.75, t.z, sample, { castShadow: false });
 				fy = t.y - .02;
 			} else if (t.brazier) {
@@ -10600,18 +10603,18 @@ var PropsView = class {
 					.88,
 					.92
 				] });
-				this.box(.32, .9, .32, "iron", t.x, floorY + .68, t.z, sample, { castShadow: false });
-				this.box(.76, .28, .76, "iron", t.x, floorY + 1.24, t.z, sample, { castShadow: false });
-				this.box(.84, .08, .1, "iron", t.x, floorY + 1.4, t.z - .36, sample, { castShadow: false });
-				this.box(.84, .08, .1, "iron", t.x, floorY + 1.4, t.z + .36, sample, { castShadow: false });
-				this.box(.1, .08, .84, "iron", t.x - .36, floorY + 1.4, t.z, sample, { castShadow: false });
-				this.box(.1, .08, .84, "iron", t.x + .36, floorY + 1.4, t.z, sample, { castShadow: false });
+				this.box(.32, .9, .32, "iron", t.x, floorY + .68, t.z, sample, { castShadow: false, lightFixture: true });
+				this.box(.76, .28, .76, "iron", t.x, floorY + 1.24, t.z, sample, { castShadow: false, lightFixture: true });
+				this.box(.84, .08, .1, "iron", t.x, floorY + 1.4, t.z - .36, sample, { castShadow: false, lightFixture: true });
+				this.box(.84, .08, .1, "iron", t.x, floorY + 1.4, t.z + .36, sample, { castShadow: false, lightFixture: true });
+				this.box(.1, .08, .84, "iron", t.x - .36, floorY + 1.4, t.z, sample, { castShadow: false, lightFixture: true });
+				this.box(.1, .08, .84, "iron", t.x + .36, floorY + 1.4, t.z, sample, { castShadow: false, lightFixture: true });
 				fy = floorY + 1.56;
 			} else {
 				const bx = t.x + t.nx * .12;
 				const bz = t.z + t.nz * .12;
-				this.box(.12, .5, .12, "iron", bx, t.y - .25, bz, sample, { castShadow: false });
-				this.box(.32, .1, .32, "iron", bx + t.nx * .1, t.y - .02, bz + t.nz * .1, sample, { castShadow: false });
+				this.box(.12, .5, .12, "iron", bx, t.y - .25, bz, sample, { castShadow: false, lightFixture: true });
+				this.box(.32, .1, .32, "iron", bx + t.nx * .1, t.y - .02, bz + t.nz * .1, sample, { castShadow: false, lightFixture: true });
 				fx = bx + t.nx * .12;
 				fz = bz + t.nz * .12;
 				fy = t.y + .3;
@@ -11070,7 +11073,7 @@ var PropsView = class {
 			const cone = new Mesh(new ConeGeometry(sp.r, sp.h, 6), spikeMat);
 			cone.quaternion.setFromUnitVectors(up, dir);
 			cone.position.set(sp.x + dir.x * sp.h / 2, sp.y0 + dir.y * sp.h / 2, sp.z + dir.z * sp.h / 2);
-			cone.castShadow = false;
+			cone.castShadow = SHADOW_EXTRA;
 			this.group.add(cone);
 			// blood running down the spikes that have someone on them
 			if (impaledAt.has(`${sp.x.toFixed(2)},${sp.z.toFixed(2)}`)) {
@@ -12669,6 +12672,46 @@ var GameRenderer = class {
 		if (this.stalactites) this.stalactites.group.traverse((o) => {
 			if (lit(o)) o.castShadow = o.receiveShadow = true;
 		});
+		if (SHADOW_EXTRA) this._extraShadowSweep(true);
+	}
+	/** SHADOW_EXTRA build: everything solid in these groups blocks light (temples, God, outer forest, pickups, thrown props, harpoon, stalactites...). */
+	_extraShadowSweep(all) {
+		const solid = (o) => o.isMesh && o.material && o.material.isMeshStandardMaterial && !o.material.transparent && !o.userData.noCast && o.name !== "valley_terrain";
+		const groups = [this.pickups?.group, this.propViews?.group, this.projectiles?.group, this.harpoon?.group, this.customGroup, this.gibs?.group, this.stalactites?.group];
+		if (all) groups.push(this.heaven?.group, this.exterior?.group);
+		for (const g of groups) if (g) g.traverse((o) => {
+			if (solid(o)) o.castShadow = o.receiveShadow = true;
+		});
+		if (all && this.exterior?.group) this.exterior.group.traverse((o) => {
+			if (o.name === "valley_terrain") o.receiveShadow = true;
+		});
+	}
+	/** SHADOW_EXTRA build: an invisible stand-in body for the player, so you cast your own shadow from torches and the moon. */
+	_updatePlayerShadow(player) {
+		if (!this.playerShadow) {
+			const m = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+			const g = new Group();
+			const part = (geo, x, y, z) => {
+				const p = new Mesh(geo, m);
+				p.position.set(x, y, z);
+				p.castShadow = true;
+				p.frustumCulled = false;
+				g.add(p);
+			};
+			part(new BoxGeometry(.5, .66, .26), 0, 1.15, 0); // torso
+			part(new SphereGeometry(.14, 8, 6), 0, 1.65, 0); // head
+			part(new BoxGeometry(.17, .82, .17), -.13, .41, 0); // legs
+			part(new BoxGeometry(.17, .82, .17), .13, .41, 0);
+			part(new BoxGeometry(.12, .62, .12), -.33, 1.12, 0); // arms
+			part(new BoxGeometry(.12, .62, .12), .33, 1.12, -.12);
+			part(new BoxGeometry(.06, .06, .8), .33, 1.25, -.5); // shotgun held forward
+			this.playerShadow = g;
+			this.scene.add(g);
+		}
+		const g = this.playerShadow;
+		g.visible = player.health > 0;
+		g.position.set(player.x, player.y, player.z);
+		g.rotation.y = player.yaw ?? 0;
 	}
 	toggleShadows() {
 		return false;
@@ -12715,6 +12758,7 @@ var GameRenderer = class {
 			this.stalactites = new StalactiteView();
 			this.scene.add(this.stalactites.group);
 		}
+		if (SHADOW_EXTRA) this._extraShadowSweep(true);
 	}
 	_bind() {
 		const bus = this.world.bus;
@@ -13008,6 +13052,14 @@ var GameRenderer = class {
 		const rightZ = -Math.sin(player.yaw);
 		const flashStrength = this.flashT / .14 * 3.4;
 		this.lights.update(this.simElapsed, simDt, player, world.level, world.projectiles.list);
+		if (SHADOW_EXTRA) {
+			this._updatePlayerShadow(player);
+			this._shadowSweepT = (this._shadowSweepT ?? 0) - dt;
+			if (this._shadowSweepT <= 0) {
+				this._shadowSweepT = .4; // new pickups, thrown props, gibs, stalactites pick up the flag
+				this._extraShadowSweep(false);
+			}
+		}
 		this.lightT -= dt;
 		if (this.lightT <= 0) {
 			this.lightT = .12;
