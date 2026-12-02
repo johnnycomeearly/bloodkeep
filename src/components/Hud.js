@@ -18,6 +18,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 	const msgRef = (0, import_react.useRef)(null);
 	const chamberRef = (0, import_react.useRef)(null);
 	const killsRef = (0, import_react.useRef)(null);
+	const levelKillsRef = (0, import_react.useRef)(null);
 	const bossRef = (0, import_react.useRef)(null);
 	const bossFillRef = (0, import_react.useRef)(null);
 	const mapRef = (0, import_react.useRef)(null);
@@ -187,6 +188,15 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			st.lastTotal = world.totalEnemies;
 			if (killsRef.current) killsRef.current.textContent = `${p.kills} / ${world.totalEnemies}`;
 		}
+		// this level's running tab: slain and still left
+		const lvl = world.levelIndex;
+		const lvlTotal = world.levelTotals?.[lvl] || 0;
+		const lvlKills = Math.min(lvlTotal, world.levelKills?.[lvl] || 0);
+		const lvlKey = `${lvl}:${lvlKills}:${lvlTotal}`;
+		if (lvlKey !== st.lastLevelKills) {
+			st.lastLevelKills = lvlKey;
+			if (levelKillsRef.current) levelKillsRef.current.textContent = `${lvlKills} SLAIN · ${lvlTotal - lvlKills} LEFT`;
+		}
 		// Satan's health bar, shown only while the boss fight is on
 		const boss = world.boss;
 		const bossOn = !!(boss && boss.alive && boss.state !== "dormant");
@@ -213,6 +223,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 					st.lastShells = -1;
 					st.lastHarpoonKey = "";
 					st.lastKills = -1;
+					st.lastLevelKills = "";
 					st.lastChamber = "";
 					st.lastHarpoonLock = false;
 					st.lastWingPct = -1;
@@ -257,6 +268,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			st.lastShells = -1;
 			st.lastHarpoonKey = "";
 			st.lastKills = -1;
+			st.lastLevelKills = "";
 			syncStaticStats(world);
 		},
 		flashMessage,
@@ -452,6 +464,18 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 							ref: killsRef,
 							className: "tabular-nums font-bold text-[#f2d6a6]",
 							children: "0 / 29"
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "px-2.5 py-1 bg-[#120d0b]/85 border border-[#49372a] text-xs font-mono tracking-[0.12em] text-[#d9bc8c] flex items-center gap-2",
+						style: { textShadow: "0 1px 2px #000" },
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[#8e735c] text-[10px]",
+							children: "THIS LEVEL"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							ref: levelKillsRef,
+							className: "tabular-nums font-bold text-[#f2d6a6]",
+							children: "0 SLAIN · 0 LEFT"
 						})]
 					})
 				]

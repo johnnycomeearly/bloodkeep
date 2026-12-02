@@ -339,7 +339,11 @@ var GameWorld = class {
 		this.slowMoStrength = 0;
 		this.slowMoEnemy = null;
 		this.slowMoHeld = false;
+		// running tally per level: how many enemies each level has, and how many of them are dead
+		this.levelTotals = {};
+		this.levelKills = {};
 		for (const spec of this.level.enemySpawns) {
+			this.levelTotals[spec.level] = (this.levelTotals[spec.level] || 0) + 1;
 			const enemy = createEnemy(spec.type, spec.x, spec.z, spec.yaw);
 			enemy.homeLevel = spec.level;
 			enemy.y = spec.y ?? this.level.floorAt(spec.x, spec.z);
@@ -2239,12 +2243,18 @@ var GameWorld = class {
 		enemy.headlessT = cause === "decapitated" ? .7 + this.rng.range(0, .7) : 0;
 		enemy.stumbleYaw = enemy.yaw + this.rng.range(-1.2, 1.2);
 		this.player.kills++;
+		this._countLevelKill(enemy);
 		if (!enemy.gibbed) this.addBloodPool(enemy.x, enemy.y, enemy.z, enemy.type === "fiend" || enemy.type === "juggernaut" ? 2.5 : 1.9);
 		this.bus.emit("enemy:die", {
 			enemy,
 			cause
 		});
 		if (enemy.type === "satan" && !enemy.cutscene) this._bossDefeated(enemy);
+	}
+	/** Add one to the kill count of the level this enemy belongs to (story-scene Satan doesn't count). */
+	_countLevelKill(enemy) {
+		if (enemy.cutscene || !this.levelTotals || !this.levelTotals[enemy.homeLevel]) return;
+		this.levelKills[enemy.homeLevel] = (this.levelKills[enemy.homeLevel] || 0) + 1;
 	}
 	gibEnemy(enemy, dir) {
 		if (enemy.gibbed) return;
@@ -2254,6 +2264,7 @@ var GameWorld = class {
 		if (wasAlive) {
 			enemy.alive = false;
 			this.player.kills++;
+			this._countLevelKill(enemy);
 		}
 		enemy.gibbed = true;
 		enemy.removed = true;
