@@ -1065,6 +1065,17 @@ function tryStitch(seed) {
 	// exit gates: closed and locked until that level's key is found
 	// gate styles: 1-2 iron, 3 = ornate golden gate out of the tower (always open), 4 = huge golden gate (golden key), 5 = door of sewn flesh (skull key)
 	W.gates = W.subs.filter(Boolean).map((s) => ({ level: s.index, x: s.exit.x, z: s.exit.z, y: s.exit.y, nx: s.exit.nx, nz: s.exit.nz, unlocked: s.index === 3, open: 0, final: false, style: s.index === 3 ? "gold" : s.index === 4 ? "goldHuge" : s.index === 5 ? "flesh" : "iron" }));
+	// FOG VEILS (Johnny): dense glowing white fog just beyond the tower's gold gate (the way into Heaven) and Heaven's
+	// huge golden gate (the way into God's throne room). It hides everything behind it until you walk through.
+	// Each is a box on the far side of its gate; a bright white light inside shines back toward the gate once it opens.
+	W.fogVeils = [];
+	for (const g of W.gates) {
+		if (g.level !== 3 && g.level !== 4) continue;
+		const depth = 8.4, height = g.level === 4 ? 14 : 9.5, half = W.cell / 2;
+		const v = { gate: g.level, x0: g.x - half - .35, x1: g.x + half + .35, z0: g.z - 1.1 - depth, z1: g.z - 1.1, y0: g.y - .3, y1: g.y + height, gx: g.x, gz: g.z, gy: g.y, openX0: g.x - half, openX1: g.x + half, openY1: g.y + height };
+		W.fogVeils.push(v);
+		W.torches.push({ x: g.x, y: g.y + 2.6, z: g.z - 2.4, nx: 0, nz: 0, color: [.94, 1, 1], intensity: 0, veilGate: g.level, veilMax: 2.6, lantern: true, glow: true, baseY: g.y - .5 });
+	}
 	W._regionById = new Map(W.regions.map((r) => [r.id, r]));
 	W.info = W.subs[1].info;
 	W.playerStart = W.subs[1].start;

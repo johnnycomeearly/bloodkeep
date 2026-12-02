@@ -2228,6 +2228,8 @@ var HeavenView = class {
 		const keepOut = level.regions.filter((r) => !r.cloudy && r.level != null && r.level === level.towerLevel).map((r) => ({
 			x0: r.x * cs, x1: (r.x + r.w) * cs, z0: r.z * cs, z1: (r.z + r.h) * cs, y0: (r.floor ?? 0) - 2, y1: (r.ceil ?? (r.floor ?? 0) + 6) + 6
 		}));
+		// the fog veils beyond the two gates replace the clouds that used to plug those openings
+		for (const v of level.fogVeils || []) keepOut.push({ x0: v.x0 - 1.5, x1: v.x1 + 1.5, z0: v.z0 - 1, z1: v.z1 + 2.5, y0: v.y0 - 3, y1: v.y1 + 2 });
 		const blocked = (x, y, z, rx, ry, rz) => keepOut.some((b) => x + rx > b.x0 && x - rx < b.x1 && z + rz > b.z0 && z - rz < b.z1 && y + ry > b.y0 && y - ry < b.y1);
 		const puffs = [];
 		const puff = (x, y, z, r, sy = .75, rim = false) => {
@@ -2341,6 +2343,85 @@ void main() { vec4 t = texture2D(tPuff, gl_PointCoord); gl_FragColor = vec4(vec3
 		if (tr) this._throne(level, tr);
 		// 6) golden temples on the cloud plain
 		if (level.temples && level.temples.length) this._temples(level);
+		// 7) dense glowing fog beyond the two gates
+		for (const v of level.fogVeils || []) this._fogVeil(v);
+	}
+	/** A wall of dense white fog filling the passage beyond a gate, glowing from inside: soft drifting layers, the middle
+	* ones completely solid across the whole opening, so nothing behind it can be seen until you walk through. */
+	_fogVeil(v) {
+		const veil = { v, fogMats: [], glowMat: null, beamMat: null, open: 0 };
+		(this.veils ||= []).push(veil);
+		const N = 12, W = v.x1 - v.x0 + 6, H = v.y1 - v.y0 + 3, cx = (v.x0 + v.x1) / 2, cy = (v.y0 + v.y1) / 2 + 1;
+		const geo = new PlaneGeometry(W, H, 1, 1);
+		this.geos.push(geo);
+		for (let k = 0; k < N; k++) {
+			const t = k / (N - 1);
+			// solid in the middle of the passage, wispy toward both ends
+			const core = t > .25 && t < .75;
+			const mat = new ShaderMaterial({
+				uniforms: {
+					uTime: SHARED_UNIFORMS.uTime, uSeed: { value: k * 7.31 + v.gate * 3.1 }, uDeep: { value: Math.sin(t * Math.PI) }, uGlow: { value: 0 },
+					uA: { value: core ? 1 : .5 }, uSolid: { value: core ? 1 : 0 },
+					// the opening that must be fully covered (local plane coordinates)
+					uOpen: { value: new Vector2((v.openX1 - v.openX0) / 2 + .6, (v.openY1 - v.y0) / 2 + .6) },
+					uOpenC: { value: new Vector2((v.openX0 + v.openX1) / 2 - cx, (v.y0 + v.openY1) / 2 - cy) },
+					uHalf: { value: new Vector2(W / 2, H / 2) }
+				},
+				vertexShader: `varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+				fragmentShader: `uniform float uTime, uSeed, uA, uSolid, uDeep, uGlow; uniform vec2 uOpen, uOpenC, uHalf; varying vec2 vP;
+float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+void main() {
+  vec2 q = vP * .32 + vec2(uTime * .05 + uSeed, uTime * .02 - uSeed * .3);
+  float f = n(q) * .55 + n(q * 2.3 + 4.1) * .3 + n(q * 5.1 - 2.7) * .15;
+  // soft ragged outline round the whole sheet
+  vec2 e = uHalf - abs(vP);
+  float edge = smoothstep(0.0, 2.6, min(e.x, e.y) + (f - .5) * 2.0);
+  // across the opening itself the solid layers are fully opaque
+  vec2 o = uOpen - abs(vP - uOpenC);
+  float inOpen = step(0.0, min(o.x, o.y));
+  float a = mix(uA * (.55 + .45 * f) * edge, 1.0, uSolid * inOpen);
+  a = max(a, uSolid * edge * .9);
+  // bright, slightly brighter toward the middle where the light is
+  float glow = 1.0 - clamp(length(vP - uOpenC) / (uHalf.y * 1.4), 0.0, 1.0);
+  // greyer at the front, glowing white deeper in (kept under the bloom threshold except right at the heart)
+  // (the inner glow only lights up once the gate has opened: uGlow 0 -> 1)
+  vec3 col = vec3(.86, .89, .95) * (.5 + .1 * uDeep + uGlow * (.1 + .06 * uDeep + .22 * glow * uDeep) + .07 * f);
+  gl_FragColor = vec4(col, a);
+}`,
+				transparent: true, depthWrite: false, side: 2, fog: false, toneMapped: false
+			});
+			this.mats.push(mat);
+			veil.fogMats.push(mat);
+			const m = new Mesh(geo, mat);
+			m.position.set(cx, cy, v.z1 - .2 - t * (v.z1 - v.z0 - .4));
+			// draw the far layers first so the near ones lie over them
+			m.renderOrder = 10 + (N - k);
+			this.group.add(m);
+		}
+		// a blaze of white light in the gateway, and soft beams spilling out of the fog toward the gate
+		const glowMat = new SpriteMaterial({ map: getTextures().glow, color: new Color(1, 1.02, 1.05), blending: 2, depthWrite: false, transparent: true, opacity: 0, fog: false });
+		this.mats.push(glowMat);
+		veil.glowMat = glowMat;
+		const glow = new Sprite(glowMat);
+		glow.scale.set((v.x1 - v.x0) * 1.6, (v.y1 - v.y0) * 1.1, 1);
+		glow.position.set(v.gx, (v.y0 + v.y1) / 2, v.z1 - .6);
+		glow.renderOrder = 30;
+		this.group.add(glow);
+		const beamMat = new MeshBasicMaterial({ map: makeShaftGradientTexture(), color: new Color(0, 0, 0), transparent: true, blending: 2, depthWrite: false, side: 2, fog: false });
+		this.mats.push(beamMat);
+		veil.beamMat = beamMat;
+		const beamGeo = new CylinderGeometry(2.2, 5.5, 12, 16, 1, true);
+		this.geos.push(beamGeo);
+		for (const [ox, oy] of [[0, 0], [-1.2, -.8], [1.2, -.6]]) {
+			const beam = new Mesh(beamGeo, beamMat);
+			// the narrow end sits in the fog, the wide end spreads out through the gate
+			beam.rotation.x = -Math.PI / 2 + .12;
+			beam.position.set(v.gx + ox, (v.y0 + v.y1) / 2 - 1 + oy, v.z1 + 5.5);
+			beam.renderOrder = 29;
+			this.group.add(beam);
+		}
 	}
 	_temples(level) {
 		const gold = createRetroMaterial({ map: getTextures().wall_gold, roughness: .35, metalness: .8, bumpScale: .02, tint: [.95, .84, .66] });
@@ -2496,6 +2577,17 @@ void main() { vec4 t = texture2D(tPuff, gl_PointCoord); gl_FragColor = vec4(vec3
 		if (this.sea) this.sea.visible = camY > this.y - 12 && !(level && camX != null && level.inTowerArea(camX, camZ));
 		if (this.seaTex) this.seaTex.offset.set(time * .002, time * .0013);
 		if (this.halo) this.halo.rotation.z = Math.sin(time * .5) * .05;
+		// fog veils: the light inside only comes on as the gate in front of it opens (Johnny)
+		if (this.veils && level && level.gates) for (const vl of this.veils) {
+			const g = level.gates.find((gg) => gg.level === vl.v.gate);
+			const target = g ? Math.max(0, Math.min(1, g.open || 0)) : 1;
+			vl.open += (target - vl.open) * .08;
+			const f = vl.open;
+			for (const m of vl.fogMats) m.uniforms.uGlow.value = f;
+			vl.glowMat.opacity = .2 * f;
+			vl.beamMat.color.setRGB(.1 * f, .105 * f, .12 * f);
+			for (const t of level.torches) if (t.veilGate === vl.v.gate) t.intensity = t.veilMax * f;
+		}
 	}
 	dispose() {
 		for (const g of this.geos) g.dispose();
@@ -12900,6 +12992,27 @@ var GameRenderer = class {
 		this.viewmodel.update(simDt, world.weapon, player, this.simElapsed, lookYaw, lookPitch, world.exec, world.harpoon, world.sword);
 		this.propViews.update(world.props.list);
 		this.heaven?.update(this.simElapsed, cam.position.y, cam.position.x, cam.position.z, world.level);
+		// inside a fog veil the whole view whites out (strongest in the middle of the passage), so nothing beyond it
+		// shows until you come out the other side
+		{
+			let white = 0;
+			const c = cam.position;
+			for (const v of world.level.fogVeils || []) {
+				if (c.x < v.x0 - .3 || c.x > v.x1 + .3 || c.y < v.y0 - .5 || c.y > v.y1 + .5) continue;
+				const into = Math.min(c.z - (v.z0 - .4), (v.z1 + .6) - c.z);
+				if (into > 0) white = Math.max(white, Math.min(1, into / 1.6));
+			}
+			if (!this.veilOverlay && this.canvas.parentElement) {
+				const d = document.createElement("div");
+				d.style.cssText = "position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,#ffffff 0%,#f4f8ff 60%,#e6eefa 100%);opacity:0";
+				this.canvas.parentElement.appendChild(d);
+				this.veilOverlay = d;
+			}
+			if (this.veilOverlay) {
+				const o = white.toFixed(3);
+				if (this.veilOverlay.style.opacity !== o) this.veilOverlay.style.opacity = o;
+			}
+		}
 		this.stalactites?.update(world, this.simElapsed);
 		this.renderer.clear();
 		this.renderer.render(this.scene, cam);
@@ -12931,6 +13044,7 @@ var GameRenderer = class {
 		if (!GREYBOX_MODE) (this.bloom ||= new BloomPost(this.renderer)).render();
 	}
 	dispose() {
+		this.veilOverlay?.remove();
 		for (const off of this.unsubs) off();
 		this.unsubs.length = 0;
 		for (const v of this.views.values()) v.dispose();
