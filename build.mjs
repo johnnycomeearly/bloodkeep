@@ -1,7 +1,5 @@
 // Builds the game into ONE double-clickable HTML file.
 //   node build.mjs            -> bloodkeep.html + bloodkeep-textured.html (the full-looking game)
-//                                + bloodkeep-shadows.html (TEST: the same game with real-time shadows)
-//                                + bloodkeep-shadows-more.html (TEST: shadows from many more objects + the player)
 //   node build.mjs --greybox  -> also bloodkeep-greybox.html (test-only: enemies as plain hitbox boxes)
 import { build } from "esbuild";
 import { execSync } from "node:child_process";
@@ -48,7 +46,5 @@ async function make(outName, greyboxOverride, shadows = false, extra = false) {
 
 await make("bloodkeep.html", false);
 await make("bloodkeep-textured.html", false);
-await make("bloodkeep-shadows.html", false, true); // TEST: same game with real-time shadows
-await make("bloodkeep-shadows-more.html", false, true, true); // TEST: real-time shadows + many more things casting them
 if (greybox) await make("bloodkeep-greybox.html", true);
 fs.rmSync(".tmp-app.css", { force: true });
