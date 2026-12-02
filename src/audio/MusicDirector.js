@@ -341,7 +341,11 @@ var MusicDirector = class {
 		musicFilter.frequency.value = 2600;
 		musicFilter.Q.value = .65;
 		musicFilter.connect(musicOut);
-		musicOut.connect(destination);
+		// combat ducking: the music dips for a moment under every hit, scream and attack so they always cut through
+		const musicDuck = this.musicDuck = ctx.createGain();
+		musicDuck.gain.value = 1;
+		musicOut.connect(musicDuck);
+		musicDuck.connect(destination);
 		const reverbSend = this.reverbSend = ctx.createGain();
 		reverbSend.gain.value = .62;
 		const conv = this.reverbNode = ctx.createConvolver();
@@ -1216,8 +1220,35 @@ var MusicDirector = class {
 		this.reverbWet = null;
 		this.musicFilter = null;
 		this.musicOut = null;
+		this.musicDuck = null;
 		this.ctx = null;
 		this.noiseBuf = null;
+	}
+	/** How much of the fight music is playing right now (0 = none, 1 = full fight music). */
+	fightAmount() {
+		return Math.max(0, Math.min(1, 1 - (this.bedLevel ?? 1)));
+	}
+	/** Dip the music for a moment so a combat sound is heard: deep under the fight music, light under the calm music. */
+	duck(holdSec = .35) {
+		const ctx = this.ctx, d = this.musicDuck;
+		if (!ctx || !d) return;
+		const fight = this.fightAmount();
+		const level = 1 - (.18 + .37 * fight);
+		const now = ctx.currentTime;
+		const until = now + holdSec;
+		if (this.duckUntil && this.duckUntil > until && this.duckLevel <= level) return;
+		this.duckUntil = Math.max(this.duckUntil || 0, until);
+		this.duckLevel = Math.min(level, this.duckUntil > now && this.duckLevel ? this.duckLevel : 1);
+		d.gain.cancelScheduledValues(now);
+		d.gain.setValueAtTime(d.gain.value, now);
+		d.gain.setTargetAtTime(this.duckLevel, now, .015);
+		d.gain.setTargetAtTime(1, this.duckUntil, .22);
+		const myUntil = this.duckUntil;
+		this.duckResetT = myUntil;
+		// once the dip ends, forget its level so the next one starts fresh
+		this._duckClear = () => {
+			if (this.duckResetT === myUntil && ctx.currentTime >= myUntil) this.duckLevel = 1;
+		};
 	}
 	dispose() {
 		for (const off of this.unsubs) off();

@@ -5,6 +5,16 @@ import { SFX_URLS, decodeSfxAsset } from "./sfxAssets.js";
 import { VOICE_URLS } from "./voiceAssets.js";
 // src/audio/SoundEngine.ts
 var MAX_ACTIVE_VOICES = 28;
+// injury and attack sounds (player and enemies): heard over the fight music
+var COMBAT_SFX_EVENTS = new Set([
+	"player:hurt", "player:die", "weapon:fire", "sword:swing", "sword:hit", "sword:block", "harpoon:fire", "harpoon:hook", "harpoon:fling",
+	"enemy:pain", "enemy:attack", "enemy:lunge", "enemy:roar", "enemy:charge", "enemy:crash", "enemy:whiff", "enemy:die", "enemy:sever",
+	"enemy:cast", "enemy:howl", "enemy:spit", "enemy:pound", "enemy:screech", "enemy:splat", "enemy:gib", "enemy:armorBreak",
+	"exec:start", "exec:hit", "pellet:flesh", "projectile:spawn", "projectile:impact", "shockwave:spawn"
+]);
+// extra voices only combat sounds may use when the mix is full, and how much louder they get under full fight music
+var COMBAT_EXTRA_VOICES = 12;
+var COMBAT_FIGHT_BOOST = .3;
 var SCHEDULE_LOOKAHEAD = .005;
 /**
  * Each enemy's own voice: real creature recordings (CC0, see CREDITS.md) for the growl/grunt when it
@@ -212,11 +222,11 @@ var SoundEngine = class {
 	_out(pos, wet = .25, gain = 1, holdSec = .8) {
 		const ctx = this.ctx;
 		if (!ctx || !this.dry || !this.verb) return null;
-		if (this.activeVoices >= MAX_ACTIVE_VOICES) return null;
+		if (this.activeVoices >= MAX_ACTIVE_VOICES + (this._combatSfx ? COMBAT_EXTRA_VOICES : 0)) return null;
 		this.activeVoices++;
 		const nodes = [];
 		const g = ctx.createGain();
-		let scaledGain = gain;
+		let scaledGain = gain * (this._combatSfx ? 1 + COMBAT_FIGHT_BOOST * this.music.fightAmount() : 1);
 		let scaledWet = wet;
 		let tail = g;
 		if (pos) {
@@ -751,8 +761,19 @@ var SoundEngine = class {
 			z: o.z
 		});
 		const on = (evt, fn) => {
+			const combat = COMBAT_SFX_EVENTS.has(evt);
 			this.unsubs.push(bus.on(evt, (payload) => {
-				if (this._ready()) fn(payload);
+				if (!this._ready()) return;
+				if (!combat) return fn(payload);
+				// injury / attack sounds: dip the music, play a bit louder during fight music, and never get dropped for lack of voices
+				this.music._duckClear?.();
+				this.music.duck();
+				this._combatSfx = true;
+				try {
+					fn(payload);
+				} finally {
+					this._combatSfx = false;
+				}
 			}));
 		};
 		on("weapon:fire", () => this.shotgun());
@@ -1838,6 +1859,20 @@ var SoundEngine = class {
 				delay: .3
 			});
 		}
+	}
+	/** The player's own grunt when hit: a random real recording (harder ones for hits of 15+), never the same twice in a row. */
+	playerGrunt(dmg = 0) {
+		if (!this._ok("pgrunt", .22)) return;
+		const pool = dmg >= 15 ? ["pgrunt_hard1", "pgrunt_hard2", "pgrunt_hard3", "pgrunt_hard4"] : ["pgrunt1", "pgrunt2", "pgrunt3", "pgrunt4", "pgrunt5", "pgrunt6", "pgrunt7", "pgrunt8", "pgrunt9", "pgrunt10"];
+		const choices = pool.filter((k) => k !== this._lastGrunt && this.samples.has(k));
+		if (!choices.length) return;
+		const key = choices[Math.floor(Math.random() * choices.length)];
+		this._lastGrunt = key;
+		const o = this._out(null, .12, .95);
+		this._play(o, key, {
+			vol: dmg >= 15 ? .95 : .85,
+			jitter: .04
+		});
 	}
 	/** An enemy's own growl/grunt as it attacks (mood "attack") or its cry when hurt (mood "pain"): a random real recording. */
 	vocal(enemy, mood, kind = "") {
