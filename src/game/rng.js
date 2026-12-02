@@ -399,6 +399,11 @@ var Level = class {
 		if (theme === "forest") return "forest";
 		return "stone";
 	}
+	/** God's throne room and the porch leading into it (Heaven): no enemy may go in (Johnny). */
+	enemyForbiddenAt(x, z) {
+		const r = this.regionAt(x, z);
+		return !!r && r.level === 4 && (r.id.endsWith("gate_porch") || r.id.endsWith("throne_room"));
+	}
 	ceilAt(x, z) {
 		const cx = Math.floor(x / this.cell);
 		const cz = Math.floor(z / this.cell);

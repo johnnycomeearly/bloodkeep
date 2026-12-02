@@ -893,9 +893,29 @@ function runEnemyAI(e, ctx, dt) {
 	// in the tower, walking enemies never step off the platform they stand on (archers do this themselves)
 	const guard = ctx.level.tower && !FLYERS[e.type] && ctx.level.inTowerArea(e.x, e.z) && e.type !== "archer";
 	const px = e.x, pz = e.z, py = e.y;
+	const L = ctx.level;
+	// God's throne room is off limits to every enemy, walking or flying (Johnny). One knocked in by a hit is put back
+	// out in front of the golden gate.
+	if (L.enemyForbiddenAt && e.alive && !e.flung && !e.harpooned && !e.cutscene && L.enemyForbiddenAt(e.x, e.z)) {
+		const g = L.gates && L.gates.find((gg) => gg.level === 4);
+		if (g) {
+			e.x = g.x + (Math.random() - .5) * 3;
+			e.z = g.z + 4;
+			e.vx = e.vz = 0;
+			return;
+		}
+	}
 	if (runThrow(e, ctx, dt)) return;
 	if (!runTactics(e, ctx, dt)) e.ai.update(e, ctx, dt);
 	if (guard) ledgeGuard(e, ctx, px, pz, py);
+	// a step that would take it into the throne room is undone
+	if (L.enemyForbiddenAt && !e.flung && !e.harpooned && !e.cutscene && L.enemyForbiddenAt(e.x, e.z)) {
+		e.x = px;
+		e.z = pz;
+		e.vx = 0;
+		e.vz = 0;
+		e.strafe = -(e.strafe ?? 1);
+	}
 }
 
 // ---------------------------------------------------------------------------------------
