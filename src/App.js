@@ -314,7 +314,30 @@ function App() {
 			fade.textContent = `Level ${level} cleared`;
 			fade.style.opacity = "1";
 		});
+		// big message near the top of the screen at the start of the tower level
+		const towerBanner = document.createElement("div");
+		towerBanner.textContent = "Forget about a key! Just get to the top!";
+		towerBanner.style.cssText = "position:fixed;top:9%;left:50%;transform:translateX(-50%);width:min(92vw,1100px);opacity:0;pointer-events:none;transition:opacity 1s ease;z-index:55;color:#f4c855;font:700 clamp(26px,5.2vw,64px) Georgia,serif;text-align:center;line-height:1.15;text-shadow:0 0 18px rgba(0,0,0,.95),0 3px 0 #000,0 0 30px rgba(180,30,20,.6)";
+		document.body.appendChild(towerBanner);
+		let towerBannerTimer = 0;
+		const showTowerBanner = () => {
+			window.clearTimeout(towerBannerTimer);
+			towerBanner.style.opacity = "1";
+			towerBannerTimer = window.setTimeout(() => {
+				towerBanner.style.opacity = "0";
+			}, 6000);
+		};
+		const hideTowerBanner = () => {
+			window.clearTimeout(towerBannerTimer);
+			towerBanner.style.opacity = "0";
+		};
+		const offEnter = world.bus.on("level:enter", ({ index }) => {
+			if (index === 3) showTowerBanner();
+			else hideTowerBanner();
+		});
 		const offLoaded = world.bus.on("level:loaded", ({ index }) => {
+			if (index === 3) showTowerBanner();
+			else hideTowerBanner();
 			fade.textContent = LEVEL_INFO[index]?.title ?? `Level ${index}`;
 			window.clearTimeout(fadeTimer);
 			fadeTimer = window.setTimeout(() => {
@@ -597,8 +620,11 @@ function App() {
 			offWon();
 			offClear();
 			offLoaded();
+			offEnter();
 			window.clearTimeout(fadeTimer);
 			fade.remove();
+			window.clearTimeout(towerBannerTimer);
+			towerBanner.remove();
 			unbindRumble();
 			unbindHud?.();
 			input.releaseLock();
