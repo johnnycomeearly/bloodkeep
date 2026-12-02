@@ -1,6 +1,6 @@
 # Sound credits
 
-All voice recordings below are **CC0 (public domain)**: free to use, change and sell, no credit required. Listed here anyway so we know where they came from.
+All voice recordings below are **CC0 (public domain)**: free to use, change and sell, no credit required, EXCEPT the angel attack singing (CC-BY 3.0, credit required, see below). Listed here anyway so we know where they came from.
 
 ## Player pain grunts (`assets_src/voices/player/`)
 - "male grunt/yelling sounds" by HaelDB — https://opengameart.org/content/male-gruntyelling-sounds (CC0 / OGA-BY 3.0, used under CC0). 4 male vocalists.
@@ -16,6 +16,12 @@ All CC0, from OpenGameArt:
 - "Dog Snarl Grunt Grumble" by qubodup — https://opengameart.org/content/dog-snarl-grunt-grumble
 - "Zombie noises and moans" by ianzazz — https://opengameart.org/content/zombie-noises-and-moans
 - "Bear Growls" by antumdeluge — https://opengameart.org/node/132772
+
+## Angel voices (`assets_src/voices/enemies/angel_*.wav`, made from `assets_src/voices/angel_src/`)
+A long cathedral reverb (about 3.5 s) was added to every clip.
+- Attacks (angel_a1..a4): "Mermaid Song" by AntumDeluge, from "poots" on Freesound (https://freesound.org/s/123092/) — https://opengameart.org/content/mermaid-song — **CC-BY 3.0: credit required** (keep this line in any credits of the game).
+- Hurt cries (angel_p1..p3): "Female Hurt Grunts & Groans" by Nocturnal_Vanguard (AuraVoice) — https://opengameart.org/content/female-hurt-grunts-groans — CC0.
+- Hurt cry (angel_p4): "Female Scream 1" by Nocturnal_Vanguard (AuraVoice) — https://opengameart.org/content/female-scream-1 — CC0.
 
 ## Fight music
 - "Scary Music" by Allergic to People (album "Music To Annoy Marcy By", 2008), supplied by Johnny for the game. NOT CC0: check you have permission before sharing or selling the game. Loop made from `assets_src/music/fight_original.mp3`.

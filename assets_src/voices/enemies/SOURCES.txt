@@ -67,12 +67,6 @@ sasquatch_a4.wav <- bear__bear_01__0
 sasquatch_p1.wav <- rubber1__grunt_03__0
 sasquatch_p2.wav <- rubber1__hurt_05__0
 sasquatch_p3.wav <- rubber1__misc_09__0
-angel_a1.wav <- beast2__Spirit_Shout__0
-angel_a2.wav <- beast2__Children_Spirit_Sounds__0
-angel_a3.wav <- beast2__Children_Spirit_Sounds__2
-angel_p1.wav <- beast2__Children_Spirit_Sounds__4
-angel_p2.wav <- rubber2__human_08__0
-angel_p3.wav <- rubber2__die_04__0
 cherub_a1.wav <- rubber1__cute_01__0
 cherub_a2.wav <- rubber1__cute_03__0
 cherub_a3.wav <- rubber1__cute_05__0
@@ -103,3 +97,11 @@ crawler_a3.wav <- snarls__monster-snarl-5__3
 crawler_p1.wav <- rubber1__hurt_04__0
 crawler_p2.wav <- rubber1__misc_08__0
 crawler_p3.wav <- rubber2__misc_20__0
+angel_a1.wav <- angel_src/mermaid_song_01.flac 1.6-3.2 s + cathedral reverb (CC-BY 3.0)
+angel_a2.wav <- angel_src/mermaid_song_02.flac 1.0-2.6 s + cathedral reverb (CC-BY 3.0)
+angel_a3.wav <- angel_src/mermaid_song_02.flac 4.6-6.2 s + cathedral reverb (CC-BY 3.0)
+angel_a4.wav <- angel_src/mermaid_song_03.flac 0.0-1.6 s + cathedral reverb (CC-BY 3.0)
+angel_p1.wav <- angel_src/female_hurt_grunts_groans_1.ogg 0.30-1.20 s + cathedral reverb
+angel_p2.wav <- angel_src/female_hurt_grunts_groans_1.ogg 4.88-6.13 s + cathedral reverb
+angel_p3.wav <- angel_src/female_hurt_grunts_groans_1.ogg 9.28-10.33 s + cathedral reverb
+angel_p4.wav <- angel_src/female_scream_1.ogg 0.40-1.40 s + cathedral reverb

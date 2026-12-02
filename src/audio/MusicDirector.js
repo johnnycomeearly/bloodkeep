@@ -555,7 +555,9 @@ var MusicDirector = class {
 		const prevState = this.state;
 		this.state = classifyMusicState(mode, this.world.state, this.intensity, this.combatTail);
 		const theme = MUSIC_THEMES[this.themeId];
-		const fighting = this.state === "combat" || this.state === "frenzy";
+		// Heaven (level 4) never plays fight music: the calm heavenly music carries on through its fights
+		const noFightMusic = this.world.levelIndex === 4;
+		const fighting = (this.state === "combat" || this.state === "frenzy") && !noFightMusic;
 		const bandTempo = this.fightKind === "band" || (this.ctx && this.ctx.currentTime < this.bandUntil - 2.5);
 		const targetBpm = bandTempo && fighting ? METAL_BPM : this.state === "title" ? theme.baseBpm - 4 : this.state === "victory" || this.state === "defeat" ? theme.baseBpm - 8 : theme.baseBpm + (theme.combatBpm - theme.baseBpm) * this.intensity;
 		this.bpm += (targetBpm - this.bpm) * Math.min(1, clampedDt * 1.4);
@@ -603,7 +605,8 @@ var MusicDirector = class {
 			this.choirF1.frequency.setTargetAtTime(theme.choirFormants[0] + vowelOpen * .65, now, .4);
 			this.choirF2.frequency.setTargetAtTime(theme.choirFormants[1] + vowelOpen * 1.4, now, .4);
 		}
-		const wasFighting = prevState === "combat" || prevState === "frenzy";
+		const wasFighting = (prevState === "combat" || prevState === "frenzy") && !this._prevNoFightMusic;
+		this._prevNoFightMusic = noFightMusic;
 		if (fighting && !wasFighting && !isPaused) this._startFightMusic(now);
 		else if (!fighting && wasFighting) this._stopFightMusic(now);
 		// slow motion slows the track down a little too

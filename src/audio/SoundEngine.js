@@ -33,7 +33,8 @@ var ENEMY_VOICE_TUNING = {
 	wolf: { rate: 1, vol: .85 },
 	owl: { rate: 1.05, vol: .7 },
 	sasquatch: { rate: .9, vol: .9 },
-	angel: { rate: .95, vol: .8 },
+	// angels: sung notes (attacks) and female cries (hurt) with a long cathedral reverb built into the clips; never cut short
+	angel: { rate: 1, vol: .9, wet: .7, dur: 3.2 },
 	cherub: { rate: 1.1, vol: .72 },
 	satan: { rate: .72, vol: 1, lowpass: 2600 },
 	husk: { rate: .96, vol: .8 },
@@ -1893,12 +1894,12 @@ var SoundEngine = class {
 			x: enemy.x,
 			y: enemy.y + (big ? 2 : 1.5) + (enemy.leapY || 0),
 			z: enemy.z
-		}, .3, .95);
+		}, t.wet ?? .3, .95);
 		this._play(o, key, {
 			vol: (t.vol ?? .8) * (heavy ? 1.08 : 1),
 			// heavy swings / charges sound a bit deeper and longer; quick strikes are cut short
-			rate: (t.rate ?? 1) * (heavy ? .93 : 1),
-			dur: mood === "pain" ? .7 : heavy ? 1.1 : .75,
+			rate: (t.rate ?? 1) * (heavy && !t.dur ? .93 : 1),
+			dur: t.dur ?? (mood === "pain" ? .7 : heavy ? 1.1 : .75),
 			lowpass: t.lowpass,
 			jitter: .06
 		});
