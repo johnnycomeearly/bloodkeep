@@ -407,6 +407,41 @@ var LightRig = class {
 		// by day: a blazing warm-white sun overhead lighting everything
 		this.moon.color.setRGB(COOL_MOON[0] + (1 - COOL_MOON[0]) * day, COOL_MOON[1] + (.96 - COOL_MOON[1]) * day, 1 - .12 * day);
 		this.moon.intensity = (3.2 + day * 3.2) * this.outdoor;
+		if (REALTIME_SHADOWS) this._scheduleShadows();
+	}
+	/**
+	 * Shadow builds: redrawing shadow maps is the expensive part (a lamp's shadow = 6 drawings of the room).
+	 * - a light that is dark (moon indoors, unused pool light) keeps its old shadow and draws nothing;
+	 * - a light that has jumped to another torch redraws at once;
+	 * - otherwise each shadow light redraws every other frame, taking turns, so each frame does about half the work.
+	 * Walls never move, so a shadow that is one frame old only shows on moving enemies (30 times a second).
+	 */
+	_scheduleShadows() {
+		const f = this._shadowFrame = (this._shadowFrame || 0) + 1;
+		const job = (l, k, alwaysMoves) => {
+			const sh = l.shadow;
+			sh.autoUpdate = false;
+			const u = l.userData;
+			if (l.intensity <= .001) {
+				u.shDark = true;
+				return;
+			}
+			if (!u.shPos) {
+				u.shPos = new Vector3(1e9, 0, 0);
+				u.shTgt = new Vector3(1e9, 0, 0);
+			}
+			const tgt = l.target ? l.target.position : l.position;
+			const jumped = !alwaysMoves && (u.shPos.distanceToSquared(l.position) > 1e-4 || u.shTgt.distanceToSquared(tgt) > 1e-4);
+			if (u.shDark || jumped || (f + k) % 2 === 0) {
+				sh.needsUpdate = true;
+				u.shPos.copy(l.position);
+				u.shTgt.copy(tgt);
+			}
+			u.shDark = false;
+		};
+		for (let i = 0; i < SHADOW_POINTS; i++) job(this.points[i], i, false);
+		for (let i = 0; i < SHADOW_SPOTS; i++) job(this.spots[i], i + 1, false);
+		job(this.moon, 0, true);
 	}
 	/**
 	* What the live lights add up to at a point. Only for things that cannot take part in real lighting
@@ -12829,7 +12864,8 @@ var GameRenderer = class {
 	_extraShadowSweep(all) {
 		const solid = (o) => o.isMesh && o.material && o.material.isMeshStandardMaterial && !o.material.transparent && !o.userData.noCast && o.name !== "valley_terrain";
 		const groups = [this.pickups?.group, this.propViews?.group, this.projectiles?.group, this.harpoon?.group, this.customGroup, this.gibs?.group, this.stalactites?.group];
-		if (all) groups.push(this.heaven?.group, this.exterior?.group);
+		// (the far forest ring / mountains outside the level stay without shadows: far away and very heavy to draw)
+		if (all) groups.push(this.heaven?.group);
 		for (const g of groups) if (g) g.traverse((o) => {
 			if (solid(o)) o.castShadow = o.receiveShadow = true;
 		});
