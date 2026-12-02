@@ -23,5 +23,9 @@ A long cathedral reverb (about 3.5 s) was added to every clip.
 - Hurt cries (angel_p1..p3): "Female Hurt Grunts & Groans" by Nocturnal_Vanguard (AuraVoice) — https://opengameart.org/content/female-hurt-grunts-groans — CC0.
 - Hurt cry (angel_p4): "Female Scream 1" by Nocturnal_Vanguard (AuraVoice) — https://opengameart.org/content/female-scream-1 — CC0.
 
+## Cherub voices (`assets_src/voices/enemies/cherub_*.wav`, cut from `assets_src/voices/cherub_src/`), all CC0 from Freesound
+- Laughs (attacks): "Baby Boy Laughing" by ATCraiger (https://freesound.org/s/395491/), "Baby Laugh.wav" by FunWithSound (https://freesound.org/s/416702/), "Baby Giggles.wav" by amccoy711 (https://freesound.org/s/388407/), "Baby laughs.wav" by iccleste (https://freesound.org/s/260774/).
+- Cries (hurt): "01 baby crying hard.wav" by PickleJones (https://freesound.org/s/151085/), "Baby Cry.wav" by a deleted Freesound user (https://freesound.org/s/346663/), "babycry.mp3" by jamesmbock (https://freesound.org/s/458646/), "C1_baby_crying.mp3" by Iamgiorgio (https://freesound.org/s/371303/).
+
 ## Fight music
 - "Scary Music" by Allergic to People (album "Music To Annoy Marcy By", 2008), supplied by Johnny for the game. NOT CC0: check you have permission before sharing or selling the game. Loop made from `assets_src/music/fight_original.mp3`.

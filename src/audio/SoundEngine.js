@@ -48,7 +48,8 @@ var ENEMY_VOICE_TUNING = {
 	sasquatch: { rate: .9, vol: .9 },
 	// angels: sung notes (attacks) and female cries (hurt) with a long cathedral reverb built into the clips; never cut short
 	angel: { rate: 1, vol: .9, wet: .7, dur: 3.2 },
-	cherub: { rate: 1.1, vol: .72 },
+	// cherubs: real babies, laughing as they attack and crying when hurt (played whole, at their own pitch)
+	cherub: { rate: 1, vol: .8, dur: 1.6 },
 	satan: { rate: .72, vol: 1, lowpass: 2600 },
 	husk: { rate: .96, vol: .8 },
 	brute: { rate: .8, vol: .9 },

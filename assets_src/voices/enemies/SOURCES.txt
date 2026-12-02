@@ -67,12 +67,6 @@ sasquatch_a4.wav <- bear__bear_01__0
 sasquatch_p1.wav <- rubber1__grunt_03__0
 sasquatch_p2.wav <- rubber1__hurt_05__0
 sasquatch_p3.wav <- rubber1__misc_09__0
-cherub_a1.wav <- rubber1__cute_01__0
-cherub_a2.wav <- rubber1__cute_03__0
-cherub_a3.wav <- rubber1__cute_05__0
-cherub_p1.wav <- rubber1__cute_07__0
-cherub_p2.wav <- rubber1__cute_09__0
-cherub_p3.wav <- rubber1__cute_10__0
 satan_a1.wav <- beast1__Growl_1__0
 satan_a2.wav <- beast2__Demon_Growl__0
 satan_a3.wav <- beast1__Voice_3__0
@@ -105,3 +99,11 @@ angel_p1.wav <- angel_src/female_hurt_grunts_groans_1.ogg 0.30-1.20 s + cathedra
 angel_p2.wav <- angel_src/female_hurt_grunts_groans_1.ogg 4.88-6.13 s + cathedral reverb
 angel_p3.wav <- angel_src/female_hurt_grunts_groans_1.ogg 9.28-10.33 s + cathedral reverb
 angel_p4.wav <- angel_src/female_scream_1.ogg 0.40-1.40 s + cathedral reverb
+cherub_a1.wav <- cherub_src/laugh1.mp3 0.30-1.78 s (freesound 395491, CC0)
+cherub_a2.wav <- cherub_src/laugh2.mp3 0.00-1.20 s (freesound 416702, CC0)
+cherub_a3.wav <- cherub_src/laugh3.mp3 0.25-1.78 s (freesound 388407, CC0)
+cherub_a4.wav <- cherub_src/laugh4.mp3 2.05-3.25 s (freesound 260774, CC0)
+cherub_p1.wav <- cherub_src/cry1.mp3 0.00-1.45 s (freesound 151085, CC0)
+cherub_p2.wav <- cherub_src/cry2.mp3 2.45-3.85 s (freesound 346663, CC0)
+cherub_p3.wav <- cherub_src/cry3.mp3 6.42-7.35 s (freesound 458646, CC0)
+cherub_p4.wav <- cherub_src/cry4.mp3 0.00-1.45 s (freesound 371303, CC0)
