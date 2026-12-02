@@ -1,5 +1,13 @@
 import { ACTION_ORDER, DEFAULT_BINDINGS, PAD_KEYS, loadSettingsSync, padIndexOf, saveSettings } from "../game/settings.js";
 // src/input/InputManager.ts
+/**
+ * Only a real game controller counts. Some USB devices (certain keyboards, headsets, tablets, flight-stick drivers)
+ * show up as a "gamepad" with a couple of buttons and drifting axes; they must not switch the game to controller mode.
+ */
+function isRealPad(p) {
+	if (!p || !p.connected) return false;
+	return p.mapping === "standard" || p.buttons.length >= 10 && p.axes.length >= 4;
+}
 function deadzone(x, y) {
 	const len = Math.hypot(x, y);
 	if (len < .17) return [0, 0];
@@ -157,7 +165,7 @@ var InputManager = class {
 				this.mouseDX += e.movementX;
 				this.mouseDY += e.movementY;
 				this.lastDevice = "kbm";
-			}
+			} else if (Math.abs(e.movementX) + Math.abs(e.movementY) > 3) this.lastDevice = "kbm"; // moving the mouse = using the mouse
 		});
 		this._on(document, "pointerlockchange", () => {
 			const nowLocked = document.pointerLockElement === this.canvas;
@@ -168,6 +176,7 @@ var InputManager = class {
 		});
 		this._on(window, "gamepadconnected", (ev) => {
 			const e = ev;
+			if (!isRealPad(e.gamepad)) return;
 			this.padIndex = e.gamepad.index;
 			this.lastDevice = "pad";
 			this.onPadChange?.(true, e.gamepad.id);
@@ -241,7 +250,7 @@ var InputManager = class {
 	/** Is a controller plugged in (and seen by the browser)? */
 	hasPad() {
 		const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-		for (const p of pads) if (p && p.connected) return true;
+		for (const p of pads) if (isRealPad(p)) return true;
 		return false;
 	}
 	async enterFullscreen() {
@@ -284,8 +293,8 @@ var InputManager = class {
 	}
 	get pad() {
 		const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-		if (this.padIndex >= 0 && pads[this.padIndex]) return pads[this.padIndex];
-		for (const p of pads) if (p && p.connected) {
+		if (this.padIndex >= 0 && isRealPad(pads[this.padIndex])) return pads[this.padIndex];
+		for (const p of pads) if (isRealPad(p)) {
 			this.padIndex = p.index;
 			return p;
 		}
@@ -304,6 +313,8 @@ var InputManager = class {
 		let fly = this._isCodeHeld(b.fly);
 		let fire = this._isCodeHeld(b.fire);
 		const pad = this.pad;
+		// no controller plugged in: always keyboard + mouse
+		if (!pad) this.lastDevice = "kbm";
 		if (pad && !this.capturingBinding) {
 			const btn = (idx) => !!(pad.buttons[idx] && (pad.buttons[idx].pressed || pad.buttons[idx].value > .3));
 			const [lx, ly] = deadzone(pad.axes[0] || 0, pad.axes[1] || 0);
