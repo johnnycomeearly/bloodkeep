@@ -1574,11 +1574,12 @@ function getTextures() {
 		eye_orange: toTexture(makeSolidCanvas(255, 150, 30)),
 		eye_crimson: toTexture(makeSolidCanvas(255, 50, 38)),
 		eye_violet: toTexture(makeSolidCanvas(220, 95, 255)),
+		// all plain iron (drawbridge straps/chains, gates, cages, props, weapons): no white specks
 		iron: toTexture(makeMetalCanvas(71, [
 			70,
 			70,
 			78
-		])),
+		], true)),
 		wood: toTexture(makeWoodCanvas(72, { base: [
 			86,
 			58,
