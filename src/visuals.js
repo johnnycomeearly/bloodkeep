@@ -8875,21 +8875,101 @@ function buildLevelMesh(level, field) {
 		[0, -1]
 	];
 	const forest = prepareForestEdges(level);
-	// cap the solid stone between indoor rooms at the height of the tallest indoor room beside it (roof, see ROOF below)
-	for (let cz = 0; cz < level.size; cz++) for (let cx = 0; cx < level.size; cx++) {
-		if (!level.isSolid(cx, cz)) continue;
-		let top = -1e9, th = null, skip = false;
-		for (let a = -1; a <= 1 && !skip; a++) for (let b = -1; b <= 1; b++) {
-			const nx = cx + a, nz = cz + b;
-			if (!level.inBounds(nx, nz) || level.isSolid(nx, nz)) continue;
-			const j = level.idx(nx, nz);
-			if (level.outdoor[j] === 1 || level.theme[j] === "forest") { skip = true; break; }
-			const t = level.wallTopAt(nx, nz);
-			if (t > top) { top = t; th = level.theme[j]; }
+	// SOLID MASS (Johnny: rooms seen from the air had missing walls, roofs and floors sticking out; yard pillars were
+	// hollow on top). The grid's solid cells are drawn as real blocks: every solid cell beside an open cell gets a
+	// stone top at the height of the tallest wall next to it (thin solid gaps between rooms are filled in too), and
+	// a side face wherever the block stands higher than what is next to it (a lower roof, a yard wall top, a
+	// shorter block) or runs down to open air. Forest edges, cloud regions and the round towers have their own scenery.
+	{
+		const N = level.size;
+		const H = new Float32Array(N * N).fill(NaN);
+		const base = new Float32Array(N * N).fill(NaN);
+		const keyOf = new Array(N * N);
+		const skip = new Uint8Array(N * N);
+		level._bridgeIds ||= new Set(level.regions.filter((r) => r.bridge).map((r) => r.id));
+		const towerOpen = (j, x, z) => {
+			if (!level.towers || !level.towers.length) return false;
+			const id = level.regionOf[j];
+			if ((level._towerCellIds && level._towerCellIds.has(id)) || level._bridgeIds.has(id)) return true;
+			return level.towers.some((T) => Math.hypot(x - T.cx, z - T.cz) < T.ROUT + 3);
+		};
+		// the Moon Throne room has its own outside (buildTowerExitHouse: stone walls + wooden roof)
+		const ownScenery = (j, x, z) => level.theme[j] === "forest" || cloudyIds.has(level.regionOf[j]) || level.regionOf[j] === "L3:exit_room" || towerOpen(j, x, z);
+		for (let cz = 0; cz < N; cz++) for (let cx = 0; cx < N; cx++) {
+			const i = level.idx(cx, cz);
+			if (!level.isSolid(cx, cz)) continue;
+			if (towerOpen(i, (cx + .5) * cs, (cz + .5) * cs)) { skip[i] = 1; continue; }
+			let top = -1e9, lo = 1e9, th = null;
+			for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+				const nx = cx + a, nz = cz + b;
+				if (!level.inBounds(nx, nz) || level.isSolid(nx, nz)) continue;
+				const j = level.idx(nx, nz);
+				if (ownScenery(j, (nx + .5) * cs, (nz + .5) * cs)) { skip[i] = 1; break; }
+				const t = level.wallTopAt(nx, nz);
+				if (t > top) { top = t; th = level.theme[j]; }
+				lo = Math.min(lo, level.floorY[j]);
+			}
+			if (skip[i] || th === null) continue;
+			H[i] = top;
+			base[i] = lo;
+			keyOf[i] = "wall_" + th;
 		}
-		const wx = cx * cs, wz = cz * cs;
-		if (skip || th === null || level.inTowerArea(wx + cs / 2, wz + cs / 2)) continue;
-		emitQuad("wall_" + th, wx, top + .03, wz, 0, 0, cs, cs, 0, 0, 1, 1, [0, 1, 0], wx + cs / 2, wz + cs / 2, uvFlat);
+		// fill thin solid gaps (up to ~4 cells) between rooms so no shaft is left open between two roofs
+		for (let pass = 0; pass < 2; pass++) {
+			const add = [];
+			for (let cz = 0; cz < N; cz++) for (let cx = 0; cx < N; cx++) {
+				const i = level.idx(cx, cz);
+				if (!level.isSolid(cx, cz) || skip[i] || !Number.isNaN(H[i])) continue;
+				let n = 0, top = -1e9, lo = 1e9, key = null;
+				for (const [a, b] of dirs) {
+					const nx = cx + a, nz = cz + b;
+					if (!level.inBounds(nx, nz)) continue;
+					const j = level.idx(nx, nz);
+					if (Number.isNaN(H[j])) continue;
+					n++;
+					if (H[j] > top) { top = H[j]; key = keyOf[j]; }
+					lo = Math.min(lo, base[j]);
+				}
+				if (n >= 2) add.push([i, top, lo, key]);
+			}
+			for (const [i, top, lo, key] of add) { H[i] = top; base[i] = lo; keyOf[i] = key; }
+		}
+		const uvWallOf = (nx, nz) => (x, y, z) => [(x * Math.abs(nz) + z * Math.abs(nx)) / uvScale, y / uvScale];
+		// a vertical face on the side of solid cell (cx, cz) that looks out in direction (dx, dz), from y0 up to y1
+		const sideFace = (key, cx, cz, dx, dz, y0, y1) => {
+			const h = y1 - y0;
+			if (h < .05) return;
+			const ox = cx + dx, oz = cz + dz, wx = ox * cs, wz = oz * cs;
+			const nx = dx, nz = dz;
+			const ex = -dx > 0 ? wx + cs : wx, ez = -dz > 0 ? wz + cs : wz;
+			const tx = nz, tz = -nx;
+			let sx, sz, ux, uz;
+			if (dx !== 0) { sx = ex; sz = tz > 0 ? wz : wz + cs; ux = 0; uz = tz * cs; }
+			else { sz = ez; sx = tx > 0 ? wx : wx + cs; ux = tx * cs; uz = 0; }
+			const segY = Math.max(1, Math.ceil(h / 4));
+			emitQuad(key, sx, y0, sz, ux, 0, uz, 0, h / segY, 0, 1, segY, [nx, 0, nz], wx + cs / 2, wz + cs / 2, uvWallOf(nx, nz));
+		};
+		for (let cz = 0; cz < N; cz++) for (let cx = 0; cx < N; cx++) {
+			const i = level.idx(cx, cz);
+			if (Number.isNaN(H[i])) continue;
+			const top = H[i], key = keyOf[i], wx = cx * cs, wz = cz * cs;
+			emitQuad(key, wx, top + .03, wz, 0, 0, cs, cs, 0, 0, 1, 1, [0, 1, 0], wx + cs / 2, wz + cs / 2, uvFlat);
+			for (const [dx, dz] of dirs) {
+				const nx = cx + dx, nz = cz + dz;
+				if (!level.inBounds(nx, nz)) { sideFace(key, cx, cz, dx, dz, base[i] - 4, top + .03); continue; }
+				const j = level.idx(nx, nz);
+				if (level.isSolid(nx, nz)) {
+					if (skip[j]) continue;
+					// a lower block next door: face down to its top; nothing there: face down to the ground
+					if (!Number.isNaN(H[j])) sideFace(key, cx, cz, dx, dz, H[j] + .03, top + .03);
+					else sideFace(key, cx, cz, dx, dz, base[i] - 4, top + .03);
+				} else if (!ownScenery(j, (nx + .5) * cs, (nz + .5) * cs)) {
+					// an open cell whose own wall stops lower: close the step above it
+					const wt = level.wallTopAt(nx, nz);
+					sideFace(key, cx, cz, dx, dz, wt, top + .03);
+				}
+			}
+		}
 	}
 	for (let cz = 0; cz < level.size; cz++) for (let cx = 0; cx < level.size; cx++) {
 		if (level.isSolid(cx, cz)) continue;
@@ -9266,7 +9346,7 @@ function buildLevelMesh(level, field) {
 		], midX, midZ, uvFlat);
 		// ROOF (Johnny's "graphic cutoff"): the top side of an indoor ceiling, so a room seen from above (title camera,
 		// tower tops, outdoor courtyards) is a solid stone roof instead of an open box with its top sliced off
-		if (!isOut && theme !== "forest" && !level.inTowerArea(midX, midZ)) emitQuad("wall_" + theme, wx, wallTop + .03, wz, 0, 0, cs, cs, 0, 0, 1, 1, [0, 1, 0], midX, midZ, uvFlat);
+		if (!isOut && theme !== "forest" && !(level._towerCellIds && level._towerCellIds.has(level.regionOf[i])) && !(level.regionOf[i] || "").endsWith("exit_room") && !(level.towers && level.towers.length && level.towers.some((T) => Math.hypot(midX - T.cx, midZ - T.cz) < T.ROUT + 1))) emitQuad("wall_" + theme, wx, wallTop + .03, wz, 0, 0, cs, cs, 0, 0, 1, 1, [0, 1, 0], midX, midZ, uvFlat);
 		// level 3: the round tower wall replaces grid walls inside the wall ring
 		// (sky-bridges too: their parapets are drawn as one clean piece by buildBridgeMesh)
 		level._bridgeIds ||= new Set(level.regions.filter((r) => r.bridge).map((r) => r.id));
@@ -10163,6 +10243,20 @@ function buildTowerMesh(level, T) {
 		group.add(mesh);
 	};
 	mk(stone, createRetroMaterial({ map: atlas.wall_stone, side: 2 }));
+	// ROOF (Johnny: every room with a ceiling needs a visible roof): a steep pointed roof over the top of the wall,
+	// overhanging it a little, plus a flat stone cap over the ceiling so nothing shows through from any angle
+	{
+		const roofH = T.ROUT * .75;
+		const roofMat = createRetroMaterial({ map: atlas.wall_wood, tint: [.62, .5, .46], side: 2 });
+		const roof = new Mesh(new ConeGeometry(T.ROUT + .9, roofH, 32, 3, true), roofMat);
+		roof.position.set(T.cx, T.ceil + roofH / 2 - .05, T.cz);
+		group.add(roof);
+		const capMat = createRetroMaterial({ map: atlas.wall_stone });
+		const cap = new Mesh(new CircleGeometry(T.ROUT, 32), capMat);
+		cap.rotation.x = -Math.PI / 2;
+		cap.position.set(T.cx, T.ceil + .02, T.cz);
+		group.add(cap);
+	}
 	// iron bars across each window, and a pale shaft of moonlight falling in through it
 	const ironMat = createRetroMaterial({ map: atlas.iron });
 	const barGeo = new BoxGeometry(.09, 1, .09);
