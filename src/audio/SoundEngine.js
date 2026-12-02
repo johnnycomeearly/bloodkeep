@@ -5,6 +5,19 @@ import { SFX_URLS, decodeSfxAsset } from "./sfxAssets.js";
 import { VOICE_URLS } from "./voiceAssets.js";
 // src/audio/SoundEngine.ts
 var MAX_ACTIVE_VOICES = 28;
+// player footsteps per surface (Level.footSurface): the step sample's pitch/brightness plus extra noise layers
+var FOOTSTEP_SURFACES = {
+	// castle / tower stone blocks: deep thud + a short gritty scuff
+	stone: { rate: .72, vol: .5, lowpass: 2000, wet: .12, layers: [{ dur: .05, ftype: "bandpass", f0: 1700, q: 1.4, vol: .05 }] },
+	// wooden walkways, ramps, the drawbridge, logs: hollow boomy knock
+	wood: { rate: .66, vol: .5, lowpass: 1500, wet: .1, knock: 125, layers: [{ dur: .07, ftype: "bandpass", f0: 480, q: 2.2, vol: .13 }] },
+	// forest floor: soft muffled step + dry leaf crunch and a twig tick
+	forest: { rate: .78, vol: .36, lowpass: 1100, wet: .04, layers: [{ dur: .13, ftype: "highpass", f0: 2600, q: .7, vol: .1, attack: .01 }, { dur: .025, ftype: "bandpass", f0: 3400, q: 3, vol: .06, delay: .05 }] },
+	// clouds: a very soft, airy puff
+	cloud: { rate: .6, vol: .2, lowpass: 450, wet: .2, layers: [{ dur: .22, ftype: "lowpass", f0: 700, q: .5, vol: .09, attack: .04 }] },
+	// hell: crunching ash and loose volcanic rock
+	hell: { rate: .64, vol: .48, lowpass: 1700, wet: .14, layers: [{ dur: .11, ftype: "bandpass", f0: 1300, q: .9, vol: .13 }, { dur: .04, ftype: "bandpass", f0: 2600, q: 2, vol: .06, delay: .04 }] }
+};
 // injury and attack sounds (player and enemies): heard over the fight music
 var COMBAT_SFX_EVENTS = new Set([
 	"player:hurt", "player:die", "weapon:fire", "sword:swing", "sword:hit", "sword:block", "harpoon:fire", "harpoon:hook", "harpoon:fling",
@@ -1070,22 +1083,43 @@ var SoundEngine = class {
 		});
 		on("player:step", () => {
 			if (!this._ok("step", .16)) return;
-			const o = this._out(null, .08, .16);
+			const pl = this.world.player, lvl = this.world.level;
+			const surface = lvl && lvl.footSurface ? lvl.footSurface(pl.x, pl.z, pl.y) : "stone";
+			const S = FOOTSTEP_SURFACES[surface] || FOOTSTEP_SURFACES.stone;
+			const o = this._out(null, S.wet, .16);
 			const stepKeys = [
 				"step1",
 				"step2",
 				"step3"
 			];
 			const key = stepKeys[this.stepIdx++ % stepKeys.length];
+			// the boot itself: a deep thud (lower pitch than before), coloured by the surface
 			if (!this._play(o, key, {
-				vol: .42,
-				rate: .94,
-				jitter: .1,
-				lowpass: 2600
+				vol: S.vol,
+				rate: S.rate,
+				jitter: .08,
+				lowpass: S.lowpass
 			})) this._noise(o, {
 				dur: .08,
-				f0: 360 + Math.random() * 140,
+				f0: 260 + Math.random() * 100,
 				vol: .14
+			});
+			// what the surface adds: hollow knock, leaf crunch, soft puff, gravel crunch, stone scuff
+			for (const n of S.layers) this._noise(o, {
+				dur: n.dur * (.85 + Math.random() * .3),
+				ftype: n.ftype,
+				f0: n.f0 * (.9 + Math.random() * .2),
+				q: n.q,
+				vol: n.vol,
+				attack: n.attack,
+				delay: n.delay || 0
+			});
+			if (S.knock) this._tone(o, {
+				type: "sine",
+				f0: S.knock * (.92 + Math.random() * .16),
+				f1: S.knock * .6,
+				dur: .09,
+				vol: .1
 			});
 		});
 		on("player:pitfall", () => {
