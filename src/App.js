@@ -11,6 +11,7 @@ import { Level } from "./game/rng.js";
 import { LEVEL_INFO } from "./game/constants.js";
 import { Hud } from "./components/Hud.js";
 import { GameScreens } from "./components/GameScreens.js";
+import { LoadingScreen, nextFrame } from "./components/LoadingScreen.js";
 // src/App.tsx
 /**
 * @license
@@ -53,6 +54,25 @@ function App() {
 	const engineRef = (0, import_react.useRef)(null);
 	const endTimerRef = (0, import_react.useRef)(null);
 	const autoFsDoneRef = (0, import_react.useRef)(false);
+	// loading screen (bar) shown at launch and whenever a new run builds a fresh world
+	const loaderRef = (0, import_react.useRef)(null);
+	if (!loaderRef.current) loaderRef.current = new LoadingScreen();
+	/**
+	 * Build a brand-new world behind the loading screen, then get every shader and texture of it ready
+	 * on the graphics card BEFORE play starts (no stutter the first time something new comes into view).
+	 */
+	const loadWorld = (0, import_react.useCallback)(async (eng, build) => {
+		const loader = loaderRef.current;
+		loader.show(0);
+		await nextFrame();
+		loader.set(.08);
+		await nextFrame();
+		build();
+		loader.set(.45);
+		await nextFrame();
+		await eng.renderer.prewarm((p) => loader.set(.45 + .53 * p));
+		loader.hide();
+	}, []);
 	const applyMode = (0, import_react.useCallback)((next) => {
 		modeRef.current = next;
 		document.body.dataset.state = datasetStateFor(next);
@@ -70,7 +90,7 @@ function App() {
 	}, []);
 	const beginGame = (0, import_react.useCallback)((lvl) => {
 		const eng = engineRef.current;
-		if (!eng) return;
+		if (!eng || modeRef.current === "loading") return;
 		if (endTimerRef.current !== null) {
 			window.clearTimeout(endTimerRef.current);
 			endTimerRef.current = null;
@@ -78,17 +98,25 @@ function App() {
 		setShowEndModal(false);
 		eng.audio.resume();
 		eng.input.clearInputs();
-		// every new game or retry builds brand-new levels and enemies
-		if (typeof lvl === "number") eng.world.newRun(lvl);
-		else if (eng.world.state === "won") eng.world.newRun(1);
-		else eng.world.newRun(eng.world.levelIndex);
-		hudRef.current?.reset(eng.world);
-		applyMode("playing");
+		// fullscreen + mouse capture are asked for right away, while the click/press still counts as one
 		if (!autoFsDoneRef.current && !eng.input.isFullscreen) eng.input.enterFullscreen().then((entered) => {
 			if (entered) autoFsDoneRef.current = true;
 		});
 		if (eng.input.lastDevice !== "pad") eng.input.requestLock();
-	}, [applyMode]);
+		applyMode("loading");
+		// every new game or retry builds brand-new levels and enemies (behind the loading screen)
+		loadWorld(eng, () => {
+			if (typeof lvl === "number") eng.world.newRun(lvl);
+			else if (eng.world.state === "won") eng.world.newRun(1);
+			else eng.world.newRun(eng.world.levelIndex);
+			hudRef.current?.reset(eng.world);
+		}).then(() => {
+			if (engineRef.current !== eng) return;
+			eng.input.clearInputs();
+			applyMode("playing");
+			if (eng.input.lastDevice !== "pad" && !eng.input.locked) eng.input.requestLock();
+		});
+	}, [applyMode, loadWorld]);
 	const pauseGame = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
 		if (!eng || modeRef.current !== "playing") return;
@@ -111,7 +139,7 @@ function App() {
 	}, [applyMode]);
 	const returnToTitle = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
-		if (!eng) return;
+		if (!eng || modeRef.current === "loading") return;
 		if (endTimerRef.current !== null) {
 			window.clearTimeout(endTimerRef.current);
 			endTimerRef.current = null;
@@ -119,10 +147,16 @@ function App() {
 		setShowEndModal(false);
 		eng.input.clearInputs();
 		eng.input.releaseLock();
-		eng.world.newRun(1);
-		hudRef.current?.reset(eng.world);
-		applyMode("title");
-	}, [applyMode]);
+		applyMode("loading");
+		loadWorld(eng, () => {
+			eng.world.newRun(1);
+			hudRef.current?.reset(eng.world);
+		}).then(() => {
+			if (engineRef.current !== eng) return;
+			eng.input.clearInputs();
+			applyMode("title");
+		});
+	}, [applyMode, loadWorld]);
 	const handleToggleMute = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
 		if (!eng) return;
@@ -235,9 +269,18 @@ function App() {
 		eng.audio.uiSelect();
 	}, []);
 	(0, import_react.useEffect)(() => {
+		let cancelled = false;
+		let cleanup = null;
+		// started in steps so the loading bar can move between them
+		(async () => {
 		const canvas = canvasRef.current;
 		const wrap = canvasWrapRef.current;
 		if (!canvas || !wrap) return;
+		const loader = loaderRef.current;
+		modeRef.current = "loading";
+		document.body.dataset.state = "loading";
+		await nextFrame();
+		if (cancelled) return;
 		const params = new URLSearchParams(window.location.search);
 		const seedParam = Number(params.get("seed"));
 		// a ?seed=123 in the address keeps the same layout every run (for testing); otherwise every run is random
@@ -249,7 +292,16 @@ function App() {
 		const world = new GameWorld(seed);
 		world.fixedSeed = fixedSeed;
 		world.godMode = !!initialSettings.godMode;
+		loader.set(.42);
+		await nextFrame();
+		if (cancelled) return;
 		const renderer = createVisuals(canvas, world, { renderHeight });
+		loader.set(.6);
+		await nextFrame();
+		if (cancelled) {
+			renderer.dispose();
+			return;
+		}
 		const applyRes = (id) => {
 			const o = RES_OPTIONS.find((r) => r.id === id) || RES_OPTIONS[0];
 			renderer.setRenderRes(o.id, o.h);
@@ -346,8 +398,7 @@ function App() {
 		});
 		world.start();
 		hudRef.current?.reset(world);
-		if (autostart) applyMode("playing");
-		else applyMode("title");
+		const firstMode = autostart ? "playing" : "title";
 		input.onLockChange = (locked) => {
 			if (!locked && input.everLocked && modeRef.current === "playing" && world.state === "playing" && input.lastDevice !== "pad") pauseGame();
 		};
@@ -510,6 +561,12 @@ function App() {
 				if (polled.edges.map && modeRef.current === "playing") hudRef.current?.toggleBigMap();
 			}
 			const curMode = modeRef.current;
+			if (curMode === "loading") {
+				// a new world is being built and its shaders made ready: draw nothing meanwhile
+				audio.update(rawDt, "paused");
+				scheduleNext();
+				return;
+			}
 			if (curMode === "title") {
 				if (polled.edges.back) screensRef.current?.back();
 				else {
@@ -602,8 +659,14 @@ function App() {
 			renderer.render(rawDt, elapsed, polled.lookYaw, polled.lookPitch, false);
 			scheduleNext();
 		};
+		// get every shader + texture of the first world ready before showing anything
+		await renderer.prewarm((p) => loader.set(.62 + .36 * p));
+		renderer.render(0, elapsed, 0, 0, firstMode === "title");
+		loader.hide();
+		applyMode(firstMode);
+		lastTime = performance.now();
 		scheduleNext();
-		return () => {
+		cleanup = () => {
 			disposed = true;
 			if (rafId) window.cancelAnimationFrame(rafId);
 			if (timerId) window.clearTimeout(timerId);
@@ -635,6 +698,12 @@ function App() {
 			window.removeEventListener("keydown", onPs1Key);
 			delete window.__bloodkeep;
 			engineRef.current = null;
+		};
+		if (cancelled) cleanup();
+		})();
+		return () => {
+			cancelled = true;
+			if (cleanup) cleanup();
 		};
 	}, [
 		applyMode,

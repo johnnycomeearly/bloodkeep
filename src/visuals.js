@@ -6584,6 +6584,7 @@ var DecalView = class {
 		fpMesh.receiveShadow = true;
 		fpMesh.castShadow = false;
 		fpMesh.frustumCulled = false;
+		fpMesh.setColorAt(0, new Color(1, 1, 1)); // colour slots exist from the start: the first footprint doesn't rebuild the shader
 		this.group.add(fpMesh);
 		this.footprints = {
 			mesh: fpMesh,
@@ -6618,6 +6619,8 @@ var DecalView = class {
 		mesh.receiveShadow = true;
 		mesh.castShadow = false;
 		mesh.frustumCulled = false;
+		// colour slots exist from the start, so the first splat/bullet hole doesn't rebuild the shader mid-fight
+		mesh.setColorAt(0, new Color(1, 1, 1));
 		this.group.add(mesh);
 		return {
 			mesh,
@@ -12652,6 +12655,134 @@ var GameRenderer = class {
 	setShadowsEnabled(enabled, persist = true) {
 		this.shadowsEnabled = REALTIME_SHADOWS;
 		this.renderer.shadowMap.enabled = REALTIME_SHADOWS;
+	}
+	/**
+	 * LOADING SCREEN: make every shader program and texture the current world needs ready on the graphics card,
+	 * so nothing has to be built the first time it comes into view (that build is the "stutter").
+	 * Shaders are compiled in batches with compileAsync (the browser compiles them in the background where it can,
+	 * so the loading bar keeps moving); `onProgress(0..1)` moves the bar.
+	 */
+	async prewarm(onProgress = () => {}) {
+		const r = this.renderer;
+		const cam = this.camera;
+		if (SHADOW_EXTRA) this._extraShadowSweep(true);
+		// things that only appear during play (gore, gibs, thrown props, fireballs...): a hidden sample of each
+		const kit = this._warmKit();
+		if (kit) this.scene.add(kit);
+		const leaves = [];
+		this.scene.traverse((o) => {
+			if (o.material && (o.isMesh || o.isPoints || o.isLine || o.isSprite)) leaves.push(o);
+		});
+		const BATCHES = 14;
+		const per = Math.max(1, Math.ceil(leaves.length / BATCHES));
+		const steps = Math.ceil(leaves.length / per) + 3;
+		let done = 0;
+		const tick = () => onProgress(Math.min(1, ++done / steps));
+		const yieldFrame = () => new Promise((res) => setTimeout(res, 0));
+		r.setRenderTarget(null);
+		for (let i = 0; i < leaves.length; i += per) {
+			const batch = leaves.slice(i, i + per);
+			// a stand-in "scene" holding just this batch (lights come from the real scene)
+			const holder = {
+				traverse(cb) {
+					for (const o of batch) cb(o);
+				},
+				traverseVisible() {}
+			};
+			try {
+				await r.compileAsync(holder, cam, this.scene);
+			} catch (err) {
+				console.warn("[bloodkeep] shader warm-up batch failed:", err);
+			}
+			tick();
+			await yieldFrame();
+		}
+		// first-person weapons are drawn as their own little scene
+		try {
+			await r.compileAsync(this.viewmodel.scene, this.viewmodel.camera);
+		} catch (err) {}
+		tick();
+		// upload every texture now (otherwise each one is sent to the graphics card the first time it is seen)
+		const seen = /* @__PURE__ */ new Set();
+		const addTex = (t) => {
+			if (t && t.isTexture && !t.isRenderTargetTexture && !seen.has(t)) seen.add(t);
+		};
+		const scanMat = (m) => {
+			for (const k in m) addTex(m[k]);
+			if (m.uniforms) for (const k in m.uniforms) addTex(m.uniforms[k]?.value);
+			if (m.retroUniforms) for (const k in m.retroUniforms) addTex(m.retroUniforms[k]?.value);
+		};
+		const scanObj = (o) => {
+			if (!o.material) return;
+			if (Array.isArray(o.material)) o.material.forEach(scanMat);
+			else scanMat(o.material);
+		};
+		this.scene.traverse(scanObj);
+		this.viewmodel.scene.traverse(scanObj);
+		if (!GREYBOX_MODE) for (const k in getTextures()) addTex(getTextures()[k]);
+		let n = 0;
+		for (const t of seen) {
+			if (t.image || t.isDataTexture) r.initTexture(t);
+			if (++n % 24 === 0) await yieldFrame();
+		}
+		tick();
+		// one real frame through the whole chain (shadow maps, weapon, screen tint, glow) builds the last few
+		if (!this._fadeQuad) {
+			this._fadeScene = new Scene();
+			this._fadeCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+			this._fadeQuad = new Mesh(new PlaneGeometry(2, 2), new MeshBasicMaterial({ color: 0, transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false }));
+			this._fadeScene.add(this._fadeQuad);
+		}
+		try {
+			r.compile(this._fadeScene, this._fadeCam);
+			r.clear();
+			r.render(this.scene, cam);
+			r.clearDepth();
+			r.render(this.viewmodel.scene, this.viewmodel.camera);
+			if (!GREYBOX_MODE) (this.bloom ||= new BloomPost(r)).render();
+		} catch (err) {
+			console.warn("[bloodkeep] warm-up frame failed:", err);
+		}
+		this._clearWarmKit(kit);
+		tick();
+		onProgress(1);
+	}
+	/** Hidden samples of everything that is only created during play, so their shaders get built while loading. */
+	_warmKit() {
+		if (GREYBOX_MODE) return null;
+		const kit = new Group();
+		kit.name = "warm_kit";
+		kit.visible = false;
+		const tryAdd = (fn) => {
+			try {
+				const o = fn();
+				if (o) kit.add(o);
+			} catch (err) {}
+		};
+		// gore pieces (stumps, wounds, opened chest, gib chunks)
+		for (const name of ["stump", "wound", "ribcage", "chunk0", "chunk1", "chunk2", "chunk3"]) tryAdd(() => buildGoreModel(name));
+		// every kind of projectile and shockwave, parked far below the world and removed again after warm-up
+		const far = -900;
+		this._warmIds = [];
+		for (const kind of ["arrow", "bolt", "fireorb", "gob", "crate", "barrel"]) try {
+			const id = `warm_${kind}`;
+			this.projectiles.add({ id, kind, x: 0, y: far, z: 0, vx: 0, vy: 0, vz: 1 });
+			this._warmIds.push(["p", id]);
+		} catch (err) {}
+		for (const color of ["crimson", "green", "amber"]) try {
+			const id = `warm_sw_${color}`;
+			this.shockwaves.add({ id, color, x: 0, y: far, z: 0, radius: .1, maxRadius: 3 });
+			this._warmIds.push(["s", id]);
+		} catch (err) {}
+		return kit;
+	}
+	_clearWarmKit(kit) {
+		if (kit) this.scene.remove(kit);
+		for (const [k, id] of this._warmIds || []) try {
+			if (k === "p") this.projectiles.remove(id);
+			else this.shockwaves.remove(id);
+		} catch (err) {}
+		this._warmIds = [];
 	}
 	/** Shadow build only: which level pieces block light (cast) and which show shadows on them (receive). */
 	_applyShadowFlags() {
