@@ -1,5 +1,5 @@
 import { ShaderChunk, Shape, ExtrudeGeometry, InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
-import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS } from "./config.js";
+import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS, REALTIME_SHADOWS } from "./config.js";
 // FAR FADE (Johnny: "graphic and lighting cutoff"): fog is off, so from high up (title camera, tower tops) you could
 // see the floors of the whole joined world run out to a hard edge against the sky. Things beyond FAR_FADE_START
 // now melt smoothly into the night air (the scene fog colour); nearby rooms are untouched. The far mountains opt out.
@@ -220,6 +220,18 @@ var VertexLitMaterial = class extends MeshStandardMaterial {
 var POINT_POOL = 16;
 var SPOT_POOL = 10;
 var TORCH_RANGE = 36;
+// REAL-TIME SHADOWS (test build only): the nearest braziers/lanterns (first SHADOW_POINTS point lights),
+// the nearest wall torches/moon windows/grates (first SHADOW_SPOTS spot lights) and the outdoor moon cast shadows.
+var SHADOW_POINTS = 2;
+var SHADOW_SPOTS = 3;
+function setupShadow(l, size, far) {
+	l.castShadow = true;
+	l.shadow.mapSize.set(size, size);
+	l.shadow.camera.near = .15;
+	l.shadow.camera.far = far; // used while the light has no cut-off distance (distance 0)
+	l.shadow.bias = -.0025;
+	l.shadow.normalBias = .045;
+}
 var LightRig = class {
 	constructor() {
 		this.group = new Group();
@@ -246,6 +258,13 @@ var LightRig = class {
 		this.moon = new SpotLight(new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]), 0, 90, .9, .7, 0);
 		this.moon.target = new Object3D();
 		this.group.add(this.lantern, this.moon, this.moon.target);
+		if (REALTIME_SHADOWS) {
+			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 256, 40);
+			for (let i = 0; i < SHADOW_SPOTS; i++) setupShadow(this.spots[i], 512, 45);
+			setupShadow(this.moon, 1024, 120);
+			this.moon.shadow.bias = -.0015;
+			this.moon.shadow.normalBias = .08;
+		}
 		this.flashes = [];
 		this.outdoor = 0;
 		this.active = [];
@@ -303,20 +322,13 @@ var LightRig = class {
 		braz.sort((a, b) => a.d - b.d);
 		wall.sort((a, b) => a.d - b.d);
 		let pi = 0;
-		for (let k = 0; k < dynCount; k++) {
-			const s = dyn[k], l = this.points[pi++];
-			l.position.set(s.x, s.y, s.z);
-			l.color.setRGB(s.r, s.g, s.b);
-			l.intensity = s.i;
-			l.distance = s.range;
-			this.active.push(s);
-		}
 		// fade the farthest assigned torch out as it nears the edge of the pool, so lights never pop
 		const fadeAt = (list, n, k) => {
 			const cut = list[n] ? list[n].d : 1e9;
 			return Math.max(0, Math.min(1, (cut - list[k].d) / 4));
 		};
-		const nb = Math.min(braz.length, POINT_POOL - pi);
+		// braziers/lanterns get the first point lights (the ones that cast shadows in the shadow build)
+		const nb = Math.min(braz.length, POINT_POOL - dynCount);
 		for (let k = 0; k < nb; k++) {
 			const { t } = braz[k], l = this.points[pi++];
 			const fl = torchFlicker(time, t.x * .37 + t.z * .71);
@@ -329,6 +341,14 @@ var LightRig = class {
 			l.distance = 0; // no cut-off: light fades out naturally with distance
 			l.decay = 2;
 			this.active.push({ x: t.x, y: ly, z: t.z, r: tc[0], g: tc[1], b: tc[2], i: it, range: TORCH_RANGE });
+		}
+		for (let k = 0; k < dynCount; k++) {
+			const s = dyn[k], l = this.points[pi++];
+			l.position.set(s.x, s.y, s.z);
+			l.color.setRGB(s.r, s.g, s.b);
+			l.intensity = s.i;
+			l.distance = s.range;
+			this.active.push(s);
 		}
 		for (; pi < POINT_POOL; pi++) this.points[pi].intensity = 0;
 		const ns = Math.min(wall.length, SPOT_POOL);
@@ -10477,10 +10497,11 @@ var PropsView = class {
 			o.updateMatrix();
 			const geo = o.geometry.clone();
 			geo.applyMatrix4(o.matrix);
-			const key = `${o.material.uuid}|${Math.floor(o.position.x / CHUNK)}|${Math.floor(o.position.z / CHUNK)}`;
+			const key = `${o.material.uuid}|${o.castShadow ? 1 : 0}|${Math.floor(o.position.x / CHUNK)}|${Math.floor(o.position.z / CHUNK)}`;
 			let b = buckets.get(key);
 			if (!b) buckets.set(key, b = {
 				material: o.material,
+				cast: o.castShadow,
 				geos: []
 			});
 			b.geos.push(geo);
@@ -10493,7 +10514,10 @@ var PropsView = class {
 			for (const g of b.geos) g.dispose();
 			if (!merged) continue;
 			merged.computeBoundingSphere();
-			this.group.add(new Mesh(merged, b.material));
+			const mm = new Mesh(merged, b.material);
+			mm.castShadow = b.cast;
+			mm.receiveShadow = true;
+			this.group.add(mm);
 		}
 	}
 	mat(texKey, samplePos, opts = {}) {
@@ -12580,8 +12604,8 @@ var GameRenderer = class {
 		this.renderer.toneMapping = GREYBOX_MODE ? 0 : 4;
 		this.brightness = 1;
 		this.renderer.toneMappingExposure = 1.45 * BASE_BRIGHTNESS;
-		this.renderer.shadowMap.enabled = false;
-		this.renderer.shadowMap.type = this.isSoftwareGl ? 1 : 2;
+		this.renderer.shadowMap.enabled = REALTIME_SHADOWS;
+		this.renderer.shadowMap.type = 1; // PCF: slightly soft edges, cheap enough at the low PS1 resolution
 		this.renderer.autoClear = false;
 		this.renderer.setClearColor(GREYBOX_MODE ? GREY_SKY_COLOR : 394243, 1);
 		this.scene = new Scene();
@@ -12617,13 +12641,34 @@ var GameRenderer = class {
 		this.customGroup.name = "custom_visuals";
 		this.customVisuals = /* @__PURE__ */ new Map();
 		this.scene.add(this.customGroup, this.skybox.mesh, this.lights.group, this.exterior.group, this.levelMesh, this.props.group, this.enemyGroup, this.gibs.group, this.harpoon.group, this.projectiles.group, this.propViews.group, this.shockwaves.group, this.pickups.group, this.decals.group, this.particles.group);
+		this._applyShadowFlags();
 		this._bind();
 		this.resize();
 		if (!this.isSoftwareGl) this.renderer.compile(this.scene, this.camera);
 	}
 	setShadowsEnabled(enabled, persist = true) {
-		this.shadowsEnabled = false;
-		this.renderer.shadowMap.enabled = false;
+		this.shadowsEnabled = REALTIME_SHADOWS;
+		this.renderer.shadowMap.enabled = REALTIME_SHADOWS;
+	}
+	/** Shadow build only: which level pieces block light (cast) and which show shadows on them (receive). */
+	_applyShadowFlags() {
+		if (!REALTIME_SHADOWS) return;
+		const lit = (o) => o.isMesh && o.material && o.material.isMeshStandardMaterial;
+		// walls, floors, ceilings, towers, bridges, cage bars: block light and catch shadows
+		this.levelMesh.traverse((o) => {
+			if (lit(o)) o.castShadow = o.receiveShadow = true;
+		});
+		// props: catch shadows; whether they block light was chosen per piece (torch/lantern/brazier iron does not)
+		this.props.group.traverse((o) => {
+			if (lit(o)) o.receiveShadow = true;
+		});
+		// blood on floors and walls darkens with the surface under it
+		this.decals.group.traverse((o) => {
+			if (lit(o)) o.receiveShadow = true;
+		});
+		if (this.stalactites) this.stalactites.group.traverse((o) => {
+			if (lit(o)) o.castShadow = o.receiveShadow = true;
+		});
 	}
 	toggleShadows() {
 		return false;
@@ -12645,6 +12690,7 @@ var GameRenderer = class {
 		this.decals = GREYBOX_MODE ? new GreyDecalView() : new DecalView(this.field, world.level);
 		this.gibs.field = this.field;
 		this.scene.add(this.exterior.group, this.levelMesh, this.props.group, this.decals.group);
+		this._applyShadowFlags();
 		// ceiling grates: cool-blue beams + dust; their spotlights join the existing light pool
 		if (this.grates) {
 			this.scene.remove(this.grates.group);

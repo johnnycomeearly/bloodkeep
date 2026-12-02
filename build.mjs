@@ -1,5 +1,6 @@
 // Builds the game into ONE double-clickable HTML file.
 //   node build.mjs            -> bloodkeep.html + bloodkeep-textured.html (the full-looking game)
+//                                + bloodkeep-shadows.html (TEST: the same game with real-time shadows)
 //   node build.mjs --greybox  -> also bloodkeep-greybox.html (test-only: enemies as plain hitbox boxes)
 import { build } from "esbuild";
 import { execSync } from "node:child_process";
@@ -9,19 +10,19 @@ const greybox = process.argv.includes("--greybox");
 execSync("npx tailwindcss -i src/styles.css -o .tmp-app.css --minify", { stdio: "ignore" });
 const css = fs.readFileSync(".tmp-app.css", "utf8");
 
-async function make(outName, greyboxOverride) {
+async function make(outName, greyboxOverride, shadows = false) {
   const plugins = [];
-  if (greyboxOverride !== undefined) {
-    plugins.push({
-      name: "greybox-override",
-      setup(b) {
-        b.onLoad({ filter: /src[\\/]config\.js$/ }, () => ({
-          contents: fs.readFileSync("src/config.js", "utf8").replace(/export const GREYBOX_MODE = (true|false);/, `export const GREYBOX_MODE = ${greyboxOverride};`),
-          loader: "js",
-        }));
-      },
-    });
-  }
+  plugins.push({
+    name: "config-override",
+    setup(b) {
+      b.onLoad({ filter: /src[\\/]config\.js$/ }, () => ({
+        contents: fs.readFileSync("src/config.js", "utf8")
+          .replace(/export const GREYBOX_MODE = (true|false);/, `export const GREYBOX_MODE = ${greyboxOverride};`)
+          .replace(/export const REALTIME_SHADOWS = (true|false);/, `export const REALTIME_SHADOWS = ${shadows};`),
+        loader: "js",
+      }));
+    },
+  });
   const r = await build({
     entryPoints: ["src/main.js"],
     bundle: true,
@@ -40,5 +41,6 @@ async function make(outName, greyboxOverride) {
 
 await make("bloodkeep.html", false);
 await make("bloodkeep-textured.html", false);
+await make("bloodkeep-shadows.html", false, true); // TEST: same game with real-time shadows
 if (greybox) await make("bloodkeep-greybox.html", true);
 fs.rmSync(".tmp-app.css", { force: true });

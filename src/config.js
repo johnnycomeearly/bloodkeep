@@ -9,6 +9,10 @@ export const GREYBOX_MODE = false;
 // 0 = no fog at all (only the lights set the mood), 1 = the normal fog, 0.5 = half as thick.
 export const FOG_AMOUNT = 0;
 
+// Real-time shadows (TEST): walls, pillars, enemies and walkways block torch/brazier/moon light and cast moving shadows.
+// The build script turns this on only for bloodkeep-shadows.html; the normal build keeps it off.
+export const REALTIME_SHADOWS = false;
+
 // ---------------------------------------------------------------------
 //  PS1 LOOK CONTROL PANEL
 // ---------------------------------------------------------------------
