@@ -98,6 +98,7 @@ var InputManager = class {
 		if (code === b.execute) this.edges.execute = true;
 		if (code === b.sword) this.edges.sword = true;
 		if (code === b.disengage) this.edges.disengage = true;
+		if (code === b.map) this.edges.map = true;
 	}
 	_on(target, type, handler) {
 		target.addEventListener(type, handler);
@@ -357,8 +358,8 @@ var InputManager = class {
 			const aBtn = btn(0);
 			if (start && !this.prevPad.start) this.edges.confirm = true;
 			if (aBtn && !this.prevPad.a) this.edges.confirm = true;
-			const back = btn(8);
-			// Back button: open / close the fullscreen map
+			const back = pb("map");
+			// map button (default BACK): open / close the fullscreen map
 			if (back && !this.prevPad.back) this.edges.map = true;
 			this.prevPad.back = back;
 			const yBtn = btn(3);

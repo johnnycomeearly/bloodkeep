@@ -12,6 +12,7 @@ var ACTION_ORDER = [
 	"execute",
 	"sword",
 	"disengage",
+	"map",
 	"pause",
 	"mute"
 ];
@@ -22,6 +23,7 @@ var PAD_ACTIONS = [
 	"execute",
 	"sword",
 	"disengage",
+	"map",
 	"pause",
 	"mute"
 ];
@@ -38,6 +40,7 @@ var ACTION_LABELS = {
 	execute: "Execute / Assassinate",
 	sword: "Sword Swing / Block",
 	disengage: "Release Harpoon",
+	map: "Open Map",
 	pause: "Pause",
 	mute: "Toggle Audio"
 };
@@ -52,6 +55,7 @@ var DEFAULT_BINDINGS = {
 	execute: "KeyQ",
 	sword: "KeyE",
 	disengage: "KeyB",
+	map: "KeyN",
 	pause: "KeyP",
 	mute: "KeyM",
 	pad_fire: "Pad7",
@@ -60,6 +64,7 @@ var DEFAULT_BINDINGS = {
 	pad_execute: "Pad11",
 	pad_sword: "Pad2",
 	pad_disengage: "Pad1",
+	pad_map: "Pad8",
 	pad_pause: "Pad9",
 	pad_mute: "Pad10"
 };
