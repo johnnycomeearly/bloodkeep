@@ -2173,6 +2173,47 @@ void main() {
 function makeBloodLiquidMat(light) {
 	return new ShaderMaterial({ uniforms: { uTime: SHARED_UNIFORMS.uTime, uWaveAmp: { value: .03 }, uWaveSpeed: { value: .4 }, uLight: { value: new Color(light[0], light[1], light[2]) } }, vertexShader: LAVA_VERT, fragmentShader: BLOOD_LIQUID_FRAG, fog: false });
 }
+// forest Black Ravine: churning, glowing, bubbling toxic green acid
+const ACID_LIQUID_FRAG = LIQUID_WAVES + `
+uniform vec3 uLight;
+varying vec3 vW;
+float ah(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float an(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(ah(i), ah(i + vec2(1, 0)), f.x), mix(ah(i + vec2(0, 1)), ah(i + vec2(1, 1)), f.x), f.y); }
+float afbm(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { v += a * an(p); p *= 2.03; a *= 0.5; } return v; }
+void main() {
+  vec2 w = floor(vW.xz * 12.0) / 12.0;
+  float t = uTime;
+  vec2 p = w * 0.24;
+  vec2 q = vec2(afbm(p + vec2(0.0, t * 0.06)), afbm(p + vec2(4.1, 2.7) - t * 0.05));
+  float swirl = afbm(p * 1.6 + 2.2 * q + vec2(t * 0.03, -t * 0.04));
+  float froth = smoothstep(0.58, 0.78, afbm(w * 0.85 + 1.5 * q - vec2(t * 0.08, t * 0.05)));
+  // caustic bubble rings pulsing across the surface
+  vec2 cell = floor(w * 0.7);
+  vec2 f = fract(w * 0.7) - 0.5;
+  float phase = fract(t * 0.42 + ah(cell));
+  float ring = smoothstep(0.07, 0.0, abs(length(f) - phase * 0.42)) * (1.0 - phase) * 0.75;
+  vec3 deep = vec3(0.025, 0.16, 0.02);
+  vec3 mid = vec3(0.14, 0.64, 0.06);
+  vec3 bright = vec3(0.58, 1.22, 0.2);
+  vec3 col = mix(deep, mid, smoothstep(0.28, 0.66, swirl));
+  col = mix(col, bright, clamp(froth * 0.78 + ring * 0.7, 0.0, 1.0));
+  col *= 0.88 + 0.12 * sin(t * 1.9 + swirl * 8.0);
+  vec3 wv = liquidWave(w);
+  vec3 N = normalize(vec3(-wv.y, 1.0, -wv.z));
+  vec3 V = normalize(cameraPosition - vW);
+  float crest = wv.x / max(uWaveAmp, 1e-4);
+  col *= 0.86 + 0.2 * crest;
+  float fres = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+  vec3 R = reflect(-V, N);
+  float spec = pow(max(dot(R, normalize(vec3(0.25, 1.0, 0.3))), 0.0), 22.0);
+  col += vec3(0.55, 1.35, 0.25) * (spec * 0.75 + fres * 0.42);
+  col *= (0.78 + uLight * 0.35);
+  gl_FragColor = vec4(col, 1.0);
+}`;
+function makeAcidLiquidMat(light) {
+	return new ShaderMaterial({ uniforms: { uTime: SHARED_UNIFORMS.uTime, uWaveAmp: { value: .048 }, uWaveSpeed: { value: .68 }, uLight: { value: new Color(light[0], light[1], light[2]) } }, vertexShader: LAVA_VERT, fragmentShader: ACID_LIQUID_FRAG, fog: false });
+}
 
 // ===== hell: rock stalactites hanging from the lumpy ceiling (they can crack, fall and shatter) =====
 let _stalGeo = null, _stalMat = null;
@@ -5411,6 +5452,20 @@ var getBoneMat = () => boneMatSingleton ||= createRetroMaterial({
 	metalness: .05,
 	full: .14
 });
+var acidBoneMatSingleton = null;
+var skullDarkMatSingleton = null;
+var getAcidBoneMat = () => acidBoneMatSingleton ||= createRetroMaterial({
+	map: getTextures().bone,
+	tint: [1.05, 1.12, .96],
+	roughness: .42,
+	metalness: .05,
+	full: .3
+});
+var getSkullDarkMat = () => skullDarkMatSingleton ||= createRetroMaterial({
+	map: getTextures().iron,
+	tint: [.08, .14, .06],
+	roughness: .9
+});
 /** Torn-off end of a separated body part (Blender gore "stump", flattened). flip: the cut faces down (heads). */
 function buildSeverCap(w, d, flip = false) {
 	const g = buildGoreModel("stump");
@@ -5779,6 +5834,17 @@ var EnemyView = class {
 				m.retroUniforms.uHurt.value = Math.max(0, glow);
 			}
 		}
+		// melting in green acid: glowing sickly lime as flesh dissolves into the surface
+		if (e.acidT !== undefined) {
+			const pulse = .5 + .5 * Math.sin(time * 18 + e.id);
+			const melt = Math.min(1, e.acidT / 1.35);
+			const sc = ENEMY_SCALE[e.type].scale * Math.max(.42, 1 - melt * .45);
+			this.root.scale.set(sc, sc * Math.max(.35, 1 - melt * .55), sc);
+			for (const part of PART_NAMES) for (const m of this.mats[part]) {
+				m.retroUniforms.uDmg.value = Math.min(1, .35 + melt * .65);
+				m.retroUniforms.uLight.value.setRGB(.22 + .18 * pulse, 1.4 + .55 * pulse, .18);
+			}
+		}
 		const leapY = e.leapY || 0;
 		const baseScale = ENEMY_SCALE[e.type].scale;
 		this.root.position.set(e.x, e.y + leapY, e.z);
@@ -5790,7 +5856,7 @@ var EnemyView = class {
 		const shadowFade = Math.max(.35, 1 - leapY * .12);
 		this.contactShadow.scale.setScalar(ENEMY_SCALE[e.type].bulk * 1.15 * shadowFade);
 		this.lightT -= dt;
-		if (this.lightT <= 0) {
+		if (this.lightT <= 0 && e.acidT === undefined) {
 			this.lightT = .2;
 			this.field.sample(e.x, e.y + 1.2 + leapY * .5, e.z, 0, 0, 0, this.light);
 			for (const part of PART_NAMES) for (const m of this.mats[part]) m.retroUniforms.uLight.value.setRGB(this.light[0], this.light[1], this.light[2]);
@@ -6404,8 +6470,8 @@ var EnemyView = class {
 		const w = this.world;
 		this.rag.visible = !this.e.removed;
 		const pin = this._ragPin();
-		// sinking in lava: the whole ragdoll goes down with the body
-		if (this.e.lavaT !== undefined) {
+		// sinking in lava or green acid: the whole ragdoll goes down with the body
+		if (this.e.lavaT !== undefined || this.e.acidT !== undefined) {
 			const dy = this.e.y - (this._ragLavaY ?? this.e.y);
 			this._ragLavaY = this.e.y;
 			if (dy) for (const p of this.rp) { p.y += dy; p.py += dy; }
@@ -6456,8 +6522,8 @@ var EnemyView = class {
 						break;
 					}
 				}
-				if (this.e.lavaT !== undefined) {
-					// burning in lava: it lies on a "floor" that sinks with the body, sluggish in the molten rock
+				if (this.e.lavaT !== undefined || this.e.acidT !== undefined) {
+					// burning in lava or dissolving in acid: lies on a sinking liquid surface
 					const fy = this.e.y + .07;
 					for (const p of P) {
 						p.x = p.px + (p.x - p.px) * .5;
@@ -6515,6 +6581,59 @@ var EnemyView = class {
 function buildGibMesh(body, dmg, light) {
 	const type = body.type;
 	const g = new Group();
+	if (body.kind === "bone") {
+		const boneMat = body.floating ? getAcidBoneMat() : getBoneMat();
+		const s = body.size || 1;
+		if (body.part === "skull") {
+			const darkMat = getSkullDarkMat();
+			const cranium = new Mesh(new SphereGeometry(.13, 9, 7), boneMat);
+			cranium.scale.set(.92, 1.02, 1.1);
+			cranium.position.set(0, .05, 0);
+			g.add(cranium);
+			const jaw = new Mesh(new BoxGeometry(.13, .08, .12), boneMat);
+			jaw.position.set(0, -.03, .06);
+			g.add(jaw);
+			for (const sx of [-1, 1]) {
+				const eye = new Mesh(new SphereGeometry(.032, 6, 5), darkMat);
+				eye.position.set(sx * .048, .055, .105);
+				g.add(eye);
+			}
+			const nose = new Mesh(new ConeGeometry(.018, .035, 4), darkMat);
+			nose.position.set(0, .015, .125);
+			g.add(nose);
+		} else if (body.part === "ribcage") {
+			const spine = new Mesh(new CylinderGeometry(.034, .038, .44, 6), boneMat);
+			spine.rotation.x = Math.PI / 2;
+			spine.position.set(0, -.02, 0);
+			g.add(spine);
+			for (let i = 0; i < 4; i++) {
+				const z = -.15 + i * .1;
+				const r = .17 - Math.abs(i - 1.5) * .018;
+				const rib = new Mesh(new TorusGeometry(r, .018, 5, 10, Math.PI * 1.25), boneMat);
+				rib.rotation.set(0, 0, -Math.PI * .125);
+				rib.position.set(0, .02, z);
+				g.add(rib);
+			}
+			const sternum = new Mesh(new BoxGeometry(.06, .024, .26), boneMat);
+			sternum.position.set(0, .14, -.01);
+			g.add(sternum);
+		} else {
+			// femur / humerus limb bone with knobs at both ends
+			const len = .42;
+			const shaft = new Mesh(new CylinderGeometry(.026, .03, len, 6), boneMat);
+			shaft.rotation.z = Math.PI / 2;
+			g.add(shaft);
+			for (const ex of [-len * .5, len * .5]) {
+				for (const ez of [-.024, .024]) {
+					const knob = new Mesh(new SphereGeometry(.038, 6, 5), boneMat);
+					knob.position.set(ex, 0, ez);
+					g.add(knob);
+				}
+			}
+		}
+		g.scale.setScalar(s);
+		return g;
+	}
 	if (body.kind === "armor") {
 		if (body.part === "chunk") {
 			const mat = createPartMaterial("knight", "metal", body.id * .37);
@@ -6661,7 +6780,9 @@ var ParticleView = class {
 			this._make(new Color(.56, .52, .47), 1, .5, .85, 0),
 			this._make(new Color(1, .72, .28), 2, 1.2, .35, 0),
 			this._make(new Color(.46, .025, .025), 1, .55, 1, 0),
-			this._make(new Color(.32, .012, .014), 1, .6, 0, .72)
+			this._make(new Color(.32, .012, .014), 1, .6, 0, .72),
+			this._make(new Color(.38, 1.15, .16), 1, 1.1, .12, .35),
+			this._make(new Color(.28, .92, .16), 1, 1.0, 1, 0)
 		];
 		// drops (kind 0) and clots (kind 4) are drawn as stretched Blender droplets
 		this.streaks = { 0: this._makeStreak("drop", .045), 4: this._makeStreak("clot", .03) };
@@ -6780,6 +6901,12 @@ var ParticleView = class {
 			} else if (kIdx === 4) {
 				size = sim.size[i] * (.85 + .25 * ratio);
 				alpha = Math.min(.98, ratio * 3.5);
+			} else if (kIdx === 5) {
+				size = sim.size[i] * (.9 + .25 * ratio);
+				alpha = Math.min(.96, ratio * 3);
+			} else if (kIdx === 6) {
+				size = sim.size[i] * (1 + (1 - ratio) * 2.5);
+				alpha = .48 * Math.sin(Math.min(1, ratio) * Math.PI);
 			}
 			bucket.geo.attributes.aSize.array[n] = size;
 			bucket.geo.attributes.aAlpha.array[n] = alpha;
@@ -7818,6 +7945,7 @@ var GibView = class {
 	add(body) {
 		this.field.sample(body.x, .6, body.z, 0, 0, 0, this.light);
 		const mesh = buildGibMesh(body, .55, this.light);
+		mesh.userData.baseScale = mesh.scale.x || 1;
 		this.group.add(mesh);
 		this.meshes.set(body.id, mesh);
 	}
@@ -7834,6 +7962,16 @@ var GibView = class {
 			if (g) {
 				g.position.set(b.x, b.y, b.z);
 				g.rotation.set(b.rx, b.ry, b.rz);
+				if (b.acidT !== undefined) {
+					const melt = Math.min(1, b.acidT / .75);
+					const base = g.userData.baseScale ?? 1;
+					g.scale.setScalar(base * Math.max(.35, 1 - melt * .65));
+					g.traverse((o) => {
+						if (o.material && o.material.retroUniforms && o.material.retroUniforms.uLight) {
+							o.material.retroUniforms.uLight.value.setRGB(.25, 1.55, .2);
+						}
+					});
+				}
 			}
 		}
 	}
@@ -11399,15 +11537,16 @@ var PropsView = class {
 				(this.lavaRects ||= []).push({ x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1, y: b.y + 1.6 - .3 });
 				continue;
 			}
-			// liquid blood: finer grid so the slow waves roll smoothly
+			// liquid blood or forest acid: finer grid so the rolling waves animate smoothly
 			geo.dispose();
 			const liquidGeo = new PlaneGeometry(w, d, Math.max(2, Math.ceil(w / .45)), Math.max(2, Math.ceil(d / .45)));
 			const s0 = this.field.sample((b.x0 + b.x1) / 2, b.y + 1, (b.z0 + b.z1) / 2, 0, 0, 0);
-			const pool = new Mesh(liquidGeo, makeBloodLiquidMat(s0));
+			const pool = new Mesh(liquidGeo, b.acid ? makeAcidLiquidMat(s0) : makeBloodLiquidMat(s0));
 			pool.rotation.x = -Math.PI / 2;
 			pool.position.set((b.x0 + b.x1) / 2, b.y, (b.z0 + b.z1) / 2);
 			pool.receiveShadow = true;
 			this.group.add(pool);
+			if (b.acid) (this.acidRects ||= []).push({ x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1, y: b.y });
 		}
 		const up = new Vector3(0, 1, 0), dir = new Vector3();
 		const impaledAt = new Set(L.impaled.map((k) => `${k.x.toFixed(2)},${k.z.toFixed(2)}`));
@@ -11758,9 +11897,72 @@ var PropsView = class {
 		this.drops.count = nd;
 		this.drops.instanceMatrix.needsUpdate = true;
 	}
+	/** Forest Black Ravine bubbling green acid: toxic bubbles swell, wobble, and burst into glowing acid droplets. */
+	_acidFX(time, px, pz) {
+		if (!this.acidRects || !this.acidRects.length) return;
+		const dt = Math.min(.05, Math.max(0, time - (this._acidT ?? time)));
+		this._acidT = time;
+		if (!this.acidBubbles) {
+			const NB = 64, ND = 240;
+			const bubMat = new MeshBasicMaterial({ color: new Color(.48, 1.45, .18) });
+			this.acidBubbles = new InstancedMesh(new SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), bubMat, NB);
+			this.acidDrops = new InstancedMesh(new SphereGeometry(1, 5, 4), new MeshBasicMaterial({ color: new Color(.55, 1.6, .22) }), ND);
+			for (const m of [this.acidBubbles, this.acidDrops]) { m.frustumCulled = false; m.count = 0; this.group.add(m); }
+			this.acidBubList = [];
+			this.acidDropList = [];
+			this._dummy ||= new Object3D();
+		}
+		const near = this.acidRects.filter((r) => Math.hypot((r.x0 + r.x1) / 2 - px, (r.z0 + r.z1) / 2 - pz) < 75);
+		if (near.length) for (let k = 0; k < 4; k++) if (Math.random() < dt * 11 && this.acidBubList.length < 64) {
+			const r = near[Math.floor(Math.random() * near.length)];
+			const bx = r.x0 + .45 + Math.random() * (r.x1 - r.x0 - .9);
+			const bz = r.z0 + .45 + Math.random() * (r.z1 - r.z0 - .9);
+			// only in open acid pit cells (never on top of stepping-stone platforms or walls)
+			if (!this.level.isPitAt(bx, bz) || !this.level.isPitAt(bx + .5, bz) || !this.level.isPitAt(bx - .5, bz) || !this.level.isPitAt(bx, bz + .5) || !this.level.isPitAt(bx, bz - .5)) continue;
+			this.acidBubList.push({ x: bx, z: bz, y: r.y, t: 0, dur: .55 + Math.random() * 1.15, R: .18 + Math.random() * .42 });
+		}
+		const d = this._dummy;
+		let nb = 0;
+		for (let i = this.acidBubList.length - 1; i >= 0; i--) {
+			const b = this.acidBubList[i];
+			b.t += dt;
+			const k = b.t / b.dur;
+			if (k >= 1) {
+				const n = 4 + Math.floor(b.R * 12);
+				for (let j = 0; j < n && this.acidDropList.length < 240; j++) {
+					const a = Math.random() * Math.PI * 2, sp = .9 + Math.random() * 2.6 * (.5 + b.R);
+					this.acidDropList.push({ x: b.x, y: b.y + b.R * .3, z: b.z, vx: Math.cos(a) * sp * .45, vy: 1.8 + Math.random() * 3.1 * (.4 + b.R), vz: Math.sin(a) * sp * .45, s: .045 + Math.random() * .075 * (.5 + b.R), floor: b.y });
+				}
+				this.acidBubList.splice(i, 1);
+				continue;
+			}
+			const grow = Math.sin(Math.min(1, k * 1.15) * Math.PI * .5);
+			d.position.set(b.x, b.y - .02, b.z);
+			d.rotation.set(0, 0, 0);
+			d.scale.set(b.R * grow, b.R * grow * (.72 + .28 * Math.sin(time * 12 + i)), b.R * grow);
+			d.updateMatrix();
+			this.acidBubbles.setMatrixAt(nb++, d.matrix);
+		}
+		this.acidBubbles.count = nb;
+		this.acidBubbles.instanceMatrix.needsUpdate = true;
+		let nd = 0;
+		for (let i = this.acidDropList.length - 1; i >= 0; i--) {
+			const p = this.acidDropList[i];
+			p.vy -= 13.5 * dt;
+			p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+			if (p.y < p.floor) { this.acidDropList.splice(i, 1); continue; }
+			d.position.set(p.x, p.y, p.z);
+			d.scale.setScalar(p.s);
+			d.updateMatrix();
+			this.acidDrops.setMatrixAt(nd++, d.matrix);
+		}
+		this.acidDrops.count = nd;
+		this.acidDrops.instanceMatrix.needsUpdate = true;
+	}
 	update(time, px, pz, range) {
 		if (this.lavaTex) this.lavaTex.offset.set(time * .012, time * .007);
 		this._lavaFX(time, px, pz);
+		this._acidFX(time, px, pz);
 		for (const f of this.flames) {
 			const near = Math.hypot(f.flame.position.x - px, f.flame.position.z - pz) < range;
 			f.flame.visible = near;
@@ -12685,7 +12887,7 @@ var GreyParticleView = class {
 	constructor(sim) {
 		this.group = new Group();
 		this.sim = sim;
-		const colors = [9109512, 10066329, 16757248, 6684672, 4456448];
+		const colors = [9109512, 10066329, 16757248, 6684672, 4456448, 4517410, 2271768];
 		this.kinds = colors.map((c) => {
 			const geo = new BufferGeometry();
 			geo.setAttribute("position", new BufferAttribute(new Float32Array(MAX_PARTICLES * 3), 3));
@@ -13287,6 +13489,7 @@ var GameRenderer = class {
 		};
 		on("level:loaded", () => this._rebuildLevel());
 		on("lava:burn", ({ x, y, z }) => this.lights.flash(x, y + 1, z, 1, .45, .08, 50, 14, .5));
+		on("acid:sizzle", ({ x, y, z }) => this.lights.flash(x, y + .9, z, .22, 1, .16, 42, 13, .4));
 		on("cutscene:fire", ({ x, y, z }) => this.lights.flash(x + (Math.random() - .5) * 6, y + 1.5, z + (Math.random() - .5) * 6, 1, .25, .05, 60, 18, .35));
 		on("prop:spawn", (p) => this.propViews.add(p));
 		on("prop:remove", (id) => this.propViews.remove(id));
@@ -13324,7 +13527,7 @@ var GameRenderer = class {
 		});
 		on("enemy:sever", ({ enemy, part }) => this.views.get(enemy.id)?.severPart(part));
 		on("enemy:die", ({ enemy }) => {
-			if (!enemy.gibbed) {
+			if (!enemy.gibbed && enemy.acidT === undefined && enemy.lavaT === undefined) {
 				this.decals.pool(enemy.x, enemy.z, enemy.type === "fiend" || enemy.type === "juggernaut" ? 2.5 : 1.9, enemy.y);
 				for (let i = 0; i < 3; i++) this.decals.floor(enemy.x + (Math.random() - .5) * 1.1, enemy.z + (Math.random() - .5) * 1.1, .9 + Math.random() * .7, enemy.y);
 			}
@@ -13651,10 +13854,13 @@ var GameRenderer = class {
 		this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
 		// story scenes: red tint and fade to black over everything
 		const cs = world.cutscene;
-		// camera under a castle blood pool's surface: everything goes deep red
+		// camera under a castle blood pool or forest acid pool: tint the view accordingly
 		const bp = world.level.bloodPoolAt && world.level.bloodPoolAt(cam.position.x, cam.position.z);
-		const underBlood = !!bp && world.level.isPitAt(cam.position.x, cam.position.z) && cam.position.y < bp.y + .02;
-		if (cs || underBlood || this._fadeQuad && this._fadeQuad.material.opacity > 0) {
+		const ap = world.level.acidPoolAt && world.level.acidPoolAt(cam.position.x, cam.position.z);
+		const camInPit = world.level.isPitAt(cam.position.x, cam.position.z);
+		const underBlood = !!bp && camInPit && cam.position.y < bp.y + .02;
+		const underAcid = !!ap && camInPit && cam.position.y < ap.y + .02;
+		if (cs || underBlood || underAcid || this._fadeQuad && this._fadeQuad.material.opacity > 0) {
 			if (!this._fadeQuad) {
 				this._fadeScene = new Scene();
 				this._fadeCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -13662,7 +13868,10 @@ var GameRenderer = class {
 				this._fadeScene.add(this._fadeQuad);
 			}
 			const red = cs ? cs.red : 0, fade = cs ? cs.fade : 0;
-			if (underBlood && !cs) {
+			if (underAcid && !cs) {
+				this._fadeQuad.material.color.setRGB(.05, .36, .04);
+				this._fadeQuad.material.opacity = .84;
+			} else if (underBlood && !cs) {
 				this._fadeQuad.material.color.setRGB(.22, .005, .005);
 				this._fadeQuad.material.opacity = .9;
 			} else {

@@ -1135,6 +1135,19 @@ var SoundEngine = class {
 				delay: .12
 			});
 		});
+		on("player:acidEnter", ({ x, y, z, speed }) => {
+			const o = this._out({ x, y, z }, .22, .92);
+			const s = Math.min(1.25, .6 + (speed || 0) * .06);
+			this._noise(o, { dur: .34, ftype: "bandpass", f0: 950, f1: 320, q: 1.1, vol: .42 * s, attack: .006 });
+			this._noise(o, { dur: .52, ftype: "bandpass", f0: 3600, f1: 1500, q: 1.8, vol: .36 * s, attack: .015 });
+			this._tone(o, { type: "sine", f0: 190, f1: 85, dur: .18, vol: .18 * s });
+		});
+		on("acid:sizzle", ({ x, y, z }) => {
+			if (!this._ok("acidSizzle", .16)) return;
+			const o = this._out({ x, y, z }, .18, .76);
+			this._noise(o, { dur: .32, ftype: "bandpass", f0: 3400, f1: 1450, q: 2.1, vol: .32, attack: .01 });
+			this._noise(o, { dur: .2, ftype: "bandpass", f0: 1200, f1: 580, q: 3.2, vol: .16, attack: .015, delay: .04 });
+		});
 		on("player:land", ({ speed }) => {
 			if (!this._ok("land", .09)) return;
 			const o = this._out(null, .14, .42);

@@ -116,6 +116,13 @@ var GameWorld = class {
 			// a splash where you fall into a castle blood pool
 			this.particles.blood(ev.x, ev.y + .1, ev.z, 0, 2 + Math.min(4, ev.speed * .4), 0, 18, 3, 1.4);
 		});
+		this.bus.on("player:acidEnter", (ev) => {
+			// a caustic green splash where you fall into the Black Ravine acid
+			this.particles.acid(ev.x, ev.y + .12, ev.z, 0, 2.1 + Math.min(4, (ev.speed || 0) * .35), 0, 22, 3.2, 1.5);
+			this.particles.acidMist(ev.x, ev.y + .2, ev.z, 0, 1.3, 0, 10, 1.2, 1.1);
+			this.bus.emit("acid:sizzle", { x: ev.x, y: ev.y, z: ev.z });
+			this._acidDmgT = .3;
+		});
 		this.bus.on("player:pitfall", (ev) => {
 			if (!this.player.alive || this.state !== "playing") return;
 			// a splash where you went into the blood
@@ -544,6 +551,20 @@ var GameWorld = class {
 				this.particles.blood(this.player.x, this.player.y + PLAYER_CFG.eye + .3, this.player.z, 0, 1.5, 0, 4, 1.5, .8);
 			}
 		} else this._drownT = 0;
+		// forest Black Ravine acid: burns continuously while inside (harder when submerged) until you fly out
+		if (this.player.inAcid && this.player.alive) {
+			this._acidDmgT = (this._acidDmgT || 0) + simDt;
+			if (this._acidDmgT >= .45) {
+				this._acidDmgT = 0;
+				const dmg = this.player.acidSubmerged ? 12 : 8;
+				this.hurtPlayer(dmg, this.player.x, this.player.z, 0, null, "acid");
+				const ap = this.level.acidPoolAt ? this.level.acidPoolAt(this.player.x, this.player.z) : null;
+				const sy = ap ? ap.y : this.player.y + .6;
+				this.particles.acid(this.player.x, sy + .12, this.player.z, 0, 1.8, 0, 8, 2.2, 1.1);
+				this.particles.acidMist(this.player.x, sy + .22, this.player.z, 0, 1.2, 0, 4, 1, .8);
+				this.bus.emit("acid:sizzle", { x: this.player.x, y: sy, z: this.player.z });
+			}
+		} else this._acidDmgT = 0;
 		for (let i = 0; i < this.bloodPools.length; i++) {
 			const pool = this.bloodPools[i];
 			if (pool.age < pool.dur) {
@@ -630,6 +651,7 @@ var GameWorld = class {
 		this.gibs.update(simDt);
 		this._updateStalactites(simDt);
 		this._updateLavaBurns(simDt);
+		this._updateAcidMelts(simDt);
 		this._updateSpikeImpales(simDt);
 		this._updateSkewers(simDt);
 		this._bleedStaked(simDt);
@@ -2837,6 +2859,88 @@ var GameWorld = class {
 			}
 			if (e.lavaT > .5 && Math.floor((e.lavaT - dt) / .45) !== Math.floor(e.lavaT / .45)) this.bus.emit("lava:burn", { x: e.x, y: surf, z: e.z });
 			if (e.y < surf - 2.4 * scale - .4) e.removed = true;
+		}
+	}
+	/** Forest Black Ravine acid: any enemy (alive or dead) that falls into the green acid sizzles, dies, and melts
+	* down into floating bones (skull, ribcage, and limb bones) bobbing on the acid surface. */
+	_updateAcidMelts(dt) {
+		const L = this.level;
+		if (!L.acidPoolAt) return;
+		for (const e of this.enemies) {
+			if (e.removed || e.pinned) continue;
+			const pool = e.acidSurf !== undefined ? { y: e.acidSurf } : L.isPitAt(e.x, e.z) ? L.acidPoolAt(e.x, e.z) : null;
+			if (!pool) continue;
+			const surf = pool.y;
+			const feet = e.y + (e.leapY || 0);
+			if (e.acidT === undefined) {
+				if (feet > surf + .15) continue;
+				e.acidT = 0;
+				e.acidSurf = surf;
+				e.flung = false;
+				e.harpooned = false;
+				if (this.harpoon.target === e) this.releaseHarpoon();
+				if (e.alive) this.killEnemy(e, "acid", { x: 0, y: 0, z: 0 });
+				this.particles.acid(e.x, surf + .22, e.z, 0, 2.2, 0, 24, 3.2, 1.6);
+				this.particles.acidMist(e.x, surf + .3, e.z, 0, 1.4, 0, 10, 1.2, 1.1);
+				this.bus.emit("acid:sizzle", { x: e.x, y: surf, z: e.z });
+				this.bus.emit("enemy:pain", { enemy: e, x: e.x, y: surf + 1, z: e.z });
+			}
+			e.acidT += dt;
+			const scale = ENEMY_SCALE[e.type]?.scale || 1;
+			e.leapY = 0;
+			e.leapVy = 0;
+			e.vx *= Math.max(0, 1 - 4 * dt);
+			e.vz *= Math.max(0, 1 - 4 * dt);
+			e.y = surf - e.acidT * .72 * Math.max(.8, scale * .65);
+			e.acidFx = (e.acidFx || 0) - dt;
+			if (e.acidFx <= 0) {
+				e.acidFx = .07;
+				const h = Math.max(.18, 1.6 * scale * Math.max(0, 1 - e.acidT / 1.35));
+				const rx = (this.rng.float() - .5) * e.radius * 2, rz = (this.rng.float() - .5) * e.radius * 2;
+				this.particles.acid(e.x + rx, surf + .14 + this.rng.float() * h * .6, e.z + rz, 0, 1.3, 0, 3, 1.9, .9);
+				this.particles.acidMist(e.x + rx, surf + .2 + this.rng.float() * h * .7, e.z + rz, 0, 1.2, 0, 2, .9, .65);
+			}
+			if (e.acidT > .45 && Math.floor((e.acidT - dt) / .45) !== Math.floor(e.acidT / .45)) this.bus.emit("acid:sizzle", { x: e.x, y: surf, z: e.z });
+			if (e.acidT >= 1.35) {
+				// flesh has completely dissolved: leave a cluster of floating bleached bones on the acid surface
+				const boneParts = [];
+				if (!e.parts.head?.severed) boneParts.push({ part: "skull", r: .16 });
+				if (!e.parts.torso?.severed) boneParts.push({ part: "ribcage", r: .24 });
+				for (const limb of ["armL", "armR", "legL", "legR"]) {
+					if (e.parts[limb] && !e.parts[limb].severed) boneParts.push({ part: "bone", r: .14 });
+				}
+				while (boneParts.length < 2) boneParts.push({ part: "bone", r: .14 });
+				const boneSize = Math.max(.75, Math.min(1.45, scale));
+				for (let bi = 0; bi < boneParts.length; bi++) {
+					const bp = boneParts[bi];
+					const ang = bi / boneParts.length * Math.PI * 2 + this.rng.range(-.35, .35);
+					const dist = bp.part === "ribcage" ? this.rng.range(0, .18) : this.rng.range(.22, .65) * boneSize;
+					let bx = e.x + Math.cos(ang) * dist;
+					let bz = e.z + Math.sin(ang) * dist;
+					if (!L.isPitAt(bx, bz) || !L.acidPoolAt(bx, bz)) {
+						bx = e.x;
+						bz = e.z;
+					}
+					this.gibs.spawn({
+						kind: "bone",
+						part: bp.part,
+						type: e.type,
+						size: boneSize,
+						x: bx,
+						y: surf + .02,
+						z: bz,
+						vx: 0,
+						vy: 0,
+						vz: 0,
+						radius: bp.r * boneSize,
+						floating: true,
+						floatY: surf + .02
+					});
+				}
+				this.particles.acidMist(e.x, surf + .22, e.z, 0, 1.3, 0, 8, 1.1, .9);
+				this.bus.emit("acid:sizzle", { x: e.x, y: surf, z: e.z });
+				e.removed = true;
+			}
 		}
 	}
 	/** Bodies with a fallen stalactite through them keep bleeding. */
