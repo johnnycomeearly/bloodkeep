@@ -10,7 +10,8 @@ function formatTime(sec) {
 	const s = total % 60;
 	return `${m}:${String(s).padStart(2, "0")}`;
 }
-var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, muted, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, renderResLabel, brightnessPct, summary, onStart, onResume, onRestart, onReturnTitle, onExit, onToggleMute, onAdjustMusicVolume, onToggleInvertY, onAdjustSens, onAdjustSensX, onAdjustSensY, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onCycleRes, onAdjustBrightness, onUiMove, onUiSelect }, ref) {
+var SETTINGS_TABS = ["general", "video", "controls"];
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, muted, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, antialias, renderResLabel, brightnessPct, summary, onStart, onResume, onRestart, onReturnTitle, onExit, onToggleMute, onAdjustMusicVolume, onToggleInvertY, onAdjustSens, onAdjustSensX, onAdjustSensY, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleAntialias, onCycleRes, onAdjustBrightness, onUiMove, onUiSelect }, ref) {
 	const settingsScrollRef = (0, import_react.useRef)(null);
 	const [settingsOpen, setSettingsOpen] = (0, import_react.useState)(false);
 	const [settingsTab, setSettingsTab] = (0, import_react.useState)("general");
@@ -192,6 +193,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onResetBindings,
 		onToggleFullscreen,
 		onToggleGodMode,
+		onToggleAntialias,
 		onCycleRes,
 		onAdjustBrightness,
 		onUiMove,
@@ -215,12 +217,14 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onResetBindings,
 		onToggleFullscreen,
 		onToggleGodMode,
+		onToggleAntialias,
 		onCycleRes,
 		onAdjustBrightness,
 		onUiMove,
 		onUiSelect
 	};
-	const generalBackIdx = 12;
+	const generalBackIdx = 10;
+	const videoBackIdx = 4;
 	const controlsResetIdx = ACTION_ORDER.length + 1;
 	const controlsBackIdx = ACTION_ORDER.length + 2;
 	(0, import_react.useImperativeHandle)(ref, () => ({
@@ -232,10 +236,10 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			const cur = focusRef.current;
 			if (settingsOpenRef.current) {
 				const tab = settingsTabRef.current;
-				const maxIdx = tab === "general" ? 12 : ACTION_ORDER.length + 2;
+				const maxIdx = tab === "general" ? generalBackIdx : tab === "video" ? videoBackIdx : controlsBackIdx;
 				if (dir === "left" || dir === "right") {
 					if (cur === 0) {
-						const nextTab = tab === "general" ? "controls" : "general";
+						const nextTab = SETTINGS_TABS[(SETTINGS_TABS.indexOf(tab) + (dir === "right" ? 1 : -1) + SETTINGS_TABS.length) % SETTINGS_TABS.length];
 						setSettingsTab(nextTab);
 						settingsTabRef.current = nextTab;
 						padColRef.current = false;
@@ -281,10 +285,16 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						} else if (cur === 9) {
 							p.onToggleGodMode();
 							p.onUiSelect?.();
-						} else if (cur === 10) {
+						}
+					} else if (tab === "video") {
+						const stepDir = dir === "right" ? 1 : -1;
+						if (cur === 1) {
+							p.onToggleAntialias();
+							p.onUiSelect?.();
+						} else if (cur === 2) {
 							p.onCycleRes(stepDir);
 							p.onUiSelect?.();
-						} else if (cur === 11) {
+						} else if (cur === 3) {
 							p.onAdjustBrightness(stepDir * .1);
 							p.onUiSelect?.();
 						}
@@ -331,7 +341,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			if (settingsOpenRef.current) {
 				const tab = settingsTabRef.current;
 				if (cur === 0) {
-					const nextTab = tab === "general" ? "controls" : "general";
+					const nextTab = SETTINGS_TABS[(SETTINGS_TABS.indexOf(tab) + 1) % SETTINGS_TABS.length];
 					setSettingsTab(nextTab);
 					settingsTabRef.current = nextTab;
 					return;
@@ -346,8 +356,13 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					else if (cur === 7) p.onAdjustMusicVolume(.1);
 					else if (cur === 8) p.onToggleFullscreen();
 					else if (cur === 9) p.onToggleGodMode();
-					else if (cur === 10) p.onCycleRes(1);
-					else if (cur === 11) p.onAdjustBrightness(.1);
+					else closeSettings();
+					return;
+				}
+				if (tab === "video") {
+					if (cur === 1) p.onToggleAntialias();
+					else if (cur === 2) p.onCycleRes(1);
+					else if (cur === 3) p.onAdjustBrightness(.1);
 					else closeSettings();
 					return;
 				}
@@ -414,6 +429,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		const rowCls = (idx, hasBorder = true) => `flex items-center justify-between py-2 px-3 transition-colors border ${focusIdx === idx ? "bg-[#261a14] border-[#e6b368]/80 text-[#f8e1b6]" : hasBorder ? "bg-transparent border-transparent border-b-[#251a14] text-[#cbb08b]" : "bg-transparent border-transparent text-[#cbb08b]"}`;
 		const stepBtnCls = (idx) => `cursor-pointer w-7 h-7 border font-bold transition-colors ${focusIdx === idx ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`;
 		const toggleBtnCls = (idx) => `cursor-pointer px-3 py-1 border tracking-[0.14em] transition-colors ${focusIdx === idx ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`;
+		const backIdx = settingsTab === "general" ? generalBackIdx : settingsTab === "video" ? videoBackIdx : controlsBackIdx;
 		return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 			className: "fixed inset-0 z-30 menu-scroll flex items-start sm:items-center justify-center bg-[#060403]/82 px-3 py-4 sm:px-4 sm:py-6 select-none",
 			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -430,7 +446,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						})]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: `shrink-0 grid grid-cols-2 gap-2 mb-4 p-1 border transition-colors ${focusIdx === 0 ? "border-[#e6b368] bg-[#1e1511]" : "border-[#33241c] bg-[#0e0908]"}`,
+						className: `shrink-0 grid grid-cols-3 gap-2 mb-4 p-1 border transition-colors ${focusIdx === 0 ? "border-[#e6b368] bg-[#1e1511]" : "border-[#33241c] bg-[#0e0908]"}`,
 						onMouseEnter: () => setFocus(0, true),
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
@@ -442,7 +458,18 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 								settingsTabRef.current = "general";
 							},
 							className: `cursor-pointer py-2 font-mono text-[11px] font-bold tracking-[0.16em] uppercase transition-colors ${settingsTab === "general" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
-							children: "Sensitivity & General"
+							children: "General"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onClick: () => {
+								onUiSelect?.();
+								setSettingsTab("video");
+								settingsTabRef.current = "video";
+							},
+							className: `cursor-pointer py-2 font-mono text-[11px] font-bold tracking-[0.16em] uppercase transition-colors ${settingsTab === "video" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
+							children: "Video"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
 							tabIndex: -1,
@@ -738,7 +765,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								"data-menu-row": 9,
-								className: rowCls(9),
+								className: rowCls(9, false),
 								onMouseEnter: () => setFocus(9, true),
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 									className: "tracking-[0.12em] flex items-center gap-1.5",
@@ -758,14 +785,41 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 									children: godMode ? "ON" : "OFF"
 								})]
 							}),
+						]
+					}) : settingsTab === "video" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						ref: settingsScrollRef,
+						className: "min-h-0 flex-1 space-y-1 menu-scroll pr-1.5 font-mono text-xs",
+						children: [
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-menu-row": 10,
-								className: rowCls(10),
-								onMouseEnter: () => setFocus(10, true),
+								"data-menu-row": 1,
+								className: rowCls(1),
+								onMouseEnter: () => setFocus(1, true),
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 									className: "tracking-[0.12em] flex items-center gap-1.5",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: focusIdx === 10 ? "text-[#e6b368]" : "opacity-0",
+										className: focusIdx === 1 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "ANTI-ALIASING"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									tabIndex: -1,
+									onMouseDown: preventNativeFocus,
+									onClick: () => {
+										onUiSelect?.();
+										onToggleAntialias();
+									},
+									className: toggleBtnCls(1),
+									children: antialias ? "ON" : "OFF"
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 2,
+								className: rowCls(2),
+								onMouseEnter: () => setFocus(2, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 2 ? "text-[#e6b368]" : "opacity-0",
 										children: "▸"
 									}), "INTERNAL RESOLUTION"]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -779,7 +833,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 												onUiSelect?.();
 												onCycleRes(-1);
 											},
-											className: stepBtnCls(10),
+											className: stepBtnCls(2),
 											children: "-"
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
@@ -794,20 +848,20 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 												onUiSelect?.();
 												onCycleRes(1);
 											},
-											className: stepBtnCls(10),
+											className: stepBtnCls(2),
 											children: "+"
 										})
 									]
 								})]
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-menu-row": 11,
-								className: rowCls(11, false),
-								onMouseEnter: () => setFocus(11, true),
+								"data-menu-row": 3,
+								className: rowCls(3, false),
+								onMouseEnter: () => setFocus(3, true),
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 									className: "tracking-[0.12em] flex items-center gap-1.5",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: focusIdx === 11 ? "text-[#e6b368]" : "opacity-0",
+										className: focusIdx === 3 ? "text-[#e6b368]" : "opacity-0",
 										children: "▸"
 									}), "BRIGHTNESS"]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -821,7 +875,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 												onUiSelect?.();
 												onAdjustBrightness(-.1);
 											},
-											className: stepBtnCls(11),
+											className: stepBtnCls(3),
 											children: "-"
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
@@ -836,7 +890,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 												onUiSelect?.();
 												onAdjustBrightness(.1);
 											},
-											className: stepBtnCls(11),
+											className: stepBtnCls(3),
 											children: "+"
 										})
 									]
@@ -907,13 +961,13 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							type: "button",
 							tabIndex: -1,
 							onMouseDown: preventNativeFocus,
-							onMouseEnter: () => setFocus(settingsTab === "general" ? generalBackIdx : controlsBackIdx, true),
+							onMouseEnter: () => setFocus(backIdx, true),
 							onClick: () => {
 								onUiSelect?.();
 								closeSettings();
 							},
-							className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.22em] uppercase border transition-all flex items-center justify-center gap-2 ${focusIdx === (settingsTab === "general" ? generalBackIdx : controlsBackIdx) ? "bg-[#991d17] text-[#f8e1b6] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] text-[#f8e1b6] border-[#c68f56]"}`,
-							children: [focusIdx === (settingsTab === "general" ? generalBackIdx : controlsBackIdx) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.22em] uppercase border transition-all flex items-center justify-center gap-2 ${focusIdx === backIdx ? "bg-[#991d17] text-[#f8e1b6] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] text-[#f8e1b6] border-[#c68f56]"}`,
+							children: [focusIdx === backIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 								className: "text-[#f3cb74]",
 								children: "▸"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Back" })]

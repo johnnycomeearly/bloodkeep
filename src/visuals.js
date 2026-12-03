@@ -1959,6 +1959,86 @@ void main() { gl_FragColor = vec4((texture2D(tA, vUv).rgb * (1.0 - uRad) + textu
 	}
 };
 
+// ===== anti-aliasing (FXAA) on the final picture =====
+// Copies the finished low-res frame and smooths hard edges before the browser stretches it to the screen.
+// Off by default; the Settings > Video switch turns it on. Mobile forces it off.
+var FXAA_FRAG = `uniform sampler2D tSrc; uniform vec2 uTexel; varying vec2 vUv;
+void main() {
+  vec3 rgbNW = texture2D(tSrc, vUv + vec2(-1.0, -1.0) * uTexel).rgb;
+  vec3 rgbNE = texture2D(tSrc, vUv + vec2( 1.0, -1.0) * uTexel).rgb;
+  vec3 rgbSW = texture2D(tSrc, vUv + vec2(-1.0,  1.0) * uTexel).rgb;
+  vec3 rgbSE = texture2D(tSrc, vUv + vec2( 1.0,  1.0) * uTexel).rgb;
+  vec3 rgbM = texture2D(tSrc, vUv).rgb;
+  vec3 luma = vec3(0.299, 0.587, 0.114);
+  float lumaNW = dot(rgbNW, luma);
+  float lumaNE = dot(rgbNE, luma);
+  float lumaSW = dot(rgbSW, luma);
+  float lumaSE = dot(rgbSE, luma);
+  float lumaM = dot(rgbM, luma);
+  float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+  float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+  vec2 dir;
+  dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
+  dir.y = (lumaNW + lumaSW) - (lumaNE + lumaSE);
+  float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * (0.25 * 0.03125), 1.0 / 128.0);
+  float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+  dir = min(vec2(8.0), max(vec2(-8.0), dir * rcpDirMin)) * uTexel;
+  vec3 rgbA = 0.5 * (texture2D(tSrc, vUv + dir * (1.0 / 3.0 - 0.5)).rgb + texture2D(tSrc, vUv + dir * (2.0 / 3.0 - 0.5)).rgb);
+  vec3 rgbB = rgbA * 0.5 + 0.25 * (texture2D(tSrc, vUv + dir * -0.5).rgb + texture2D(tSrc, vUv + dir * 0.5).rgb);
+  float lumaB = dot(rgbB, luma);
+  if ((lumaB < lumaMin) || (lumaB > lumaMax)) gl_FragColor = vec4(rgbA, 1.0);
+  else gl_FragColor = vec4(rgbB, 1.0);
+}`;
+var FxaaPost = class {
+	constructor(renderer) {
+		this.r = renderer;
+		this.w = 0;
+		this.h = 0;
+		this.cam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+		this.scene = new Scene();
+		this.quad = new Mesh(new PlaneGeometry(2, 2));
+		this.quad.frustumCulled = false;
+		this.scene.add(this.quad);
+		this.mat = new ShaderMaterial({
+			vertexShader: BLOOM_VERT,
+			fragmentShader: FXAA_FRAG,
+			uniforms: { tSrc: { value: null }, uTexel: { value: new Vector2() } },
+			depthTest: false,
+			depthWrite: false,
+			toneMapped: false
+		});
+		this.size = new Vector2();
+	}
+	_resize(w, h) {
+		this.w = w;
+		this.h = h;
+		this.fb?.dispose();
+		this.fb = new FramebufferTexture(w, h);
+		// FXAA samples between texels; the default FramebufferTexture is nearest-only
+		this.fb.magFilter = LinearFilter;
+		this.fb.minFilter = LinearFilter;
+		this.fb.needsUpdate = true;
+	}
+	render() {
+		const r = this.r;
+		r.getDrawingBufferSize(this.size);
+		const w = Math.floor(this.size.x), h = Math.floor(this.size.y);
+		if (w < 8 || h < 8) return;
+		if (w !== this.w || h !== this.h) this._resize(w, h);
+		r.setRenderTarget(null);
+		r.copyFramebufferToTexture(this.fb);
+		this.mat.uniforms.tSrc.value = this.fb;
+		this.mat.uniforms.uTexel.value.set(1 / w, 1 / h);
+		this.quad.material = this.mat;
+		r.render(this.scene, this.cam);
+	}
+	dispose() {
+		this.fb?.dispose();
+		this.mat.dispose();
+		this.quad.geometry.dispose();
+	}
+};
+
 // ===== hell: molten lava drawn per pixel from world position (never repeats, slowly flows and churns) =====
 // shared rolling-liquid waves (lava + blood pools): height and slope at a world spot
 const LIQUID_WAVES = `
@@ -12652,6 +12732,7 @@ var GameRenderer = class {
 		this.renderer.outputColorSpace = SRGBColorSpace;
 		this.renderer.toneMapping = GREYBOX_MODE ? 0 : 4;
 		this.brightness = .7;
+		this.antialias = false;
 		this.renderer.toneMappingExposure = 1.45 * BASE_BRIGHTNESS;
 		this.renderer.shadowMap.enabled = SHADOWS_ON;
 		this.renderer.shadowMap.type = 1; // PCF: slightly soft edges, cheap enough at the low PS1 resolution
@@ -12782,6 +12863,7 @@ var GameRenderer = class {
 			r.render(this.scene, cam);
 			r.clearDepth();
 			r.render(this.viewmodel.scene, this.viewmodel.camera);
+			this._applyAA();
 			if (!GREYBOX_MODE) (this.bloom ||= new BloomPost(r)).render();
 		} catch (err) {
 			console.warn("[bloodkeep] warm-up frame failed:", err);
@@ -13113,6 +13195,15 @@ var GameRenderer = class {
 	setBrightness(v) {
 		this.brightness = Math.max(.5, Math.min(2, v || 1));
 	}
+	/** Anti-aliasing from Settings (FXAA, default off; mobile forces it off). */
+	setAntialias(on) {
+		this.antialias = !!on && !IS_MOBILE;
+		if (this.antialias) this.fxaa ||= new FxaaPost(this.renderer);
+		return this.antialias;
+	}
+	_applyAA() {
+		if (this.antialias) (this.fxaa ||= new FxaaPost(this.renderer)).render();
+	}
 	/** Internal resolution from Settings: "auto" (240 rows with the PS1 look, else the default), a fixed row count, or "native". */
 	setRenderRes(choice, h) {
 		this.resChoice = choice;
@@ -13186,6 +13277,7 @@ var GameRenderer = class {
 			this.pickups.update(elapsed);
 			this.renderer.clear();
 			this.renderer.render(this.scene, cam);
+			this._applyAA();
 			return;
 		}
 		const simDt = dt * world.timeScale;
@@ -13335,6 +13427,7 @@ var GameRenderer = class {
 			}
 			this.renderer.render(this._fadeScene, this._fadeCam);
 		}
+		this._applyAA();
 		// glow on fire, lava and bright edges (whole finished frame, weapon included)
 		if (!GREYBOX_MODE) (this.bloom ||= new BloomPost(this.renderer)).render();
 	}
@@ -13349,6 +13442,7 @@ var GameRenderer = class {
 		this.skybox.dispose();
 		if (this.envTex) this.envTex.dispose();
 		this.clearCustomVisuals();
+		this.fxaa?.dispose();
 		this.renderer.dispose();
 	}
 };

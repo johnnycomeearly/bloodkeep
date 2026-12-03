@@ -125,6 +125,7 @@ function defaultSettings() {
 		godMode: false,
 		renderRes: "auto",
 		brightness: .7,
+		antialias: false,
 		bindings: { ...DEFAULT_BINDINGS },
 		bindingsVersion: 2
 	};
@@ -151,6 +152,7 @@ function sanitize(raw, base = defaultSettings()) {
 	if (typeof obj.godMode === "boolean") out.godMode = obj.godMode;
 	if (RES_OPTIONS.some((o) => o.id === obj.renderRes)) out.renderRes = obj.renderRes;
 	if (typeof obj.brightness === "number" && Number.isFinite(obj.brightness)) out.brightness = clamp$1(Math.round(obj.brightness * 20) / 20, .5, 2);
+	if (typeof obj.antialias === "boolean") out.antialias = obj.antialias;
 	if (obj.bindings && typeof obj.bindings === "object") {
 		const rawB = obj.bindings;
 		for (const action of ALL_BIND_KEYS) {

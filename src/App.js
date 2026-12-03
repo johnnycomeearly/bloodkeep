@@ -43,6 +43,7 @@ function App() {
 	const [godMode, setGodMode] = (0, import_react.useState)(!!initialSettings.godMode);
 	const [renderRes, setRenderRes] = (0, import_react.useState)(initialSettings.renderRes || "auto");
 	const [brightness, setBrightness] = (0, import_react.useState)(initialSettings.brightness ?? .7);
+	const [antialias, setAntialias] = (0, import_react.useState)(!!initialSettings.antialias);
 	const [summary, setSummary] = (0, import_react.useState)({
 		kills: 0,
 		total: 29,
@@ -256,6 +257,14 @@ function App() {
 		saveSettings({ brightness: next });
 		setBrightness(next);
 	}, []);
+	// Anti-aliasing (settings): FXAA on/off, default off; remembered between visits
+	const handleToggleAntialias = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.renderer.setAntialias(!eng.renderer.antialias);
+		saveSettings({ antialias: eng.renderer.antialias });
+		setAntialias(eng.renderer.antialias);
+	}, []);
 	// Internal resolution (settings): step through RES_OPTIONS; remembered between visits
 	const handleCycleRes = (0, import_react.useCallback)((dir) => {
 		const eng = engineRef.current;
@@ -344,6 +353,7 @@ function App() {
 		};
 		applyRes(initialSettings.renderRes);
 		renderer.setBrightness(initialSettings.brightness ?? .7);
+		renderer.setAntialias(initialSettings.antialias);
 		const audio = new SoundEngine(world);
 		const input = new InputManager(canvas);
 		const unbindRumble = bindRumble(world, input);
@@ -364,6 +374,7 @@ function App() {
 			setPadSensMult(input.padSensMult);
 			setBindings({ ...input.bindings });
 			setShadowsEnabled(renderer.shadowsEnabled);
+			setAntialias(renderer.antialias);
 		};
 		syncReactFromEngine();
 		input.onSettingsChange = syncReactFromEngine;
@@ -377,6 +388,7 @@ function App() {
 			setGodMode(world.godMode);
 			applyRes(restored.renderRes);
 			renderer.setBrightness(restored.brightness ?? .7);
+			renderer.setAntialias(restored.antialias);
 			setBrightness(renderer.brightness);
 			syncReactFromEngine();
 		});
@@ -801,6 +813,7 @@ function App() {
 				bindings,
 				isFullscreen,
 				godMode,
+				antialias,
 				brightnessPct: Math.round(brightness * 100),
 				renderResLabel: (RES_OPTIONS.find((o) => o.id === renderRes) || RES_OPTIONS[0]).label,
 				summary,
@@ -821,6 +834,7 @@ function App() {
 				onCapturingChange: handleCapturingChange,
 				onToggleFullscreen: handleToggleFullscreen,
 				onToggleGodMode: handleToggleGodMode,
+				onToggleAntialias: handleToggleAntialias,
 				onCycleRes: handleCycleRes,
 				onAdjustBrightness: handleAdjustBrightness,
 				onUiMove: handleUiMove,
