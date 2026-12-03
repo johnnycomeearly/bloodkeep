@@ -12651,7 +12651,7 @@ var GameRenderer = class {
 		this.shadowsEnabled = false;
 		this.renderer.outputColorSpace = SRGBColorSpace;
 		this.renderer.toneMapping = GREYBOX_MODE ? 0 : 4;
-		this.brightness = 1;
+		this.brightness = .7;
 		this.renderer.toneMappingExposure = 1.45 * BASE_BRIGHTNESS;
 		this.renderer.shadowMap.enabled = SHADOWS_ON;
 		this.renderer.shadowMap.type = 1; // PCF: slightly soft edges, cheap enough at the low PS1 resolution
@@ -13109,7 +13109,7 @@ var GameRenderer = class {
 		}
 		if (redraw) this.resize();
 	}
-	/** Brightness from Settings (1 = normal, .5 - 2). */
+	/** Brightness from Settings (1 = normal, default .7, .5 - 2). */
 	setBrightness(v) {
 		this.brightness = Math.max(.5, Math.min(2, v || 1));
 	}

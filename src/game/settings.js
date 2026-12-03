@@ -124,7 +124,7 @@ function defaultSettings() {
 		shadowsEnabled: true,
 		godMode: false,
 		renderRes: "auto",
-		brightness: 1,
+		brightness: .7,
 		bindings: { ...DEFAULT_BINDINGS },
 		bindingsVersion: 2
 	};
