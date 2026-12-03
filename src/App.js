@@ -158,6 +158,15 @@ function App() {
 			applyMode("title");
 		});
 	}, [applyMode, loadWorld]);
+	const exitToDesktop = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (eng) {
+			eng.input.clearInputs();
+			eng.input.releaseLock();
+		}
+		window.close();
+		if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+	}, []);
 	const handleToggleMute = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
 		if (!eng) return;
@@ -799,6 +808,7 @@ function App() {
 				onResume: resumeGame,
 				onRestart: beginGame,
 				onReturnTitle: returnToTitle,
+				onExit: exitToDesktop,
 				onToggleMute: handleToggleMute,
 				onAdjustMusicVolume: handleAdjustMusicVolume,
 				onToggleInvertY: handleToggleInvertY,
