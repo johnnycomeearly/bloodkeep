@@ -221,11 +221,11 @@ function torchFlicker(time, seed) {
 var VertexLitMaterial = class extends MeshStandardMaterial {
 	constructor(params = {}) {
 		const { roughness, metalness, envMapIntensity, roughnessMap, metalnessMap, bumpMap, bumpScale, normalMap, normalScale, envMap, shadowSide, flatShading, ...rest } = params;
-		super({ ...rest, roughness: .9, metalness: 0 });
+		super({ ...rest, ...(shadowSide !== void 0 ? { shadowSide } : {}), roughness: .9, metalness: 0 });
 	}
 };
 var POINT_POOL = 16;
-var SPOT_POOL = 10;
+var SPOT_POOL = 14;
 var TORCH_RANGE = 36;
 // REAL-TIME SHADOWS: the nearest braziers/lanterns (first SHADOW_POINTS point lights),
 // the nearest wall torches/moon windows/grates (first SHADOW_SPOTS spot lights) and the outdoor moon/sun cast shadows.
@@ -370,10 +370,10 @@ var LightRig = class {
 				if (d < 70) wall.push({ t, d });
 			}
 		}
-		// ceiling grates: cool moonlight falling straight down (they share the spotlight pool with torches)
+		// ceiling grates: cool moonlight falling straight down (prioritized so moonlit rooms ahead look lit before entering)
 		for (const g of this.grates) {
 			const d = Math.hypot(g.x - px, g.z - pz) + Math.abs(g.y - py) * .5;
-			if (d < 64) wall.push({ t: g, d: d * .55 });
+			if (d < 64) wall.push({ t: g, d: view(g.x, g.z, d) * .42 });
 		}
 		braz.sort((a, b) => a.d - b.d);
 		wall.sort((a, b) => a.d - b.d);
@@ -453,8 +453,30 @@ var LightRig = class {
 		this.lantern.decay = 1;
 		this.hemi.intensity = 1.7 + 1.5 * (this.day || 0);
 		this.active.push({ x: px, y: py + .15, z: pz, r: 1, g: .82, b: .62, i: 24, range: 26 });
+		if (this._level !== level) this._moonBlend = undefined;
+		this._level = level;
 		const out = level.isOutdoorAt(px, pz) ? 1 : 0;
 		this.outdoor += (out - this.outdoor) * Math.min(1, dt * 3);
+		// With real-time shadows enabled, ceilings & walls physically block the directional moonlight so outdoor
+		// moonlit courtyards/terraces stay fully lit even while the player is indoors looking toward them.
+		let moonVis = this.outdoor;
+		if (this.shadowsEnabled && level && level.regions) {
+			let nearOutdoor = out === 1;
+			if (!nearOutdoor) {
+				const cs = level.cell;
+				for (const r of level.regions) {
+					if (!r.outdoor) continue;
+					const dx = Math.max(r.x * cs - px, 0, px - (r.x + r.w) * cs);
+					const dz = Math.max(r.z * cs - pz, 0, pz - (r.z + r.h) * cs);
+					if (dx * dx + dz * dz < 90 * 90) {
+						nearOutdoor = true;
+						break;
+					}
+				}
+			}
+			this._moonBlend = (this._moonBlend ?? (nearOutdoor ? 1 : 0)) + ((nearOutdoor ? 1 : 0) - (this._moonBlend ?? (nearOutdoor ? 1 : 0))) * Math.min(1, dt * 6);
+			moonVis = Math.max(this.outdoor, this._moonBlend);
+		} else this._moonBlend = this.outdoor;
 		const day = this.day || 0;
 		// Snap the directional shadow frustum to exact world-space texels so static shadows never shift or shimmer
 		const texel = MOON_SHADOW_HALF * 2 / MOON_SHADOW_SIZE;
@@ -470,7 +492,7 @@ var LightRig = class {
 		this.moon.target.updateMatrixWorld();
 		// by day: a blazing warm-white sun overhead lighting everything
 		this.moon.color.setRGB(COOL_MOON[0] + (1 - COOL_MOON[0]) * day, COOL_MOON[1] + (.96 - COOL_MOON[1]) * day, 1 - .12 * day);
-		this.moon.intensity = (2.8 + day * 3) * this.outdoor;
+		this.moon.intensity = (2.8 + day * 3) * moonVis;
 		if (this.shadowsEnabled) this._scheduleShadows();
 	}
 	/**
@@ -523,7 +545,8 @@ var LightRig = class {
 			g += s.g * k;
 			b += s.b * k;
 		}
-		const m = this.moon.intensity / Math.PI;
+		const sampleOut = this._level && this._level.isOutdoorAt ? (this._level.isOutdoorAt(x, z) ? 1 : 0) : this.outdoor;
+		const m = this.moon.intensity * sampleOut / Math.PI;
 		const mc = this.moon.color;
 		const hs = this.hemi.color, hg = this.hemi.groundColor, hk = this.hemi.intensity / Math.PI;
 		out[0] = Math.min(1.6, r + mc.r * m + (hs.r + hg.r) * .5 * hk);
@@ -10117,6 +10140,7 @@ function buildLevelMesh(level, field) {
 		geo.computeBoundingSphere();
 		const tex = atlas[key];
 		const isWall = key.startsWith("wall_");
+		const isCeil = key.startsWith("ceil_");
 		const isFloor = key.startsWith("floor_");
 		const isIron = key === "iron";
 		const isWood = key === "wood";
@@ -10127,7 +10151,8 @@ function buildLevelMesh(level, field) {
 				emissive: /^floor_(hell|rock)$/.test(key) ? .45 : 0,
 				roughness: isIron ? .42 : isWood ? .76 : isFloor ? .78 : isWall ? .86 : .9,
 				metalness: isIron ? .72 : isWood ? .06 : isFloor ? .08 : .04,
-				bumpScale: isWall ? .045 : isFloor || isWood ? .035 : .025
+				bumpScale: isWall ? .045 : isFloor || isWood ? .035 : .025,
+				shadowSide: isWall || isCeil ? 2 : void 0
 			});
 			levelMats.set(key, lmat);
 		}
