@@ -231,9 +231,15 @@ function tryGenerate(index, rng) {
 		for (let cz = Math.floor(z0) - pad; cz <= Math.ceil(z1) + pad; cz++) for (let cx = Math.floor(x0) - pad; cx <= Math.ceil(x1) + pad; cx++) if (inb(cx, cz)) walkMask[cz * SIZE + cx] = 1;
 	};
 	let cwId = 0;
+	const MIN_CASTLE_WALKWAY_CEIL = 12;
+	const MIN_CASTLE_WALKWAY_HEADROOM = 5.5;
 	const addWalkway = (room, big) => {
 		const r = room.region;
-		const H = forest ? Math.round(rng.range(4, 6) * 10) / 10 : Math.round(rng.range(5.5, 7) * 10) / 10;
+		// Castle indoor rooms with low ceilings (e.g. crypts at 6-8 m, low chapels/halls) never get walkways or sloped ramps.
+		if (!forest && !r.outdoor && r.ceil < MIN_CASTLE_WALKWAY_CEIL) return false;
+		const maxH = !forest && !r.outdoor ? Math.min(7, r.ceil - MIN_CASTLE_WALKWAY_HEADROOM) : 7;
+		if (!forest && maxH < 5.5) return false;
+		const H = forest ? Math.round(rng.range(4, 6) * 10) / 10 : Math.round(rng.range(5.5, maxH) * 10) / 10;
 		const slope = .8;
 		const rampLen = Math.ceil(H / slope);
 		const theme = forest ? "wood" : (r.theme === "courtyard" ? "courtyard" : "stone");
