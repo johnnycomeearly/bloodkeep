@@ -6467,8 +6467,9 @@ var EnemyView = class {
 			this._ragUpdate(dt);
 		}
 	}
-	// Ragdoll: 9 verlet points make the skeleton (shoulders, hips, head top, hands, feet). Distance sticks keep
-	// the bones together; each body part is then aimed along its bone.
+	// Ragdoll: 10 verlet points make the skeleton (shoulders, hips, head top, hands, feet, plus a 3D back/spine anchor
+	// so the torso stays volumetric and can never fold inside out). Mass-weighted distance + anatomical angle limits
+	// and damped floor/wall/ceiling collisions keep corpses weighty and prevent flipping or spinning.
 	_ragStart(scale) {
 		const g = this.g;
 		const e = this.e;
@@ -6476,22 +6477,63 @@ var EnemyView = class {
 		const V = (grp, x, y, z) => grp.localToWorld(new Vector3(x, y, z));
 		const pts = [
 			V(g.armL, 0, 0, 0), V(g.armR, 0, 0, 0), V(g.legL, 0, 0, 0), V(g.legR, 0, 0, 0),
-			V(g.head, 0, .34, 0), V(g.armL, 0, -.64, 0), V(g.armR, 0, -.64, 0), V(g.legL, 0, -.74, 0), V(g.legR, 0, -.74, 0)
+			V(g.head, 0, .34, 0), V(g.armL, 0, -.64, 0), V(g.armR, 0, -.64, 0), V(g.legL, 0, -.74, 0), V(g.legR, 0, -.74, 0),
+			V(g.torso, 0, 0, .32)
 		];
+		// Mass distribution: heavy torso/core, medium head, lighter limb tips so snagging feet never whip the body
+		const invMass = [.55, .55, .55, .55, .85, 1.15, 1.15, 1.15, 1.15, .55];
+		const rads = [.13, .13, .13, .13, .14, .07, .07, .07, .07, .12].map((r) => r * Math.max(.75, Math.min(1.5, scale)));
 		const h = 1 / 60;
-		const vx = (e.vx || 0) * .8 + (Math.random() - .5) * 1.5;
-		const vz = (e.vz || 0) * .8 + (Math.random() - .5) * 1.5;
-		this.rp = pts.map((p, i) => ({
-			x: p.x, y: p.y, z: p.z,
-			px: p.x - vx * h * (i === 4 ? 1.6 : 1),
-			py: p.y - 2.2 * h,
-			pz: p.z - vz * h * (i === 4 ? 1.6 : 1)
-		}));
-		const pairs = [[0, 1], [2, 3], [0, 2], [1, 3], [0, 3], [1, 2], [4, 0], [4, 1], [0, 5], [1, 6], [2, 7], [3, 8]];
-		this.rc = pairs.map(([a, b]) => ({
-			a, b,
-			len: Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y, pts[a].z - pts[b].z)
-		}));
+		// Clamp initial knockback velocity so flung/blasted enemies tumble cleanly without exploding into spins
+		let vx = (e.vx || 0) * .72 + (Math.random() - .5) * .9;
+		let vz = (e.vz || 0) * .72 + (Math.random() - .5) * .9;
+		const spd = Math.hypot(vx, vz);
+		const maxSpd = 9.5;
+		if (spd > maxSpd) {
+			vx = vx / spd * maxSpd;
+			vz = vz / spd * maxSpd;
+		}
+		const vy = Math.max(-6, Math.min(1.8, (e.leapVy || 0) * .45 + .25));
+		// Gentle top-heavy tip impulse so standing kills topple naturally instead of popping upward
+		const tipScale = spd < 1.2 ? 1.15 : 1.05;
+		const tipAng = e.yaw + (Math.random() - .5) * .8;
+		const tipX = spd < 1.2 ? Math.sin(tipAng) * 1.1 : 0;
+		const tipZ = spd < 1.2 ? Math.cos(tipAng) * 1.1 : 0;
+		this.rp = pts.map((p, i) => {
+			const isUpper = i === 0 || i === 1 || i === 4 || i === 5 || i === 6 || i === 9;
+			const pvx = vx * (i === 4 ? 1.18 : isUpper ? tipScale : .85) + (isUpper ? tipX : 0);
+			const pvz = vz * (i === 4 ? 1.18 : isUpper ? tipScale : .85) + (isUpper ? tipZ : 0);
+			const pvy = vy * (isUpper ? 1 : .7);
+			return {
+				x: p.x, y: p.y, z: p.z,
+				px: p.x - pvx * h,
+				py: p.y - pvy * h,
+				pz: p.z - pvz * h,
+				w: invMass[i],
+				r: rads[i]
+			};
+		});
+		const distOf = (a, b) => Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y, pts[a].z - pts[b].z);
+		// Rigid bones + volumetric 3D torso pyramid (0,1,2,3,9) so torso never inverts
+		const exactPairs = [
+			[0, 1], [2, 3], [0, 2], [1, 3], [0, 3], [1, 2],
+			[9, 0], [9, 1], [9, 2], [9, 3],
+			[4, 0], [4, 1],
+			[0, 5], [1, 6], [2, 7], [3, 8]
+		];
+		this.rc = exactPairs.map(([a, b]) => ({ a, b, len: Math.max(.04, distOf(a, b)), mode: 0 }));
+		// Anatomical min/max limits prevent head folding through chest, limbs folding backward over torso, or extreme splits
+		const addMin = (a, b, frac) => this.rc.push({ a, b, len: Math.max(.08, distOf(a, b) * frac), mode: 1 });
+		const addMax = (a, b, frac) => this.rc.push({ a, b, len: Math.max(.12, distOf(a, b) * frac), mode: 2 });
+		addMin(4, 2, .78); // head stays above hips (cannot snap backward through spine)
+		addMin(4, 3, .78);
+		addMin(4, 9, .72); // head cannot fold through back/chest
+		addMax(4, 9, 1.32);
+		addMin(7, 0, .62); // legs cannot fold backward up past shoulders
+		addMin(8, 1, .62);
+		addMax(7, 8, 2.2); // legs don't splay into unnatural 180-degree splits
+		addMin(5, 1, .52); // arms don't tangle straight through opposite shoulder
+		addMin(6, 0, .52);
 		this.rag = new Group();
 		this.rag.scale.setScalar(scale);
 		this.root.parent.add(this.rag);
@@ -6500,13 +6542,28 @@ var EnemyView = class {
 		this.ragT = 0;
 		this.ragAcc = 0;
 		this.ragScale = scale;
+		this.ragAsleep = false;
+		this._ragScratch = {
+			M: new Matrix4(),
+			Xa: new Vector3(),
+			Ya: new Vector3(),
+			Za: new Vector3(),
+			sm: new Vector3(),
+			hm: new Vector3(),
+			tm: new Vector3(),
+			torsoX: new Vector3(),
+			torsoZ: new Vector3(),
+			up: new Vector3(),
+			pos: new Vector3(),
+			prevX: {}
+		};
 	}
 	/** Where a skewered / spiked body's shoulders are fastened right now (null if free). */
 	_ragPin() {
 		const e = this.e, st = e.pinned;
 		if (st && st.attach === e && (st.state === 7 || st.state === 8)) {
 			const back = (e.radius || .4) + .35;
-			return { x: st.px - st.dx * back, y: st.py - st.dy * back + .15, z: st.pz - st.dz * back };
+			return { x: st.px - st.dx * back, y: st.py - st.dy * back + .15, z: st.pz - st.dz * back, moving: st.state === 7 };
 		}
 		// castle pit spike: run through the middle of the body, which drapes limp over it
 		if (e.impaledOn) return { x: e.impaledOn.tx, y: e.impaledOn.ty - .05, z: e.impaledOn.tz, drape: true };
@@ -6516,107 +6573,192 @@ var EnemyView = class {
 		const w = this.world;
 		this.rag.visible = !this.e.removed;
 		const pin = this._ragPin();
+		const inLiquid = this.e.lavaT !== undefined || this.e.acidT !== undefined;
 		// sinking in lava or green acid: the whole ragdoll goes down with the body
-		if (this.e.lavaT !== undefined || this.e.acidT !== undefined) {
+		if (inLiquid) {
+			this.ragAsleep = false;
 			const dy = this.e.y - (this._ragLavaY ?? this.e.y);
 			this._ragLavaY = this.e.y;
 			if (dy) for (const p of this.rp) { p.y += dy; p.py += dy; }
 		}
-		if (this.ragT < 7 || (pin && this.ragT < 30)) {
+		if (pin && pin.moving) this.ragAsleep = false;
+		const activeWindow = this.ragT < 6 || (pin && this.ragT < 25) || inLiquid;
+		if (!this.ragAsleep && activeWindow) {
 			this.ragT += dt;
 			this.ragAcc = Math.min(this.ragAcc + dt, .05);
 			const h = 1 / 60;
 			const P = this.rp;
+			const maxStep = .26;
+			const solveCollisions = (finalPass) => {
+				for (const p of P) {
+					const dx = p.x - p.px;
+					const dz = p.z - p.pz;
+					const r = w.physics.moveCircle(p.px, p.pz, dx, dz, Math.max(.1, p.r), p.y - p.r, .28, false);
+					const hitWall = Math.hypot(r.x - p.x, r.z - p.z) > 1e-4;
+					p.x = r.x;
+					p.z = r.z;
+					if (hitWall) {
+						// Absorb wall impact so hitting walls never injects spin
+						p.px = p.x - (p.x - p.px) * .3;
+						p.pz = p.z - (p.z - p.pz) * .3;
+					}
+					// Use small stepHeight (.35m) so limbs near raised ledges never teleport upward onto balconies
+					const fy = w.level.floorAtForY(p.x, p.z, p.y, .35) + p.r;
+					if (p.y < fy) {
+						const vy = p.y - p.py;
+						p.y = fy;
+						// Heavy flesh thud: damp vertical rebound and apply strong ground friction
+						p.py = vy < -.07 && finalPass ? fy + Math.max(-.02, vy * .06) : fy;
+						const hSpd = Math.hypot(p.x - p.px, p.z - p.pz);
+						const fric = hSpd < .012 ? .35 : .68;
+						p.px = p.x - (p.x - p.px) * fric;
+						p.pz = p.z - (p.z - p.pz) * fric;
+					}
+					const cy = w.level.ceilAtForY(p.x, p.z, p.y) - p.r - .05;
+					if (p.y > cy && cy > fy) {
+						p.y = cy;
+						if (p.py < cy) p.py = cy;
+					}
+				}
+			};
 			while (this.ragAcc >= h) {
 				this.ragAcc -= h;
 				for (const p of P) {
 					const ox = p.x, oy = p.y, oz = p.z;
-					p.x += (p.x - p.px) * .995;
-					p.y += (p.y - p.py) * .995 - 24 * h * h;
-					p.z += (p.z - p.pz) * .995;
+					let vx = (p.x - p.px) * .984;
+					let vy = (p.y - p.py) * .984 - 22 * h * h;
+					let vz = (p.z - p.pz) * .984;
+					const m = Math.hypot(vx, vy, vz);
+					if (m > maxStep) {
+						const k = maxStep / m;
+						vx *= k; vy *= k; vz *= k;
+					}
+					p.x += vx;
+					p.y += vy;
+					p.z += vz;
 					p.px = ox; p.py = oy; p.pz = oz;
 				}
-				for (let it = 0; it < 4; it++) for (const c of this.rc) {
-					const A = P[c.a], B = P[c.b];
-					const dx = B.x - A.x, dy = B.y - A.y, dz = B.z - A.z;
-					const d = Math.hypot(dx, dy, dz) || 1e-4;
-					const k = (d - c.len) / d * .5;
-					A.x += dx * k; A.y += dy * k; A.z += dz * k;
-					B.x -= dx * k; B.y -= dy * k; B.z -= dz * k;
-				}
-				if (pin && pin.drape) {
-					// the spike goes through the belly: keep the middle of the torso (shoulders + hips) on the tip
-					let mx = 0, my = 0, mz = 0;
-					for (const i of [0, 1, 2, 3]) { mx += P[i].x / 4; my += P[i].y / 4; mz += P[i].z / 4; }
-					const dx = pin.x - mx, dy = pin.y - my, dz = pin.z - mz;
-					for (const i of [0, 1, 2, 3]) {
-						const q = P[i];
-						q.x += dx; q.y += dy; q.z += dz;
-						q.px += dx * .5; q.py += dy * .5; q.pz += dz * .5;
+				for (let it = 0; it < 6; it++) {
+					for (const c of this.rc) {
+						const A = P[c.a], B = P[c.b];
+						const dx = B.x - A.x, dy = B.y - A.y, dz = B.z - A.z;
+						const d = Math.hypot(dx, dy, dz) || 1e-4;
+						if (c.mode === 1 && d >= c.len) continue;
+						if (c.mode === 2 && d <= c.len) continue;
+						const wSum = A.w + B.w;
+						const diff = (d - c.len) / d * (c.mode === 0 ? 1 : .45);
+						const kA = diff * (A.w / wSum);
+						const kB = diff * (B.w / wSum);
+						A.x += dx * kA; A.y += dy * kA; A.z += dz * kA;
+						B.x -= dx * kB; B.y -= dy * kB; B.z -= dz * kB;
 					}
-				} else if (pin) {
-					// run through and carried / pinned: the shoulders stay on the spike, the rest hangs off them
-					for (const i of [0, 1]) {
-						const q = P[i], o = P[1 - i];
+					if (pin && pin.drape) {
+						// spike through the belly: keep torso pyramid draped over the tip
+						let mx = 0, my = 0, mz = 0;
+						for (const i of [0, 1, 2, 3]) { mx += P[i].x / 4; my += P[i].y / 4; mz += P[i].z / 4; }
+						const dx = pin.x - mx, dy = pin.y - my, dz = pin.z - mz;
+						for (const i of [0, 1, 2, 3, 9]) {
+							const q = P[i];
+							q.x += dx; q.y += dy; q.z += dz;
+							q.px += dx * .7; q.py += dy * .7; q.pz += dz * .7;
+						}
+					} else if (pin) {
+						// skewered on stalactite: shoulders stay on the spike, rest hangs limp
+						const q = P[0], o = P[1];
 						const mx = (q.x + o.x) / 2, my = (q.y + o.y) / 2, mz = (q.z + o.z) / 2;
 						const dx = pin.x - mx, dy = pin.y - my, dz = pin.z - mz;
 						q.x += dx; q.y += dy; q.z += dz;
-						q.px += dx * .5; q.py += dy * .5; q.pz += dz * .5;
-						if (i === 1) break;
+						q.px += dx * .7; q.py += dy * .7; q.pz += dz * .7;
 						o.x += dx; o.y += dy; o.z += dz;
-						o.px += dx * .5; o.py += dy * .5; o.pz += dz * .5;
-						break;
+						o.px += dx * .7; o.py += dy * .7; o.pz += dz * .7;
 					}
+					if (!inLiquid && (it === 2 || it === 5)) solveCollisions(it === 5);
 				}
-				if (this.e.lavaT !== undefined || this.e.acidT !== undefined) {
-					// burning in lava or dissolving in acid: lies on a sinking liquid surface
+				if (inLiquid) {
 					const fy = this.e.y + .07;
 					for (const p of P) {
 						p.x = p.px + (p.x - p.px) * .5;
 						p.z = p.pz + (p.z - p.pz) * .5;
 						if (p.y < fy) { p.y = fy; p.py = fy; }
 					}
-					continue;
-				}
-				for (const p of P) {
-					const r = w.physics.moveCircle(p.px, p.pz, p.x - p.px, p.z - p.pz, .12, p.y - .3, .3, false);
-					p.x = r.x; p.z = r.z;
-					const fy = w.level.floorAtForY(p.x, p.z, p.y, 2.5) + .07;
-					if (p.y < fy) {
-						const vy = Math.min(0, p.y - p.py);
-						p.y = fy;
-						p.py = fy + vy * .25;
-						p.px = p.x - (p.x - p.px) * .82;
-						p.pz = p.z - (p.z - p.pz) * .82;
+				} else if (this.ragT > .55 && (!pin || !pin.moving)) {
+					let maxVel = 0;
+					for (const p of P) {
+						const v = Math.hypot(p.x - p.px, p.y - p.py, p.z - p.pz);
+						if (v > maxVel) maxVel = v;
+					}
+					if (maxVel < .0025) {
+						this.ragAsleep = true;
+						break;
 					}
 				}
 			}
 		}
 		const P = this.rp, g = this.g, s = this.ragScale;
-		const sL = P[0], sR = P[1], hL = P[2], hR = P[3];
-		const mid = (a, b) => new Vector3((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
-		const sm = mid(sL, sR), hm = mid(hL, hR);
-		const torsoX = new Vector3(sR.x - sL.x, sR.y - sL.y, sR.z - sL.z);
-		const M = new Matrix4(), Xa = new Vector3(), Ya = new Vector3(), Za = new Vector3();
-		const aim = (grp, up, pos) => {
-			Ya.copy(up).normalize();
-			Xa.copy(torsoX).addScaledVector(Ya, -torsoX.dot(Ya));
-			if (Xa.lengthSq() < 1e-6) Xa.set(1, 0, 0).addScaledVector(Ya, -Ya.x);
+		const sc = this._ragScratch;
+		const { M, Xa, Ya, Za, sm, hm, tm, torsoX, torsoZ, up, pos, prevX } = sc;
+		const sL = P[0], sR = P[1], hL = P[2], hR = P[3], bk = P[9];
+		sm.set((sL.x + sR.x) * .5, (sL.y + sR.y) * .5, (sL.z + sR.z) * .5);
+		hm.set((hL.x + hR.x) * .5, (hL.y + hR.y) * .5, (hL.z + hR.z) * .5);
+		tm.set((sm.x + hm.x) * .5, (sm.y + hm.y) * .5, (sm.z + hm.z) * .5);
+		torsoX.set(sR.x - sL.x, sR.y - sL.y, sR.z - sL.z);
+		torsoZ.set(bk.x - tm.x, bk.y - tm.y, bk.z - tm.z);
+		// Continuous limb basis: uses torsoX (falling back to torsoZ / previous right axis when nearly parallel)
+		// so limbs never flip 180 degrees around their bone axis when splayed sideways.
+		const aim = (key, grp, ux, uy, uz, px, py, pz) => {
+			Ya.set(ux, uy, uz);
+			if (Ya.lengthSq() < 1e-8) Ya.set(0, 1, 0);
+			else Ya.normalize();
+			let ref = torsoX;
+			Xa.copy(ref).addScaledVector(Ya, -ref.dot(Ya));
+			if (Xa.lengthSq() < .04) {
+				const pv = prevX[key];
+				if (pv) {
+					Xa.copy(pv).addScaledVector(Ya, -pv.dot(Ya));
+				}
+				if (Xa.lengthSq() < .04) {
+					Xa.crossVectors(Ya, torsoZ);
+					if (Xa.lengthSq() < 1e-4) Xa.set(1, 0, 0).addScaledVector(Ya, -Ya.x);
+				}
+			}
 			Xa.normalize();
-			Za.crossVectors(Xa, Ya);
+			const pv = prevX[key];
+			if (pv && pv.dot(Xa) < 0 && key !== "torso") Xa.negate();
+			if (!pv) prevX[key] = Xa.clone();
+			else pv.copy(Xa);
+			Za.crossVectors(Xa, Ya).normalize();
+			Xa.crossVectors(Ya, Za).normalize();
 			M.makeBasis(Xa, Ya, Za);
 			grp.quaternion.setFromRotationMatrix(M);
-			grp.position.copy(pos).multiplyScalar(1 / s);
+			grp.position.set(px / s, py / s, pz / s);
 		};
-		const d = (a, b) => new Vector3(a.x - b.x, a.y - b.y, a.z - b.z);
-		const torsoUp = d(sm, hm);
-		aim(g.torso, torsoUp, hm.clone().addScaledVector(torsoUp, .59));
-		const headUp = d(P[4], sm);
-		aim(g.head, headUp, sm.clone().addScaledVector(headUp.clone().normalize(), .08 * s));
-		aim(g.armL, d(sL, P[5]), new Vector3(sL.x, sL.y, sL.z));
-		aim(g.armR, d(sR, P[6]), new Vector3(sR.x, sR.y, sR.z));
-		aim(g.legL, d(hL, P[7]), new Vector3(hL.x, hL.y, hL.z));
-		aim(g.legR, d(hR, P[8]), new Vector3(hR.x, hR.y, hR.z));
+		// Torso: align Ya with spine (hm->sm) and lock +Z to volumetric back anchor P[9] so torso cannot flip front-to-back
+		up.subVectors(sm, hm);
+		if (up.lengthSq() < 1e-8) up.set(0, 1, 0);
+		Ya.copy(up).normalize();
+		Za.copy(torsoZ).addScaledVector(Ya, -torsoZ.dot(Ya));
+		if (Za.lengthSq() < 1e-5) Za.crossVectors(torsoX, Ya);
+		if (Za.lengthSq() < 1e-5) Za.set(0, 0, 1);
+		Za.normalize();
+		Xa.crossVectors(Ya, Za).normalize();
+		if (Xa.dot(torsoX) < 0) {
+			Xa.negate();
+			Za.negate();
+		}
+		M.makeBasis(Xa, Ya, Za);
+		g.torso.quaternion.setFromRotationMatrix(M);
+		pos.copy(hm).addScaledVector(up, .59);
+		g.torso.position.set(pos.x / s, pos.y / s, pos.z / s);
+		prevX.torso = prevX.torso ? prevX.torso.copy(Xa) : Xa.clone();
+		torsoX.copy(Xa);
+		torsoZ.copy(Za);
+		const headUpX = P[4].x - sm.x, headUpY = P[4].y - sm.y, headUpZ = P[4].z - sm.z;
+		const headLen = Math.hypot(headUpX, headUpY, headUpZ) || 1;
+		aim("head", g.head, headUpX, headUpY, headUpZ, sm.x + headUpX / headLen * .08 * s, sm.y + headUpY / headLen * .08 * s, sm.z + headUpZ / headLen * .08 * s);
+		aim("armL", g.armL, sL.x - P[5].x, sL.y - P[5].y, sL.z - P[5].z, sL.x, sL.y, sL.z);
+		aim("armR", g.armR, sR.x - P[6].x, sR.y - P[6].y, sR.z - P[6].z, sR.x, sR.y, sR.z);
+		aim("legL", g.legL, hL.x - P[7].x, hL.y - P[7].y, hL.z - P[7].z, hL.x, hL.y, hL.z);
+		aim("legR", g.legR, hR.x - P[8].x, hR.y - P[8].y, hR.z - P[8].z, hR.x, hR.y, hR.z);
 	}
 	dispose() {
 		this.rag?.removeFromParent();
