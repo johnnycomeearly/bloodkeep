@@ -98,9 +98,11 @@ function App() {
 		}
 		setShowEndModal(false);
 		eng.audio.resume();
+		eng.input.capturingBinding = false;
 		eng.input.clearInputs();
 		// fullscreen + mouse capture are asked for right away, while the click/press still counts as one
-		if (!autoFsDoneRef.current && !eng.input.isFullscreen) eng.input.enterFullscreen().then((entered) => {
+		const inIframe = window.self !== window.top;
+		if (!inIframe && !autoFsDoneRef.current && !eng.input.isFullscreen) eng.input.enterFullscreen().then((entered) => {
 			if (entered) autoFsDoneRef.current = true;
 		});
 		if (eng.input.lastDevice !== "pad") eng.input.requestLock();
@@ -115,6 +117,10 @@ function App() {
 			if (engineRef.current !== eng) return;
 			eng.input.clearInputs();
 			applyMode("playing");
+			try {
+				window.focus();
+				canvasRef.current?.focus({ preventScroll: true });
+			} catch {}
 			eng.showLevelBanner?.(eng.world.levelIndex);
 			if (eng.input.lastDevice !== "pad" && !eng.input.locked) eng.input.requestLock();
 		});
@@ -135,8 +141,13 @@ function App() {
 		const eng = engineRef.current;
 		if (!eng || modeRef.current !== "paused") return;
 		eng.audio.resume();
+		eng.input.capturingBinding = false;
 		eng.input.clearInputs();
 		applyMode("playing");
+		try {
+			window.focus();
+			canvasRef.current?.focus({ preventScroll: true });
+		} catch {}
 		if (eng.input.lastDevice !== "pad") eng.input.requestLock();
 	}, [applyMode]);
 	const returnToTitle = (0, import_react.useCallback)(() => {
@@ -296,12 +307,12 @@ function App() {
 		const wrap = canvasWrapRef.current;
 		if (!canvas || !wrap) return;
 		const loader = loaderRef.current;
-		// FULLSCREEN BY DEFAULT: try right away; browsers only allow it after a click or key press, so the very
-		// first one (even during the loading screen) switches to fullscreen
+		// FULLSCREEN BY DEFAULT: only outside embedded iframes so preview keystrokes aren't hijacked
+		const inIframe = window.self !== window.top;
 		const fsEl = document.documentElement;
 		const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
 		const tryFs = () => {
-			if (isFs()) return;
+			if (inIframe || isFs()) return;
 			try {
 				const res = fsEl.requestFullscreen ? fsEl.requestFullscreen({ navigationUI: "hide" }) : fsEl.webkitRequestFullscreen?.();
 				res?.then?.(() => {
@@ -310,17 +321,21 @@ function App() {
 			} catch (e) {}
 		};
 		const earlyFs = (ev) => {
-			if (autoFsDoneRef.current || isFs()) {
+			if (inIframe || autoFsDoneRef.current || isFs()) {
 				window.removeEventListener("pointerdown", earlyFs, true);
 				window.removeEventListener("keydown", earlyFs, true);
 				return;
 			}
 			if (ev instanceof KeyboardEvent && (ev.code === "Escape" || ev.code === "KeyF")) return;
 			tryFs();
+			window.removeEventListener("pointerdown", earlyFs, true);
+			window.removeEventListener("keydown", earlyFs, true);
 		};
-		window.addEventListener("pointerdown", earlyFs, true);
-		window.addEventListener("keydown", earlyFs, true);
-		tryFs();
+		if (!inIframe) {
+			window.addEventListener("pointerdown", earlyFs, true);
+			window.addEventListener("keydown", earlyFs, true);
+			tryFs();
+		}
 		modeRef.current = "loading";
 		document.body.dataset.state = "loading";
 		await nextFrame();
@@ -458,6 +473,10 @@ function App() {
 			if (!locked && input.everLocked && modeRef.current === "playing" && world.state === "playing" && input.lastDevice !== "pad") pauseGame();
 		};
 		const onCanvasClick = () => {
+			try {
+				window.focus();
+				canvas.focus({ preventScroll: true });
+			} catch {}
 			if (modeRef.current === "playing") {
 				audio.resume();
 				if (!input.locked && input.lastDevice !== "pad") input.requestLock();
@@ -486,27 +505,27 @@ function App() {
 		window.addEventListener("keydown", onUnlockAudio, true);
 		const onFirstGesture = (ev) => {
 			audio.resume();
-			if (autoFsDoneRef.current || input.isFullscreen) {
+			if (inIframe || autoFsDoneRef.current || input.isFullscreen) {
 				detachAutoFs();
 				return;
 			}
 			if (ev.target instanceof Element && ev.target.closest("a[download]")) return;
 			if (ev instanceof KeyboardEvent && (ev.code === "Escape" || ev.code === "KeyF")) return;
+			detachAutoFs();
 			input.enterFullscreen().then((entered) => {
-				if (entered) {
-					autoFsDoneRef.current = true;
-					detachAutoFs();
-				}
+				if (entered) autoFsDoneRef.current = true;
 			});
 		};
-		input.enterFullscreen().then((entered) => {
-			if (entered) autoFsDoneRef.current = true;
-			else if (!disposed) {
-				window.addEventListener("click", onFirstGesture, true);
-				window.addEventListener("keydown", onFirstGesture, true);
-				window.addEventListener("touchend", onFirstGesture, true);
-			}
-		});
+		if (!inIframe) {
+			input.enterFullscreen().then((entered) => {
+				if (entered) autoFsDoneRef.current = true;
+				else if (!disposed) {
+					window.addEventListener("click", onFirstGesture, true);
+					window.addEventListener("keydown", onFirstGesture, true);
+					window.addEventListener("touchend", onFirstGesture, true);
+				}
+			});
+		}
 		const onContextLost = (ev) => {
 			ev.preventDefault();
 		};
@@ -788,7 +807,8 @@ function App() {
 				className: "fixed inset-0 z-0",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("canvas", {
 					ref: canvasRef,
-					className: "w-full h-full block pixel-canvas cursor-crosshair"
+					tabIndex: 0,
+					className: "w-full h-full block pixel-canvas cursor-crosshair outline-none"
 				})
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Hud, {

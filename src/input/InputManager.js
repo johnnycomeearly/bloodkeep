@@ -103,9 +103,23 @@ var InputManager = class {
 		this.cleanups.push(() => target.removeEventListener(type, handler));
 	}
 	_bind() {
+		const normalizeCode = (e) => {
+			if (e.code) return e.code;
+			const k = e.key;
+			if (!k) return "";
+			if (k.length === 1) {
+				const u = k.toUpperCase();
+				if (u >= "A" && u <= "Z") return "Key" + u;
+				if (u >= "0" && u <= "9") return "Digit" + u;
+				if (u === " ") return "Space";
+			}
+			return k;
+		};
 		this._on(window, "keydown", (ev) => {
 			const e = ev;
 			if (this.capturingBinding) return;
+			const code = normalizeCode(e);
+			if (!code) return;
 			if ([
 				"Space",
 				"ArrowUp",
@@ -113,30 +127,33 @@ var InputManager = class {
 				"ArrowLeft",
 				"ArrowRight",
 				"Tab"
-			].includes(e.code)) e.preventDefault();
+			].includes(code)) e.preventDefault();
 			this.lastDevice = "kbm";
+			// Record held state BEFORE repeat early-return so a held movement key recovers immediately after blur/clearInputs.
+			this.keys.add(code);
 			const b = this.bindings;
-			if (e.code === "ArrowUp" || e.code === b.forward) this.edges.navUp = true;
-			if (e.code === "ArrowDown" || e.code === b.backward) this.edges.navDown = true;
-			if (e.code === "ArrowLeft" || e.code === b.left) this.edges.navLeft = true;
-			if (e.code === "ArrowRight" || e.code === b.right) this.edges.navRight = true;
+			if (code === "ArrowUp" || code === b.forward) this.edges.navUp = true;
+			if (code === "ArrowDown" || code === b.backward) this.edges.navDown = true;
+			if (code === "ArrowLeft" || code === b.left) this.edges.navLeft = true;
+			if (code === "ArrowRight" || code === b.right) this.edges.navRight = true;
 			if (e.repeat) return;
-			this.keys.add(e.code);
-			if (e.code === "Escape") {
+			if (code === "Escape") {
 				this.edges.pause = true;
 				this.edges.back = true;
 			}
-			if (e.code === "Backspace") this.edges.back = true;
-			if (e.code === "Enter" || e.code === "Space") this.edges.confirm = true;
-			if (e.code === "KeyF") this.toggleFullscreen();
-			if (e.code === "KeyI") this.edges.invert = true;
-			if (e.code === "Minus") this.setSensitivity(this.sens * .85);
-			if (e.code === "Equal") this.setSensitivity(this.sens * 1.15);
-			this._triggerActionEdge(e.code);
+			if (code === "Backspace") this.edges.back = true;
+			if (code === "Enter" || code === "Space") this.edges.confirm = true;
+			if (code === "KeyF") this.toggleFullscreen();
+			if (code === "KeyI") this.edges.invert = true;
+			if (code === "Minus") this.setSensitivity(this.sens * .85);
+			if (code === "Equal") this.setSensitivity(this.sens * 1.15);
+			this._triggerActionEdge(code);
 		});
 		this._on(window, "keyup", (ev) => {
 			const e = ev;
-			this.keys.delete(e.code);
+			const code = normalizeCode(e);
+			if (code) this.keys.delete(code);
+			if (e.code) this.keys.delete(e.code);
 		});
 		const clearHeld = () => {
 			this.keys.clear();
@@ -146,7 +163,15 @@ var InputManager = class {
 		this._on(document, "visibilitychange", () => {
 			if (document.hidden) clearHeld();
 		});
+		const focusGame = () => {
+			try {
+				window.focus();
+				this.canvas.focus?.({ preventScroll: true });
+			} catch {}
+		};
+		this._on(this.canvas, "pointerdown", focusGame);
 		this._on(this.canvas, "mousedown", (ev) => {
+			focusGame();
 			if (this.capturingBinding) return;
 			const e = ev;
 			this.mouseButtons.add(e.button);
