@@ -237,14 +237,14 @@ var MOON_SHADOW_HALF = 72;
 var MOON_DIR = new Vector3(-5.2, 20, -11.9).normalize();
 var MOON_RIGHT = new Vector3().crossVectors(new Vector3(0, 1, 0), MOON_DIR).normalize();
 var MOON_UP = new Vector3().crossVectors(MOON_DIR, MOON_RIGHT).normalize();
-function setupShadow(l, size, far, near = .15) {
+function setupShadow(l, size, far, near = .5) {
 	l.castShadow = true;
 	l.shadow.mapSize.set(size, size);
 	l.shadow.camera.near = near;
 	l.shadow.camera.far = far; // used while the light has no cut-off distance (distance 0)
 	l.shadow.camera.updateProjectionMatrix?.();
-	l.shadow.bias = -.0025;
-	l.shadow.normalBias = .045;
+	l.shadow.bias = -.0003;
+	l.shadow.normalBias = .025;
 }
 var LightRig = class {
 	constructor() {
@@ -286,7 +286,7 @@ var LightRig = class {
 		if (on && !this._shadowsConfigured) {
 			this._shadowsConfigured = true;
 			// shadow reach: cover adjacent rooms and further chunks for braziers, torches, grates, and outdoor moon/sun
-			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 256, 28);
+			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 512, 28);
 			for (let i = 0; i < SHADOW_SPOTS; i++) setupShadow(this.spots[i], 512, 36);
 			this.moon.castShadow = true;
 			this.moon.shadow.mapSize.set(MOON_SHADOW_SIZE, MOON_SHADOW_SIZE);
@@ -298,8 +298,8 @@ var LightRig = class {
 			mc.near = 1;
 			mc.far = 240;
 			mc.updateProjectionMatrix();
-			this.moon.shadow.bias = -.0005;
-			this.moon.shadow.normalBias = .07;
+			this.moon.shadow.bias = -.0002;
+			this.moon.shadow.normalBias = .035;
 		}
 		for (let i = 0; i < SHADOW_POINTS; i++) {
 			const l = this.points[i];
@@ -517,7 +517,7 @@ var LightRig = class {
 			}
 			const tgt = l.target ? l.target.position : l.position;
 			const jumped = !alwaysMoves && (u.shPos.distanceToSquared(l.position) > 1e-4 || u.shTgt.distanceToSquared(tgt) > 1e-4);
-			if (u.shDark || jumped || (f + k) % 3 === 0) {
+			if (alwaysMoves || u.shDark || jumped || (f + k) % 2 === 0) {
 				sh.needsUpdate = true;
 				u.shPos.copy(l.position);
 				u.shTgt.copy(tgt);
@@ -526,7 +526,7 @@ var LightRig = class {
 		};
 		for (let i = 0; i < SHADOW_POINTS; i++) job(this.points[i], i, false);
 		for (let i = 0; i < SHADOW_SPOTS; i++) job(this.spots[i], i + 1, false);
-		job(this.moon, 0, false);
+		job(this.moon, 0, true);
 	}
 	/**
 	* What the live lights add up to at a point. Only for things that cannot take part in real lighting
@@ -5412,7 +5412,8 @@ function createPartMaterial(type, slot, seed) {
 		rim: 0,
 		roughness: isMetal ? .28 : slot === "bone" ? .52 : slot === "wood" ? .72 : .74,
 		metalness: isMetal ? .86 : .05,
-		bumpScale: isMetal ? .028 : isEye ? 0 : .024
+		bumpScale: isMetal ? .028 : isEye ? 0 : .024,
+		shadowSide: isEye ? void 0 : 2
 	});
 	return mat;
 }
@@ -5642,6 +5643,8 @@ var EnemyView = class {
 			const headSlots = Object.keys(getPartGeometries(type, "head"));
 			const neckMat = this.mats.head[Math.max(0, headSlots.indexOf("skin"))];
 			const neck = new Mesh(new CylinderGeometry(nr * .85, nr, .34, 10), neckMat);
+			neck.castShadow = true;
+			neck.receiveShadow = true;
 			neck.position.set(hj[0], hj[1] - HIP_JOINT[1] + .02 + (type === "fiend" ? .1 : 0), hj[2] + (type === "fiend" ? -.06 : 0));
 			this.g.torso.add(neck);
 			this.neck = neck;
@@ -5894,7 +5897,7 @@ var EnemyView = class {
 		this.root.rotation.y = e.yaw;
 		this.pivot.position.y = groundedPivotY(e.pitch);
 		this.pivot.rotation.x = e.pitch;
-		this.contactShadow.visible = e.alive && Math.abs(e.pitch) < .85;
+		this.contactShadow.visible = e.alive && Math.abs(e.pitch) < .85 && !(this.field && this.field.lights && this.field.lights.shadowsEnabled);
 		this.contactShadow.position.y = -leapY / baseScale + .012;
 		const shadowFade = Math.max(.35, 1 - leapY * .12);
 		this.contactShadow.scale.setScalar(ENEMY_SCALE[e.type].bulk * 1.15 * shadowFade);
@@ -12841,12 +12844,16 @@ var GreyEnemyView = class {
 			const padX = part.startsWith("arm") ? .05 : .04;
 			const padY = part === "head" ? .03 : .06;
 			const mesh = new Mesh(new BoxGeometry(box.h[0] * 2 + padX * 2, box.h[1] * 2 + padY, box.h[2] * 2 + .04), mat);
+			mesh.castShadow = true;
+			mesh.receiveShadow = true;
 			mesh.position.set(box.c[0], box.c[1], box.c[2]);
 			this.inner.add(mesh);
 			this.parts[part] = mesh;
 		}
 		// A small "nose" so you can see which way the enemy is facing.
 		const nose = new Mesh(new BoxGeometry(.1, .1, .22), new VertexLitMaterial({ color: 16777215 }));
+		nose.castShadow = true;
+		nose.receiveShadow = true;
 		nose.position.set(0, sk.head.c[1], sk.head.h[2] + .08);
 		this.inner.add(nose);
 		this.mats.push(nose.material);
@@ -13438,6 +13445,9 @@ var GameRenderer = class {
 		});
 		if (this.heaven) this.heaven.group.traverse((o) => {
 			if (lit(o) && !o.material.transparent && !o.userData.noCast) o.castShadow = o.receiveShadow = true;
+		});
+		if (this.enemyGroup) this.enemyGroup.traverse((o) => {
+			if (lit(o) && !o.material.transparent) o.castShadow = o.receiveShadow = true;
 		});
 		if (SHADOW_EXTRA && this.shadowsEnabled) this._extraShadowSweep(true);
 	}

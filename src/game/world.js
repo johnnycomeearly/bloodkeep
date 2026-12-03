@@ -475,15 +475,14 @@ var GameWorld = class {
 		const rawHeld = !!input.harpoon;
 		const harpoonHeld = canAimHarpoon && rawHeld;
 		const harpoonPressed = harpoonHeld && !this._hpPrevHeld;
-		const harpoonReleased = canAimHarpoon && !rawHeld && !!this._hpPrevHeld;
 		this._hpPrevHeld = harpoonHeld;
 		const hp = this.harpoon;
 		if (!harpoonHeld) hp.reeling = false;
+		hp.aimHold = false;
 		if (canAimHarpoon) {
 			if (harpoonPressed) {
 				if (hp.phase === "idle") {
-					hp.aimHold = true;
-					hp.aimT = 0;
+					this.fireHarpoon();
 				} else if (hp.phase === "pulling") {
 					// Fully reeled in? Press and HOLD to slow time and aim; letting go shoots the enemy out. Otherwise keep reeling.
 					if (this._reeledIn()) hp.flingHold = true;
@@ -497,28 +496,20 @@ var GameWorld = class {
 					this._flingReeled();
 				}
 			}
-			if (harpoonReleased && hp.aimHold) {
-				hp.aimHold = false;
-				if (hp.phase === "idle") this.fireHarpoon();
-			}
 			if (input.disengage) {
 				if (hp.phase === "pulling") this._releaseTether();
 				else if (hp.phase === "flying") hp.phase = "retracting";
 			}
 		} else {
-			hp.aimHold = false;
 			hp.flingHold = false;
 		}
-		if (hp.phase !== "idle" || !rawHeld) hp.aimHold = false;
 		this.slowMoEnemy = null;
 		const execSlow = !!this.exec.active;
-		if (hp.aimHold) hp.aimT = (hp.aimT || 0) + dt;
 		// LT slow motion: works at any time, still limited to slowMoMaxSeconds per hold
 		if (input.slowMo) this.slowMoT = (this.slowMoT || 0) + dt;
 		else this.slowMoT = 0;
 		const buttonSlow = !!input.slowMo && this.slowMoT < HARPOON_CFG.slowMoMaxSeconds;
-		// mouse/keyboard keeps the old harpoon-aim slow motion; the controller's RB no longer slows time
-		const aimSlow = (!!hp.aimHold && !input.harpoonPad && hp.aimT < HARPOON_CFG.slowMoMaxSeconds) || (!!hp.flingHold && !input.harpoonPad);
+		const aimSlow = !!hp.flingHold && !input.harpoonPad;
 		const wantSlowMo = this.player.alive && this.state === "playing" && (execSlow || buttonSlow || aimSlow);
 		const targetScale = execSlow ? HARPOON_CFG.slowMoExecScale : HARPOON_CFG.slowMoAimScale;
 		if (wantSlowMo && !this.slowMoHeld) this.bus.emit("world:slowmo", {
@@ -807,7 +798,7 @@ var GameWorld = class {
 			if (!this.physics.hasLOS(player.x, player.eyeY, player.z, b.cx, b.cy, b.cz)) continue;
 			s.hit.add(pr);
 			this.bus.emit("sword:hit", { x: b.cx, y: b.cy, z: b.cz });
-			this.props.breakProp(pr, { x: fx, y: .25, z: fz });
+			this.props.breakProp(pr, { x: fx, y: .25, z: fz }, true);
 		}
 	}
 	_swordBlock() {
@@ -1147,7 +1138,7 @@ var GameWorld = class {
 				const propHit = this.props.raycast(h.x, h.y, h.z, h.dx, h.dy, h.dz, bestHit ? bestHit.t : maxT, .18);
 				if (propHit) {
 					if (h.thrown) {
-						this.props.breakProp(propHit.prop, { x: h.dx, y: h.dy, z: h.dz });
+						this.props.breakProp(propHit.prop, { x: h.dx, y: h.dy, z: h.dz }, true);
 					} else if (!h.carry && !h.reelProp) {
 						this._grabProp(propHit.prop, propHit);
 						return;
@@ -1654,6 +1645,18 @@ var GameWorld = class {
 		this.slowMoEnemy = null;
 		h.phase = "retracting";
 	}
+	/** Award shotgun shells when the player breaks a crate or barrel by any method. */
+	awardPropAmmo() {
+		if (!this.player || !this.player.alive) return;
+		const gain = Math.min(PLAYER_CFG.maxShells - this.player.shells, 3);
+		if (gain > 0) {
+			this.player.shells += gain;
+			this.bus.emit("ammo:gain", { amount: gain });
+			this.bus.emit("hud:message", { text: `Shotgun shells +${gain}`, time: 2.2 });
+		} else {
+			this.bus.emit("hud:message", { text: "Shotgun shells full", time: 1.6 });
+		}
+	}
 	/** A harpooned crate or barrel reached the player: smash it open and award shotgun shells. */
 	_collectReeledProp() {
 		const h = this.harpoon;
@@ -1665,15 +1668,7 @@ var GameWorld = class {
 		prop.x = this.player.x + fwd.x * .9;
 		prop.y = this.player.eyeY - .45;
 		prop.z = this.player.z + fwd.z * .9;
-		this.props.breakProp(prop, { x: -fwd.x * .4, y: .45, z: -fwd.z * .4 });
-		const gain = Math.min(PLAYER_CFG.maxShells - this.player.shells, 3);
-		if (gain > 0) {
-			this.player.shells += gain;
-			this.bus.emit("ammo:gain", { amount: gain });
-			this.bus.emit("hud:message", { text: `Shotgun shells +${gain}`, time: 2.2 });
-		} else {
-			this.bus.emit("hud:message", { text: "Shotgun shells full", time: 1.6 });
-		}
+		this.props.breakProp(prop, { x: -fwd.x * .4, y: .45, z: -fwd.z * .4 }, true);
 	}
 	/** Slamming / dropping an enemy with the harpoon heals the player a little (less than an assassination). */
 	_harpoonImpactHeal() {
@@ -2143,7 +2138,7 @@ var GameWorld = class {
 				const dist = propHit.t;
 				const falloff = dist <= cfg.nearDist ? 0 : dist >= cfg.farDist ? 1 : (dist - cfg.nearDist) / (cfg.farDist - cfg.nearDist);
 				const dmg = cfg.dmgNear + (cfg.dmgFar - cfg.dmgNear) * falloff;
-				const broke = this.props.damage(propHit.prop, dmg, { x: dx, y: dy, z: dz }, propHit);
+				const broke = this.props.damage(propHit.prop, dmg, { x: dx, y: dy, z: dz }, propHit, true);
 				if (!broke && rng.float() < .5) this.particles.sparks(propHit.px, propHit.py, propHit.pz, propHit.nx, propHit.ny, propHit.nz, 2);
 			} else if (bestHit && bestEnemy) {
 				hitAnyFlesh = true;

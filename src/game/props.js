@@ -137,7 +137,7 @@ var PropSim = class {
 		return best;
 	}
 	/** Damage a crate or barrel; shatters it when hp hits 0. Returns true if broken. */
-	damage(p, dmg, dir = null, hitPos = null) {
+	damage(p, dmg, dir = null, hitPos = null, byPlayer = false) {
 		if (!p || p.removed) return false;
 		p.hp -= dmg;
 		p.hitFlash = .14;
@@ -150,13 +150,13 @@ var PropSim = class {
 		const nz = hitPos ? hitPos.nz : (dir ? -dir.z : 0);
 		this.world.particles.dust(hx, hy, hz, nx, ny, nz, 2);
 		if (p.hp <= 0) {
-			this.breakProp(p, dir);
+			this.breakProp(p, dir, byPlayer);
 			return true;
 		}
 		return false;
 	}
 	/** Shatter a crate or barrel immediately with splinter burst & sound. */
-	breakProp(p, dir = null) {
+	breakProp(p, dir = null, byPlayer = false) {
 		if (!p || p.removed) return;
 		const b = this.boundsOf(p);
 		// release any enemy currently carrying or walking over to grab this prop
@@ -193,6 +193,7 @@ var PropSim = class {
 			kind: p.kind,
 			dir: d
 		});
+		if (byPlayer && this.world.awardPropAmmo) this.world.awardPropAmmo();
 	}
 	/** Closest free prop within range on about the same floor, with a clear line to it. */
 	nearest(e, range) {
@@ -248,7 +249,7 @@ var PropSim = class {
 				// 1. Direct smash: charging, leaping, flung/swung, heavy boss/fiend/brute, or melee-attacking into prop
 				if (dist < contactR && (fastOrAir || meleeAtk || (HEAVY_SMASHERS[e.type] && e.alert))) {
 					const dl = dist || 1;
-					this.breakProp(p, { x: dx / dl, y: .35, z: dz / dl });
+					this.breakProp(p, { x: dx / dl, y: .35, z: dz / dl }, !!(e.flung || e.harpooned));
 					broken = true;
 					break;
 				}

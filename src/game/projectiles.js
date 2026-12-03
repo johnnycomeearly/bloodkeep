@@ -116,7 +116,7 @@ var ProjectileSim = class {
 				if (!hit && world.props && sLen > 1e-6) {
 					const propHit = world.props.raycast(p.x, p.y, p.z, sx / sLen, sy / sLen, (nz - p.z) / sLen, sLen + .15, .08);
 					if (propHit) {
-						world.props.breakProp(propHit.prop, { x: sx / sLen, y: sy / sLen, z: (nz - p.z) / sLen });
+						world.props.breakProp(propHit.prop, { x: sx / sLen, y: sy / sLen, z: (nz - p.z) / sLen }, p.owner === "player");
 						hit = { kind: "prop", nx: propHit.nx, nz: propHit.nz };
 					}
 				}
