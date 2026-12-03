@@ -313,7 +313,7 @@ var InputManager = class {
 		let harpoon = this._isCodeHeld(b.harpoon);
 		let fly = this._isCodeHeld(b.fly);
 		let fire = this._isCodeHeld(b.fire);
-		let slowMo = false;
+		let slowMo = this._isCodeHeld(b.slowMo);
 		let harpoonPad = false;
 		const pad = this.pad;
 		// no controller plugged in: always keyboard + mouse
@@ -334,11 +334,11 @@ var InputManager = class {
 				this.lastDevice = "pad";
 			}
 			const rt = btn(7);
-			const lt = btn(6);
 			const rb = btn(5);
 			const lb = btn(4);
-			slowMo = lt;
 			const pb = (a) => btn(padIndexOf(b["pad_" + a]));
+			const slowMoPad = pb("slowMo");
+			slowMo = slowMo || slowMoPad;
 			const padEdge = (a) => {
 				const now = pb(a);
 				const was = this.prevPadAct[a];
@@ -397,7 +397,7 @@ var InputManager = class {
 				this.padNavDir.y = 0;
 				this.padNavTimer = 0;
 			}
-			if (rt || lt || aBtn || bBtn || yBtn || start || lx || ly || rx || ry) this.lastDevice = "pad";
+			if (rt || slowMoPad || aBtn || bBtn || yBtn || start || lx || ly || rx || ry) this.lastDevice = "pad";
 			if (start && !this.prevPad.start || aBtn && !this.prevPad.a || rt) this.edges.anyPad = true;
 			this.prevPad.start = start;
 			this.prevPad.a = aBtn;

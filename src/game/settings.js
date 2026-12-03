@@ -14,7 +14,8 @@ var ACTION_ORDER = [
 	"disengage",
 	"map",
 	"pause",
-	"mute"
+	"mute",
+	"slowMo"
 ];
 var PAD_ACTIONS = [
 	"fire",
@@ -25,7 +26,8 @@ var PAD_ACTIONS = [
 	"disengage",
 	"map",
 	"pause",
-	"mute"
+	"mute",
+	"slowMo"
 ];
 var PAD_KEYS = PAD_ACTIONS.map((a) => "pad_" + a);
 var ALL_BIND_KEYS = [...ACTION_ORDER, ...PAD_KEYS];
@@ -42,7 +44,8 @@ var ACTION_LABELS = {
 	disengage: "Release Harpoon",
 	map: "Open Map",
 	pause: "Pause",
-	mute: "Toggle Audio"
+	mute: "Toggle Audio",
+	slowMo: "Slow Motion"
 };
 var DEFAULT_BINDINGS = {
 	forward: "KeyW",
@@ -58,6 +61,7 @@ var DEFAULT_BINDINGS = {
 	map: "KeyN",
 	pause: "KeyP",
 	mute: "KeyM",
+	slowMo: "ControlLeft",
 	pad_fire: "Pad7",
 	pad_harpoon: "Pad5",
 	pad_fly: "Pad4",
@@ -66,7 +70,8 @@ var DEFAULT_BINDINGS = {
 	pad_disengage: "Pad1",
 	pad_map: "Pad8",
 	pad_pause: "Pad9",
-	pad_mute: "Pad10"
+	pad_mute: "Pad10",
+	pad_slowMo: "Pad6"
 };
 function padIndexOf(code) {
 	const n = typeof code === "string" && code.startsWith("Pad") ? Number(code.slice(3)) : -1;
