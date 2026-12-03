@@ -600,6 +600,210 @@ function gargoyleFly(e, ctx, dx, dz, speed, dt, faceMove = true) {
 	}
 	moveInDir(e, ctx, dx, dz, speed, dt, 8, faceMove, true);
 }
+// Checks only solid walls along a flight path (ignoring floor drops and pits so flyers soar freely across ledges/pits).
+function airClear(level, x, z, dx, dz, dist, radius) {
+	const len = Math.hypot(dx, dz);
+	if (len < 1e-6) return true;
+	const nx = dx / len;
+	const nz = dz / len;
+	const px = -nz * radius;
+	const pz = nx * radius;
+	if (level.castGrid(x + px, z + pz, nx, nz, dist)) return false;
+	if (level.castGrid(x - px, z - pz, nx, nz, dist)) return false;
+	if (level.castGrid(x, z, nx, nz, dist)) return false;
+	return true;
+}
+// Cross-room airborne patrol route planner for flying enemies (gargoyle, owl, angel, cherub).
+// Uses a bounded grid BFS over open cells in the same level (avoiding locked gates and inter-level passages)
+// so flyers naturally soar through archways and corridors into neighboring rooms.
+function pickFlyerPatrolRoute(e, ctx) {
+	const level = ctx.level;
+	const rng = ctx.rng;
+	const cs = level.cell;
+	const S = level.size;
+	const startCx = Math.floor(e.x / cs);
+	const startCz = Math.floor(e.z / cs);
+	if (!level.inBounds(startCx, startCz)) return null;
+	const startIdx = startCz * S + startCx;
+	const curRegId = level.regionOf ? level.regionOf[startIdx] : null;
+	if (e._homeLevel === void 0) {
+		const r = curRegId && level.getRegion ? level.getRegion(curRegId) : null;
+		e._homeLevel = r && r.level !== void 0 ? r.level : null;
+	}
+	const homeLevel = e._homeLevel;
+	const bodyH = 1.75 * ENEMY_SCALE[e.type].scale;
+	const closedGates = (ctx.physics.obstacleBoxes || []).filter((ob) => ob.gate && ob.gate.open <= .8);
+	const hitsClosedGate = (x, z) => {
+		for (let i = 0; i < closedGates.length; i++) {
+			const g = closedGates[i];
+			if (x >= g.x0 - .8 && x <= g.x1 + .8 && z >= g.z0 - .8 && z <= g.z1 + .8) return true;
+		}
+		return false;
+	};
+	const cellOk = (cx, cz) => {
+		if (!level.inBounds(cx, cz) || level.isSolid(cx, cz)) return false;
+		const idx = cz * S + cx;
+		const rid = level.regionOf ? level.regionOf[idx] : null;
+		if (rid && rid.startsWith("passage_")) return false;
+		if (homeLevel !== null && rid && level.getRegion) {
+			const r = level.getRegion(rid);
+			if (r && r.level !== void 0 && r.level !== homeLevel) return false;
+		}
+		const wx = (cx + .5) * cs;
+		const wz = (cz + .5) * cs;
+		if (level.towers && level.towers.length && level.inTowerShell(wx, wz)) return false;
+		if (hitsClosedGate(wx, wz)) return false;
+		return true;
+	};
+	const parent = new Map();
+	const depth = new Map();
+	const queue = [startIdx];
+	parent.set(startIdx, -1);
+	depth.set(startIdx, 0);
+	const otherRoom = [];
+	const sameRoom = [];
+	const DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+	const maxNodes = 240;
+	const maxDepth = 16;
+	let head = 0;
+	while (head < queue.length && parent.size < maxNodes) {
+		const cur = queue[head++];
+		const d = depth.get(cur);
+		const cx = cur % S;
+		const cz = (cur - cx) / S;
+		const curWx = (cx + .5) * cs;
+		const curWz = (cz + .5) * cs;
+		const fA = level.floorAtCell(cx, cz);
+		const cA = level.ceilAt(curWx, curWz);
+		if (d >= 2) {
+			const distHome = Math.hypot(curWx - (e.homeX ?? e.x), curWz - (e.homeZ ?? e.z));
+			if (distHome <= 56) {
+				const rid = level.regionOf ? level.regionOf[cur] : null;
+				if (rid && curRegId && rid !== curRegId) otherRoom.push(cur);
+				else sameRoom.push(cur);
+			}
+		}
+		if (d >= maxDepth) continue;
+		// Shuffle neighbor scan order slightly using deterministic step offset so flyers explore all directions
+		const off = (cur + Math.floor((e.hoverT || 0) * 7) + e.id) & 3;
+		for (let k = 0; k < 4; k++) {
+			const [ox, oz] = DIRS4[(k + off) & 3];
+			const nx = cx + ox;
+			const nz = cz + oz;
+			if (!cellOk(nx, nz)) continue;
+			const ni = nz * S + nx;
+			if (parent.has(ni)) continue;
+			const wx = (nx + .5) * cs;
+			const wz = (nz + .5) * cs;
+			const fB = level.floorAtCell(nx, nz);
+			const cB = level.ceilAt(wx, wz);
+			if (Math.min(cA, cB) - Math.max(fA, fB) < bodyH + .75) continue;
+			parent.set(ni, cur);
+			depth.set(ni, d + 1);
+			queue.push(ni);
+		}
+	}
+	const pool = otherRoom.length && (sameRoom.length === 0 || rng.float() < .72) ? otherRoom : sameRoom;
+	if (!pool.length) return null;
+	const targetIdx = pool[Math.floor(rng.float() * pool.length)];
+	const chain = [];
+	let cur = targetIdx;
+	while (cur !== -1 && cur !== startIdx) {
+		const cx = cur % S;
+		const cz = (cur - cx) / S;
+		chain.push({ x: (cx + .5) * cs, z: (cz + .5) * cs });
+		cur = parent.get(cur);
+	}
+	chain.reverse();
+	return chain.length ? chain : null;
+}
+/** Airborne idle patrol shared by all flying enemies: stays aloft, glides smoothly through doorways and into neighboring rooms. */
+function flyerIdlePatrol(e, ctx, dt, opts = {}) {
+	const speed = enemySpeed(e) * (opts.speedMult ?? .55);
+	const patrolH = opts.patrolH ?? Math.max(2.2, (e.cruiseH ?? 3.4) * .85);
+	const bobFreq = opts.bobFreq ?? 1.5;
+	const bobAmp = opts.bobAmp ?? .4;
+	const bodyH = 1.75 * ENEMY_SCALE[e.type].scale;
+	// Keep territory post moving with the patrolling flyer so it reacts to the player in any room it enters
+	e.postX = e.x;
+	e.postZ = e.z;
+	// Brief hover-scan pause between room patrol legs
+	if ((e.flyWait || 0) > 0) {
+		e.flyWait -= dt;
+		const curCeil = ctx.level.ceilAtForY(e.x, e.z, e.y);
+		const maxH = Math.max(.4, curCeil - e.y - bodyH - .35);
+		const wantH = Math.min(maxH, patrolH + Math.sin((e.hoverT || 0) * bobFreq) * bobAmp);
+		e.leapY = (e.leapY || 0) + (wantH - (e.leapY || 0)) * Math.min(1, 2.5 * dt);
+		e.leapVy = 0;
+		dampVelocity(e, dt);
+		stepEnemyBody(e, ctx, dt, true);
+		e.yaw += Math.sin((e.hoverT || 0) * 1.1 + e.id) * dt * .65;
+		return;
+	}
+	e.flyRouteT = (e.flyRouteT || 0) + dt;
+	if (!e.flyRoute || !e.flyRoute.length || e.flyRouteT > 18 || (e.flyStuckT || 0) > 1.4) {
+		e.flyRoute = pickFlyerPatrolRoute(e, ctx);
+		e.flyRouteT = 0;
+		e.flyStuckT = 0;
+		if (!e.flyRoute) {
+			e.flyWait = ctx.rng.range(.8, 1.6);
+			return;
+		}
+	}
+	// Smoothly advance / corner-cut waypoints along the route
+	while (e.flyRoute.length > 0) {
+		const wp = e.flyRoute[0];
+		if (Math.hypot(wp.x - e.x, wp.z - e.z) < 1.8) {
+			e.flyRoute.shift();
+			e.flyStuckT = 0;
+			continue;
+		}
+		if (e.flyRoute.length > 1) {
+			const nxt = e.flyRoute[1];
+			const ndx = nxt.x - e.x;
+			const ndz = nxt.z - e.z;
+			const nd = Math.hypot(ndx, ndz);
+			if (nd < 10 && airClear(ctx.level, e.x, e.z, ndx, ndz, nd, e.radius + .25)) {
+				const midCeil = ctx.level.ceilAt((e.x + nxt.x) * .5, (e.z + nxt.z) * .5);
+				const midFloor = ctx.level.floorAt((e.x + nxt.x) * .5, (e.z + nxt.z) * .5);
+				if (midCeil - midFloor >= bodyH + .85) {
+					e.flyRoute.shift();
+					continue;
+				}
+			}
+		}
+		break;
+	}
+	if (!e.flyRoute.length) {
+		e.flyWait = ctx.rng.range(.8, 2.2);
+		return;
+	}
+	const wp = e.flyRoute[0];
+	const dx = wp.x - e.x;
+	const dz = wp.z - e.z;
+	const d = Math.hypot(dx, dz) || 1;
+	const nx = dx / d;
+	const nz = dz / d;
+	// Look ahead toward upcoming doorways/archways and dip altitude early so the flyer glides cleanly under low headers
+	const lookD = Math.min(d, 3);
+	const ax = e.x + nx * lookD;
+	const az = e.z + nz * lookD;
+	const curFloor = e.y;
+	const aheadFloor = ctx.level.floorAt(ax, az);
+	const curCeil = ctx.level.ceilAtForY(e.x, e.z, curFloor);
+	const aheadCeil = ctx.level.ceilAtForY(ax, az, aheadFloor);
+	const safeCeil = Math.min(curCeil, aheadCeil);
+	const maxTotalY = safeCeil - bodyH - .35;
+	const minTotalY = Math.max(curFloor, aheadFloor) + .85;
+	const desiredTotalY = Math.max(minTotalY, curFloor + patrolH + Math.sin((e.hoverT || 0) * bobFreq) * bobAmp);
+	const targetTotalY = Math.min(maxTotalY, Math.max(curFloor + .4, desiredTotalY));
+	const wantLeapY = Math.max(.4, targetTotalY - e.y);
+	e.leapY = (e.leapY || 0) + (wantLeapY - (e.leapY || 0)) * Math.min(1, 3.2 * dt);
+	e.leapVy = 0;
+	moveInDir(e, ctx, nx, nz, speed, dt, 6, true, true);
+	if (e.speedNow < .45) e.flyStuckT = (e.flyStuckT || 0) + dt;
+	else e.flyStuckT = Math.max(0, (e.flyStuckT || 0) - dt * 2);
+}
 // ---------------------------------------------------------------------------------------
 // TACTICS: short movement routines so enemies don't always run straight at the player.
 // They only run while the enemy is alert, sees the player and is in its normal base state.
@@ -900,8 +1104,8 @@ var RANGED_TYPES = { knight: 1, archer: 1, warlock: 1, cherub: 1 };
 // how far from its own spot an enemy will follow you, and how many seconds out of sight before it gives up
 var LEASH = { ghoul: 20, husk: 17, brute: 14, crawler: 28, knight: 24, fiend: 28, stalker: 34, juggernaut: 20, wolf: 30, sasquatch: 24, gargoyle: 26, owl: 28, angel: 22, cherub: 24 };
 var GIVE_UP = { ghoul: 4, husk: 6, brute: 5, crawler: 9, knight: 8, fiend: 8, stalker: 14, juggernaut: 6, wolf: 10, sasquatch: 7, gargoyle: 7, owl: 7, angel: 6, cherub: 6 };
-// wanderers have no fixed spot: when they give up they just carry on drifting from wherever they are
-var WANDERERS = { ghoul: 1 };
+// wanderers have no fixed spot: when they give up they just carry on drifting/patrolling from wherever they are
+var WANDERERS = { ghoul: 1, gargoyle: 1, owl: 1, angel: 1, cherub: 1 };
 function outsideTerritory(e, p) {
 	if (!LEASH[e.type] || e.perch || e.postX === void 0 || (e.provokedT || 0) > 0) return false;
 	return Math.hypot(p.x - e.postX, p.z - e.postZ) > LEASH[e.type] + 3;
@@ -2036,6 +2240,10 @@ var ENEMY_AIS = {
 			e.routine = "orbit";
 			e.routineT = ctx.rng.range(2, 4);
 			e.hoverT = ctx.rng.range(0, 6);
+			const initMaxH = Math.max(.4, ctx.level.ceilAt(e.x, e.z) - e.y - 2.4);
+			e.leapY = Math.min(initMaxH, e.cruiseH * .85);
+			e.flyRoute = null;
+			e.flyWait = 0;
 		},
 		update(e, ctx, dt) {
 			updateSenses(e, ctx, dt);
@@ -2047,9 +2255,9 @@ var ENEMY_AIS = {
 			const speed = enemySpeed(e);
 			// Without legs, or with a wing torn off, it can't fly: it walks / crawls and claws instead.
 			const legless = countLegs(e) === 0 || e.wingLost.L || e.wingLost.R;
-			const flyingState = !legless && (e.state === "fly" || e.state === "dive");
+			const flyingState = !legless && (e.state === "idle" || e.state === "fly" || e.state === "dive");
 			if (legless && e.state === "dive") setState(e, "fly");
-			// Not flying (idle, clawing, staggered): gravity pulls it down.
+			// Not flying (clawing, staggered, or grounded): gravity pulls it down.
 			if (!flyingState && (e.leapY ?? 0) > 0) {
 				e.leapVy = (e.leapVy ?? 0) - 24 * dt;
 				e.leapY = Math.max(0, (e.leapY ?? 0) + e.leapVy * dt);
@@ -2058,9 +2266,16 @@ var ENEMY_AIS = {
 			switch (e.state) {
 				case "idle":
 					e.attackKind = null;
-					if (e.alert) return setState(e, "fly");
-					dampVelocity(e, dt);
-					stepEnemyBody(e, ctx, dt);
+					if (e.alert) {
+						e.flyRoute = null;
+						return setState(e, "fly");
+					}
+					if (legless) {
+						dampVelocity(e, dt);
+						stepEnemyBody(e, ctx, dt);
+						return;
+					}
+					flyerIdlePatrol(e, ctx, dt, { speedMult: .55, patrolH: e.cruiseH * .85, bobFreq: 1.6, bobAmp: .4 });
 					return;
 				case "fly": {
 					e.attackKind = null;
@@ -2486,6 +2701,10 @@ ENEMY_AIS.owl = {
 		e.orbitR = ctx.rng.range(9, 13);
 		e.hoverT = ctx.rng.range(0, 6);
 		e.hit = false;
+		const initMaxH = Math.max(.4, ctx.level.ceilAt(e.x, e.z) - e.y - 2.4);
+		e.leapY = Math.min(initMaxH, e.cruiseH * .8);
+		e.flyRoute = null;
+		e.flyWait = 0;
 	},
 	update(e, ctx, dt) {
 		updateSenses(e, ctx, dt);
@@ -2497,7 +2716,7 @@ ENEMY_AIS.owl = {
 		const player = ctx.player;
 		const speed = enemySpeed(e);
 		const legless = countLegs(e) === 0 || e.wingLost.L || e.wingLost.R;
-		const flyingState = !legless && (e.state === "fly" || e.state === "swoop" || e.state === "screech");
+		const flyingState = !legless && (e.state === "idle" || e.state === "fly" || e.state === "swoop" || e.state === "screech");
 		if (legless && (e.state === "swoop" || e.state === "screech")) setState(e, "fly");
 		if (!flyingState && (e.leapY ?? 0) > 0) {
 			e.leapVy = (e.leapVy ?? 0) - 24 * dt;
@@ -2511,9 +2730,16 @@ ENEMY_AIS.owl = {
 		switch (e.state) {
 			case "idle":
 				e.attackKind = null;
-				if (e.alert) return setState(e, "fly");
-				dampVelocity(e, dt);
-				stepEnemyBody(e, ctx, dt);
+				if (e.alert) {
+					e.flyRoute = null;
+					return setState(e, "fly");
+				}
+				if (legless) {
+					dampVelocity(e, dt);
+					stepEnemyBody(e, ctx, dt);
+					return;
+				}
+				flyerIdlePatrol(e, ctx, dt, { speedMult: .58, patrolH: e.cruiseH * .8, bobFreq: 1.4, bobAmp: .45 });
 				return;
 			case "fly": {
 				e.attackKind = null;
@@ -3362,6 +3588,8 @@ var AngelAI = {
 		e.cool = ctx.rng.range(2.5, 4);
 		e.side = ctx.rng.sign();
 		e.dived = false;
+		const initMaxH = Math.max(.4, ctx.level.ceilAt(e.x, e.z) - e.y - 2.4);
+		e.leapY = Math.min(initMaxH, e.vigilH);
 	},
 	update(e, ctx, dt) {
 		const grounded = countLegs(e) === 0 || e.wingLost.L || e.wingLost.R;
@@ -3390,11 +3618,11 @@ var AngelAI = {
 		switch (e.state) {
 			case "idle":
 				e.attackKind = null;
-				if (e.alert) return setState(e, "fly");
-				hold(e.vigilH + Math.sin(e.hoverT * .8) * .35, 1.5);
-				dampVelocity(e, dt);
-				stepEnemyBody(e, ctx, dt, true);
-				e.yaw += dt * .25 * e.side;
+				if (e.alert) {
+					e.flyRoute = null;
+					return setState(e, "fly");
+				}
+				flyerIdlePatrol(e, ctx, dt, { speedMult: .45, patrolH: e.vigilH + .6, bobFreq: .9, bobAmp: .35 });
 				return;
 			case "fly": {
 				e.attackKind = null;
@@ -3490,6 +3718,8 @@ var CherubAI = {
 		e.perchPt = null;
 		e.perchT = 0;
 		e.volley = 1;
+		const initMaxH = Math.max(.4, ctx.level.ceilAt(e.x, e.z) - e.y - 2.4);
+		e.leapY = Math.min(initMaxH, 2.8);
 	},
 	update(e, ctx, dt) {
 		const grounded = countLegs(e) === 0 || e.wingLost.L || e.wingLost.R;
@@ -3515,17 +3745,11 @@ var CherubAI = {
 		switch (e.state) {
 			case "idle": {
 				e.attackKind = null;
-				if (e.alert) return setState(e, "fly");
-				hold(2.5 + Math.sin(e.hoverT * 1.3) * .8, 2);
-				const a = e.hoverT * .9 + e.id;
-				const hx = (e.postX ?? e.homeX) + Math.cos(a) * 2.5;
-				const hz = (e.postZ ?? e.homeZ) + Math.sin(a) * 2.5;
-				const d = Math.hypot(hx - e.x, hz - e.z);
-				if (d > .4) gargoyleFly(e, ctx, (hx - e.x) / d, (hz - e.z) / d, speed * .35, dt);
-				else {
-					dampVelocity(e, dt);
-					stepEnemyBody(e, ctx, dt, true);
+				if (e.alert) {
+					e.flyRoute = null;
+					return setState(e, "fly");
 				}
+				flyerIdlePatrol(e, ctx, dt, { speedMult: .55, patrolH: 2.8, bobFreq: 1.5, bobAmp: .55 });
 				return;
 			}
 			case "fly": {
