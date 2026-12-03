@@ -5557,31 +5557,96 @@ var EnemyView = class {
 		set("head", -jaw);
 	}
 	addWound(wound) {
-		if (this.sever[wound.part]) return;
-		let parent = this.g[wound.part];
-		const j = this.sk[wound.part].j;
-		const grp = new Group();
-		grp.position.set(wound.lx - j[0], wound.ly - j[1], wound.lz - j[2]);
-		const seg = this.segs[wound.part], hinge = this.hinges[wound.part] && this.hinges[wound.part][0];
-		if (seg && seg.isLower && hinge) {
-			// wound position in the part's model coordinates (x/z unscaled by bulk, like the blueprint)
-			const rc = this.sk[wound.part].rc, bk = ENEMY_SCALE[this.e.type].bulk;
-			const mx = (wound.lx - rc[0]) / bk, my = wound.ly - rc[1], mz = (wound.lz - rc[2]) / bk;
-			if (seg.isLower({ slot: "skin", x: mx, y: my, z: mz })) {
-				parent = hinge;
-				grp.position.set(wound.lx - rc[0] - seg.pivot[0], wound.ly - rc[1] - seg.pivot[1], wound.lz - rc[2] - seg.pivot[2]);
+		const part = wound.part;
+		if (this.sever[part]) return;
+		const skPart = this.sk[part];
+		if (!skPart) return;
+		const j = skPart.j, rc = skPart.rc;
+		// head and arms are children of g.torso (at sk.torso.j) positioned at (j - HIP_JOINT),
+		// so their drawn coordinates sit HANG = sk.torso.j - HIP_JOINT higher than raw skeleton j/rc.
+		const isUpper = part === "head" || part === "armL" || part === "armR";
+		const tj = this.sk.torso.j;
+		const hx = isUpper ? tj[0] - HIP_JOINT[0] : 0;
+		const hy = (isUpper ? tj[1] - HIP_JOINT[1] : 0) + (part === "head" && this.e.type === "fiend" ? .1 : 0);
+		const hz = (isUpper ? tj[2] - HIP_JOINT[2] : 0) + (part === "head" && this.e.type === "fiend" ? -.06 : 0);
+		// Target hit point in this part's meshGroup coordinates (same coordinate space as seg.main / seg.lower vertices).
+		const hasLocal = Number.isFinite(wound.lx) && Number.isFinite(wound.ly) && Number.isFinite(wound.lz);
+		const tx = hasLocal ? wound.lx - (rc[0] + hx) : 0;
+		const ty = hasLocal ? wound.ly - (rc[1] + hy) : 0;
+		const tz = hasLocal ? wound.lz - (rc[2] + hz) : -skPart.rh[2];
+		const seg = this.segs[part];
+		const hinge = this.hinges[part] && this.hinges[part][0];
+		// Snap onto the closest actual vertex of this part's body surface (skipping eyes, floating halos, horns, weapons)
+		// so a hitbox hit on the upper edge or during a hunched pose never leaves a wound floating in mid-air.
+		let px = tx, py = ty, pz = tz;
+		let nx = tx, ny = ty, nz = tz;
+		let onLower = false;
+		if (seg) {
+			const primarySlots = part === "head"
+				? (this.e.type === "knight" || this.e.type === "stalker" || this.e.type === "warlock" ? ["skin", "bone", "cloth"] : ["skin"])
+				: ["skin", "cloth"];
+			const fallbackSlots = ["skin", "cloth", "bone", "dark"];
+			const collect = (slots) => {
+				const out = [];
+				for (const s of slots) {
+					if (seg.main && seg.main[s]) out.push({ geo: seg.main[s], lower: false });
+					if (hinge && seg.lower && seg.lower[s]) out.push({ geo: seg.lower[s], lower: true });
+				}
+				return out;
+			};
+			let cands = collect(primarySlots);
+			if (!cands.length) cands = collect(fallbackSlots);
+			let bestD2 = Infinity;
+			for (const c of cands) {
+				const pos = c.geo.getAttribute("position");
+				if (!pos) continue;
+				const norm = c.geo.getAttribute("normal");
+				for (let i = 0; i < pos.count; i++) {
+					const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+					const dx = vx - tx, dy = vy - ty, dz = vz - tz;
+					const d2 = dx * dx + dy * dy + dz * dz;
+					if (d2 < bestD2) {
+						bestD2 = d2;
+						px = vx;
+						py = vy;
+						pz = vz;
+						if (norm) {
+							nx = norm.getX(i);
+							ny = norm.getY(i);
+							nz = norm.getZ(i);
+						} else {
+							nx = vx;
+							ny = vy;
+							nz = vz;
+						}
+						onLower = c.lower;
+					}
+				}
 			}
 		}
-		grp.rotation.set(wound.lx * 7, wound.ly * 5, wound.lz * 9);
-		// Blender gore "wound": torn lip round a crater, turned to face outward from the middle of the body part
-		const s = wound.size * 1.75;
+		const out = new Vector3(nx, ny, nz);
+		if (out.lengthSq() < 1e-6) out.set(px, py, pz);
+		if (out.lengthSq() < 1e-6) out.set(0, 0, -1);
+		out.normalize();
+		// Seat the crater slightly into the surface so its torn lip hugs the body with no gap.
+		px -= out.x * .006;
+		py -= out.y * .006;
+		pz -= out.z * .006;
+		const grp = new Group();
+		let parent = this.g[part];
+		if (onLower && hinge && seg && seg.pivot) {
+			parent = hinge;
+			grp.position.set(px - seg.pivot[0], py - seg.pivot[1], pz - seg.pivot[2]);
+		} else {
+			grp.position.set(px + rc[0] - j[0], py + rc[1] - j[1], pz + rc[2] - j[2]);
+		}
+		// Blender gore "wound": torn lip round a crater, oriented flush to the mesh surface.
+		const maxSize = part === "torso" ? .12 : part === "head" ? .085 : .09;
+		const s = Math.min(wound.size || .06, maxSize) * 1.75;
 		const torn = buildGoreModel("wound");
 		torn.scale.set(s * 1.5, s * 1.5, s * 1.2);
-		const rc0 = this.sk[wound.part].rc;
-		const out = new Vector3(wound.lx - rc0[0], wound.ly - rc0[1], wound.lz - rc0[2]);
-		if (out.lengthSq() < 1e-6) out.set(0, 0, -1);
-		grp.rotation.set(0, 0, 0);
-		grp.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), out.normalize());
+		torn.rotation.z = (px * 19 + py * 13 + pz * 11) % (Math.PI * 2);
+		grp.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), out);
 		grp.add(torn);
 		parent.add(grp);
 		this.woundMeshes.push(grp);
@@ -7029,11 +7094,13 @@ function buildPropMesh(kind) {
 	g.add(brace2);
 	return g;
 }
-/** Loose crates / barrels lying around (and the one an enemy is holding over its head). */
+/** Loose crates / barrels lying around (and the one an enemy is holding over its head or being harpooned). */
 var PropView = class {
 	constructor() {
 		this.group = new Group();
 		this.meshes = new Map();
+		this.debris = [];
+		this.debrisGeos = null;
 	}
 	add(p) {
 		const m = buildPropMesh(p.kind);
@@ -7048,11 +7115,57 @@ var PropView = class {
 			this.meshes.delete(id);
 		}
 	}
+	smash({ x, y, z, kind = "crate", dir = null }) {
+		if (!PROP_MATS) buildPropMesh(kind);
+		if (!this.debrisGeos) {
+			this.debrisGeos = {
+				plank: new BoxGeometry(.44, .06, .13),
+				stave: new BoxGeometry(.1, .46, .06),
+				band: new BoxGeometry(.36, .05, .04)
+			};
+		}
+		const bx = dir ? dir.x : 0;
+		const by = dir ? Math.max(.2, dir.y) : .45;
+		const bz = dir ? dir.z : 0;
+		const count = 10;
+		for (let i = 0; i < count; i++) {
+			const isBand = i >= count - 2;
+			const geo = isBand ? this.debrisGeos.band : (kind === "barrel" ? this.debrisGeos.stave : this.debrisGeos.plank);
+			const mat = isBand ? PROP_MATS.band : (i % 2 === 0 ? PROP_MATS.wood : PROP_MATS.plank);
+			const mesh = new Mesh(geo, mat);
+			const ang = (i / count) * Math.PI * 2 + (Math.random() - .5) * .6;
+			const spd = 2.6 + Math.random() * 4.2;
+			mesh.position.set(x + (Math.random() - .5) * .35, y + (Math.random() - .5) * .3, z + (Math.random() - .5) * .35);
+			mesh.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+			const sc = .75 + Math.random() * .55;
+			mesh.scale.setScalar(sc);
+			this.group.add(mesh);
+			this.debris.push({
+				mesh,
+				vx: Math.cos(ang) * spd + bx * 3.5,
+				vy: 2.2 + Math.random() * 3.4 + by * 2.5,
+				vz: Math.sin(ang) * spd + bz * 3.5,
+				rx: (Math.random() - .5) * 14,
+				ry: (Math.random() - .5) * 14,
+				rz: (Math.random() - .5) * 14,
+				life: 0,
+				maxLife: 1.0 + Math.random() * .5,
+				baseScale: sc
+			});
+		}
+		// cap total flying shards so rapid multi-breaks stay cheap
+		while (this.debris.length > 90) {
+			const old = this.debris.shift();
+			old.mesh.removeFromParent();
+		}
+	}
 	clear() {
 		for (const m of this.meshes.values()) m.removeFromParent();
 		this.meshes.clear();
+		for (const d of this.debris) d.mesh.removeFromParent();
+		this.debris.length = 0;
 	}
-	update(list) {
+	update(list, dt = 1 / 60, level = null) {
 		for (const p of list) {
 			const m = this.meshes.get(p.id);
 			if (!m) continue;
@@ -7061,10 +7174,47 @@ var PropView = class {
 				const sc = ENEMY_SCALE[e.type].scale;
 				m.position.set(e.x - Math.sin(e.yaw) * .15, e.y + (e.leapY || 0) + 1.9 * sc + .45, e.z - Math.cos(e.yaw) * .15);
 				m.rotation.set(0, e.yaw, 0);
-			} else {
+				m.scale.setScalar(1);
+			} else if (p.harpooned) {
 				m.position.set(p.x, p.y + (p.kind === "barrel" ? .425 : .3), p.z);
-				m.rotation.set(0, p.rot, 0);
+				m.rotation.set(p.tilt || 0, p.rot, (p.tilt || 0) * .6);
+				m.scale.setScalar(.92);
+			} else {
+				const jolt = p.hitFlash > 0 ? Math.sin(p.hitFlash * 60) * .05 : 0;
+				m.position.set(p.x + jolt, p.y + (p.kind === "barrel" ? .425 : .3), p.z - jolt);
+				m.rotation.set(jolt * 1.4, p.rot, -jolt * 1.4);
+				m.scale.setScalar(p.hitFlash > 0 ? 1 + p.hitFlash * .35 : 1);
 			}
+		}
+		for (let i = this.debris.length - 1; i >= 0; i--) {
+			const d = this.debris[i];
+			d.life += dt;
+			if (d.life >= d.maxLife) {
+				d.mesh.removeFromParent();
+				this.debris.splice(i, 1);
+				continue;
+			}
+			d.vy -= 18 * dt;
+			d.mesh.position.x += d.vx * dt;
+			d.mesh.position.y += d.vy * dt;
+			d.mesh.position.z += d.vz * dt;
+			if (level) {
+				const fy = level.floorAtForY(d.mesh.position.x, d.mesh.position.z, d.mesh.position.y + .2, .6) + .05;
+				if (d.mesh.position.y < fy) {
+					d.mesh.position.y = fy;
+					d.vy = Math.abs(d.vy) * .35;
+					d.vx *= .62;
+					d.vz *= .62;
+					d.rx *= .6;
+					d.ry *= .6;
+					d.rz *= .6;
+				}
+			}
+			d.mesh.rotation.x += d.rx * dt;
+			d.mesh.rotation.y += d.ry * dt;
+			d.mesh.rotation.z += d.rz * dt;
+			const fade = Math.max(0, 1 - Math.max(0, d.life - d.maxLife * .65) / (d.maxLife * .35));
+			d.mesh.scale.setScalar(d.baseScale * fade);
 		}
 	}
 };
@@ -13047,6 +13197,7 @@ var GameRenderer = class {
 		on("cutscene:fire", ({ x, y, z }) => this.lights.flash(x + (Math.random() - .5) * 6, y + 1.5, z + (Math.random() - .5) * 6, 1, .25, .05, 60, 18, .35));
 		on("prop:spawn", (p) => this.propViews.add(p));
 		on("prop:remove", (id) => this.propViews.remove(id));
+		on("crate:smash", (ev) => this.propViews.smash(ev));
 		on("world:reset", () => {
 			for (const v of this.views.values()) v.dispose();
 			this.views.clear();
@@ -13377,7 +13528,7 @@ var GameRenderer = class {
 		this.particles.update();
 		this.viewmodel.setLight(this.playerLight);
 		this.viewmodel.update(simDt, world.weapon, player, this.simElapsed, lookYaw, lookPitch, world.exec, world.harpoon, world.sword);
-		this.propViews.update(world.props.list);
+		this.propViews.update(world.props.list, simDt, world.level);
 		this.heaven?.update(this.simElapsed, cam.position.y, cam.position.x, cam.position.z, world.level);
 		// inside a fog veil the whole view whites out (strongest in the middle of the passage), so nothing beyond it
 		// shows until you come out the other side

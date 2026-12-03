@@ -4,6 +4,10 @@
   "description": "",
   "main": "build.mjs",
   "scripts": {
+    "dev": "node server.mjs",
+    "build": "node build.mjs --dist",
+    "start": "node server.mjs",
+    "lint": "node --check server.mjs && node --check build.mjs",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

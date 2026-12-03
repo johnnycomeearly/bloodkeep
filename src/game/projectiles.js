@@ -113,6 +113,13 @@ var ProjectileSim = class {
 						}
 					}
 				}
+				if (!hit && world.props && sLen > 1e-6) {
+					const propHit = world.props.raycast(p.x, p.y, p.z, sx / sLen, sy / sLen, (nz - p.z) / sLen, sLen + .15, .08);
+					if (propHit) {
+						world.props.breakProp(propHit.prop, { x: sx / sLen, y: sy / sLen, z: (nz - p.z) / sLen });
+						hit = { kind: "prop", nx: propHit.nx, nz: propHit.nz };
+					}
+				}
 			}
 			if (hit || p.life <= 0) {
 				if (hit === "player") {
@@ -146,6 +153,19 @@ var ProjectileSim = class {
 				if (dist >= prevR - .55 && dist <= sw.radius + .55 && heightAboveWave > -1.2 && heightAboveWave < .72) {
 					sw.hitPlayer = true;
 					world.hurtPlayer(sw.dmg, sw.x, sw.z, 7.5, sw.owner, "shockwave");
+				}
+			}
+			if (world.props) {
+				for (let k = world.props.list.length - 1; k >= 0; k--) {
+					const pr = world.props.list[k];
+					if (pr.held || pr.harpooned || pr.removed) continue;
+					const dx = pr.x - sw.x;
+					const dz = pr.z - sw.z;
+					const dist = Math.hypot(dx, dz);
+					if (dist >= prevR - .65 && dist <= sw.radius + .65 && Math.abs(pr.y - sw.y) < 1.6) {
+						const dl = dist || 1;
+						world.props.breakProp(pr, { x: dx / dl, y: .5, z: dz / dl });
+					}
 				}
 			}
 			if (sw.radius >= sw.maxRadius) {

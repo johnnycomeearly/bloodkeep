@@ -1761,6 +1761,7 @@ var SoundEngine = class {
 			this._flap(this._out({ x: p.x, y: (p.y ?? 0) + 1.6, z: p.z }, .2, 1.1), 1.6);
 		});
 		on("pickup:take", (item) => this.pickup(item.kind));
+		on("ammo:gain", () => this.pickup("shells"));
 		on("game:won", () => {
 			const o = this._out(null, .55, .72);
 			[
