@@ -56,9 +56,9 @@ var DEFAULT_BINDINGS = {
 	mute: "KeyM",
 	pad_fire: "Pad7",
 	pad_harpoon: "Pad5",
-	pad_fly: "Pad6",
+	pad_fly: "Pad4",
 	pad_execute: "Pad11",
-	pad_sword: "Pad4",
+	pad_sword: "Pad2",
 	pad_disengage: "Pad1",
 	pad_pause: "Pad9",
 	pad_mute: "Pad10"
@@ -120,7 +120,8 @@ function defaultSettings() {
 		godMode: false,
 		renderRes: "auto",
 		brightness: 1,
-		bindings: { ...DEFAULT_BINDINGS }
+		bindings: { ...DEFAULT_BINDINGS },
+		bindingsVersion: 2
 	};
 }
 function clamp$1(v, lo, hi) {
@@ -129,6 +130,7 @@ function clamp$1(v, lo, hi) {
 function sanitize(raw, base = defaultSettings()) {
 	if (!raw || typeof raw !== "object") return base;
 	const obj = raw;
+	const savedBindingsVersion = typeof obj.bindingsVersion === "number" && Number.isFinite(obj.bindingsVersion) ? obj.bindingsVersion : 1;
 	const out = {
 		...base,
 		bindings: { ...base.bindings }
@@ -151,6 +153,12 @@ function sanitize(raw, base = defaultSettings()) {
 			if (typeof val === "string" && val.length > 0 && val.length <= 24) out.bindings[action] = val;
 		}
 	}
+	// old controller defaults: sword was LB and fly was LT; move them to X and LB once
+	if (savedBindingsVersion < 2) {
+		if (out.bindings.pad_sword === "Pad4") out.bindings.pad_sword = "Pad2";
+		if (out.bindings.pad_fly === "Pad6") out.bindings.pad_fly = "Pad4";
+	}
+	out.bindingsVersion = 2;
 	return out;
 }
 function readLegacyLocalStorage(base) {

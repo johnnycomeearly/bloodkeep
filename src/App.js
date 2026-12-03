@@ -519,6 +519,8 @@ function App() {
 						disengage: polled.edges.disengage,
 						fire: polled.fire,
 						harpoon: polled.harpoon,
+						harpoonPad: polled.harpoonPad,
+						slowMo: polled.slowMo,
 						execute: polled.edges.execute,
 						sword: polled.edges.sword
 					});
@@ -676,6 +678,8 @@ function App() {
 					disengage: disengageEdge,
 					fire: polled.fire,
 					harpoon: polled.harpoon,
+					harpoonPad: polled.harpoonPad,
+					slowMo: polled.slowMo,
 					execute: execEdge,
 					sword: swordEdge
 				});

@@ -312,6 +312,8 @@ var InputManager = class {
 		let harpoon = this._isCodeHeld(b.harpoon);
 		let fly = this._isCodeHeld(b.fly);
 		let fire = this._isCodeHeld(b.fire);
+		let slowMo = false;
+		let harpoonPad = false;
 		const pad = this.pad;
 		// no controller plugged in: always keyboard + mouse
 		if (!pad) this.lastDevice = "kbm";
@@ -334,6 +336,7 @@ var InputManager = class {
 			const lt = btn(6);
 			const rb = btn(5);
 			const lb = btn(4);
+			slowMo = lt;
 			const pb = (a) => btn(padIndexOf(b["pad_" + a]));
 			const padEdge = (a) => {
 				const now = pb(a);
@@ -342,7 +345,8 @@ var InputManager = class {
 				return now && !was;
 			};
 			fire = fire || pb("fire");
-			harpoon = harpoon || pb("harpoon");
+			harpoonPad = pb("harpoon");
+			harpoon = harpoon || harpoonPad;
 			fly = fly || pb("fly");
 			if (padEdge("execute")) this.edges.execute = true;
 			if (padEdge("sword")) this.edges.sword = true;
@@ -412,6 +416,8 @@ var InputManager = class {
 			fly,
 			fire,
 			harpoon,
+			harpoonPad,
+			slowMo,
 			edges,
 			pad
 		};

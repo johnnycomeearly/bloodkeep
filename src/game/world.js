@@ -22,6 +22,8 @@ var EMPTY_INPUT = {
 	fly: false,
 	disengage: false,
 	harpoon: false,
+	harpoonPad: false,
+	slowMo: false,
 	execute: false,
 	sword: false
 };
@@ -73,6 +75,7 @@ var GameWorld = class {
 		this.slowMoStrength = 0;
 		this.slowMoEnemy = null;
 		this.slowMoHeld = false;
+		this.slowMoT = 0;
 		this.seed = seed;
 		this.bus = new EventBus();
 		this.rng = new Rng(seed);
@@ -340,6 +343,7 @@ var GameWorld = class {
 		this.slowMoStrength = 0;
 		this.slowMoEnemy = null;
 		this.slowMoHeld = false;
+		this.slowMoT = 0;
 		// running tally per level: how many enemies each level has, and how many of them are dead
 		this.levelTotals = {};
 		this.levelKills = {};
@@ -500,9 +504,13 @@ var GameWorld = class {
 		this.slowMoEnemy = null;
 		const execSlow = !!this.exec.active;
 		if (hp.aimHold) hp.aimT = (hp.aimT || 0) + dt;
-		// slow motion while aiming a shot, and while holding a fully reeled-in enemy ready to launch (lasts until it's launched)
-		const aimSlow = !!hp.aimHold && hp.aimT < HARPOON_CFG.slowMoMaxSeconds || !!hp.flingHold;
-		const wantSlowMo = this.player.alive && this.state === "playing" && (execSlow || aimSlow);
+		// LT slow motion: works at any time, still limited to slowMoMaxSeconds per hold
+		if (input.slowMo) this.slowMoT = (this.slowMoT || 0) + dt;
+		else this.slowMoT = 0;
+		const buttonSlow = !!input.slowMo && this.slowMoT < HARPOON_CFG.slowMoMaxSeconds;
+		// mouse/keyboard keeps the old harpoon-aim slow motion; the controller's RB no longer slows time
+		const aimSlow = (!!hp.aimHold && !input.harpoonPad && hp.aimT < HARPOON_CFG.slowMoMaxSeconds) || (!!hp.flingHold && !input.harpoonPad);
+		const wantSlowMo = this.player.alive && this.state === "playing" && (execSlow || buttonSlow || aimSlow);
 		const targetScale = execSlow ? HARPOON_CFG.slowMoExecScale : HARPOON_CFG.slowMoAimScale;
 		if (wantSlowMo && !this.slowMoHeld) this.bus.emit("world:slowmo", {
 			active: true,
