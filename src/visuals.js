@@ -1,5 +1,10 @@
 import { ShaderChunk, Shape, ExtrudeGeometry, InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
 import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS, REALTIME_SHADOWS, SHADOW_EXTRA } from "./config.js";
+// MOBILE (user-agent detect): keep the renderer cheap. The normal build already has shadows and MSAA off;
+// this also forces them off in the shadow test builds and caps the drawing-buffer pixel ratio.
+var IS_MOBILE = typeof navigator !== "undefined" && /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Windows Phone/i.test(navigator.userAgent || "");
+var MOBILE_MAX_PIXEL_RATIO = 1.5;
+var SHADOWS_ON = REALTIME_SHADOWS && !IS_MOBILE;
 // FAR FADE (Johnny: "graphic and lighting cutoff"): fog is off, so from high up (title camera, tower tops) you could
 // see the floors of the whole joined world run out to a hard edge against the sky. Things beyond FAR_FADE_START
 // now melt smoothly into the night air (the scene fog colour); nearby rooms are untouched. The far mountains opt out.
@@ -258,7 +263,7 @@ var LightRig = class {
 		this.moon = new SpotLight(new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]), 0, 90, .9, .7, 0);
 		this.moon.target = new Object3D();
 		this.group.add(this.lantern, this.moon, this.moon.target);
-		if (REALTIME_SHADOWS) {
+		if (SHADOWS_ON) {
 			// shadow reach: only things this close to the light block it (further out its light is weak anyway);
 			// a lamp's shadow redraws everything inside this reach 6 times, so it was the biggest cost at 40 m
 			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 256, 16);
@@ -410,7 +415,7 @@ var LightRig = class {
 		// by day: a blazing warm-white sun overhead lighting everything
 		this.moon.color.setRGB(COOL_MOON[0] + (1 - COOL_MOON[0]) * day, COOL_MOON[1] + (.96 - COOL_MOON[1]) * day, 1 - .12 * day);
 		this.moon.intensity = (3.2 + day * 3.2) * this.outdoor;
-		if (REALTIME_SHADOWS) this._scheduleShadows();
+		if (SHADOWS_ON) this._scheduleShadows();
 	}
 	/**
 	 * Shadow builds: redrawing shadow maps is the expensive part (a lamp's shadow = 6 drawings of the room).
@@ -12634,7 +12639,7 @@ var GameRenderer = class {
 		this.canvas = canvas;
 		this.renderer = new WebGLRenderer({
 			canvas,
-			antialias: false,
+			antialias: false, // no MSAA (mobile included; the low-res PS1-style buffer does not need it)
 			powerPreference: "high-performance"
 		});
 		this.isSoftwareGl = detectSoftwareWebGL(this.renderer);
@@ -12648,7 +12653,7 @@ var GameRenderer = class {
 		this.renderer.toneMapping = GREYBOX_MODE ? 0 : 4;
 		this.brightness = 1;
 		this.renderer.toneMappingExposure = 1.45 * BASE_BRIGHTNESS;
-		this.renderer.shadowMap.enabled = REALTIME_SHADOWS;
+		this.renderer.shadowMap.enabled = SHADOWS_ON;
 		this.renderer.shadowMap.type = 1; // PCF: slightly soft edges, cheap enough at the low PS1 resolution
 		this.renderer.autoClear = false;
 		this.renderer.setClearColor(GREYBOX_MODE ? GREY_SKY_COLOR : 394243, 1);
@@ -12691,8 +12696,8 @@ var GameRenderer = class {
 		if (!this.isSoftwareGl) this.renderer.compile(this.scene, this.camera);
 	}
 	setShadowsEnabled(enabled, persist = true) {
-		this.shadowsEnabled = REALTIME_SHADOWS;
-		this.renderer.shadowMap.enabled = REALTIME_SHADOWS;
+		this.shadowsEnabled = SHADOWS_ON;
+		this.renderer.shadowMap.enabled = SHADOWS_ON;
 	}
 	/**
 	 * LOADING SCREEN: make every shader program and texture the current world needs ready on the graphics card,
@@ -12703,7 +12708,7 @@ var GameRenderer = class {
 	async prewarm(onProgress = () => {}) {
 		const r = this.renderer;
 		const cam = this.camera;
-		if (SHADOW_EXTRA) this._extraShadowSweep(true);
+		if (SHADOW_EXTRA && SHADOWS_ON) this._extraShadowSweep(true);
 		// things that only appear during play (gore, gibs, thrown props, fireballs...): a hidden sample of each
 		const kit = this._warmKit();
 		if (kit) this.scene.add(kit);
@@ -12844,7 +12849,7 @@ var GameRenderer = class {
 	}
 	/** Shadow build only: which level pieces block light (cast) and which show shadows on them (receive). */
 	_applyShadowFlags() {
-		if (!REALTIME_SHADOWS) return;
+		if (!SHADOWS_ON) return;
 		const lit = (o) => o.isMesh && o.material && o.material.isMeshStandardMaterial;
 		// walls, floors, ceilings, towers, bridges, cage bars: block light and catch shadows
 		this.levelMesh.traverse((o) => {
@@ -12861,7 +12866,7 @@ var GameRenderer = class {
 		if (this.stalactites) this.stalactites.group.traverse((o) => {
 			if (lit(o)) o.castShadow = o.receiveShadow = true;
 		});
-		if (SHADOW_EXTRA) this._extraShadowSweep(true);
+		if (SHADOW_EXTRA && SHADOWS_ON) this._extraShadowSweep(true);
 	}
 	/** SHADOW_EXTRA build: everything solid in these groups blocks light (temples, God, outer forest, pickups, thrown props, harpoon, stalactites...). */
 	_extraShadowSweep(all) {
@@ -12948,7 +12953,7 @@ var GameRenderer = class {
 			this.stalactites = new StalactiteView();
 			this.scene.add(this.stalactites.group);
 		}
-		if (SHADOW_EXTRA) this._extraShadowSweep(true);
+		if (SHADOW_EXTRA && SHADOWS_ON) this._extraShadowSweep(true);
 	}
 	_bind() {
 		const bus = this.world.bus;
@@ -13125,8 +13130,10 @@ var GameRenderer = class {
 		const w = this.canvas.clientWidth || window.innerWidth;
 		const h = this.canvas.clientHeight || window.innerHeight;
 		if (w <= 0 || h <= 0) return;
-		// never draw more rows than the screen really has (its CSS height x device pixel ratio)
-		const targetH = Math.max(1, Math.min(this.renderHeight, Math.round(h * (window.devicePixelRatio || 1))));
+		// never draw more rows than the screen really has (its CSS height x device pixel ratio);
+		// mobile is capped so a 3x phone screen does not render at full native resolution
+		const dpr = Math.min(window.devicePixelRatio || 1, IS_MOBILE ? MOBILE_MAX_PIXEL_RATIO : Infinity);
+		const targetH = Math.max(1, Math.min(this.renderHeight, Math.round(h * dpr)));
 		const aspect = w / h;
 		const targetW = Math.max(1, Math.round(targetH * aspect));
 		this.renderer.setSize(targetW, targetH, false);
@@ -13242,7 +13249,7 @@ var GameRenderer = class {
 		const rightZ = -Math.sin(player.yaw);
 		const flashStrength = this.flashT / .14 * 3.4;
 		this.lights.update(this.simElapsed, simDt, player, world.level, world.projectiles.list);
-		if (SHADOW_EXTRA) {
+		if (SHADOW_EXTRA && SHADOWS_ON) {
 			this._updatePlayerShadow(player);
 			this._shadowSweepT = (this._shadowSweepT ?? 0) - dt;
 			if (this._shadowSweepT <= 0) {
