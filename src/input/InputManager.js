@@ -24,7 +24,6 @@ var emptyEdges = () => ({
 	execute: false,
 	sword: false,
 	dash: false,
-	mute: false,
 	navUp: false,
 	navDown: false,
 	navLeft: false,
@@ -94,7 +93,6 @@ var InputManager = class {
 	_triggerActionEdge(code) {
 		const b = this.bindings;
 		if (code === b.pause) this.edges.pause = true;
-		if (code === b.mute) this.edges.mute = true;
 		if (code === b.execute) this.edges.execute = true;
 		if (code === b.sword) this.edges.sword = true;
 		if (code === b.disengage) this.edges.disengage = true;
@@ -353,7 +351,6 @@ var InputManager = class {
 			if (padEdge("sword")) this.edges.sword = true;
 			if (padEdge("disengage")) this.edges.disengage = true;
 			if (padEdge("pause")) this.edges.pause = true;
-			if (padEdge("mute")) this.edges.mute = true;
 			const start = btn(9);
 			const aBtn = btn(0);
 			if (start && !this.prevPad.start) this.edges.confirm = true;

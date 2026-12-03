@@ -613,7 +613,6 @@ function App() {
 			input.padFriction = world.aimFriction ?? 1;
 			const polled = input.poll(rawDt);
 			if (!input.capturingBinding) {
-				if (polled.edges.mute) handleToggleMute();
 				if (polled.edges.invert) handleToggleInvertY();
 				if (polled.edges.map && modeRef.current === "playing") hudRef.current?.toggleBigMap();
 			}
