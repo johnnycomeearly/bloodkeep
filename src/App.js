@@ -31,6 +31,7 @@ function App() {
 	const [mode, setMode] = (0, import_react.useState)("title");
 	const [showEndModal, setShowEndModal] = (0, import_react.useState)(false);
 	const [muted, setMuted] = (0, import_react.useState)(initialSettings.muted);
+	const [audioVolume, setAudioVolume] = (0, import_react.useState)(initialSettings.muted ? 0 : initialSettings.audioVolume ?? 1);
 	const [musicVolume, setMusicVolume] = (0, import_react.useState)(initialSettings.musicVolume);
 	const [invertY, setInvertY] = (0, import_react.useState)(initialSettings.invertY);
 	const [sens, setSens] = (0, import_react.useState)(initialSettings.sens);
@@ -184,7 +185,25 @@ function App() {
 		if (!eng) return;
 		const nextMuted = eng.audio.toggleMute();
 		setMuted(nextMuted);
+		setAudioVolume(nextMuted ? 0 : eng.audio.audioVolume);
 		if (modeRef.current === "playing") hudRef.current?.flashMessage(nextMuted ? "Audio muted" : "Audio restored", 1.8);
+	}, []);
+	const handleSetAudioVolume = (0, import_react.useCallback)((vol) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.audio.resume();
+		const nextVol = eng.audio.setAudioVolume(vol);
+		setAudioVolume(nextVol);
+		setMuted(eng.audio.muted);
+	}, []);
+	const handleAdjustAudioVolume = (0, import_react.useCallback)((delta) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.audio.resume();
+		const base = eng.audio.muted ? 0 : eng.audio.audioVolume;
+		const nextVol = eng.audio.setAudioVolume(base + delta);
+		setAudioVolume(nextVol);
+		setMuted(eng.audio.muted);
 	}, []);
 	const handleAdjustMusicVolume = (0, import_react.useCallback)((delta) => {
 		const eng = engineRef.current;
@@ -390,6 +409,7 @@ function App() {
 		};
 		const syncReactFromEngine = () => {
 			setMuted(audio.muted);
+			setAudioVolume(audio.muted ? 0 : audio.audioVolume);
 			setMusicVolume(audio.musicVolume);
 			setInvertY(input.invertY);
 			setSens(input.sens);
@@ -405,7 +425,7 @@ function App() {
 		hydrateSettingsFromIndexedDb().then((restored) => {
 			if (!restored || disposed) return;
 			input.applySavedSettings(restored);
-			audio.setMuted(restored.muted, false);
+			audio.setAudioVolume(restored.muted ? 0 : restored.audioVolume ?? 1, false);
 			audio.setMusicVolume(restored.musicVolume, false);
 			renderer.setShadowsEnabled(restored.shadowsEnabled, false);
 			world.godMode = !!restored.godMode;
@@ -831,7 +851,7 @@ function App() {
 				ref: screensRef,
 				mode,
 				showEndModal,
-				muted,
+				audioVolume,
 				musicVolume,
 				invertY,
 				sens,
@@ -851,7 +871,8 @@ function App() {
 				onRestart: beginGame,
 				onReturnTitle: returnToTitle,
 				onExit: exitToDesktop,
-				onToggleMute: handleToggleMute,
+				onSetAudioVolume: handleSetAudioVolume,
+				onAdjustAudioVolume: handleAdjustAudioVolume,
 				onAdjustMusicVolume: handleAdjustMusicVolume,
 				onToggleInvertY: handleToggleInvertY,
 				onAdjustSens: handleAdjustSens,

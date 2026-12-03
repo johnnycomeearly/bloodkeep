@@ -72,6 +72,7 @@ var SoundEngine = class {
 		this.ctx = null;
 		this.enabled = true;
 		this.muted = false;
+		this.audioVolume = 1;
 		this.musicVolume = .75;
 		this.master = null;
 		this.dry = null;
@@ -100,18 +101,32 @@ var SoundEngine = class {
 		this.world = world;
 		const saved = loadSettingsSync();
 		this.muted = saved.muted;
+		this.audioVolume = saved.audioVolume ?? 1;
 		this.musicVolume = saved.musicVolume;
 		this.music = new MusicDirector(world, this.musicVolume);
 		this._bind();
 	}
 	setMuted(muted, persist = true) {
 		this.muted = muted;
-		if (persist) saveSettings({ muted });
+		if (!muted && this.audioVolume <= 0) this.audioVolume = 1;
+		if (persist) saveSettings({ muted, audioVolume: this.audioVolume });
 		if (this.master && this.ctx) {
 			const now = this.ctx.currentTime;
 			this.master.gain.cancelScheduledValues(now);
-			this.master.gain.setTargetAtTime(muted ? 0 : .78, now, .025);
+			this.master.gain.setTargetAtTime(muted ? 0 : .78 * this.audioVolume, now, .025);
 		}
+	}
+	setAudioVolume(vol, persist = true) {
+		const clamped = Math.max(0, Math.min(1, Math.round(vol * 100) / 100));
+		this.audioVolume = clamped;
+		this.muted = clamped <= 0;
+		if (persist) saveSettings({ audioVolume: clamped, muted: this.muted });
+		if (this.master && this.ctx) {
+			const now = this.ctx.currentTime;
+			this.master.gain.cancelScheduledValues(now);
+			this.master.gain.setTargetAtTime(this.muted ? 0 : .78 * clamped, now, .025);
+		}
+		return clamped;
 	}
 	setMusicVolume(vol, persist = true) {
 		const clamped = Math.max(0, Math.min(1, Math.round(vol * 20) / 20));
@@ -158,7 +173,7 @@ var SoundEngine = class {
 			ctx.listener.upZ.setValueAtTime(0, ctx.currentTime);
 		}
 		const master = this.master = ctx.createGain();
-		master.gain.value = this.muted ? 0 : .78;
+		master.gain.value = this.muted ? 0 : .78 * this.audioVolume;
 		const comp = ctx.createDynamicsCompressor();
 		comp.threshold.value = -16;
 		comp.knee.value = 18;

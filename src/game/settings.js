@@ -126,6 +126,7 @@ function defaultSettings() {
 		padSensMult: 1,
 		invertY: false,
 		muted: false,
+		audioVolume: 1,
 		musicVolume: .75,
 		shadowsEnabled: !isMobileDevice(),
 		godMode: false,
@@ -153,6 +154,8 @@ function sanitize(raw, base = defaultSettings()) {
 	if (typeof obj.padSensMult === "number" && Number.isFinite(obj.padSensMult)) out.padSensMult = clamp$1(Math.round(obj.padSensMult * 20) / 20, .4, 2.2);
 	if (typeof obj.invertY === "boolean") out.invertY = obj.invertY;
 	if (typeof obj.muted === "boolean") out.muted = obj.muted;
+	if (typeof obj.audioVolume === "number" && Number.isFinite(obj.audioVolume)) out.audioVolume = clamp$1(Math.round(obj.audioVolume * 100) / 100, 0, 1);
+	else if (obj.muted === true) out.audioVolume = 0;
 	if (typeof obj.musicVolume === "number" && Number.isFinite(obj.musicVolume)) out.musicVolume = clamp$1(Math.round(obj.musicVolume * 20) / 20, 0, 1);
 	if (typeof obj.shadowsEnabled === "boolean") out.shadowsEnabled = obj.shadowsEnabled;
 	if (typeof obj.godMode === "boolean") out.godMode = obj.godMode;
@@ -213,6 +216,13 @@ function readLegacyLocalStorage(base) {
 		const muted = localStorage.getItem("bloodkeep.muted");
 		if (muted === "0" || muted === "1") {
 			out.muted = muted === "1";
+			if (out.muted) out.audioVolume = 0;
+			found = true;
+		}
+		const audioVol = Number(localStorage.getItem("bloodkeep.audioVolume"));
+		if (Number.isFinite(audioVol) && audioVol >= 0 && audioVol <= 1) {
+			out.audioVolume = clamp$1(Math.round(audioVol * 100) / 100, 0, 1);
+			out.muted = out.audioVolume <= 0;
 			found = true;
 		}
 		const shadows = localStorage.getItem("bloodkeep.shadows");
@@ -409,6 +419,7 @@ function saveSettings(partial) {
 		localStorage.setItem("bloodkeep.padSensMult", String(next.padSensMult));
 		localStorage.setItem("bloodkeep.invertY", next.invertY ? "1" : "0");
 		localStorage.setItem("bloodkeep.muted", next.muted ? "1" : "0");
+		localStorage.setItem("bloodkeep.audioVolume", String(next.audioVolume));
 		localStorage.setItem("bloodkeep.musicVolume", String(next.musicVolume));
 		localStorage.setItem("bloodkeep.shadows", next.shadowsEnabled ? "1" : "0");
 		localStorage.setItem("bloodkeep.bindings", JSON.stringify(next.bindings));

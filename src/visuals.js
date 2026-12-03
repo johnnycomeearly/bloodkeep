@@ -1,4 +1,4 @@
-import { ShaderChunk, Shape, ExtrudeGeometry, InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
+import { ShaderChunk, Shape, ExtrudeGeometry, InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DirectionalLight, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
 import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS, REALTIME_SHADOWS, SHADOW_EXTRA } from "./config.js";
 // MOBILE (user-agent detect): keep the renderer cheap by default (shadows off by default on mobile, cap pixel ratio).
 var IS_MOBILE = typeof navigator !== "undefined" && (
@@ -227,10 +227,16 @@ var VertexLitMaterial = class extends MeshStandardMaterial {
 var POINT_POOL = 16;
 var SPOT_POOL = 10;
 var TORCH_RANGE = 36;
-// REAL-TIME SHADOWS (test build only): the nearest braziers/lanterns (first SHADOW_POINTS point lights),
-// the nearest wall torches/moon windows/grates (first SHADOW_SPOTS spot lights) and the outdoor moon cast shadows.
+// REAL-TIME SHADOWS: the nearest braziers/lanterns (first SHADOW_POINTS point lights),
+// the nearest wall torches/moon windows/grates (first SHADOW_SPOTS spot lights) and the outdoor moon/sun cast shadows.
 var SHADOW_POINTS = 2;
 var SHADOW_SPOTS = 3;
+var MOON_SHADOW_SIZE = 2048;
+var MOON_SHADOW_HALF = 30;
+// Fixed world-space moon/sun direction (parallel rays + texel-snapped ortho frustum = rock-solid static shadows)
+var MOON_DIR = new Vector3(6, 32, 4).normalize();
+var MOON_RIGHT = new Vector3().crossVectors(new Vector3(0, 1, 0), MOON_DIR).normalize();
+var MOON_UP = new Vector3().crossVectors(MOON_DIR, MOON_RIGHT).normalize();
 function setupShadow(l, size, far, near = .15) {
 	l.castShadow = true;
 	l.shadow.mapSize.set(size, size);
@@ -262,8 +268,8 @@ var LightRig = class {
 		// subtle sky/ground fill: cool from above, warm from below, so no corner is ever pure black (Quake-style gloom)
 		this.hemi = new HemisphereLight(new Color(.26, .29, .4), new Color(.16, .11, .08), 1);
 		this.group.add(this.hemi);
-		// moonlight: a wide spotlight high above the player while outdoors
-		this.moon = new SpotLight(new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]), 0, 90, .9, .7, 0);
+		// moonlight / sunlight: parallel directional rays so outdoor shadows never rotate or slide as the player moves
+		this.moon = new DirectionalLight(new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]), 0);
 		this.moon.target = new Object3D();
 		this.group.add(this.lantern, this.moon, this.moon.target);
 		this.shadowsEnabled = false;
@@ -283,10 +289,18 @@ var LightRig = class {
 			// a lamp's shadow redraws everything inside this reach 6 times, so it was the biggest cost at 40 m
 			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 256, 16);
 			for (let i = 0; i < SHADOW_SPOTS; i++) setupShadow(this.spots[i], 512, 22);
-			setupShadow(this.moon, 1024, 120, 2);
-			this.moon.shadow.focus = .7; // moon shadows cover the nearest ~22 m round the player (sharper too)
-			this.moon.shadow.bias = -.0015;
-			this.moon.shadow.normalBias = .08;
+			this.moon.castShadow = true;
+			this.moon.shadow.mapSize.set(MOON_SHADOW_SIZE, MOON_SHADOW_SIZE);
+			const mc = this.moon.shadow.camera;
+			mc.left = -MOON_SHADOW_HALF;
+			mc.right = MOON_SHADOW_HALF;
+			mc.top = MOON_SHADOW_HALF;
+			mc.bottom = -MOON_SHADOW_HALF;
+			mc.near = 1;
+			mc.far = 140;
+			mc.updateProjectionMatrix();
+			this.moon.shadow.bias = -.0005;
+			this.moon.shadow.normalBias = .05;
 		}
 		for (let i = 0; i < SHADOW_POINTS; i++) {
 			const l = this.points[i];
@@ -338,9 +352,9 @@ var LightRig = class {
 		// ---- level torches: braziers are point lights, wall torches are spotlights ----
 		const braz = [];
 		const wall = [];
-		// lights in front of the player count as "closer", so the room you are looking into is lit before you walk up
+		// keep nearby shadow-casting lights stable when looking around (mild forward bias only)
 		const fx = -Math.sin(player.yaw ?? 0), fz = -Math.cos(player.yaw ?? 0);
-		const view = (x, z, d) => d * ((x - px) * fx + (z - pz) * fz > -2 ? 1 : 1.7);
+		const view = (x, z, d) => d * ((x - px) * fx + (z - pz) * fz > -2 ? 1 : 1.15);
 		for (const t of level.torches) {
 			const d0 = Math.hypot(t.x - px, t.z - pz) + (t.lantern ? Math.abs(t.y - py) * .6 : 0);
 			if (d0 > 95) continue;
@@ -443,19 +457,27 @@ var LightRig = class {
 		const out = level.isOutdoorAt(px, pz) ? 1 : 0;
 		this.outdoor += (out - this.outdoor) * Math.min(1, dt * 3);
 		const day = this.day || 0;
-		this.moon.position.set(px + 6 + day * 4, py + 30 + day * 50, pz + 4 + day * 6);
-		this.moon.target.position.set(px, py - 2, pz);
-		this.moon.angle = .9 + day * .35;
-		this.moon.distance = 90 + day * 160;
+		// Snap the directional shadow frustum to exact world-space texels so static shadows never shift or shimmer
+		const texel = MOON_SHADOW_HALF * 2 / MOON_SHADOW_SIZE;
+		const u = Math.round((px * MOON_RIGHT.x + py * MOON_RIGHT.y + pz * MOON_RIGHT.z) / texel) * texel;
+		const v = Math.round((px * MOON_UP.x + py * MOON_UP.y + pz * MOON_UP.z) / texel) * texel;
+		const w = Math.round((px * MOON_DIR.x + py * MOON_DIR.y + pz * MOON_DIR.z) / 4) * 4;
+		const tx = MOON_RIGHT.x * u + MOON_UP.x * v + MOON_DIR.x * w;
+		const ty = MOON_RIGHT.y * u + MOON_UP.y * v + MOON_DIR.y * w;
+		const tz = MOON_RIGHT.z * u + MOON_UP.z * v + MOON_DIR.z * w;
+		const moonDist = 55;
+		this.moon.target.position.set(tx, ty, tz);
+		this.moon.position.set(tx + MOON_DIR.x * moonDist, ty + MOON_DIR.y * moonDist, tz + MOON_DIR.z * moonDist);
+		this.moon.target.updateMatrixWorld();
 		// by day: a blazing warm-white sun overhead lighting everything
 		this.moon.color.setRGB(COOL_MOON[0] + (1 - COOL_MOON[0]) * day, COOL_MOON[1] + (.96 - COOL_MOON[1]) * day, 1 - .12 * day);
-		this.moon.intensity = (3.2 + day * 3.2) * this.outdoor;
+		this.moon.intensity = (2.8 + day * 3) * this.outdoor;
 		if (this.shadowsEnabled) this._scheduleShadows();
 	}
 	/**
 	 * Shadow builds: redrawing shadow maps is the expensive part (a lamp's shadow = 6 drawings of the room).
 	 * - a light that is dark (moon indoors, unused pool light) keeps its old shadow and draws nothing;
-	 * - a light that has jumped to another torch redraws at once;
+	 * - a light that has jumped to another torch (or moon frustum stepped a texel) redraws at once;
 	 * - otherwise each shadow light redraws every other frame, taking turns, so each frame does about half the work.
 	 * Walls never move, so a shadow that is one frame old only shows on moving enemies (30 times a second).
 	 */
@@ -484,7 +506,7 @@ var LightRig = class {
 		};
 		for (let i = 0; i < SHADOW_POINTS; i++) job(this.points[i], i, false);
 		for (let i = 0; i < SHADOW_SPOTS; i++) job(this.spots[i], i + 1, false);
-		job(this.moon, 0, true);
+		job(this.moon, 0, false);
 	}
 	/**
 	* What the live lights add up to at a point. Only for things that cannot take part in real lighting
