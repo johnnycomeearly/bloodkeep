@@ -31,7 +31,7 @@ import { ENEMY_MESHES, ENEMY_MESH_Q } from "./enemyMeshes.js";
 import { BLOOD_TEXTURES } from "./bloodTextures.js";
 
 // ===== skybox =====
-var MOON_DIR = new Vector3(-.34, .52, -.78).normalize();
+var SKY_MOON_DIR = new Vector3(-.34, .52, -.78).normalize();
 /**
  * Night sky drawn per screen pixel on the graphics card (no stretched picture, so it stays sharp):
  * deep blue gradient with a faint glow at the horizon, pinpoint stars of many brightnesses and colours
@@ -171,7 +171,7 @@ var NightSkybox = class {
 		const geo = new SphereGeometry(680, 48, 32);
 		this.uniforms = {
 			uTime: SHARED_UNIFORMS.uTime,
-			uMoonDir: { value: MOON_DIR.clone() },
+			uMoonDir: { value: SKY_MOON_DIR.clone() },
 			uDay: { value: 0 },
 			uSunDir: { value: new Vector3(.12, .98, .16).normalize() }
 		};
@@ -233,8 +233,8 @@ var SHADOW_POINTS = 4;
 var SHADOW_SPOTS = 6;
 var MOON_SHADOW_SIZE = 2048;
 var MOON_SHADOW_HALF = 72;
-// Fixed world-space moon/sun direction (parallel rays + texel-snapped ortho frustum = rock-solid static shadows)
-var MOON_DIR = new Vector3(6, 32, 4).normalize();
+// Fixed world-space moon/sun direction (aligned with SKY_MOON_DIR azimuth, lower elevation for longer static shadows)
+var MOON_DIR = new Vector3(-5.2, 20, -11.9).normalize();
 var MOON_RIGHT = new Vector3().crossVectors(new Vector3(0, 1, 0), MOON_DIR).normalize();
 var MOON_UP = new Vector3().crossVectors(MOON_DIR, MOON_RIGHT).normalize();
 function setupShadow(l, size, far, near = .15) {
