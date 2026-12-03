@@ -774,7 +774,9 @@ var GameWorld = class {
 				lx: sk.c[0] + nlx * sk.h[0],
 				ly: sk.c[1],
 				lz: sk.c[2] + nlz * sk.h[2],
-				t: dist
+				t: dist,
+				kind: "slash",
+				angle: (s.side || 1) * .55
 			};
 			this.bus.emit("sword:hit", { x: c.x, y: c.y, z: c.z });
 			this._hitEnemy(enemy, hit, { x: fx, y: 0, z: fz }, 48);
@@ -1726,6 +1728,11 @@ var GameWorld = class {
 			else if (out.kind === "die") this.killEnemy(enemy, out.cause, dir);
 			else if (out.kind === "gib") this.gibEnemy(enemy, dir);
 		}
+		if (enemy.wounds.length < 24 && !enemy.parts[hit.part].severed) {
+			const wound = { part: hit.part, lx: hit.lx, ly: hit.ly, lz: hit.lz, size: .075, kind: "puncture" };
+			enemy.wounds.push(wound);
+			this.bus.emit("enemy:wound", { enemy, wound });
+		}
 		enemy.alert = true;
 		enemy.flinch = .35;
 		enemy.hurtFlash = .2;
@@ -2215,13 +2222,15 @@ var GameWorld = class {
 			this.particles.blood(hit.px, hit.py, hit.pz, hit.nx * .65 - dir.x * .25, hit.ny * .6 + .32, hit.nz * .65 - dir.z * .25, 3 + Math.floor(dmg / 2.5), 4.5, 1.8);
 			this.particles.bloodMist(hit.px, hit.py, hit.pz, hit.nx * .4 - dir.x * .35, .28, hit.nz * .4 - dir.z * .35, 2, 2.2, 1.2);
 			if (dmg >= 6) this.particles.bloodClots(hit.px, hit.py, hit.pz, dir.x * .6 + hit.nx * .3, .55, dir.z * .6 + hit.nz * .3, 2, 4.2, 1.7);
-			if (enemy.wounds.length < 18) {
+			if (enemy.wounds.length < 24) {
 				const wound = {
 					part: hit.part,
 					lx: hit.lx,
 					ly: hit.ly,
 					lz: hit.lz,
-					size: .035 + dmg * .004
+					size: .035 + dmg * .004,
+					kind: hit.kind || "blast",
+					angle: hit.angle
 				};
 				enemy.wounds.push(wound);
 				this.bus.emit("enemy:wound", {
@@ -2543,7 +2552,25 @@ var GameWorld = class {
 		enemy.pitch += (targetPitch - enemy.pitch) * Math.min(1, 7.5 * dt);
 	}
 	_updateStumps(enemy, dt) {
-		if (!enemy.stumps.length || enemy.gibbed) return;
+		if (enemy.gibbed || enemy.removed) return;
+		// Heavily wounded living enemies continuously drip blood trails onto the floor as they move
+		if (enemy.alive) {
+			const torsoRatio = enemy.parts.torso.hp / Math.max(1, enemy.parts.torso.max);
+			const hurtWing = enemy.wingLost && (enemy.wingLost.L || enemy.wingLost.R);
+			if (torsoRatio < .55 || hurtWing) {
+				enemy._bleedT = (enemy._bleedT ?? .25) - dt;
+				if (enemy._bleedT <= 0) {
+					const sev = Math.max(hurtWing ? .5 : 0, (.55 - torsoRatio) / .55);
+					enemy._bleedT = .42 - .22 * sev + this.rng.range(0, .2);
+					const c = partWorldCenter(enemy, "torso");
+					this.particles.blood(c.x + (this.rng.float() - .5) * .28, c.y - .15, c.z + (this.rng.float() - .5) * .28, 0, -.3, 0, 1, 1.3, 1.1);
+					if (enemy.speedNow > .4 && (enemy.leapY || 0) < .4 && this.rng.float() < .45) {
+						this.bus.emit("blood:splat", { x: enemy.x + (this.rng.float() - .5) * .35, y: enemy.y, z: enemy.z + (this.rng.float() - .5) * .35, size: .32 + sev * .24 });
+					}
+				}
+			}
+		}
+		if (!enemy.stumps.length) return;
 		for (let i = enemy.stumps.length - 1; i >= 0; i--) {
 			const stump = enemy.stumps[i];
 			stump.t -= dt;

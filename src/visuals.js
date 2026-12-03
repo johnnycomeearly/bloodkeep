@@ -1915,18 +1915,41 @@ float bkBayer4(vec2 p) { return (bkM2(p) * 4.0 + bkM2(floor(p * 0.5))) / 16.0; }
       ` : ""}
       ${useDamage ? `
       if (uDmg > 0.001) {
-        float g = texture2D(uGoreMap, vMapUv * 1.6 + vec2(uSeed, uSeed * 0.7)).r;
-        float thr = 1.0 - uDmg * 1.1;
-        float gm = smoothstep(thr, thr + 0.1, g);
-        vec3 goreCol = mix(vec3(0.32, 0.018, 0.018), vec3(0.09, 0.004, 0.004), smoothstep(0.72, 1.0, g));
-        float wet = step(0.91, texture2D(uGoreMap, vMapUv * 3.1 + 0.37).r) * gm;
-        diffuseColor.rgb = mix(diffuseColor.rgb, goreCol, gm * 0.93) + wet * vec3(0.14, 0.015, 0.015);
-        bkWetMask = gm;
+        vec2 gUv = vMapUv * 1.55 + vec2(uSeed, uSeed * 0.73);
+        float g0 = texture2D(uGoreMap, gUv).r;
+        float g1 = texture2D(uGoreMap, vMapUv * 3.4 + vec2(uSeed * 1.9, 0.37)).r;
+        // Gravity-aligned vertical blood streaks running downward from wounds
+        float dripN = texture2D(uGoreMap, vec2(vMapUv.x * 4.4 + uSeed * 2.3, vMapUv.y * 0.42 + uSeed)).r;
+        float dripMask = smoothstep(1.0 - uDmg * 0.95, 1.0 - uDmg * 0.45, dripN) * smoothstep(0.08, 0.55, uDmg);
+        // Layer 1: Dark bruised contusion halo around torn flesh
+        float thr = 1.0 - uDmg * 1.08;
+        float bruise = smoothstep(thr - 0.16, thr + 0.02, g0) * smoothstep(0.04, 0.3, uDmg);
+        vec3 bruiseCol = diffuseColor.rgb * vec3(0.55, 0.32, 0.38) + vec3(0.04, 0.004, 0.01);
+        diffuseColor.rgb = mix(diffuseColor.rgb, bruiseCol, bruise * 0.62);
+        // Layer 2: Ragged torn skin edge revealing fibrous striated muscle tissue
+        float tear = smoothstep(thr - 0.02, thr + 0.07, g0 + (g1 - 0.5) * 0.14);
+        float fiber = texture2D(uGoreMap, vec2(vMapUv.x * 5.2 + uSeed, vMapUv.y * 1.8)).r;
+        vec3 muscleCol = mix(vec3(0.28, 0.014, 0.014), vec3(0.11, 0.005, 0.005), smoothstep(0.32, 0.82, fiber));
+        // Dark lacerated lip right along the torn skin border
+        float lip = smoothstep(thr - 0.03, thr + 0.01, g0) * (1.0 - smoothstep(thr + 0.02, thr + 0.08, g0));
+        muscleCol = mix(muscleCol, vec3(0.05, 0.002, 0.003), lip * 0.75);
+        // Layer 3: Deep visceral cavity + exposed blood-stained ivory bone striations on heavy damage
+        float coreMask = smoothstep(thr + 0.16, thr + 0.34, g0) * smoothstep(0.42, 0.85, uDmg);
+        float boneGrain = smoothstep(0.68, 0.86, g1) * smoothstep(0.55, 0.88, fiber);
+        vec3 cavityCol = mix(vec3(0.038, 0.002, 0.002), vec3(0.46, 0.36, 0.28), boneGrain * 0.82);
+        vec3 goreCol = mix(muscleCol, cavityCol, coreMask * 0.88);
+        // Apply torn flesh + dripping arterial trails + glossy wet highlights
+        float bloodAmt = max(tear * 0.95, dripMask * 0.68);
+        vec3 dripCol = mix(vec3(0.16, 0.004, 0.005), vec3(0.06, 0.001, 0.002), g1);
+        vec3 finalGore = mix(dripCol, goreCol, tear);
+        float wetGlint = step(0.87, g1) * max(tear, dripMask * 0.5);
+        diffuseColor.rgb = mix(diffuseColor.rgb, finalGore, bloodAmt) + wetGlint * vec3(0.16, 0.018, 0.018);
+        bkWetMask = clamp(max(tear, dripMask * 0.75), 0.0, 1.0);
       }
       ` : ""}
       `);
 		if (useDamage) frag = frag.replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.22, bkWetMask * 0.85);
+        roughnessFactor = mix(roughnessFactor, 0.14, bkWetMask * 0.9);
         `);
 		frag = frag.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
       if (uEmissive > 0.001) {
@@ -5532,10 +5555,13 @@ var EnemyView = class {
 		this.g = {};
 		this.mats = {};
 		this.armorGroups = {};
+		this.armorMats = {};
 		this.stumps = {};
+		this.wingStumps = {};
 		this.hinges = {};
 		this.segs = {};
 		this.woundMeshes = [];
+		this.woundRecords = [];
 		this.sever = {};
 		this.lightT = Math.random() * .3;
 		this.light = [
@@ -5580,13 +5606,11 @@ var EnemyView = class {
 			if (type === "knight") {
 				const armorGeos = getKnightArmorGeometries(part);
 				const armorMats = {};
+				this.armorMats[part] = [];
 				for (const slot of Object.keys(armorGeos)) {
-					if (!slotMats[slot]) {
-						const mat = createPartMaterial(type, slot, seed + .07);
-						slotMats[slot] = mat;
-						this.mats[part].push(mat);
-					}
-					armorMats[slot] = slotMats[slot];
+					const mat = createPartMaterial(type, slot, seed + .07);
+					armorMats[slot] = mat;
+					this.armorMats[part].push(mat);
 				}
 				const armorBuilt = buildHingedPart(getPartSegments(type, part, true), armorMats);
 				const armorGrp = armorBuilt.group;
@@ -5653,11 +5677,40 @@ var EnemyView = class {
 		const ribs = new Group();
 		const tc = this.sk.torso.rc;
 		const th = this.sk.torso.rh;
-		// Blender gore "ribcage": torn-open chest with ribs, heart, lungs and spilling guts (shown below half health)
+		// Snap the exposed chest rupture / ribcage flush to this enemy species' actual sculpted front chest surface
+		let chestZ = -th[2] + .02;
+		let chestY = .04;
+		let chestW = th[0];
+		const tSeg = this.segs.torso;
+		if (tSeg && tSeg.main) {
+			const cGeo = tSeg.main.skin || tSeg.main.cloth || tSeg.main.bone;
+			const pos = cGeo && cGeo.getAttribute("position");
+			if (pos) {
+				let sumZ = 0, sumY = 0, minX = 1e9, maxX = -1e9, cnt = 0;
+				for (let i = 0; i < pos.count; i++) {
+					const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+					if (vz < -.02 && Math.abs(vx) < th[0] * .75 && vy > -th[1] * .45 && vy < th[1] * .55) {
+						sumZ += vz;
+						sumY += vy;
+						if (vx < minX) minX = vx;
+						if (vx > maxX) maxX = vx;
+						cnt++;
+					}
+				}
+				if (cnt >= 6) {
+					chestZ = sumZ / cnt + .018;
+					chestY = sumY / cnt;
+					chestW = Math.max(th[0] * .65, Math.min(th[0] * 1.15, (maxX - minX) * .52));
+				}
+			}
+		}
+		// Blender gore "ribcage": torn-open chest with ribs, heart, lungs and spilling guts (opens progressively under 60% torso HP)
 		const chest = buildGoreModel("ribcage");
-		chest.scale.set(th[0] * 1.25, th[1] * 1.0, th[2] * 1.1);
-		chest.position.set(0, .06, -th[2] + .03);
+		this._ribBaseScale = [chestW * 1.18, th[1] * .96, th[2] * 1.02];
+		chest.scale.set(this._ribBaseScale[0], this._ribBaseScale[1], this._ribBaseScale[2]);
+		chest.position.set(0, chestY, chestZ);
 		ribs.add(chest);
+		this._ribChest = chest;
 		ribs.position.set(tc[0] - HIP_JOINT[0], tc[1] - HIP_JOINT[1], tc[2] - HIP_JOINT[2]);
 		ribs.visible = false;
 		this.g.torso.add(ribs);
@@ -5796,9 +5849,47 @@ var EnemyView = class {
 		if (out.lengthSq() < 1e-6) out.set(0, 0, -1);
 		out.normalize();
 		// Seat the crater slightly into the surface so its torn lip hugs the body with no gap.
-		px -= out.x * .006;
-		py -= out.y * .006;
-		pz -= out.z * .006;
+		px -= out.x * .007;
+		py -= out.y * .007;
+		pz -= out.z * .007;
+		const kind = wound.kind || "blast";
+		const maxSize = part === "torso" ? .13 : part === "head" ? .085 : .095;
+		const s = Math.min(wound.size || .06, maxSize) * 1.75;
+		// Merge nearby hits on the same part into an increasingly deep, shredded cavity with exposed organ/bone detail
+		const mergeR = part === "torso" ? .105 : .075;
+		let existing = null;
+		for (const rec of this.woundRecords) {
+			if (rec.part !== part || rec.onLower !== onLower) continue;
+			if (Math.hypot(rec.px - px, rec.py - py, rec.pz - pz) < mergeR) {
+				existing = rec;
+				break;
+			}
+		}
+		if (existing) {
+			existing.depth = Math.min(4, existing.depth + 1);
+			const grow = 1 + (existing.depth - 1) * .22;
+			if (existing.kind === "slash") existing.torn.scale.set(existing.s * 2.35 * grow, existing.s * .68 * grow, existing.s * 1.2 * grow);
+			else existing.torn.scale.set(existing.s * 1.5 * grow, existing.s * 1.5 * grow, existing.s * 1.25 * grow);
+			// Deep hit #2: add wet dark inner muscle/organ core inside the wound cavity
+			if (existing.depth === 2 && !existing.hasCore) {
+				existing.hasCore = true;
+				const core = new Mesh(getGoreDodec(), getOrganMat());
+				core.scale.set(existing.s * .52, existing.s * .45, existing.s * .28);
+				core.position.set(0, 0, .003);
+				core.castShadow = true;
+				existing.grp.add(core);
+			}
+			// Deep hit #3+: exposed fractured bone splinter jutting slightly from the torn meat
+			if (existing.depth >= 3 && !existing.hasBone) {
+				existing.hasBone = true;
+				const shard = new Mesh(new CylinderGeometry(.005, .013, existing.s * .95, 5), getBoneMat());
+				shard.rotation.set(.95, 0, (px * 11 + py * 7) % 3);
+				shard.position.set(0, 0, existing.s * .14);
+				shard.castShadow = true;
+				existing.grp.add(shard);
+			}
+			return;
+		}
 		const grp = new Group();
 		let parent = this.g[part];
 		if (onLower && hinge && seg && seg.pivot) {
@@ -5807,20 +5898,60 @@ var EnemyView = class {
 		} else {
 			grp.position.set(px + rc[0] - j[0], py + rc[1] - j[1], pz + rc[2] - j[2]);
 		}
-		// Blender gore "wound": torn lip round a crater, oriented flush to the mesh surface.
-		const maxSize = part === "torso" ? .12 : part === "head" ? .085 : .09;
-		const s = Math.min(wound.size || .06, maxSize) * 1.75;
+		// Weapon-specific 3D gore: sword slashes carve elongated diagonal gashes; blasts/punctures carve ragged craters
 		const torn = buildGoreModel("wound");
-		torn.scale.set(s * 1.5, s * 1.5, s * 1.2);
-		torn.rotation.z = (px * 19 + py * 13 + pz * 11) % (Math.PI * 2);
+		if (kind === "slash") {
+			torn.scale.set(s * 2.35, s * .62, s * 1.12);
+			torn.rotation.z = wound.angle ?? ((px * 13 + py * 9) % 1.2 - .6);
+			// Add a dark razor-cut trough along the center of a sword gash
+			const gash = new Mesh(new BoxGeometry(s * 1.55, s * .14, s * .18), getWoundMat());
+			gash.rotation.z = torn.rotation.z;
+			gash.position.z = .004;
+			grp.add(gash);
+		} else if (kind === "puncture") {
+			torn.scale.set(s * 1.35, s * 1.35, s * 1.45);
+			torn.rotation.z = (px * 19 + py * 13 + pz * 11) % (Math.PI * 2);
+			const hole = new Mesh(new CylinderGeometry(s * .28, s * .18, s * .25, 6), getWoundMat());
+			hole.rotation.x = Math.PI / 2;
+			hole.position.z = .003;
+			grp.add(hole);
+		} else {
+			torn.scale.set(s * 1.5, s * 1.5, s * 1.2);
+			torn.rotation.z = (px * 19 + py * 13 + pz * 11) % (Math.PI * 2);
+		}
 		grp.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), out);
 		grp.add(torn);
 		parent.add(grp);
 		this.woundMeshes.push(grp);
+		this.woundRecords.push({ part, onLower, px, py, pz, grp, torn, s, kind, depth: 1, hasCore: false, hasBone: false });
 	}
 	breakArmor(part) {
 		const grp = this.armorGroups[part];
 		if (grp) grp.visible = false;
+	}
+	severWing(side) {
+		if (!this.wings) return;
+		const idx = side === "L" ? 0 : 1;
+		this.wings[idx].visible = false;
+		if (this.wingStumps[side]) return;
+		const sgn = side === "L" ? -1 : 1;
+		const bulk = ENEMY_SCALE[this.e.type].bulk;
+		const tc0 = this.sk.torso.rc, tj0 = this.sk.torso.j;
+		const stump = new Group();
+		stump.position.set(tc0[0] - tj0[0] + sgn * .42 * bulk, tc0[1] - tj0[1] + .4, tc0[2] - tj0[2] + .22 * bulk);
+		const torn = buildGoreModel("stump");
+		torn.rotation.x = Math.PI / 2;
+		torn.rotation.z = -sgn * .45;
+		torn.scale.setScalar(.28 * bulk);
+		stump.add(torn);
+		const bone = new Mesh(new CylinderGeometry(.016 * bulk, .03 * bulk, .24 * bulk, 6), getBoneMat());
+		bone.rotation.z = -sgn * 1.05;
+		bone.rotation.x = .35;
+		bone.position.set(sgn * .09 * bulk, .04, .06 * bulk);
+		bone.castShadow = true;
+		stump.add(bone);
+		this.g.torso.add(stump);
+		this.wingStumps[side] = stump;
 	}
 	severPart(part) {
 		if (this.sever[part]) return;
@@ -5830,22 +5961,41 @@ var EnemyView = class {
 		const bulk = ENEMY_SCALE[this.e.type].bulk;
 		const stump = new Group();
 		const torn = buildGoreModel("stump");
+		// Jagged fractured bone stub + dark marrow core protruding realistically out of the torn stump
+		const addBoneStub = (rTop, rBot, len, px, py, pz, rx, ry, rz) => {
+			const b = new Mesh(new CylinderGeometry(rTop, rBot, len, 6), getBoneMat());
+			b.position.set(px, py, pz);
+			b.rotation.set(rx, ry, rz);
+			b.castShadow = true;
+			b.receiveShadow = true;
+			stump.add(b);
+			const tip = new Mesh(new CylinderGeometry(rTop * .62, rTop * .62, .012, 6), getWoundMat());
+			tip.position.set(0, len * .5, 0);
+			b.add(tip);
+		};
 		if (part.startsWith("arm")) {
 			const side = Math.sign(j[0]);
 			torn.rotation.z = -side * Math.PI / 2;
 			torn.scale.setScalar(.3 * bulk);
 			torn.position.set(side * .33 * bulk, 0, 0);
+			addBoneStub(.026 * bulk, .036 * bulk, .15 * bulk, side * .37 * bulk, -.01, 0, 0, 0, -side * (Math.PI / 2 + .18));
 			stump.position.set(0, j[1] - HIP_JOINT[1] - .1, 0);
 			this.g.torso.add(stump);
 		} else if (part === "head") {
 			torn.scale.setScalar(.3 * bulk);
 			torn.position.set(0, .1, 0);
+			// Severed neck spine vertebra stub + dark trachea opening
+			addBoneStub(.032 * bulk, .042 * bulk, .13 * bulk, 0, .15, .02 * bulk, -.12, 0, 0);
+			const trachea = new Mesh(new CylinderGeometry(.024 * bulk, .024 * bulk, .05, 7), getWoundMat());
+			trachea.position.set(0, .12, -.035 * bulk);
+			stump.add(trachea);
 			stump.position.set(0, j[1] - HIP_JOINT[1] + .02, 0);
 			this.g.torso.add(stump);
 		} else {
 			torn.rotation.x = Math.PI;
 			torn.scale.setScalar(.42 * bulk);
 			torn.position.set(0, -.24, 0);
+			addBoneStub(.038 * bulk, .048 * bulk, .18 * bulk, 0, -.3, 0, Math.PI + .1, 0, (j[0] < 0 ? -.12 : .12));
 			stump.position.set(j[0], j[1], j[2]);
 			this.inner.add(stump);
 		}
@@ -5854,17 +6004,32 @@ var EnemyView = class {
 	}
 	refresh() {
 		const e = this.e;
+		const hurt = e.hurtFlash > 0 ? Math.min(1, e.hurtFlash / .15) : 0;
 		for (const part of PART_NAMES) {
 			const pState = e.parts[part];
 			const dmg = Math.max(0, Math.min(1, 1 - pState.hp / pState.max));
-			const hurt = e.hurtFlash > 0 ? Math.min(1, e.hurtFlash / .15) : 0;
 			for (const m of this.mats[part]) {
 				m.retroUniforms.uDmg.value = dmg;
 				m.retroUniforms.uHurt.value = hurt;
 			}
+			// Battle-scar knight armor plates as their armor durability wears down
+			if (this.armorMats[part] && pState.armorMax > 0) {
+				const aDmg = Math.max(0, Math.min(1, (1 - pState.armor / pState.armorMax) * .72));
+				for (const m of this.armorMats[part]) {
+					m.retroUniforms.uDmg.value = aDmg;
+					m.retroUniforms.uHurt.value = hurt * .6;
+				}
+			}
 		}
 		const torso = e.parts.torso;
-		this.ribs.visible = !this.sever.torso && torso.hp / torso.max < .5;
+		const ratio = torso.hp / Math.max(1, torso.max);
+		const showRibs = !this.sever.torso && ratio < .6;
+		this.ribs.visible = showRibs;
+		if (showRibs && this._ribChest && this._ribBaseScale) {
+			const open = smooth01((.6 - ratio) / .45);
+			const sc = .58 + .48 * open;
+			this._ribChest.scale.set(this._ribBaseScale[0] * sc, this._ribBaseScale[1] * (.65 + .38 * open), this._ribBaseScale[2] * (.7 + .35 * open));
+		}
 	}
 	update(time, dt) {
 		this.lastDt = dt;
@@ -6411,6 +6576,47 @@ var EnemyView = class {
 			const flinch = Math.min(1, e.flinch / .2);
 			torsoX += .35 * flinch;
 			headX += .45 * flinch;
+			// Injured body language: wounded torso hunches, crippled arms droop, damaged legs limp visibly
+			const torsoRatio = e.parts.torso.hp / Math.max(1, e.parts.torso.max);
+			if (torsoRatio < .48 && !e.exec) {
+				const hunch = (.48 - torsoRatio) / .48;
+				torsoX += .18 * hunch;
+				if (this.ribs.visible && this._ribChest) {
+					const throb = 1 + .045 * Math.sin(time * 8.5 + e.id);
+					this._ribChest.scale.z *= throb;
+				}
+			}
+			if (hasArmL && !e.attackKind && !e.flung) {
+				const ar = e.parts.armL.hp / Math.max(1, e.parts.armL.max);
+				if (ar < .55) {
+					const w = (.55 - ar) / .55;
+					armLX *= 1 - .45 * w;
+					armLZ -= .14 * w;
+				}
+			}
+			if (hasArmR && !e.attackKind && !e.flung) {
+				const ar = e.parts.armR.hp / Math.max(1, e.parts.armR.max);
+				if (ar < .55) {
+					const w = (.55 - ar) / .55;
+					armRX *= 1 - .45 * w;
+					armRZ += .14 * w;
+				}
+			}
+			if (legs === 2 && walkAmt > .15 && !e.flung) {
+				const lR = e.parts.legL.hp / Math.max(1, e.parts.legL.max);
+				const rR = e.parts.legR.hp / Math.max(1, e.parts.legR.max);
+				if (lR < .55 && lR < rR) {
+					const w = (.55 - lR) / .55 * walkAmt;
+					const step = Math.max(0, Math.sin(phase));
+					bobY -= .085 * w * step;
+					torsoZ -= .14 * w * step;
+				} else if (rR < .55 && rR < lR) {
+					const w = (.55 - rR) / .55 * walkAmt;
+					const step = Math.max(0, -Math.sin(phase));
+					bobY -= .085 * w * step;
+					torsoZ += .14 * w * step;
+				}
+			}
 			if (e.flung) {
 				innerRoll += e.flungRoll || 0;
 				const flail = Math.sin(time * 28 + e.id);
@@ -6763,7 +6969,10 @@ var EnemyView = class {
 	dispose() {
 		this.rag?.removeFromParent();
 		this.root.removeFromParent();
-		for (const part of PART_NAMES) for (const m of this.mats[part]) m.dispose();
+		for (const part of PART_NAMES) {
+			for (const m of this.mats[part]) m.dispose();
+			for (const m of this.armorMats[part] || []) m.dispose();
+		}
 	}
 };
 function buildGibMesh(body, dmg, light) {
@@ -13716,7 +13925,8 @@ var GameRenderer = class {
 		on("enemy:wound", ({ enemy, wound }) => this.views.get(enemy.id)?.addWound(wound));
 		on("enemy:wingLost", ({ enemy, side }) => {
 			const v = this.views.get(enemy.id);
-			if (v && v.wings) v.wings[side === "L" ? 0 : 1].visible = false;
+			if (v && v.severWing) v.severWing(side);
+			else if (v && v.wings) v.wings[side === "L" ? 0 : 1].visible = false;
 		});
 		on("enemy:armorBreak", ({ enemy, part, x, z }) => {
 			this.views.get(enemy.id)?.breakArmor(part);
