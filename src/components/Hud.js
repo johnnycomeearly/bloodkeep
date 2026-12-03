@@ -132,19 +132,20 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			if (!lvl.isPit(x + 1, z) && !solid(x + 1, z)) seg(x + 1, z, x + 1, z + 1);
 		}
 		ctx.stroke();
-		// level exit doors, once seen: a thick green bar across the doorway
-		ctx.strokeStyle = "#3dff5a";
+		// level exit doors, once seen: red while locked, green once the key is collected (or unlocked)
 		ctx.lineWidth = Math.max(4, px * .6);
-		ctx.beginPath();
 		for (const g of lvl.gates || []) {
 			if (!g.seen) continue;
+			const unlocked = !!(g.unlocked || (g.level === world.levelIndex && p.hasKey));
+			ctx.strokeStyle = unlocked ? "#3dff5a" : "#ff3b30";
+			ctx.beginPath();
 			const gx = (g.x / cell - pcx) * px, gz = (g.z / cell - pcz) * px;
 			const tx = -(g.nz || 0), tz = g.nx || 0;
 			const half = px * .75 / (Math.hypot(tx, tz) || 1);
 			ctx.moveTo(gx - tx * half, gz - tz * half);
 			ctx.lineTo(gx + tx * half, gz + tz * half);
+			ctx.stroke();
 		}
-		ctx.stroke();
 		// keys, once seen (until picked up): a small gold key
 		ctx.strokeStyle = "#ffd23a";
 		ctx.fillStyle = "#ffd23a";
