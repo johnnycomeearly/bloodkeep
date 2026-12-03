@@ -362,8 +362,8 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 				}
 			}
 			if (crosshairRef.current) {
-				// the aiming cross only shows when no controller is plugged in
-				const op = p.alive && !world.exec.active && !padConnected ? 1 : 0;
+				// the aiming cross always shows while playing (also with a controller connected)
+				const op = p.alive && !world.exec.active ? 1 : 0;
 				crosshairRef.current.style.opacity = op.toFixed(3);
 				const harpoonLock = (world.harpoon.phase === "aiming" || world.harpoon.phase === "idle" && world.harpoon.cooldown <= 0) && world.harpoon.aimedUnaware;
 				const aimTighten = world.harpoon.phase === "aiming" ? 3 : harpoonLock ? 3 : 5;

@@ -132,7 +132,7 @@ Test by opening the HTML in Chrome.
 - FULLSCREEN BY DEFAULT: App.js tries `requestFullscreen` as soon as the page starts and on the first pointerdown/keydown (also during the loading screen; browsers refuse fullscreen without a click/key, and a controller button does not count).
 - KEY ICON (Johnny): Hud `keyIconRef` = a gold key (SVG) at the bottom centre above the wings bar while `player.hasKey` (not in the tower); bright gold in Heaven, bone in hell; pops in, and goes away when the next level starts (hasKey resets in `_enterLevel`).
 - KEYBOARD + MOUSE BY DEFAULT: `isRealPad` (InputManager.js) only counts a real controller (standard mapping, or >= 10 buttons and 4 axes); phantom "gamepads" (some keyboards/headsets/tablets with drifting axes) are ignored. With no real controller `lastDevice` is forced to "kbm" every poll; moving the mouse (even unlocked) also switches to kbm.
-- AIM CROSS: hidden while a controller is plugged in (`InputManager.hasPad()` -> Hud `updateFrame(..., padConnected)`); the mouse pointer over the canvas is hidden then too.
+- AIM CROSS: always shown while playing, also with a controller connected (a wireless pad being connected used to hide it); the mouse pointer over the canvas is hidden while a controller is plugged in.
 
 ## Dec 2026 batch (drawbridge, tower, heaven, forest, hell, finishers)
 - NO WHITE SPECKS ON METAL (Johnny): `makeMetalCanvas(seed, base, clean)`; `knight_metal` (shotgun, sword guard, knight armour; also darker) and `iron` (drawbridge straps/chains, gates, cages, props, weapons) use clean = no rivet dots / sparkle pixels. Shotgun `blued` + sword `darkIron` viewmodel mats are duller (lower tint/metalness, almost no bump).
