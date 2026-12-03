@@ -748,8 +748,19 @@ var GameWorld = class {
 				}
 			}
 			const c = partWorldCenter(enemy, bestPart);
+			const sk = getSkeleton(enemy.type)[bestPart];
+			const cy = Math.cos(enemy.yaw), sy = Math.sin(enemy.yaw);
+			const nlx = -fx * cy + fz * sy, nlz = -fx * sy - fz * cy;
 			s.hit.add(enemy);
-			const hit = { part: bestPart, px: c.x, py: c.y, pz: c.z, nx: -fx, ny: 0, nz: -fz, t: dist };
+			const hit = {
+				part: bestPart,
+				px: c.x, py: c.y, pz: c.z,
+				nx: -fx, ny: 0, nz: -fz,
+				lx: sk.c[0] + nlx * sk.h[0],
+				ly: sk.c[1],
+				lz: sk.c[2] + nlz * sk.h[2],
+				t: dist
+			};
 			this.bus.emit("sword:hit", { x: c.x, y: c.y, z: c.z });
 			this._hitEnemy(enemy, hit, { x: fx, y: 0, z: fz }, 48);
 			if (enemy.alive) {

@@ -5557,31 +5557,96 @@ var EnemyView = class {
 		set("head", -jaw);
 	}
 	addWound(wound) {
-		if (this.sever[wound.part]) return;
-		let parent = this.g[wound.part];
-		const j = this.sk[wound.part].j;
-		const grp = new Group();
-		grp.position.set(wound.lx - j[0], wound.ly - j[1], wound.lz - j[2]);
-		const seg = this.segs[wound.part], hinge = this.hinges[wound.part] && this.hinges[wound.part][0];
-		if (seg && seg.isLower && hinge) {
-			// wound position in the part's model coordinates (x/z unscaled by bulk, like the blueprint)
-			const rc = this.sk[wound.part].rc, bk = ENEMY_SCALE[this.e.type].bulk;
-			const mx = (wound.lx - rc[0]) / bk, my = wound.ly - rc[1], mz = (wound.lz - rc[2]) / bk;
-			if (seg.isLower({ slot: "skin", x: mx, y: my, z: mz })) {
-				parent = hinge;
-				grp.position.set(wound.lx - rc[0] - seg.pivot[0], wound.ly - rc[1] - seg.pivot[1], wound.lz - rc[2] - seg.pivot[2]);
+		const part = wound.part;
+		if (this.sever[part]) return;
+		const skPart = this.sk[part];
+		if (!skPart) return;
+		const j = skPart.j, rc = skPart.rc;
+		// head and arms are children of g.torso (at sk.torso.j) positioned at (j - HIP_JOINT),
+		// so their drawn coordinates sit HANG = sk.torso.j - HIP_JOINT higher than raw skeleton j/rc.
+		const isUpper = part === "head" || part === "armL" || part === "armR";
+		const tj = this.sk.torso.j;
+		const hx = isUpper ? tj[0] - HIP_JOINT[0] : 0;
+		const hy = (isUpper ? tj[1] - HIP_JOINT[1] : 0) + (part === "head" && this.e.type === "fiend" ? .1 : 0);
+		const hz = (isUpper ? tj[2] - HIP_JOINT[2] : 0) + (part === "head" && this.e.type === "fiend" ? -.06 : 0);
+		// Target hit point in this part's meshGroup coordinates (same coordinate space as seg.main / seg.lower vertices).
+		const hasLocal = Number.isFinite(wound.lx) && Number.isFinite(wound.ly) && Number.isFinite(wound.lz);
+		const tx = hasLocal ? wound.lx - (rc[0] + hx) : 0;
+		const ty = hasLocal ? wound.ly - (rc[1] + hy) : 0;
+		const tz = hasLocal ? wound.lz - (rc[2] + hz) : -skPart.rh[2];
+		const seg = this.segs[part];
+		const hinge = this.hinges[part] && this.hinges[part][0];
+		// Snap onto the closest actual vertex of this part's body surface (skipping eyes, floating halos, horns, weapons)
+		// so a hitbox hit on the upper edge or during a hunched pose never leaves a wound floating in mid-air.
+		let px = tx, py = ty, pz = tz;
+		let nx = tx, ny = ty, nz = tz;
+		let onLower = false;
+		if (seg) {
+			const primarySlots = part === "head"
+				? (this.e.type === "knight" || this.e.type === "stalker" || this.e.type === "warlock" ? ["skin", "bone", "cloth"] : ["skin"])
+				: ["skin", "cloth"];
+			const fallbackSlots = ["skin", "cloth", "bone", "dark"];
+			const collect = (slots) => {
+				const out = [];
+				for (const s of slots) {
+					if (seg.main && seg.main[s]) out.push({ geo: seg.main[s], lower: false });
+					if (hinge && seg.lower && seg.lower[s]) out.push({ geo: seg.lower[s], lower: true });
+				}
+				return out;
+			};
+			let cands = collect(primarySlots);
+			if (!cands.length) cands = collect(fallbackSlots);
+			let bestD2 = Infinity;
+			for (const c of cands) {
+				const pos = c.geo.getAttribute("position");
+				if (!pos) continue;
+				const norm = c.geo.getAttribute("normal");
+				for (let i = 0; i < pos.count; i++) {
+					const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+					const dx = vx - tx, dy = vy - ty, dz = vz - tz;
+					const d2 = dx * dx + dy * dy + dz * dz;
+					if (d2 < bestD2) {
+						bestD2 = d2;
+						px = vx;
+						py = vy;
+						pz = vz;
+						if (norm) {
+							nx = norm.getX(i);
+							ny = norm.getY(i);
+							nz = norm.getZ(i);
+						} else {
+							nx = vx;
+							ny = vy;
+							nz = vz;
+						}
+						onLower = c.lower;
+					}
+				}
 			}
 		}
-		grp.rotation.set(wound.lx * 7, wound.ly * 5, wound.lz * 9);
-		// Blender gore "wound": torn lip round a crater, turned to face outward from the middle of the body part
-		const s = wound.size * 1.75;
+		const out = new Vector3(nx, ny, nz);
+		if (out.lengthSq() < 1e-6) out.set(px, py, pz);
+		if (out.lengthSq() < 1e-6) out.set(0, 0, -1);
+		out.normalize();
+		// Seat the crater slightly into the surface so its torn lip hugs the body with no gap.
+		px -= out.x * .006;
+		py -= out.y * .006;
+		pz -= out.z * .006;
+		const grp = new Group();
+		let parent = this.g[part];
+		if (onLower && hinge && seg && seg.pivot) {
+			parent = hinge;
+			grp.position.set(px - seg.pivot[0], py - seg.pivot[1], pz - seg.pivot[2]);
+		} else {
+			grp.position.set(px + rc[0] - j[0], py + rc[1] - j[1], pz + rc[2] - j[2]);
+		}
+		// Blender gore "wound": torn lip round a crater, oriented flush to the mesh surface.
+		const maxSize = part === "torso" ? .12 : part === "head" ? .085 : .09;
+		const s = Math.min(wound.size || .06, maxSize) * 1.75;
 		const torn = buildGoreModel("wound");
 		torn.scale.set(s * 1.5, s * 1.5, s * 1.2);
-		const rc0 = this.sk[wound.part].rc;
-		const out = new Vector3(wound.lx - rc0[0], wound.ly - rc0[1], wound.lz - rc0[2]);
-		if (out.lengthSq() < 1e-6) out.set(0, 0, -1);
-		grp.rotation.set(0, 0, 0);
-		grp.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), out.normalize());
+		torn.rotation.z = (px * 19 + py * 13 + pz * 11) % (Math.PI * 2);
+		grp.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), out);
 		grp.add(torn);
 		parent.add(grp);
 		this.woundMeshes.push(grp);
