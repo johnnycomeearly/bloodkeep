@@ -409,7 +409,7 @@ var LightRig = class {
 				l.target.position.set(t.x + t.tx, t.y - 6, t.z + t.tz);
 				l.angle = .42;
 				l.penumbra = .7;
-				l.distance = 15;
+				l.distance = t.dist ?? 15;
 				l.color.setRGB(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]);
 				l.intensity = g;
 				this.active.push({ x: t.x, y: t.y - 2, z: t.z, r: COOL_MOON[0], g: COOL_MOON[1], b: COOL_MOON[2], i: g * .35, range: 12 });
@@ -2897,6 +2897,12 @@ function buildCeilingGrates(level) {
 		seed ^= seed >>> 13;
 		return (seed >>> 0) / 4294967296;
 	};
+	const clearOfCatwalks = (x, z, pad) => {
+		for (const cw of level.catwalks || []) {
+			if (x >= cw.x0 - pad && x <= cw.x1 + pad && z >= cw.z0 - pad && z <= cw.z1 + pad) return false;
+		}
+		return true;
+	};
 	const byRegion = new Map();
 	for (let cz = 1; cz < level.size - 1; cz++) for (let cx = 1; cx < level.size - 1; cx++) {
 		if (level.isSolid(cx, cz)) continue;
@@ -2908,6 +2914,8 @@ function buildCeilingGrates(level) {
 		if (level.inTowerArea && level.inTowerArea(x, z)) continue;
 		const fy = level.floorY[i], cy = level.ceil[i];
 		if (!(cy - fy >= 3.4 && cy - fy < 14)) continue;
+		// keep clear of raised platforms, walkways and sloped ramps so ceiling light shafts never pass through them
+		if (!clearOfCatwalks(x, z, 3.2)) continue;
 		// keep clear of torches so the cool beam reads on its own
 		if (level.torches.some((t) => Math.hypot(t.x - x, t.z - z) < 3)) continue;
 		const rid = level.regionOf[i] || "?";
@@ -2919,9 +2927,32 @@ function buildCeilingGrates(level) {
 			const c = cells[Math.floor(rand() * cells.length)];
 			if (grates.some((g) => Math.hypot(g.x - c.x, g.z - c.z) < cs * 2)) continue;
 			const tx = (rand() - .5) * 1.2, tz = (rand() - .5) * 1.2;
-			grates.push({ x: c.x, y: c.cy - .08, z: c.z, tx, tz, grate: true, color: COOL_MOON, intensity: 1 });
-			const len = c.cy - c.fy + .2;
-			shafts.addShaft(c.x, c.cy - .05, c.z, len, .95, 1.6, Math.atan2(tz, 6), -Math.atan2(tx, 6), 34);
+			// clamp the beam if any raised platform or solid obstacle lies beneath its tilted path
+			const fullDrop = Math.max(.1, c.cy - c.fy);
+			let stopY = c.fy;
+			for (let s = 1; s <= 10; s++) {
+				const f = s / 10;
+				const sx = c.x + (tx / 6) * (f * fullDrop);
+				const sz = c.z + (tz / 6) * (f * fullDrop);
+				const rad = .95 + (1.6 - .95) * f;
+				for (const cw of level.catwalks || []) {
+					if (sx < cw.x0 - rad || sx > cw.x1 + rad || sz < cw.z0 - rad || sz > cw.z1 + rad) continue;
+					const cxCl = Math.max(cw.x0, Math.min(cw.x1, sx));
+					const czCl = Math.max(cw.z0, Math.min(cw.z1, sz));
+					const top = level.catwalkTopAt(cw, cxCl, czCl, .05);
+					if (top !== null && top < c.cy - .2 && top > stopY) stopY = top;
+				}
+				for (const ob of level.obstacles || []) {
+					if (sx < ob.x0 - rad || sx > ob.x1 + rad || sz < ob.z0 - rad || sz > ob.z1 + rad) continue;
+					if (ob.maxY < c.cy - .2 && ob.maxY > stopY) stopY = ob.maxY;
+				}
+			}
+			const drop = Math.max(.5, c.cy - stopY);
+			const len = drop + (stopY === c.fy ? .2 : .05);
+			const rBot = .95 + (1.6 - .95) * Math.min(1, drop / fullDrop);
+			const dist = Math.min(15, Math.max(3, drop + (stopY === c.fy ? 3 : .8)));
+			grates.push({ x: c.x, y: c.cy - .08, z: c.z, tx, tz, dist, grate: true, color: COOL_MOON, intensity: 1 });
+			shafts.addShaft(c.x, c.cy - .05, c.z, len, .95, rBot, -Math.atan2(tz, 6), Math.atan2(tx, 6), 34);
 		}
 	}
 	shafts.finish();
