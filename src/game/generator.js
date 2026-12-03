@@ -575,11 +575,6 @@ function tryGenerate(index, rng) {
 				if (c) g.props.push({ kind: "rack", cx: c.cx + .5, cz: c.cz + .5, rot: Math.PI / 4, solid: true, w: 1.5, d: 2.4 });
 			}
 		}
-		const nCrates = room.role === "key" ? 0 : rint(rng, 0, 2);
-		for (let i = 0; i < nCrates; i++) {
-			const c = findCell(r, 5, 2);
-			if (c) g.props.push({ kind: "crate", cx: c.cx + .5, cz: c.cz + .5, solid: true, w: 1.5, d: 1.5 });
-		}
 		for (let i = 0; i < 2; i++) {
 			const c = findCell(r, 6, 2);
 			if (c) g.bones.push({ cx: c.cx + .5, cz: c.cz + .5 });
@@ -935,8 +930,6 @@ function generateTower(rng) {
 	const ex = g.regions.find((r) => r.id === "exit_room");
 	sp("knight", (ex.x + ex.w * .3) * cs, (ex.z + ex.h * .45) * cs, TOP);
 	sp("knight", (ex.x + ex.w * .7) * cs, (ex.z + ex.h * .45) * cs, TOP);
-	// a few crates and barrels on the tower floors
-	for (const T of towers) g.props.push({ kind: rng.next() < .5 ? "crate" : "barrel", cx: m2c(T.cx - 6), cz: m2c(T.cz + 5), rot: rng.range(0, 6.28), solid: true });
 	for (const T of towers) delete T.cellDist;
 	g.towers = towers;
 	g.tower = towers[0];

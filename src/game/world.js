@@ -60,7 +60,8 @@ var GameWorld = class {
 			aimedUnaware: false,
 			firedAirborne: false,
 			carry: null,
-			thrown: null
+			thrown: null,
+			reelProp: null
 		};
 		this.enemies = [];
 		this.pickups = [];
@@ -330,6 +331,7 @@ var GameWorld = class {
 		this.releaseHarpoon();
 		this.harpoon.carry = null;
 		this.harpoon.thrown = null;
+		this.harpoon.reelProp = null;
 		this.harpoon.cooldown = 0;
 		this.harpoon.cooldownMax = HARPOON_CFG.cooldown;
 		this.harpoon.recoil = 0;
@@ -770,6 +772,21 @@ var GameWorld = class {
 			}
 			this.addHitstop(.04);
 		}
+		for (let i = this.props.list.length - 1; i >= 0; i--) {
+			const pr = this.props.list[i];
+			if (pr.removed || pr.harpooned || s.hit.has(pr)) continue;
+			const b = this.props.boundsOf(pr);
+			const dx = b.cx - player.x;
+			const dz = b.cz - player.z;
+			const dist = Math.hypot(dx, dz);
+			if (dist > 3.1 || dist < 1e-3) continue;
+			if ((dx * fx + dz * fz) / dist < .3) continue;
+			if (b.cy + b.hy < player.y - .2 || b.cy - b.hy > player.y + 2.4) continue;
+			if (!this.physics.hasLOS(player.x, player.eyeY, player.z, b.cx, b.cy, b.cz)) continue;
+			s.hit.add(pr);
+			this.bus.emit("sword:hit", { x: b.cx, y: b.cy, z: b.cz });
+			this.props.breakProp(pr, { x: fx, y: .25, z: fz });
+		}
 	}
 	_swordBlock() {
 		const player = this.player;
@@ -948,6 +965,13 @@ var GameWorld = class {
 			this.harpoon.target.harpooned = false;
 			this.harpoon.target = null;
 		}
+		if (this.harpoon.reelProp) {
+			const rp = this.harpoon.reelProp;
+			this.harpoon.reelProp = null;
+			rp.harpooned = false;
+			rp.tilt = 0;
+			if (!rp.removed) rp.y = this.level.floorAtForY(rp.x, rp.z, rp.y + .5, 1.5);
+		}
 		this.harpoon.phase = "idle";
 		this.harpoon.traveled = 0;
 	}
@@ -968,6 +992,8 @@ var GameWorld = class {
 			const eHit = raycastEnemyParts(enemy, ox, oy, oz, fwd.x, fwd.y, fwd.z, aimDist);
 			if (eHit && eHit.t < aimDist) aimDist = eHit.t;
 		}
+		const propAim = this.props.raycast(ox, oy, oz, fwd.x, fwd.y, fwd.z, aimDist, .14);
+		if (propAim && propAim.t < aimDist) aimDist = propAim.t;
 		const targetDist = Math.max(1.8, aimDist);
 		const aimX = ox + fwd.x * targetDist;
 		const aimY = oy + fwd.y * targetDist;
@@ -1037,9 +1063,10 @@ var GameWorld = class {
 				bestEnemy = enemy;
 			}
 		}
+		const propAim = !h.carry ? this.props.raycast(ox, oy, oz, fwd.x, fwd.y, fwd.z, bestHit ? bestHit.t : maxT, .14) : null;
 		const floorUnder = this.level.floorAtForY(player.x, player.z, player.y, PLAYER_CFG.stepHeight);
 		const airborne = player.wingFlying || !player.onGround && player.y - floorUnder > .35;
-		h.aimedUnaware = !!bestEnemy;
+		h.aimedUnaware = !!bestEnemy || !!propAim;
 	}
 	_updateHarpoon(dt, realDt = dt) {
 		const h = this.harpoon;
@@ -1091,6 +1118,18 @@ var GameWorld = class {
 				if (headGib) {
 					this._grabGroundHead(headGib);
 					return;
+				}
+			}
+			// Loose crate or barrel: harpooning it reels it back to the player for shotgun ammo.
+			{
+				const propHit = this.props.raycast(h.x, h.y, h.z, h.dx, h.dy, h.dz, bestHit ? bestHit.t : maxT, .18);
+				if (propHit) {
+					if (h.thrown) {
+						this.props.breakProp(propHit.prop, { x: h.dx, y: h.dy, z: h.dz });
+					} else if (!h.carry && !h.reelProp) {
+						this._grabProp(propHit.prop, propHit);
+						return;
+					}
 				}
 			}
 			if (bestHit && bestEnemy) {
@@ -1395,14 +1434,27 @@ var GameWorld = class {
 		const ry = muzzleY - h.y;
 		const rz = muzzleZ - h.z;
 		const dist = Math.hypot(rx, ry, rz);
-		const step = HARPOON_CFG.retractSpeed * dt;
+		const retractSpd = h.reelProp ? HARPOON_CFG.retractSpeed * .65 : HARPOON_CFG.retractSpeed;
+		const step = retractSpd * dt;
 		if (dist <= step + .35) {
+			if (h.reelProp) this._collectReeledProp();
 			h.phase = "idle";
 			if (h.cooldown <= 0) this.bus.emit("harpoon:ready");
 		} else {
 			h.x += rx / dist * step;
 			h.y += ry / dist * step;
 			h.z += rz / dist * step;
+			if (h.reelProp) {
+				const rp = h.reelProp;
+				if (rp.removed) h.reelProp = null;
+				else {
+					rp.x = h.x;
+					rp.y = h.y - (rp.kind === "barrel" ? .425 : .3);
+					rp.z = h.z;
+					rp.rot += dt * 9;
+					rp.tilt = (rp.tilt || 0) + dt * 7;
+				}
+			}
 		}
 	}
 	/** True when the harpooned enemy has been reeled all the way in. */
@@ -1541,6 +1593,65 @@ var GameWorld = class {
 		this.particles.blood(g.x, g.y, g.z, -h.dx * .4, .6, -h.dz * .4, 8, 3.4, 1.4);
 		this.slowMoEnemy = null;
 		h.phase = "retracting";
+	}
+	/** Hook a crate or barrel with the harpoon and reel it back to the player for shotgun ammo. */
+	_grabProp(prop, hit) {
+		const h = this.harpoon;
+		if (prop.held) {
+			const e = prop.held;
+			prop.held = null;
+			if (e.thr && e.thr.prop === prop) {
+				e.thr = null;
+				e.throwArm = null;
+				if (e.attackKind === "throw") e.attackKind = null;
+			}
+		}
+		if (prop.claimed) {
+			const e = prop.claimed;
+			prop.claimed = null;
+			if (e.thr && e.thr.prop === prop) {
+				e.thr = null;
+				e.throwArm = null;
+				if (e.attackKind === "throw") e.attackKind = null;
+			}
+		}
+		const b = this.props.boundsOf(prop);
+		h.x = hit ? hit.px : b.cx;
+		h.y = hit ? hit.py : b.cy;
+		h.z = hit ? hit.pz : b.cz;
+		prop.x = h.x;
+		prop.y = h.y - (prop.kind === "barrel" ? .425 : .3);
+		prop.z = h.z;
+		prop.harpooned = true;
+		prop.tilt = 0;
+		h.reelProp = prop;
+		this.particles.dust(h.x, h.y, h.z, -h.dx, .4, -h.dz, 5);
+		this.particles.sparks(h.x, h.y, h.z, -h.dx, .35, -h.dz, 4);
+		this.bus.emit("prop:grab", { x: h.x, y: h.y, z: h.z });
+		this.bus.emit("player:hitconfirm", { critical: false });
+		this.slowMoEnemy = null;
+		h.phase = "retracting";
+	}
+	/** A harpooned crate or barrel reached the player: smash it open and award shotgun shells. */
+	_collectReeledProp() {
+		const h = this.harpoon;
+		const prop = h.reelProp;
+		h.reelProp = null;
+		if (!prop || prop.removed) return;
+		prop.harpooned = false;
+		const fwd = this.player.forward();
+		prop.x = this.player.x + fwd.x * .9;
+		prop.y = this.player.eyeY - .45;
+		prop.z = this.player.z + fwd.z * .9;
+		this.props.breakProp(prop, { x: -fwd.x * .4, y: .45, z: -fwd.z * .4 });
+		const gain = Math.min(PLAYER_CFG.maxShells - this.player.shells, 3);
+		if (gain > 0) {
+			this.player.shells += gain;
+			this.bus.emit("ammo:gain", { amount: gain });
+			this.bus.emit("hud:message", { text: `Shotgun shells +${gain}`, time: 2.2 });
+		} else {
+			this.bus.emit("hud:message", { text: "Shotgun shells full", time: 1.6 });
+		}
 	}
 	/** Slamming / dropping an enemy with the harpoon heals the player a little (less than an assassination). */
 	_harpoonImpactHeal() {
@@ -2005,7 +2116,14 @@ var GameWorld = class {
 					bestEnemy = enemy;
 				}
 			}
-			if (bestHit && bestEnemy) {
+			const propHit = this.props.raycast(ox, oy, oz, dx, dy, dz, bestHit ? bestHit.t : maxT, .04);
+			if (propHit && (!bestHit || propHit.t < bestHit.t)) {
+				const dist = propHit.t;
+				const falloff = dist <= cfg.nearDist ? 0 : dist >= cfg.farDist ? 1 : (dist - cfg.nearDist) / (cfg.farDist - cfg.nearDist);
+				const dmg = cfg.dmgNear + (cfg.dmgFar - cfg.dmgNear) * falloff;
+				const broke = this.props.damage(propHit.prop, dmg, { x: dx, y: dy, z: dz }, propHit);
+				if (!broke && rng.float() < .5) this.particles.sparks(propHit.px, propHit.py, propHit.pz, propHit.nx, propHit.ny, propHit.nz, 2);
+			} else if (bestHit && bestEnemy) {
 				hitAnyFlesh = true;
 				const dist = bestHit.t;
 				const falloff = dist <= cfg.nearDist ? 0 : dist >= cfg.farDist ? 1 : (dist - cfg.nearDist) / (cfg.farDist - cfg.nearDist);

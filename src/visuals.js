@@ -7094,11 +7094,13 @@ function buildPropMesh(kind) {
 	g.add(brace2);
 	return g;
 }
-/** Loose crates / barrels lying around (and the one an enemy is holding over its head). */
+/** Loose crates / barrels lying around (and the one an enemy is holding over its head or being harpooned). */
 var PropView = class {
 	constructor() {
 		this.group = new Group();
 		this.meshes = new Map();
+		this.debris = [];
+		this.debrisGeos = null;
 	}
 	add(p) {
 		const m = buildPropMesh(p.kind);
@@ -7113,11 +7115,57 @@ var PropView = class {
 			this.meshes.delete(id);
 		}
 	}
+	smash({ x, y, z, kind = "crate", dir = null }) {
+		if (!PROP_MATS) buildPropMesh(kind);
+		if (!this.debrisGeos) {
+			this.debrisGeos = {
+				plank: new BoxGeometry(.44, .06, .13),
+				stave: new BoxGeometry(.1, .46, .06),
+				band: new BoxGeometry(.36, .05, .04)
+			};
+		}
+		const bx = dir ? dir.x : 0;
+		const by = dir ? Math.max(.2, dir.y) : .45;
+		const bz = dir ? dir.z : 0;
+		const count = 10;
+		for (let i = 0; i < count; i++) {
+			const isBand = i >= count - 2;
+			const geo = isBand ? this.debrisGeos.band : (kind === "barrel" ? this.debrisGeos.stave : this.debrisGeos.plank);
+			const mat = isBand ? PROP_MATS.band : (i % 2 === 0 ? PROP_MATS.wood : PROP_MATS.plank);
+			const mesh = new Mesh(geo, mat);
+			const ang = (i / count) * Math.PI * 2 + (Math.random() - .5) * .6;
+			const spd = 2.6 + Math.random() * 4.2;
+			mesh.position.set(x + (Math.random() - .5) * .35, y + (Math.random() - .5) * .3, z + (Math.random() - .5) * .35);
+			mesh.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+			const sc = .75 + Math.random() * .55;
+			mesh.scale.setScalar(sc);
+			this.group.add(mesh);
+			this.debris.push({
+				mesh,
+				vx: Math.cos(ang) * spd + bx * 3.5,
+				vy: 2.2 + Math.random() * 3.4 + by * 2.5,
+				vz: Math.sin(ang) * spd + bz * 3.5,
+				rx: (Math.random() - .5) * 14,
+				ry: (Math.random() - .5) * 14,
+				rz: (Math.random() - .5) * 14,
+				life: 0,
+				maxLife: 1.0 + Math.random() * .5,
+				baseScale: sc
+			});
+		}
+		// cap total flying shards so rapid multi-breaks stay cheap
+		while (this.debris.length > 90) {
+			const old = this.debris.shift();
+			old.mesh.removeFromParent();
+		}
+	}
 	clear() {
 		for (const m of this.meshes.values()) m.removeFromParent();
 		this.meshes.clear();
+		for (const d of this.debris) d.mesh.removeFromParent();
+		this.debris.length = 0;
 	}
-	update(list) {
+	update(list, dt = 1 / 60, level = null) {
 		for (const p of list) {
 			const m = this.meshes.get(p.id);
 			if (!m) continue;
@@ -7126,10 +7174,47 @@ var PropView = class {
 				const sc = ENEMY_SCALE[e.type].scale;
 				m.position.set(e.x - Math.sin(e.yaw) * .15, e.y + (e.leapY || 0) + 1.9 * sc + .45, e.z - Math.cos(e.yaw) * .15);
 				m.rotation.set(0, e.yaw, 0);
-			} else {
+				m.scale.setScalar(1);
+			} else if (p.harpooned) {
 				m.position.set(p.x, p.y + (p.kind === "barrel" ? .425 : .3), p.z);
-				m.rotation.set(0, p.rot, 0);
+				m.rotation.set(p.tilt || 0, p.rot, (p.tilt || 0) * .6);
+				m.scale.setScalar(.92);
+			} else {
+				const jolt = p.hitFlash > 0 ? Math.sin(p.hitFlash * 60) * .05 : 0;
+				m.position.set(p.x + jolt, p.y + (p.kind === "barrel" ? .425 : .3), p.z - jolt);
+				m.rotation.set(jolt * 1.4, p.rot, -jolt * 1.4);
+				m.scale.setScalar(p.hitFlash > 0 ? 1 + p.hitFlash * .35 : 1);
 			}
+		}
+		for (let i = this.debris.length - 1; i >= 0; i--) {
+			const d = this.debris[i];
+			d.life += dt;
+			if (d.life >= d.maxLife) {
+				d.mesh.removeFromParent();
+				this.debris.splice(i, 1);
+				continue;
+			}
+			d.vy -= 18 * dt;
+			d.mesh.position.x += d.vx * dt;
+			d.mesh.position.y += d.vy * dt;
+			d.mesh.position.z += d.vz * dt;
+			if (level) {
+				const fy = level.floorAtForY(d.mesh.position.x, d.mesh.position.z, d.mesh.position.y + .2, .6) + .05;
+				if (d.mesh.position.y < fy) {
+					d.mesh.position.y = fy;
+					d.vy = Math.abs(d.vy) * .35;
+					d.vx *= .62;
+					d.vz *= .62;
+					d.rx *= .6;
+					d.ry *= .6;
+					d.rz *= .6;
+				}
+			}
+			d.mesh.rotation.x += d.rx * dt;
+			d.mesh.rotation.y += d.ry * dt;
+			d.mesh.rotation.z += d.rz * dt;
+			const fade = Math.max(0, 1 - Math.max(0, d.life - d.maxLife * .65) / (d.maxLife * .35));
+			d.mesh.scale.setScalar(d.baseScale * fade);
 		}
 	}
 };
@@ -13112,6 +13197,7 @@ var GameRenderer = class {
 		on("cutscene:fire", ({ x, y, z }) => this.lights.flash(x + (Math.random() - .5) * 6, y + 1.5, z + (Math.random() - .5) * 6, 1, .25, .05, 60, 18, .35));
 		on("prop:spawn", (p) => this.propViews.add(p));
 		on("prop:remove", (id) => this.propViews.remove(id));
+		on("crate:smash", (ev) => this.propViews.smash(ev));
 		on("world:reset", () => {
 			for (const v of this.views.values()) v.dispose();
 			this.views.clear();
@@ -13442,7 +13528,7 @@ var GameRenderer = class {
 		this.particles.update();
 		this.viewmodel.setLight(this.playerLight);
 		this.viewmodel.update(simDt, world.weapon, player, this.simElapsed, lookYaw, lookPitch, world.exec, world.harpoon, world.sword);
-		this.propViews.update(world.props.list);
+		this.propViews.update(world.props.list, simDt, world.level);
 		this.heaven?.update(this.simElapsed, cam.position.y, cam.position.x, cam.position.z, world.level);
 		// inside a fog veil the whole view whites out (strongest in the middle of the passage), so nothing beyond it
 		// shows until you come out the other side
