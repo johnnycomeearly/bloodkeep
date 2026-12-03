@@ -112,6 +112,12 @@ var RES_OPTIONS = [
 	{ id: "1080", label: "1080P", h: 1080 },
 	{ id: "native", label: "NATIVE" }
 ];
+function isMobileDevice() {
+	if (typeof navigator === "undefined") return false;
+	if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Windows Phone/i.test(navigator.userAgent || "")) return true;
+	if (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1) return true;
+	return false;
+}
 function defaultSettings() {
 	return {
 		sens: .0021,
@@ -121,7 +127,7 @@ function defaultSettings() {
 		invertY: false,
 		muted: false,
 		musicVolume: .75,
-		shadowsEnabled: true,
+		shadowsEnabled: !isMobileDevice(),
 		godMode: false,
 		renderRes: "auto",
 		brightness: .7,
@@ -416,4 +422,4 @@ function saveSettings(partial) {
 	};
 }
 
-export { ACTION_ORDER, PAD_ACTIONS, PAD_KEYS, ALL_BIND_KEYS, ACTION_LABELS, DEFAULT_BINDINGS, padIndexOf, PAD_NAMES, formatBindLabel, STORAGE_KEY, WINDOW_NAME_PREFIX, COOKIE_NAME, IDB_NAME, IDB_STORE, IDB_KEY, defaultSettings, clamp$1, sanitize, readLegacyLocalStorage, readCookie, writeCookie, readWindowName, writeWindowName, openSettingsDb, readIndexedDb, writeIndexedDb, cachedSettings, loadedFromSyncStore, loadSettingsSync, hydrateSettingsFromIndexedDb, saveSettings, RES_OPTIONS };
+export { ACTION_ORDER, PAD_ACTIONS, PAD_KEYS, ALL_BIND_KEYS, ACTION_LABELS, DEFAULT_BINDINGS, padIndexOf, PAD_NAMES, formatBindLabel, STORAGE_KEY, WINDOW_NAME_PREFIX, COOKIE_NAME, IDB_NAME, IDB_STORE, IDB_KEY, isMobileDevice, defaultSettings, clamp$1, sanitize, readLegacyLocalStorage, readCookie, writeCookie, readWindowName, writeWindowName, openSettingsDb, readIndexedDb, writeIndexedDb, cachedSettings, loadedFromSyncStore, loadSettingsSync, hydrateSettingsFromIndexedDb, saveSettings, RES_OPTIONS };

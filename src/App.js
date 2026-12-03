@@ -268,6 +268,14 @@ function App() {
 		saveSettings({ brightness: next });
 		setBrightness(next);
 	}, []);
+	// Real-time shadows (settings): on by default on PC, off by default on mobile; remembered between visits
+	const handleToggleShadows = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.renderer.setShadowsEnabled(!eng.renderer.shadowsEnabled);
+		saveSettings({ shadowsEnabled: eng.renderer.shadowsEnabled });
+		setShadowsEnabled(eng.renderer.shadowsEnabled);
+	}, []);
 	// Anti-aliasing (settings): FXAA on/off, default off; remembered between visits
 	const handleToggleAntialias = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
@@ -369,6 +377,7 @@ function App() {
 		applyRes(initialSettings.renderRes);
 		renderer.setBrightness(initialSettings.brightness ?? .7);
 		renderer.setAntialias(initialSettings.antialias);
+		renderer.setShadowsEnabled(initialSettings.shadowsEnabled, false);
 		const audio = new SoundEngine(world);
 		const input = new InputManager(canvas);
 		const unbindRumble = bindRumble(world, input);
@@ -832,6 +841,7 @@ function App() {
 				bindings,
 				isFullscreen,
 				godMode,
+				shadowsEnabled,
 				antialias,
 				brightnessPct: Math.round(brightness * 100),
 				renderResLabel: (RES_OPTIONS.find((o) => o.id === renderRes) || RES_OPTIONS[0]).label,
@@ -853,6 +863,7 @@ function App() {
 				onCapturingChange: handleCapturingChange,
 				onToggleFullscreen: handleToggleFullscreen,
 				onToggleGodMode: handleToggleGodMode,
+				onToggleShadows: handleToggleShadows,
 				onToggleAntialias: handleToggleAntialias,
 				onCycleRes: handleCycleRes,
 				onAdjustBrightness: handleAdjustBrightness,

@@ -1,8 +1,10 @@
 import { ShaderChunk, Shape, ExtrudeGeometry, InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
 import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS, REALTIME_SHADOWS, SHADOW_EXTRA } from "./config.js";
-// MOBILE (user-agent detect): keep the renderer cheap. The normal build already has shadows and MSAA off;
-// this also forces them off in the shadow test builds and caps the drawing-buffer pixel ratio.
-var IS_MOBILE = typeof navigator !== "undefined" && /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Windows Phone/i.test(navigator.userAgent || "");
+// MOBILE (user-agent detect): keep the renderer cheap by default (shadows off by default on mobile, cap pixel ratio).
+var IS_MOBILE = typeof navigator !== "undefined" && (
+	/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Windows Phone/i.test(navigator.userAgent || "") ||
+	(navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1)
+);
 var MOBILE_MAX_PIXEL_RATIO = 1.5;
 var SHADOWS_ON = REALTIME_SHADOWS && !IS_MOBILE;
 // FAR FADE (Johnny: "graphic and lighting cutoff"): fog is off, so from high up (title camera, tower tops) you could
@@ -229,11 +231,12 @@ var TORCH_RANGE = 36;
 // the nearest wall torches/moon windows/grates (first SHADOW_SPOTS spot lights) and the outdoor moon cast shadows.
 var SHADOW_POINTS = 2;
 var SHADOW_SPOTS = 3;
-function setupShadow(l, size, far) {
+function setupShadow(l, size, far, near = .15) {
 	l.castShadow = true;
 	l.shadow.mapSize.set(size, size);
-	l.shadow.camera.near = .15;
+	l.shadow.camera.near = near;
 	l.shadow.camera.far = far; // used while the light has no cut-off distance (distance 0)
+	l.shadow.camera.updateProjectionMatrix?.();
 	l.shadow.bias = -.0025;
 	l.shadow.normalBias = .045;
 }
@@ -263,20 +266,52 @@ var LightRig = class {
 		this.moon = new SpotLight(new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]), 0, 90, .9, .7, 0);
 		this.moon.target = new Object3D();
 		this.group.add(this.lantern, this.moon, this.moon.target);
-		if (SHADOWS_ON) {
-			// shadow reach: only things this close to the light block it (further out its light is weak anyway);
-			// a lamp's shadow redraws everything inside this reach 6 times, so it was the biggest cost at 40 m
-			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 256, 16);
-			for (let i = 0; i < SHADOW_SPOTS; i++) setupShadow(this.spots[i], 512, 22);
-			setupShadow(this.moon, 1024, 120);
-			this.moon.shadow.focus = .7; // moon shadows cover the nearest ~22 m round the player (sharper too)
-			this.moon.shadow.bias = -.0015;
-			this.moon.shadow.normalBias = .08;
-		}
+		this.shadowsEnabled = false;
+		this._shadowsConfigured = false;
+		this.setShadowsEnabled(SHADOWS_ON);
 		this.flashes = [];
 		this.outdoor = 0;
 		this.active = [];
 		this.grates = [];
+	}
+	setShadowsEnabled(enabled) {
+		const on = !!enabled;
+		this.shadowsEnabled = on;
+		if (on && !this._shadowsConfigured) {
+			this._shadowsConfigured = true;
+			// shadow reach: only things this close to the light block it (further out its light is weak anyway);
+			// a lamp's shadow redraws everything inside this reach 6 times, so it was the biggest cost at 40 m
+			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 256, 16);
+			for (let i = 0; i < SHADOW_SPOTS; i++) setupShadow(this.spots[i], 512, 22);
+			setupShadow(this.moon, 1024, 120, 2);
+			this.moon.shadow.focus = .7; // moon shadows cover the nearest ~22 m round the player (sharper too)
+			this.moon.shadow.bias = -.0015;
+			this.moon.shadow.normalBias = .08;
+		}
+		for (let i = 0; i < SHADOW_POINTS; i++) {
+			const l = this.points[i];
+			l.castShadow = on;
+			if (on) {
+				l.userData.shDark = true;
+				l.shadow.autoUpdate = false;
+				l.shadow.needsUpdate = true;
+			}
+		}
+		for (let i = 0; i < SHADOW_SPOTS; i++) {
+			const l = this.spots[i];
+			l.castShadow = on;
+			if (on) {
+				l.userData.shDark = true;
+				l.shadow.autoUpdate = false;
+				l.shadow.needsUpdate = true;
+			}
+		}
+		this.moon.castShadow = on;
+		if (on) {
+			this.moon.userData.shDark = true;
+			this.moon.shadow.autoUpdate = false;
+			this.moon.shadow.needsUpdate = true;
+		}
 	}
 	/** A short burst of light (gunshot, impact, spike eruption). */
 	flash(x, y, z, r, g, b, intensity, range, dur) {
@@ -415,7 +450,7 @@ var LightRig = class {
 		// by day: a blazing warm-white sun overhead lighting everything
 		this.moon.color.setRGB(COOL_MOON[0] + (1 - COOL_MOON[0]) * day, COOL_MOON[1] + (.96 - COOL_MOON[1]) * day, 1 - .12 * day);
 		this.moon.intensity = (3.2 + day * 3.2) * this.outdoor;
-		if (SHADOWS_ON) this._scheduleShadows();
+		if (this.shadowsEnabled) this._scheduleShadows();
 	}
 	/**
 	 * Shadow builds: redrawing shadow maps is the expensive part (a lamp's shadow = 6 drawings of the room).
@@ -7072,26 +7107,27 @@ function buildPropMesh(kind) {
 		band: new VertexLitMaterial({ color: 3029290 })
 	};
 	const g = new Group();
+	const addPart = (m) => {
+		m.castShadow = true;
+		m.receiveShadow = true;
+		g.add(m);
+		return m;
+	};
 	if (kind === "barrel") {
-		const body = new Mesh(new CylinderGeometry(.3, .27, .85, 12), PROP_MATS.wood);
-		g.add(body);
+		addPart(new Mesh(new CylinderGeometry(.3, .27, .85, 12), PROP_MATS.wood));
 		for (const y of [-.28, .28]) {
-			const band = new Mesh(new CylinderGeometry(.315, .315, .06, 12), PROP_MATS.band);
+			const band = addPart(new Mesh(new CylinderGeometry(.315, .315, .06, 12), PROP_MATS.band));
 			band.position.y = y;
-			g.add(band);
 		}
 		return g;
 	}
-	g.add(new Mesh(new BoxGeometry(.6, .6, .6), PROP_MATS.wood));
+	addPart(new Mesh(new BoxGeometry(.6, .6, .6), PROP_MATS.wood));
 	for (const y of [-.24, .24]) {
-		const slat = new Mesh(new BoxGeometry(.64, .08, .64), PROP_MATS.plank);
+		const slat = addPart(new Mesh(new BoxGeometry(.64, .08, .64), PROP_MATS.plank));
 		slat.position.y = y;
-		g.add(slat);
 	}
-	const brace = new Mesh(new BoxGeometry(.04, .62, .62), PROP_MATS.band);
-	g.add(brace);
-	const brace2 = new Mesh(new BoxGeometry(.62, .62, .04), PROP_MATS.band);
-	g.add(brace2);
+	addPart(new Mesh(new BoxGeometry(.04, .62, .62), PROP_MATS.band));
+	addPart(new Mesh(new BoxGeometry(.62, .62, .04), PROP_MATS.band));
 	return g;
 }
 /** Loose crates / barrels lying around (and the one an enemy is holding over its head or being harpooned). */
@@ -12878,7 +12914,7 @@ var GameRenderer = class {
 		this.ps1On = false;
 		this.ps1FogCol = new Color(PS1_SETTINGS.FogColor);
 		this.setPs1(PS1_STYLE, false);
-		this.shadowsEnabled = false;
+		this.shadowsEnabled = SHADOWS_ON;
 		this.renderer.outputColorSpace = SRGBColorSpace;
 		this.renderer.toneMapping = GREYBOX_MODE ? 0 : 4;
 		this.brightness = .7;
@@ -12927,8 +12963,28 @@ var GameRenderer = class {
 		if (!this.isSoftwareGl) this.renderer.compile(this.scene, this.camera);
 	}
 	setShadowsEnabled(enabled, persist = true) {
-		this.shadowsEnabled = SHADOWS_ON;
-		this.renderer.shadowMap.enabled = SHADOWS_ON;
+		const next = !!enabled;
+		const changed = this.shadowsEnabled !== next || this.renderer.shadowMap.enabled !== next;
+		this.shadowsEnabled = next;
+		this.renderer.shadowMap.enabled = next;
+		this.renderer.shadowMap.needsUpdate = next;
+		this.lights.setShadowsEnabled(next);
+		if (next) this._applyShadowFlags();
+		if (this.playerShadow) this.playerShadow.visible = next && SHADOW_EXTRA && this.world.player.health > 0;
+		if (changed) {
+			const seen = /* @__PURE__ */ new Set();
+			const touch = (m) => {
+				if (!m || seen.has(m)) return;
+				seen.add(m);
+				if (m.isMeshStandardMaterial) m.needsUpdate = true;
+			};
+			this.scene.traverse((o) => {
+				if (!o.material) return;
+				if (Array.isArray(o.material)) o.material.forEach(touch);
+				else touch(o.material);
+			});
+		}
+		return this.shadowsEnabled;
 	}
 	/**
 	 * LOADING SCREEN: make every shader program and texture the current world needs ready on the graphics card,
@@ -12939,7 +12995,7 @@ var GameRenderer = class {
 	async prewarm(onProgress = () => {}) {
 		const r = this.renderer;
 		const cam = this.camera;
-		if (SHADOW_EXTRA && SHADOWS_ON) this._extraShadowSweep(true);
+		if (SHADOW_EXTRA && this.shadowsEnabled) this._extraShadowSweep(true);
 		// things that only appear during play (gore, gibs, thrown props, fireballs...): a hidden sample of each
 		const kit = this._warmKit();
 		if (kit) this.scene.add(kit);
@@ -13079,9 +13135,8 @@ var GameRenderer = class {
 		} catch (err) {}
 		this._warmIds = [];
 	}
-	/** Shadow build only: which level pieces block light (cast) and which show shadows on them (receive). */
+	/** Which level pieces block light (cast) and which show shadows on them (receive). Always tagged so shadows toggle cleanly at runtime. */
 	_applyShadowFlags() {
-		if (!SHADOWS_ON) return;
 		const lit = (o) => o.isMesh && o.material && o.material.isMeshStandardMaterial;
 		// walls, floors, ceilings, towers, bridges, cage bars: block light and catch shadows
 		this.levelMesh.traverse((o) => {
@@ -13095,10 +13150,16 @@ var GameRenderer = class {
 		this.decals.group.traverse((o) => {
 			if (lit(o)) o.receiveShadow = true;
 		});
+		if (this.propViews) this.propViews.group.traverse((o) => {
+			if (lit(o)) o.castShadow = o.receiveShadow = true;
+		});
 		if (this.stalactites) this.stalactites.group.traverse((o) => {
 			if (lit(o)) o.castShadow = o.receiveShadow = true;
 		});
-		if (SHADOW_EXTRA && SHADOWS_ON) this._extraShadowSweep(true);
+		if (this.heaven) this.heaven.group.traverse((o) => {
+			if (lit(o) && !o.material.transparent && !o.userData.noCast) o.castShadow = o.receiveShadow = true;
+		});
+		if (SHADOW_EXTRA && this.shadowsEnabled) this._extraShadowSweep(true);
 	}
 	/** SHADOW_EXTRA build: everything solid in these groups blocks light (temples, God, outer forest, pickups, thrown props, harpoon, stalactites...). */
 	_extraShadowSweep(all) {
@@ -13141,7 +13202,7 @@ var GameRenderer = class {
 		g.rotation.y = player.yaw ?? 0;
 	}
 	toggleShadows() {
-		return false;
+		return this.setShadowsEnabled(!this.shadowsEnabled);
 	}
 	/** Dispose and rebuild everything that is generated from the level layout. */
 	_rebuildLevel() {
@@ -13160,7 +13221,6 @@ var GameRenderer = class {
 		this.decals = GREYBOX_MODE ? new GreyDecalView() : new DecalView(this.field, world.level);
 		this.gibs.field = this.field;
 		this.scene.add(this.exterior.group, this.levelMesh, this.props.group, this.decals.group);
-		this._applyShadowFlags();
 		// ceiling grates: cool-blue beams + dust; their spotlights join the existing light pool
 		if (this.grates) {
 			this.scene.remove(this.grates.group);
@@ -13185,7 +13245,7 @@ var GameRenderer = class {
 			this.stalactites = new StalactiteView();
 			this.scene.add(this.stalactites.group);
 		}
-		if (SHADOW_EXTRA && SHADOWS_ON) this._extraShadowSweep(true);
+		this._applyShadowFlags();
 	}
 	_bind() {
 		const bus = this.world.bus;
@@ -13492,7 +13552,7 @@ var GameRenderer = class {
 		const rightZ = -Math.sin(player.yaw);
 		const flashStrength = this.flashT / .14 * 3.4;
 		this.lights.update(this.simElapsed, simDt, player, world.level, world.projectiles.list);
-		if (SHADOW_EXTRA && SHADOWS_ON) {
+		if (SHADOW_EXTRA && this.shadowsEnabled) {
 			this._updatePlayerShadow(player);
 			this._shadowSweepT = (this._shadowSweepT ?? 0) - dt;
 			if (this._shadowSweepT <= 0) {

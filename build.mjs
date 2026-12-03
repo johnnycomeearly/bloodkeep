@@ -20,7 +20,7 @@ function buildCss(outFile) {
   return fs.readFileSync(outFile, "utf8");
 }
 
-function createConfigPlugin(greyboxOverride, shadows = false, extra = false) {
+function createConfigPlugin(greyboxOverride, shadows = true, extra = false) {
   return {
     name: "config-override",
     setup(b) {
@@ -47,7 +47,7 @@ export async function buildDist(outDir = "dist") {
     outfile: path.join(outDir, "app.js"),
     format: "iife",
     minify: true,
-    plugins: [createConfigPlugin(false, false, false)],
+    plugins: [createConfigPlugin(false, true, false)],
     define: { "process.env.NODE_ENV": '"production"' },
     logLevel: "error",
   });
@@ -68,7 +68,7 @@ async function runCli() {
   const BOOT = `(function(){var d=0;function go(){if(d)return;d=1;var c=document.getElementById("bk-code");var s=document.createElement("script");s.src=URL.createObjectURL(new Blob([c.textContent],{type:"text/javascript"}));c.remove();document.body.appendChild(s);}requestAnimationFrame(function(){setTimeout(go,30)});setTimeout(go,400);})();`;
   const css = buildCss(".tmp-app.css");
 
-  async function make(outName, greyboxOverride, shadows = false, extra = false) {
+  async function make(outName, greyboxOverride, shadows = true, extra = false) {
     const r = await build({
       entryPoints: ["src/main.js"],
       bundle: true,
