@@ -11,8 +11,6 @@ function formatTime(sec) {
 	return `${m}:${String(s).padStart(2, "0")}`;
 }
 var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, muted, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, renderResLabel, brightnessPct, summary, onStart, onResume, onRestart, onReturnTitle, onExit, onToggleMute, onAdjustMusicVolume, onToggleInvertY, onAdjustSens, onAdjustSensX, onAdjustSensY, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onCycleRes, onAdjustBrightness, onUiMove, onUiSelect }, ref) {
-	const showDownload = typeof window !== "undefined" && window.location.protocol !== "file:";
-	const downloadRef = (0, import_react.useRef)(null);
 	const settingsScrollRef = (0, import_react.useRef)(null);
 	const [settingsOpen, setSettingsOpen] = (0, import_react.useState)(false);
 	const [settingsTab, setSettingsTab] = (0, import_react.useState)("general");
@@ -179,7 +177,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	const propsRef = (0, import_react.useRef)({
 		mode,
 		showEndModal,
-		showDownload,
 		onStart,
 		onResume,
 		onRestart,
@@ -203,7 +200,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	propsRef.current = {
 		mode,
 		showEndModal,
-		showDownload,
 		onStart,
 		onResume,
 		onRestart,
@@ -224,7 +220,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onUiMove,
 		onUiSelect
 	};
-	const generalBackIdx = showDownload ? 13 : 12;
+	const generalBackIdx = 12;
 	const controlsResetIdx = ACTION_ORDER.length + 1;
 	const controlsBackIdx = ACTION_ORDER.length + 2;
 	(0, import_react.useImperativeHandle)(ref, () => ({
@@ -236,7 +232,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			const cur = focusRef.current;
 			if (settingsOpenRef.current) {
 				const tab = settingsTabRef.current;
-				const maxIdx = tab === "general" ? p.showDownload ? 13 : 12 : ACTION_ORDER.length + 2;
+				const maxIdx = tab === "general" ? 12 : ACTION_ORDER.length + 2;
 				if (dir === "left" || dir === "right") {
 					if (cur === 0) {
 						const nextTab = tab === "general" ? "controls" : "general";
@@ -352,7 +348,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					else if (cur === 9) p.onToggleGodMode();
 					else if (cur === 10) p.onCycleRes(1);
 					else if (cur === 11) p.onAdjustBrightness(.1);
-					else if (p.showDownload && cur === 12) downloadRef.current?.click();
 					else closeSettings();
 					return;
 				}
@@ -807,7 +802,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								"data-menu-row": 11,
-								className: rowCls(11, showDownload),
+								className: rowCls(11, false),
 								onMouseEnter: () => setFocus(11, true),
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 									className: "tracking-[0.12em] flex items-center gap-1.5",
@@ -847,27 +842,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 									]
 								})]
 							}),
-							showDownload && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-menu-row": 12,
-								className: rowCls(12, false),
-								onMouseEnter: () => setFocus(12, true),
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "tracking-[0.12em] flex items-center gap-1.5",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: focusIdx === 12 ? "text-[#e6b368]" : "opacity-0",
-										children: "▸"
-									}), "STANDALONE BUILD"]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("a", {
-									ref: downloadRef,
-									tabIndex: -1,
-									href: "/bloodkeep.html",
-									download: "bloodkeep.html",
-									onMouseDown: preventNativeFocus,
-									onClick: () => onUiSelect?.(),
-									className: toggleBtnCls(12),
-									children: "DOWNLOAD HTML"
-								})]
-							})
 						]
 					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						ref: settingsScrollRef,
