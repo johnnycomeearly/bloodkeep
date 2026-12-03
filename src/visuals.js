@@ -9900,23 +9900,25 @@ function buildLevelMesh(level, field) {
 					}
 				}
 			}
-			// lava cells: no square pit walls (the round rock rim replaces them)
-			if (lavaCell) continue;
+			// lava cells: skip square pit walls below shore (the round rock rim replaces them),
+			// but still draw step-up walls where a higher floor, terrace, or ramp borders the lava pit
+			const baseA = lavaCell ? (level._lavaShoreY ? level._lavaShoreY[i] : 0) : curA;
+			const baseB = lavaCell ? (level._lavaShoreY ? level._lavaShoreY[i] : 0) : curB;
 			const [nbrB, nbrA] = cellEdgeHeights(level, nxCell, nzCell, -dx, -dz);
-			const topA = Math.max(curA, nbrA);
-			const topB = Math.max(curB, nbrB);
-			if (nbrA > curA + .04 || nbrB > curB + .04) {
+			const topA = Math.max(baseA, nbrA);
+			const topB = Math.max(baseB, nbrB);
+			if (nbrA > baseA + .04 || nbrB > baseB + .04) {
 				const ex0 = sx;
 				const ez0 = sz;
-				const ex1 = sx + ux * 3;
-				const ez1 = sz + uz * 3;
+				const ex1 = sx + ux * LIT_SUBDIV;
+				const ez1 = sz + uz * LIT_SUBDIV;
 				emitArbitraryQuad("wall_" + level.theme[ni], [
 					ex0,
-					curA,
+					baseA,
 					ez0
 				], [
 					ex1,
-					curB,
+					baseB,
 					ez1
 				], [
 					ex1,
