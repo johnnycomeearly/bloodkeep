@@ -229,10 +229,10 @@ var SPOT_POOL = 10;
 var TORCH_RANGE = 36;
 // REAL-TIME SHADOWS: the nearest braziers/lanterns (first SHADOW_POINTS point lights),
 // the nearest wall torches/moon windows/grates (first SHADOW_SPOTS spot lights) and the outdoor moon/sun cast shadows.
-var SHADOW_POINTS = 2;
-var SHADOW_SPOTS = 3;
+var SHADOW_POINTS = 4;
+var SHADOW_SPOTS = 6;
 var MOON_SHADOW_SIZE = 2048;
-var MOON_SHADOW_HALF = 30;
+var MOON_SHADOW_HALF = 72;
 // Fixed world-space moon/sun direction (parallel rays + texel-snapped ortho frustum = rock-solid static shadows)
 var MOON_DIR = new Vector3(6, 32, 4).normalize();
 var MOON_RIGHT = new Vector3().crossVectors(new Vector3(0, 1, 0), MOON_DIR).normalize();
@@ -285,10 +285,9 @@ var LightRig = class {
 		this.shadowsEnabled = on;
 		if (on && !this._shadowsConfigured) {
 			this._shadowsConfigured = true;
-			// shadow reach: only things this close to the light block it (further out its light is weak anyway);
-			// a lamp's shadow redraws everything inside this reach 6 times, so it was the biggest cost at 40 m
-			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 256, 16);
-			for (let i = 0; i < SHADOW_SPOTS; i++) setupShadow(this.spots[i], 512, 22);
+			// shadow reach: cover adjacent rooms and further chunks for braziers, torches, grates, and outdoor moon/sun
+			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 256, 28);
+			for (let i = 0; i < SHADOW_SPOTS; i++) setupShadow(this.spots[i], 512, 36);
 			this.moon.castShadow = true;
 			this.moon.shadow.mapSize.set(MOON_SHADOW_SIZE, MOON_SHADOW_SIZE);
 			const mc = this.moon.shadow.camera;
@@ -297,10 +296,10 @@ var LightRig = class {
 			mc.top = MOON_SHADOW_HALF;
 			mc.bottom = -MOON_SHADOW_HALF;
 			mc.near = 1;
-			mc.far = 140;
+			mc.far = 240;
 			mc.updateProjectionMatrix();
 			this.moon.shadow.bias = -.0005;
-			this.moon.shadow.normalBias = .05;
+			this.moon.shadow.normalBias = .07;
 		}
 		for (let i = 0; i < SHADOW_POINTS; i++) {
 			const l = this.points[i];
@@ -357,7 +356,7 @@ var LightRig = class {
 		const view = (x, z, d) => d * ((x - px) * fx + (z - pz) * fz > -2 ? 1 : 1.15);
 		for (const t of level.torches) {
 			const d0 = Math.hypot(t.x - px, t.z - pz) + (t.lantern ? Math.abs(t.y - py) * .6 : 0);
-			if (d0 > 95) continue;
+			if (d0 > 120) continue;
 			(t.brazier || t.lantern ? braz : wall).push({ t, d: view(t.x, t.z, d0) });
 		}
 		if (level.towers && level.towers.length) {
@@ -368,13 +367,13 @@ var LightRig = class {
 			// windows count as close when they are near in height too
 			for (const t of this._moon) {
 				const d = Math.hypot(t.x - px, t.z - pz) * .5 + Math.abs(t.y - py) * 1.4;
-				if (d < 40) wall.push({ t, d });
+				if (d < 70) wall.push({ t, d });
 			}
 		}
 		// ceiling grates: cool moonlight falling straight down (they share the spotlight pool with torches)
 		for (const g of this.grates) {
 			const d = Math.hypot(g.x - px, g.z - pz) + Math.abs(g.y - py) * .5;
-			if (d < 34) wall.push({ t: g, d: d * .55 });
+			if (d < 64) wall.push({ t: g, d: d * .55 });
 		}
 		braz.sort((a, b) => a.d - b.d);
 		wall.sort((a, b) => a.d - b.d);
@@ -465,7 +464,7 @@ var LightRig = class {
 		const tx = MOON_RIGHT.x * u + MOON_UP.x * v + MOON_DIR.x * w;
 		const ty = MOON_RIGHT.y * u + MOON_UP.y * v + MOON_DIR.y * w;
 		const tz = MOON_RIGHT.z * u + MOON_UP.z * v + MOON_DIR.z * w;
-		const moonDist = 55;
+		const moonDist = 90;
 		this.moon.target.position.set(tx, ty, tz);
 		this.moon.position.set(tx + MOON_DIR.x * moonDist, ty + MOON_DIR.y * moonDist, tz + MOON_DIR.z * moonDist);
 		this.moon.target.updateMatrixWorld();
@@ -478,8 +477,7 @@ var LightRig = class {
 	 * Shadow builds: redrawing shadow maps is the expensive part (a lamp's shadow = 6 drawings of the room).
 	 * - a light that is dark (moon indoors, unused pool light) keeps its old shadow and draws nothing;
 	 * - a light that has jumped to another torch (or moon frustum stepped a texel) redraws at once;
-	 * - otherwise each shadow light redraws every other frame, taking turns, so each frame does about half the work.
-	 * Walls never move, so a shadow that is one frame old only shows on moving enemies (30 times a second).
+	 * - otherwise each shadow light takes turns redrawing across 3 frames, keeping performance smooth.
 	 */
 	_scheduleShadows() {
 		const f = this._shadowFrame = (this._shadowFrame || 0) + 1;
@@ -497,7 +495,7 @@ var LightRig = class {
 			}
 			const tgt = l.target ? l.target.position : l.position;
 			const jumped = !alwaysMoves && (u.shPos.distanceToSquared(l.position) > 1e-4 || u.shTgt.distanceToSquared(tgt) > 1e-4);
-			if (u.shDark || jumped || (f + k) % 2 === 0) {
+			if (u.shDark || jumped || (f + k) % 3 === 0) {
 				sh.needsUpdate = true;
 				u.shPos.copy(l.position);
 				u.shTgt.copy(tgt);
@@ -13825,7 +13823,7 @@ var GameRenderer = class {
 		}
 		this.particles.setLight(this.playerLight[0] + flashStrength * .38, this.playerLight[1] + flashStrength * .26, this.playerLight[2] + flashStrength * .14);
 		this.decals.update(simDt);
-		const cullRange = world.level.isOutdoorAt(player.x, player.z) || world.level.inTowerArea(player.x, player.z) ? 95 : 46;
+		const cullRange = world.level.isOutdoorAt(player.x, player.z) || world.level.inTowerArea(player.x, player.z) ? 130 : 72;
 		this.props.update(this.simElapsed, player.x, player.z, cullRange);
 		if (world.state === "won") this.props.open(simDt);
 		for (const [id, view] of this.views) {
