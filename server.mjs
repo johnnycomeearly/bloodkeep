@@ -1,15 +1,16 @@
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
-import { buildDist } from "./build.mjs";
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = "0.0.0.0";
-const DIST_DIR = path.resolve("dist");
-const SRC_DIR = path.resolve("src");
+const DIST_DIR = process.env.BLOODKEEP_DIST ? path.resolve(process.env.BLOODKEEP_DIST) : path.resolve("dist");
+const SRC_DIR = process.env.BLOODKEEP_SRC ? path.resolve(process.env.BLOODKEEP_SRC) : path.resolve("src");
+const DESKTOP = process.env.BLOODKEEP_DESKTOP === "1";
 
 const MAX_ROOMS = 200;
 const ROOM_IDLE_TTL_MS = 10 * 60 * 1000;
@@ -98,6 +99,7 @@ function needsBuild() {
   if (!fs.existsSync(indexFile) || !fs.existsSync(appFile) || !fs.existsSync(cssFile)) {
     return true;
   }
+  if (!fs.existsSync(SRC_DIR)) return false;
   const distMtime = Math.min(
     fs.statSync(indexFile).mtimeMs,
     fs.statSync(appFile).mtimeMs,
@@ -127,10 +129,35 @@ function loadCache() {
 let buildPromise = (async () => {
   if (needsBuild()) {
     console.log("Building Bloodkeep bundle...");
+    const { buildDist } = await import("./build.mjs");
     await buildDist(DIST_DIR);
   }
   loadCache();
 })();
+
+function lanUrls(port) {
+  const found = [];
+  try {
+    const ifaces = os.networkInterfaces();
+    for (const [name, list] of Object.entries(ifaces)) {
+      const lower = name.toLowerCase();
+      let score = 0;
+      if (/wi-?fi|wlan|ethernet|eth\d|en\d/.test(lower)) score += 2;
+      if (/vethernet|virtual|vmware|virtualbox|hyper-v|tailscale|zerotier|docker|wsl|loopback/.test(lower)) score -= 3;
+      for (const net of list || []) {
+        if (net.family !== "IPv4" || net.internal) continue;
+        found.push({
+          score: score + (net.address.startsWith("192.168.") ? 1 : 0),
+          url: `http://${net.address}:${port}`,
+        });
+      }
+    }
+  } catch {
+    // ignore
+  }
+  found.sort((a, b) => b.score - a.score);
+  return found.map((entry) => entry.url);
+}
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -143,6 +170,23 @@ const server = http.createServer(async (req, res) => {
   }
 
   const reqPath = (req.url || "/").split("?")[0];
+
+  if (reqPath === "/api/host-info") {
+    const addr = server.address();
+    const port = addr && typeof addr === "object" ? addr.port : PORT;
+    res.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify({
+      port,
+      desktop: DESKTOP,
+      local: `http://127.0.0.1:${port}`,
+      urls: lanUrls(port),
+    }));
+    return;
+  }
+
   const lookupPath = reqPath === "/" ? "/index.html" : reqPath;
   let asset = cache.get(lookupPath);
 
@@ -735,6 +779,59 @@ server.on("close", () => {
   clearInterval(heartbeatTimer);
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`Bloodkeep server running at http://${HOST}:${PORT}`);
+let boundPort = 0;
+
+function listenOn(port) {
+  return new Promise((resolve, reject) => {
+    const onError = (err) => {
+      server.off("listening", onListening);
+      if (err && err.code === "EADDRINUSE" && port < PORT + 20) {
+        resolve(listenOn(port + 1));
+      } else {
+        reject(err);
+      }
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      const addr = server.address();
+      boundPort = addr && typeof addr === "object" ? addr.port : port;
+      resolve(boundPort);
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    try {
+      server.listen(port, HOST);
+    } catch (err) {
+      onError(err);
+    }
+  });
+}
+
+export const ready = listenOn(PORT).then((port) => {
+  console.log(`Bloodkeep server running at http://${HOST}:${port}`);
+  for (const url of lanUrls(port)) console.log(`Friends can join at ${url}`);
+  return port;
 });
+
+export function getServerPort() {
+  return boundPort;
+}
+
+export function stopServer() {
+  return new Promise((resolve) => {
+    try {
+      for (const ws of wss.clients) ws.terminate();
+      wss.close();
+    } catch {
+      // ignore
+    }
+    server.close(() => resolve());
+  });
+}
+
+if (!DESKTOP) {
+  ready.catch((err) => {
+    console.error("Failed to start Bloodkeep server:", err?.message || err);
+    process.exit(1);
+  });
+}

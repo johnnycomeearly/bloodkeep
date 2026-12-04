@@ -19,7 +19,7 @@ var LEVEL_SELECT_LIST = [
 	{ id: 4, name: "Heaven", sub: "Level 4 · Golden Clouds" },
 	{ id: 5, name: "Hell", sub: "Level 5 · River of Fire" }
 ];
-var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
 	const isPc = !isMobileDevice();
 	const [pauseCopied, setPauseCopied] = (0, import_react.useState)(false);
 	const settingsScrollRef = (0, import_react.useRef)(null);
@@ -1194,6 +1194,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		initialCode: onlineInitialCode,
 		onHostCreate,
 		onHostSetLevel,
+		onHostSetMode,
 		onHostLaunch,
 		onJoinRoom,
 		onLeaveRoom,
@@ -1236,7 +1237,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					children: [focusIdx === onlineCoopIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 						className: "text-[#96d8ff] text-xs",
 						children: "▸"
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Online Co-op" })]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Online Match" })]
 				}), isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,
@@ -1473,6 +1474,106 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			]
 		})
 	});
+	if (summary.deathmatch) {
+		const won = summary.dmWinner === summary.localSlot;
+		const draw = summary.dmWinner < 0;
+		return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+			className: "fixed inset-0 z-20 menu-scroll flex justify-center bg-[#090705]/80 px-4 py-6 select-none",
+			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "my-auto w-full max-w-md bg-[#140f0b] border-2 border-[#b48948] shadow-[0_18px_50px_rgba(0,0,0,0.94)] p-7 text-center",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+						className: `font-display text-3xl sm:text-4xl font-black tracking-[0.2em] ${draw ? "text-[#d9bc8c]" : won ? "text-[#f3cb74]" : "text-[#df362b]"}`,
+						style: { textShadow: "0 3px 0 #260706" },
+						children: draw ? "DRAW" : won ? "VICTORY" : "DEFEATED"
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "mt-2 font-mono text-xs tracking-[0.14em] text-[#b89c74] uppercase",
+						children: draw ? "No one left standing" : won ? "Last one standing" : "You fell in the Bloodkeep"
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "my-5 border-y border-[#3b2c1d] py-3 space-y-1.5",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex justify-between px-1 font-mono text-[10px] tracking-[0.16em] text-[#9b8062] uppercase",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Standings" }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: formatTime(summary.time) })
+								]
+							}),
+							(summary.dmStandings || []).map((row) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: `flex items-center justify-between px-2 py-1 border ${row.id === summary.localSlot ? "bg-[#2a1710] border-[#b48948]" : "bg-[#0d0807] border-[#2c211a]"}`,
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "flex items-center gap-2 uppercase tracking-[0.1em]",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+												className: "text-[#9b8062] tabular-nums",
+												children: ["#", row.rank]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+												className: row.alive ? "text-[#f2d6a6]" : "text-[#9b786c]",
+												children: ["P", row.id + 1, row.id === summary.localSlot ? " (YOU)" : ""]
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "flex items-center gap-3 text-[10px] tabular-nums",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+												className: "text-[#cbb08b]",
+												children: [row.kills || 0, " KILLS"]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: row.alive ? "text-[#9fe6a0]" : "text-[#e3483b]",
+												children: row.alive ? "ALIVE" : "OUT"
+											})
+										]
+									})
+								]
+							}, row.rank))
+						]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex flex-col gap-2.5",
+						children: [isOnlineGuestEnd ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "w-full py-3 px-4 text-[#d3b68d] font-mono text-[11px] tracking-[0.18em] uppercase border border-[#4a3228] bg-[#1a110e]",
+							children: "Waiting for Host to Rematch..."
+						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							tabIndex: -1,
+							"data-start": "true",
+							onMouseDown: preventNativeFocus,
+							onMouseEnter: () => setFocus(0, true),
+							onClick: () => {
+								onUiSelect?.();
+								onRestart();
+							},
+							className: `cursor-pointer w-full py-3 text-[#f8e1b6] font-display font-bold text-sm tracking-[0.22em] uppercase border transition-all flex items-center justify-center gap-2 ${focusIdx === 0 ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#140f0b]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#c68f56]"}`,
+							children: [focusIdx === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[#f3cb74] text-xs",
+								children: "▸"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Rematch" })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onMouseEnter: () => setFocus(1, true),
+							onClick: () => {
+								onUiSelect?.();
+								onReturnTitle();
+							},
+							className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 1 ? "bg-[#312319] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#140f0b]" : "bg-[#1c140f] hover:bg-[#2c2017] text-[#c2a47a] border-[#543f2d]"}`,
+							children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[#e6b368]",
+								children: "▸"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isOnlineActiveEnd ? "Leave Deathmatch" : "Title" })]
+						})]
+					})
+				]
+			})
+		});
+	}
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "fixed inset-0 z-20 menu-scroll flex justify-center bg-[#090705]/76 px-4 py-6 select-none",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {

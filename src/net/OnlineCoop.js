@@ -1,8 +1,36 @@
 import { isMobileDevice } from "../game/settings.js";
+import { hostAddressToWsUrl, normalizeHostAddress } from "./hostAddress.js";
 
 var ROOM_CODE_CLEAN_RE = /[^A-Z2-9]/g;
+var HOST_ADDRESS_KEY = "bloodkeep.hostAddress";
 
-function getWsUrl() {
+function isDesktopApp() {
+	try {
+		return /Electron|BloodkeepDesktop/i.test(navigator.userAgent || "");
+	} catch {
+		return false;
+	}
+}
+
+function readStoredHostAddress() {
+	try {
+		return normalizeHostAddress(window.localStorage.getItem(HOST_ADDRESS_KEY) || "");
+	} catch {
+		return "";
+	}
+}
+
+function storeHostAddress(address) {
+	try {
+		if (address) window.localStorage.setItem(HOST_ADDRESS_KEY, address);
+		else window.localStorage.removeItem(HOST_ADDRESS_KEY);
+	} catch {
+		// ignore storage errors
+	}
+}
+
+function getWsUrl(address = "") {
+	if (address) return hostAddressToWsUrl(address);
 	const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
 	return `${proto}//${window.location.host}/ws`;
 }
@@ -51,6 +79,9 @@ var OnlineCoop = class {
 		this.roomCode = "";
 		this.levelIndex = 1;
 		this.device = isMobileDevice() ? "Mobile" : "PC";
+		this.isDesktop = isDesktopApp();
+		this.hostAddress = readStoredHostAddress();
+		this.hostInfo = null;
 		this.partnerConnected = false;
 		this.partnerDevice = "";
 		this.error = "";
@@ -94,7 +125,14 @@ var OnlineCoop = class {
 			partnerDevice: this.partnerDevice,
 			error: this.error,
 			rttMs: this.rttMs,
-			inviteUrl: this.roomCode ? buildInviteUrl(this.roomCode) : ""
+			inviteUrl: this.roomCode
+				? (this.hostInfo?.urls?.[0]
+					? `${this.hostInfo.urls[0]}/?join=${encodeURIComponent(this.roomCode)}`
+					: buildInviteUrl(this.roomCode))
+				: "",
+			isDesktop: this.isDesktop,
+			hostAddress: this.hostAddress,
+			hostInfo: this.hostInfo
 		};
 	}
 
@@ -124,7 +162,7 @@ var OnlineCoop = class {
 
 		let ws;
 		try {
-			ws = new WebSocket(getWsUrl());
+			ws = new WebSocket(getWsUrl(this.hostAddress));
 		} catch {
 			this.status = "error";
 			this.error = "Unable to connect to multiplayer server.";
@@ -381,6 +419,8 @@ var OnlineCoop = class {
 		this.levelIndex = levelIndex;
 		this.mode = mode === "deathmatch" ? "deathmatch" : "coop";
 		this.maxPlayers = this.mode === "deathmatch" ? 4 : 2;
+		this.hostAddress = "";
+		this.loadHostInfo();
 		this._connect(() => {
 			this._send({
 				type: "room:create",
@@ -391,7 +431,20 @@ var OnlineCoop = class {
 		});
 	}
 
-	joinRoom(rawCode) {
+	async loadHostInfo() {
+		try {
+			const res = await fetch("/api/host-info", { cache: "no-store" });
+			if (!res.ok) return null;
+			const data = await res.json();
+			this.hostInfo = data;
+			this._emitStatus();
+			return data;
+		} catch {
+			return null;
+		}
+	}
+
+	joinRoom(rawCode, rawAddress = undefined) {
 		const code = String(rawCode || "").toUpperCase().replace(ROOM_CODE_CLEAN_RE, "");
 		if (code.length < 4 || code.length > 8) {
 			this.error = "Enter a valid 6-character room code.";
@@ -399,6 +452,22 @@ var OnlineCoop = class {
 			this._emitStatus();
 			return;
 		}
+		const wanted = rawAddress === undefined ? this.hostAddress : String(rawAddress || "");
+		const address = normalizeHostAddress(wanted);
+		if (wanted.trim() && !address) {
+			this.error = "Enter the host address like 192.168.1.5:3000.";
+			this.status = "error";
+			this._emitStatus();
+			return;
+		}
+		if (this.isDesktop && !address) {
+			this.error = "Enter the host's address shown in their game, like 192.168.1.5:3000.";
+			this.status = "error";
+			this._emitStatus();
+			return;
+		}
+		this.hostAddress = address;
+		if (address) storeHostAddress(address);
 		this._connect(() => {
 			this._send({
 				type: "room:join",

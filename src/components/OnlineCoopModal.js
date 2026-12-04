@@ -39,6 +39,7 @@ function OnlineCoopModal({
 	initialCode = "",
 	onHostCreate,
 	onHostSetLevel,
+	onHostSetMode,
 	onHostLaunch,
 	onJoinRoom,
 	onLeaveRoom,
@@ -48,7 +49,9 @@ function OnlineCoopModal({
 }) {
 	const [tab, setTab] = (0, import_react.useState)(onlineState.role === "guest" ? "join" : initialTab);
 	const [joinCode, setJoinCode] = (0, import_react.useState)(initialCode || "");
+	const [joinAddress, setJoinAddress] = (0, import_react.useState)(onlineState.hostAddress || "");
 	const [hostLevel, setHostLevel] = (0, import_react.useState)(onlineState.levelIndex || 1);
+	const [hostMode, setHostMode] = (0, import_react.useState)(onlineState.mode === "deathmatch" ? "deathmatch" : "coop");
 	const [copiedTag, setCopiedTag] = (0, import_react.useState)("");
 	const copyTimerRef = (0, import_react.useRef)(0);
 
@@ -69,6 +72,14 @@ function OnlineCoopModal({
 	}, [onlineState.levelIndex]);
 
 	(0, import_react.useEffect)(() => {
+		if (onlineState.mode === "coop" || onlineState.mode === "deathmatch") setHostMode(onlineState.mode);
+	}, [onlineState.mode]);
+
+	(0, import_react.useEffect)(() => {
+		if (onlineState.hostAddress) setJoinAddress(onlineState.hostAddress);
+	}, [onlineState.hostAddress]);
+
+	(0, import_react.useEffect)(() => {
 		return () => {
 			if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
 			onInputFocusChange?.(false);
@@ -86,11 +97,105 @@ function OnlineCoopModal({
 	const isGuest = onlineState.role === "guest";
 	const isConnecting = onlineState.status === "connecting";
 	const selectedLevelName = LEVELS.find((l) => l.id === (onlineState.levelIndex || hostLevel))?.name || "Castle";
+	const deathmatch = hostMode === "deathmatch";
+	const roster = Array.isArray(onlineState.players) ? onlineState.players : [];
+	const slotCount = deathmatch ? 4 : 2;
+	const filledCount = Math.max(roster.length, inRoom && isHost ? 1 : 0);
+	const canLaunch = !deathmatch || filledCount > 1;
+
+	const chooseMode = (next) => {
+		onUiSelect?.();
+		setHostMode(next);
+		if (isHost) onHostSetMode?.(next);
+	};
+
+	const modeSelector = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "text-[10px] tracking-[0.16em] text-[#9b8068] uppercase mb-2",
+				children: "Game Mode"
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "grid grid-cols-2 gap-1.5",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: () => chooseMode("coop"),
+						className: `cursor-pointer py-2 px-1 text-[10px] sm:text-[11px] font-bold tracking-[0.08em] uppercase border transition-colors ${hostMode === "coop" ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
+						children: "Co-op · 2P"
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: () => chooseMode("deathmatch"),
+						className: `cursor-pointer py-2 px-1 text-[10px] sm:text-[11px] font-bold tracking-[0.08em] uppercase border transition-colors ${hostMode === "deathmatch" ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
+						children: "Deathmatch · 4P"
+					})
+				]
+			})
+		]
+	});
+
+	const rosterPanel = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "p-3 bg-[#18110e] border border-[#3d2d23] space-y-1.5",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex items-center justify-between text-[10px] tracking-[0.16em] text-[#9b8068] uppercase",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Players" }),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [filledCount, " / ", slotCount] })
+				]
+			}),
+			Array.from({ length: slotCount }).map((_, i) => {
+				const p = roster.find((r) => r.slot === i);
+				return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center justify-between px-2 py-1 bg-[#0d0807] border border-[#2c211a]",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+							className: "flex items-center gap-2 uppercase tracking-[0.12em]",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: `w-2 h-2 ${p ? "bg-[#55d976]" : "bg-[#5c4839]"}`
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: p ? "text-[#f2d6a6]" : "text-[#6b5746]",
+									children: ["P", i + 1, p?.isHost ? " · HOST" : p ? " · PLAYER" : " · OPEN"]
+								})
+							]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[10px] text-[#9b8068] uppercase",
+							children: p ? (p.device || "PC") : "—"
+						})
+					]
+				}, i);
+			})
+		]
+	});
+
+	const hostAddressPanel = onlineState.isDesktop && onlineState.hostInfo?.urls?.length > 0
+		? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "p-3 bg-[#101a12] border border-[#3f5a3d] text-center space-y-1",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "text-[10px] tracking-[0.18em] text-[#9dbb96] uppercase",
+					children: "Friends On Your Network Join At"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "font-mono text-sm font-bold text-[#d7f0cf] select-text break-all",
+					children: onlineState.hostInfo.urls[0]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "text-[10px] text-[#8fa889]",
+					children: "They also need the room code below."
+				})
+			]
+		})
+		: null;
 
 	const handleJoinSubmit = (e) => {
 		e?.preventDefault?.();
 		onUiSelect?.();
-		onJoinRoom(joinCode);
+		onJoinRoom(joinCode, onlineState.isDesktop ? joinAddress : undefined);
 	};
 
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -103,7 +208,7 @@ function OnlineCoopModal({
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
 							className: "font-display text-xl sm:text-2xl font-bold tracking-[0.2em] text-[#f2d6a6]",
-							children: "ONLINE CO-OP"
+							children: deathmatch ? "ONLINE DEATHMATCH" : "ONLINE CO-OP"
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 							className: "px-2 py-0.5 bg-[#1d1410] border border-[#4e3a2c] font-mono text-[10px] tracking-[0.16em] text-[#cbb08b] uppercase",
@@ -146,8 +251,11 @@ function OnlineCoopModal({
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 									className: "text-[11px] leading-relaxed text-[#a88e74]",
-									children: "Host a 2-player online co-op run from this PC or Mobile device. Your partner joins full-screen from any PC or Mobile browser using the room code or invite link."
+									children: deathmatch
+										? "Host a 4-player online deathmatch. Last player standing wins — limbs can be severed, and there are no respawns. Friends join full-screen from any PC or Mobile browser using the room code or invite link."
+										: "Host a 2-player online co-op run from this PC or Mobile device. Your partner joins full-screen from any PC or Mobile browser using the room code or invite link."
 								}),
+								modeSelector,
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									children: [
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -168,15 +276,16 @@ function OnlineCoopModal({
 										})
 									]
 								}),
+								hostAddressPanel,
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									type: "button",
 									disabled: isConnecting,
 									onClick: () => {
 										onUiSelect?.();
-										onHostCreate(hostLevel);
+										onHostCreate(hostLevel, hostMode);
 									},
 									className: "cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase bg-[#7a1612] hover:bg-[#991d17] disabled:opacity-60 text-[#f8e1b6] border-2 border-[#c68f56] transition-colors",
-									children: isConnecting ? "Creating Room..." : "Create Co-op Room"
+									children: isConnecting ? "Creating Room..." : deathmatch ? "Create Deathmatch Room" : "Create Co-op Room"
 								})
 							]
 						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -218,29 +327,9 @@ function OnlineCoopModal({
 										})
 									]
 								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center justify-between px-3 py-2.5 bg-[#18110e] border border-[#3d2d23]",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex items-center gap-2",
-											children: [
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: `w-2.5 h-2.5 ${onlineState.partnerConnected ? "bg-[#55d976]" : "bg-[#e3a343] animate-pulse"}`
-												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "uppercase tracking-[0.12em] text-[#f2d6a6]",
-													children: onlineState.partnerConnected
-														? `Partner Joined (${onlineState.partnerDevice || "PC"})`
-														: "Waiting for Partner..."
-												})
-											]
-										}),
-										onlineState.rttMs > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-											className: "text-[10px] text-[#9b8068] tabular-nums",
-											children: [onlineState.rttMs, "ms"]
-										})
-									]
-								}),
+								hostAddressPanel,
+								modeSelector,
+								rosterPanel,
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									children: [
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -267,12 +356,15 @@ function OnlineCoopModal({
 									children: [
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 											type: "button",
+											disabled: !canLaunch,
 											onClick: () => {
 												onUiSelect?.();
-												onHostLaunch(hostLevel);
+												onHostLaunch(hostLevel, hostMode);
 											},
-											className: "cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase bg-[#7a1612] hover:bg-[#991d17] text-[#f8e1b6] border-2 border-[#f3cb74] transition-colors",
-											children: onlineState.partnerConnected ? "Launch Co-op Match" : "Start Now (Partner Can Join Mid-Game)"
+											className: "cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase bg-[#7a1612] hover:bg-[#991d17] disabled:opacity-50 disabled:cursor-not-allowed text-[#f8e1b6] border-2 border-[#f3cb74] transition-colors",
+											children: deathmatch
+												? (canLaunch ? "Launch Deathmatch" : "Waiting for a Second Player...")
+												: (onlineState.partnerConnected ? "Launch Co-op Match" : "Start Now (Partner Can Join Mid-Game)")
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 											type: "button",
@@ -320,6 +412,32 @@ function OnlineCoopModal({
 										})
 									]
 								}),
+								onlineState.isDesktop && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "space-y-2",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+											htmlFor: "coop-host-address",
+											className: "block text-[10px] tracking-[0.16em] text-[#9b8068] uppercase",
+											children: "Host Address"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+											id: "coop-host-address",
+											type: "text",
+											value: joinAddress,
+											autoComplete: "off",
+											spellCheck: false,
+											placeholder: "192.168.1.5:3000",
+											onFocus: () => onInputFocusChange?.(true),
+											onBlur: () => onInputFocusChange?.(false),
+											onChange: (e) => setJoinAddress(e.target.value),
+											className: "w-full px-3 py-2.5 bg-[#0d0807] border-2 border-[#594232] focus:border-[#f3cb74] outline-none font-mono text-sm text-center text-[#f6d99c] placeholder:text-[#5c4839]"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-[10px] leading-relaxed text-[#8f7760] text-center",
+											children: "The address shown on the host's screen (same Wi-Fi usually works)."
+										})
+									]
+								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 									type: "submit",
 									disabled: isConnecting || joinCode.length < 4,
@@ -344,13 +462,14 @@ function OnlineCoopModal({
 										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 											className: "text-[11px] text-[#cbb08b] uppercase tracking-[0.12em]",
 											children: [
-												"Host: ", onlineState.partnerDevice || "PC",
+												deathmatch ? "Deathmatch · 4P" : "Co-op · 2P",
 												" · Level: ", selectedLevelName,
 												onlineState.rttMs > 0 ? ` · ${onlineState.rttMs}ms` : ""
 											]
 										})
 									]
 								}),
+								rosterPanel,
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "flex items-center justify-center gap-2.5 py-3 px-3 bg-[#18110e] border border-[#3d2d23]",
 									children: [

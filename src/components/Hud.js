@@ -102,6 +102,8 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 	const respawnTextRef = (0, import_react.useRef)(null);
 	const padHintRef = (0, import_react.useRef)(null);
 	const partnerHpRef = (0, import_react.useRef)(null);
+	const dmRef = (0, import_react.useRef)(null);
+	const dmTextRef = (0, import_react.useRef)(null);
 	const paneRef = (0, import_react.useRef)(null);
 
 	const stateRef = (0, import_react.useRef)({
@@ -125,8 +127,14 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 		keyShown: null
 	});
 
-	const getPlayer = (world) => playerIndex === 1 ? world.player2 : world.player;
-	const getHarpoon = (world) => playerIndex === 1 ? world.harpoon2 : world.harpoon;
+	const getPlayer = (world) => {
+		if (isOnline) return world.localPlayer || world.player;
+		return playerIndex === 1 ? world.player2 : world.player;
+	};
+	const getHarpoon = (world) => {
+		if (isOnline) return world.allHarpoons?.[world.localSlot || 0] || world.harpoon;
+		return playerIndex === 1 ? world.harpoon2 : world.harpoon;
+	};
 
 	const flashMessage = (text, duration = 3.5) => {
 		const st = stateRef.current;
@@ -313,19 +321,27 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 				harpoonFillRef.current.style.boxShadow = h.phase === "aiming" ? "0 0 8px rgba(246, 195, 67, 0.7)" : "none";
 			}
 		}
-		const totalKills = world.coop ? world.player.kills + world.player2.kills : world.player.kills;
-		if (totalKills !== st.lastKills || world.totalEnemies !== st.lastTotal) {
+		const totalKills = world.deathmatch
+			? (p.kills || 0)
+			: world.coop ? world.player.kills + world.player2.kills : world.player.kills;
+		if (totalKills !== st.lastKills || world.totalEnemies !== st.lastTotal || world.deathmatch) {
 			st.lastKills = totalKills;
 			st.lastTotal = world.totalEnemies;
-			if (killsRef.current) killsRef.current.textContent = `${totalKills} / ${world.totalEnemies}`;
+			if (killsRef.current) {
+				killsRef.current.textContent = world.deathmatch ? `${totalKills} KILLS` : `${totalKills} / ${world.totalEnemies}`;
+			}
 		}
 		const lvl = world.levelIndex;
 		const lvlTotal = world.levelTotals?.[lvl] || 0;
 		const lvlKills = Math.min(lvlTotal, world.levelKills?.[lvl] || 0);
-		const lvlKey = `${lvl}:${lvlKills}:${lvlTotal}`;
+		const lvlKey = world.deathmatch ? `dm:${totalKills}` : `${lvl}:${lvlKills}:${lvlTotal}`;
 		if (lvlKey !== st.lastLevelKills) {
 			st.lastLevelKills = lvlKey;
-			if (levelKillsRef.current) levelKillsRef.current.textContent = `${lvlKills} / ${lvlTotal}`;
+			if (levelKillsRef.current) {
+				levelKillsRef.current.textContent = world.deathmatch
+					? `${Math.max(1, world.players.length)} FIGHTERS`
+					: `${lvlKills} / ${lvlTotal}`;
+			}
 		}
 		const boss = world.boss;
 		const bossOn = !!(boss && boss.alive && boss.state !== "dormant");
@@ -496,7 +512,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 				if (wingIconRef.current) wingIconRef.current.style.color = color;
 			}
 			if (respawnRef.current) {
-				const showRespawn = coop && !p.alive && world.state === "playing";
+				const showRespawn = coop && !world.deathmatch && !p.alive && world.state === "playing";
 				respawnRef.current.style.opacity = showRespawn ? "1" : "0";
 				if (showRespawn && respawnTextRef.current) {
 					respawnTextRef.current.textContent = `FALLEN · RESPAWNING IN ${Math.max(1, Math.ceil(p.respawnT || 0))}S`;
@@ -506,11 +522,29 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 				padHintRef.current.style.opacity = coop && !isOnline && playerIndex === 1 && !hasPad2 ? "1" : "0";
 			}
 			if (isOnline && partnerHpRef.current) {
-				const other = playerIndex === 0 ? world.player2 : world.player;
-				if (other) {
-					const oHp = Math.max(0, Math.ceil(other.health));
-					partnerHpRef.current.textContent = other.alive ? `${oHp} HP` : `DOWN (${Math.max(1, Math.ceil(other.respawnT || 0))}s)`;
-					partnerHpRef.current.style.color = !other.alive || oHp <= 30 ? "#e3483b" : "#9fe6a0";
+				if (world.deathmatch) {
+					const alive = world.players.filter((pl) => pl.alive).length;
+					partnerHpRef.current.textContent = `${alive} ALIVE`;
+					partnerHpRef.current.style.color = alive <= 1 ? "#e3483b" : "#9fe6a0";
+				} else {
+					const other = playerIndex === 0 ? world.player2 : world.player;
+					if (other) {
+						const oHp = Math.max(0, Math.ceil(other.health));
+						partnerHpRef.current.textContent = other.alive ? `${oHp} HP` : `DOWN (${Math.max(1, Math.ceil(other.respawnT || 0))}s)`;
+						partnerHpRef.current.style.color = !other.alive || oHp <= 30 ? "#e3483b" : "#9fe6a0";
+					}
+				}
+			}
+			if (dmRef.current) {
+				const showDm = world.deathmatch && world.state === "playing" && !world.dmMatchOver;
+				dmRef.current.style.opacity = showDm ? "1" : "0";
+				if (showDm && dmTextRef.current) {
+					const alive = world.players.filter((pl) => pl.alive).length;
+					const left = Math.max(0, 75 - (world.dmTimer || 0));
+					dmTextRef.current.textContent = world.dmSuddenDeath
+						? `SUDDEN DEATH · ${alive} ALIVE`
+						: `${Math.ceil(left)}S · ${alive} ALIVE`;
+					dmTextRef.current.style.color = world.dmSuddenDeath ? "#e3483b" : "#f2d6a6";
 				}
 			}
 		}
@@ -642,7 +676,9 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 								style: playerIndex === 1
 									? { background: "rgba(14,24,38,0.88)", borderColor: "#488ab8", color: "#8ad9ff" }
 									: { background: "rgba(38,14,12,0.88)", borderColor: "#9e2b22", color: "#f6c78d" },
-								children: isOnline ? (playerIndex === 1 ? "P2 · GUEST" : "P1 · HOST") : (playerIndex === 1 ? "P2" : "P1")
+								children: isOnline
+									? (onlineInfo?.role === "guest" ? `P${(onlineInfo?.slot ?? 1) + 1} · GUEST` : "P1 · HOST")
+									: (playerIndex === 1 ? "P2" : "P1")
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-1.5 h-3.5 bg-[#9e1e18]" }),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -662,7 +698,13 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 								children: ["ROOM ", onlineInfo.roomCode]
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#5c4636]", children: "·" }),
-							onlineInfo.partnerConnected ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+							onlineInfo.mode === "deathmatch" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "flex items-center gap-1.5",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "DEATHMATCH" }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { ref: partnerHpRef, className: "tabular-nums font-bold text-[#9fe6a0]", children: "2 ALIVE" })
+								]
+							}) : onlineInfo.partnerConnected ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 								className: "flex items-center gap-1.5",
 								children: [
 									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["ALLY (", onlineInfo.partnerDevice || "PC", ")"] }),
@@ -675,6 +717,16 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 						]
 					})
 				]
+			}),
+			isOnline && onlineInfo?.mode === "deathmatch" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				ref: dmRef,
+				className: "absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 bg-[#120d0b]/88 border border-[#6a2a20] font-display text-xs sm:text-sm font-bold tracking-[0.18em] text-[#f2d6a6] uppercase opacity-0 transition-opacity duration-200",
+				style: { textShadow: "0 2px 6px rgba(0,0,0,0.98)" },
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+					ref: dmTextRef,
+					className: "tabular-nums",
+					children: "75S · 2 ALIVE"
+				})
 			}),
 			(!coop || playerIndex === 0 || isOnline) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: `absolute ${topRightCorner} flex items-center gap-2`,
@@ -843,8 +895,10 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 
 	const getLocalRef = (playerIndex) => {
 		const role = onlineRoleRef.current;
-		if (role === "guest") return playerIndex === 1 ? p1Ref.current : null;
-		if (role === "host") return playerIndex === 0 ? p1Ref.current : null;
+		if (role) {
+			const localSlot = typeof onlineInfo?.slot === "number" ? onlineInfo.slot : role === "guest" ? 1 : 0;
+			return playerIndex === localSlot ? p1Ref.current : null;
+		}
 		return playerIndex === 1 ? p2Ref.current : p1Ref.current;
 	};
 
@@ -857,24 +911,24 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 					p2Ref.current?.onWorldReset();
 				}),
 				bus.on("hud:message", ({ text, time, playerIndex }) => {
-					if (playerIndex === 1 || playerIndex === 0) getLocalRef(playerIndex)?.onMessage(text, time);
+					if (typeof playerIndex === "number") getLocalRef(playerIndex)?.onMessage(text, time);
 					else {
 						p1Ref.current?.onMessage(text, time);
 						p2Ref.current?.onMessage(text, time);
 					}
 				}),
 				bus.on("player:hurt", ({ dmg, rel, playerIndex }) => {
-					getLocalRef(playerIndex === 1 ? 1 : 0)?.onHurt(dmg, rel);
+					getLocalRef(typeof playerIndex === "number" ? playerIndex : 0)?.onHurt(dmg, rel);
 				}),
 				bus.on("player:hitconfirm", ({ critical, playerIndex }) => {
-					getLocalRef(playerIndex === 1 ? 1 : 0)?.onHitConfirm(critical);
+					getLocalRef(typeof playerIndex === "number" ? playerIndex : 0)?.onHitConfirm(critical);
 				}),
 				bus.on("pickup:take", (item) => {
 					if (item.kind === "key") {
 						p1Ref.current?.onPickup(item);
 						p2Ref.current?.onPickup(item);
 					} else {
-						getLocalRef(item.playerIndex === 1 ? 1 : 0)?.onPickup(item);
+						getLocalRef(typeof item.playerIndex === "number" ? item.playerIndex : 0)?.onPickup(item);
 					}
 				})
 			];
@@ -892,7 +946,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 			p2Ref.current?.reset(world);
 		},
 		flashMessage(text, duration = 3.5, playerIndex = null) {
-			if (playerIndex === 1 || playerIndex === 0) getLocalRef(playerIndex)?.onMessage(text, duration);
+			if (typeof playerIndex === "number") getLocalRef(playerIndex)?.onMessage(text, duration);
 			else {
 				p1Ref.current?.onMessage(text, duration);
 				p2Ref.current?.onMessage(text, duration);

@@ -1,13 +1,16 @@
 {
   "name": "proj",
   "version": "1.0.0",
-  "description": "",
-  "main": "build.mjs",
+  "description": "Bloodkeep — a browser-first first-person shooter.",
+  "main": "electron/main.mjs",
   "scripts": {
     "dev": "node server.mjs",
     "build": "node build.mjs --dist",
     "start": "node server.mjs",
-    "lint": "node --check server.mjs && node --check build.mjs",
+    "desktop": "electron .",
+    "pack": "node build.mjs --dist && electron-builder --dir",
+    "package": "node build.mjs --dist && electron-builder",
+    "lint": "node --check server.mjs && node --check build.mjs && node --check electron/main.mjs",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
@@ -21,6 +24,36 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "tailwindcss": "^3.4.19"
+  },
+  "build": {
+    "appId": "com.bloodkeep.game",
+    "productName": "Bloodkeep",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "server.mjs",
+      "build.mjs",
+      "dist/**/*",
+      "node_modules/**/*",
+      "package.json"
+    ],
+    "asar": false,
+    "npmRebuild": false,
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
   }
 }
