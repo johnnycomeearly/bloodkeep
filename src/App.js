@@ -89,6 +89,7 @@ function App() {
 	});
 	const [onlineModalOpen, setOnlineModalOpen] = (0, import_react.useState)(false);
 	const [onlineInitialTab, setOnlineInitialTab] = (0, import_react.useState)("host");
+	const [onlineInitialMode, setOnlineInitialMode] = (0, import_react.useState)("coop");
 	const [onlineInitialCode, setOnlineInitialCode] = (0, import_react.useState)("");
 	const [summary, setSummary] = (0, import_react.useState)({
 		kills: 0,
@@ -367,7 +368,8 @@ function App() {
 			applyMode("title");
 		});
 	}, [applyMode, loadWorld, resetRemoteGuestInput]);
-	const handleOpenOnlineCoop = (0, import_react.useCallback)(() => {
+	const handleOpenOnlineCoop = (0, import_react.useCallback)((mode) => {
+		setOnlineInitialMode(mode === "deathmatch" ? "deathmatch" : "coop");
 		setOnlineModalOpen(true);
 		onlineCoopRef.current?.loadHostInfo?.();
 	}, []);
@@ -1415,6 +1417,7 @@ function App() {
 				onlineState,
 				onlineModalOpen,
 				onlineInitialTab,
+				onlineInitialMode,
 				onlineInitialCode,
 				onOpenOnlineCoop: handleOpenOnlineCoop,
 				onCloseOnlineCoop: handleCloseOnlineCoop,

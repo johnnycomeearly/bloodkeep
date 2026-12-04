@@ -19,7 +19,7 @@ var LEVEL_SELECT_LIST = [
 	{ id: 4, name: "Heaven", sub: "Level 4 · Golden Clouds" },
 	{ id: 5, name: "Hell", sub: "Level 5 · River of Fire" }
 ];
-var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialMode = "coop", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
 	const isPc = !isMobileDevice();
 	const [pauseCopied, setPauseCopied] = (0, import_react.useState)(false);
 	const settingsScrollRef = (0, import_react.useRef)(null);
@@ -266,10 +266,11 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	const levelsBackIdx = LEVEL_SELECT_LIST.length + 1;
 	const cheatsBackIdx = 6;
 	const onlineCoopIdx = 1;
-	const coopIdx = isPc ? 2 : -1;
-	const settingsIdx = isPc ? 3 : 2;
-	const exitIdx = isPc ? 4 : 3;
-	const titleCount = isPc ? 5 : 4;
+	const deathmatchIdx = 2;
+	const coopIdx = isPc ? 3 : -1;
+	const settingsIdx = isPc ? 4 : 3;
+	const exitIdx = isPc ? 5 : 4;
+	const titleCount = isPc ? 6 : 5;
 	(0, import_react.useImperativeHandle)(ref, () => ({
 		nav(dir) {
 			const p = propsRef.current;
@@ -492,6 +493,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			if (p.mode === "title") {
 				if (cur === 0) p.onStart(undefined, false);
 				else if (cur === onlineCoopIdx) p.onOpenOnlineCoop?.();
+				else if (cur === deathmatchIdx) p.onOpenOnlineCoop?.("deathmatch");
 				else if (isPc && cur === coopIdx) p.onStart(undefined, true);
 				else if (cur === settingsIdx) openSettings();
 				else if (cur === exitIdx) p.onExit();
@@ -1191,6 +1193,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	if (onlineModalOpen && mode === "title") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(OnlineCoopModal, {
 		onlineState: onlineState || {},
 		initialTab: onlineInitialTab,
+		initialMode: onlineInitialMode,
 		initialCode: onlineInitialCode,
 		onHostCreate,
 		onHostSetLevel,
@@ -1238,6 +1241,20 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						className: "text-[#96d8ff] text-xs",
 						children: "▸"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Online Match" })]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					tabIndex: -1,
+					onMouseDown: preventNativeFocus,
+					onMouseEnter: () => setFocus(deathmatchIdx, true),
+					onClick: () => {
+						onUiSelect?.();
+						onOpenOnlineCoop?.("deathmatch");
+					},
+					className: `cursor-pointer font-display font-bold tracking-[0.2em] uppercase text-sm sm:text-base px-8 py-3.5 active:translate-y-px text-[#f8e1b6] border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === deathmatchIdx ? "bg-[#6d1414] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#3d0f0d]/95 hover:bg-[#5a1613] border-[#a5603f]"}`,
+					children: [focusIdx === deathmatchIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-[#f3cb74] text-xs",
+						children: "▸"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Deathmatch" })]
 				}), isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,

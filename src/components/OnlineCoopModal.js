@@ -36,6 +36,7 @@ function fallbackCopy(text) {
 function OnlineCoopModal({
 	onlineState,
 	initialTab = "host",
+	initialMode = "coop",
 	initialCode = "",
 	onHostCreate,
 	onHostSetLevel,
@@ -51,7 +52,7 @@ function OnlineCoopModal({
 	const [joinCode, setJoinCode] = (0, import_react.useState)(initialCode || "");
 	const [joinAddress, setJoinAddress] = (0, import_react.useState)(onlineState.hostAddress || "");
 	const [hostLevel, setHostLevel] = (0, import_react.useState)(onlineState.levelIndex || 1);
-	const [hostMode, setHostMode] = (0, import_react.useState)(onlineState.mode === "deathmatch" ? "deathmatch" : "coop");
+	const [hostMode, setHostMode] = (0, import_react.useState)(initialMode === "deathmatch" ? "deathmatch" : "coop");
 	const [copiedTag, setCopiedTag] = (0, import_react.useState)("");
 	const copyTimerRef = (0, import_react.useRef)(0);
 
@@ -72,8 +73,9 @@ function OnlineCoopModal({
 	}, [onlineState.levelIndex]);
 
 	(0, import_react.useEffect)(() => {
+		if (onlineState.role !== "host" || !onlineState.roomCode) return;
 		if (onlineState.mode === "coop" || onlineState.mode === "deathmatch") setHostMode(onlineState.mode);
-	}, [onlineState.mode]);
+	}, [onlineState.mode, onlineState.role, onlineState.roomCode]);
 
 	(0, import_react.useEffect)(() => {
 		if (onlineState.hostAddress) setJoinAddress(onlineState.hostAddress);
