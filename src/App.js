@@ -543,12 +543,12 @@ function App() {
 		saveSettings({ brightness: next });
 		setBrightness(next);
 	}, []);
-	// Real-time shadows (settings): on by default on PC, off by default on mobile; remembered between visits
+	// Real-time shadows (settings): off by default unless a discrete GPU is detected; explicit user toggles are remembered
 	const handleToggleShadows = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
 		if (!eng) return;
 		eng.renderer.setShadowsEnabled(!eng.renderer.shadowsEnabled);
-		saveSettings({ shadowsEnabled: eng.renderer.shadowsEnabled });
+		saveSettings({ shadowsEnabled: eng.renderer.shadowsEnabled, shadowsUserSet: true });
 		setShadowsEnabled(eng.renderer.shadowsEnabled);
 	}, []);
 	// Anti-aliasing (settings): FXAA on/off, default off; remembered between visits

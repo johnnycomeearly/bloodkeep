@@ -1212,7 +1212,7 @@ var OBSTACLES = [
 	}
 ];
 var PLAYER_CFG = {
-	eye: 1.65,
+	eye: 1.86,
 	radius: .42,
 	speed: 9,
 	accel: 46,

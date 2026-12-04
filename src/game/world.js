@@ -813,7 +813,7 @@ var GameWorld = class {
 			if (this.coop) {
 				this.player2.update(simDt, effectiveInput2, hasInfFly);
 				// soft body separation between P1 and P2 so they never overlap inside each other
-				if (this.player.alive && this.player2.alive && Math.abs(this.player.y - this.player2.y) < 1.65) {
+				if (this.player.alive && this.player2.alive && Math.abs(this.player.y - this.player2.y) < 1.95) {
 					const dx = this.player2.x - this.player.x;
 					const dz = this.player2.z - this.player.z;
 					const d = Math.hypot(dx, dz);
@@ -1016,7 +1016,7 @@ var GameWorld = class {
 		const look = (x, y, z) => {
 			for (const pl of this.players) {
 				if (!pl.alive) continue;
-				const eyeY = pl.y + 1.6;
+				const eyeY = pl.eyeY;
 				const d = Math.hypot(x - pl.x, z - pl.z);
 				if (d < 3) return true;
 				if (d < 40 && Math.abs(y - pl.y) < 30 && this.physics.hasLOS(pl.x, eyeY, pl.z, x, y, z)) return true;

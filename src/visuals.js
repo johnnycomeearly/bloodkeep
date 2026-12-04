@@ -1,12 +1,13 @@
 import { ShaderChunk, Shape, ExtrudeGeometry, InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DirectionalLight, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
 import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS, REALTIME_SHADOWS, SHADOW_EXTRA } from "./config.js";
-// MOBILE (user-agent detect): keep the renderer cheap by default (shadows off by default on mobile, cap pixel ratio).
+import { hasDiscreteGpu } from "./game/settings.js";
+// MOBILE (user-agent detect): cap pixel ratio on mobile; real-time shadows default off unless a discrete GPU is detected.
 var IS_MOBILE = typeof navigator !== "undefined" && (
 	/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Windows Phone/i.test(navigator.userAgent || "") ||
 	(navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1)
 );
 var MOBILE_MAX_PIXEL_RATIO = 1.5;
-var SHADOWS_ON = REALTIME_SHADOWS && !IS_MOBILE;
+var SHADOWS_ON = REALTIME_SHADOWS && hasDiscreteGpu();
 // FAR FADE (Johnny: "graphic and lighting cutoff"): fog is off, so from high up (title camera, tower tops) you could
 // see the floors of the whole joined world run out to a hard edge against the sky. Things beyond FAR_FADE_START
 // now melt smoothly into the night air (the scene fog colour); nearby rooms are untouched. The far mountains opt out.
@@ -331,7 +332,7 @@ var LightRig = class {
 		this.flashes.push({ x, y, z, r, g, b, intensity, range, dur, t: 0 });
 	}
 	update(time, dt, player, level, projectiles) {
-		const px = player.x, pz = player.z, py = player.eyeY ?? player.y + 1.6;
+		const px = player.x, pz = player.z, py = player.eyeY ?? player.y + 1.86;
 		this.active.length = 0;
 		// ---- moving / temporary lights first: fireballs and flashes ----
 		const dyn = [];
@@ -13982,8 +13983,11 @@ var PlayerAvatarView = class {
 		this.playerIndex = playerIndex;
 		this.root = new Group();
 		this.root.visible = false;
-		// Body pivot for full-body lunges, crouches, winged vaults, and backflips during 3rd-person executions
+		// Body pivot for full-body lunges, crouches, winged vaults, and backflips during 3rd-person executions.
+		// Scaled 1.18x so the cloaked player matches humanoid enemy proportions (~2.12m hood top) and glowing red eyes
+		// sit at 1.576 * 1.18 = 1.86m, aligning eye-to-eye with PLAYER_CFG.eye (1.86m) in co-op.
 		this.body = new Group();
+		this.body.scale.setScalar(1.18);
 		this.root.add(this.body);
 		// Waist pivot (y = 0.84) so torso, head, arms, and wings can twist, lean, and arch fluidly
 		this.upper = new Group();
@@ -14667,7 +14671,7 @@ var GameRenderer = class {
 		this.fogBlend2 = 0;
 		this.coop = false;
 		this.splitLayout = "horizontal";
-		this.shadowsEnabled = true;
+		this.shadowsEnabled = SHADOWS_ON;
 		this.shake = 0;
 		this.shake2 = 0;
 		this.dip = 0;
@@ -15003,6 +15007,7 @@ var GameRenderer = class {
 			part(new BoxGeometry(.12, .62, .12), -.33, 1.12, 0); // arms
 			part(new BoxGeometry(.12, .62, .12), .33, 1.12, -.12);
 			part(new BoxGeometry(.06, .06, .8), .33, 1.25, -.5); // shotgun held forward
+			g.scale.setScalar(1.18);
 			this.playerShadow = g;
 			this.scene.add(g);
 		}

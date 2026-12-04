@@ -128,6 +128,47 @@ function isMobileDevice() {
 	if (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1) return true;
 	return false;
 }
+var _cachedDiscreteGpu = null;
+function classifyDiscreteGpu(rendererStr) {
+	if (typeof rendererStr !== "string") return false;
+	const s = rendererStr.trim();
+	if (!s) return false;
+	// Reject software / virtual / masked / mobile / integrated SoC GPUs
+	if (/SwiftShader|llvmpipe|softpipe|Software|Basic Render|Microsoft Basic|Mesa OffScreen|WARP|GDI Generic|WebKit WebGL|Mozilla/i.test(s)) return false;
+	if (/Apple\s*(M\d|A\d|GPU)|Adreno|Mali|Immortalis|PowerVR|Tegra|VideoCore|Vivante|Qualcomm/i.test(s)) return false;
+	// Reject integrated AMD APUs (e.g., "AMD Radeon(TM) Graphics", Vega 3-11, 610M/660M/680M/740M/760M/780M/880M/890M, codenames)
+	if (/Radeon(?:\s*\(TM\)|\s*™)?\s*Graphics\b|Vega\s*(?:[3-9]|1[01])\b|Radeon(?:\s*\(TM\)|\s*™)?\s*(?:610|660|680|740|760|780|880|890)M\b|Radeon(?:\s*\(TM\)|\s*™)?\s*R[2-7]\s*Graphics|Renoir|Cezanne|Barcelo|Rembrandt|Phoenix|Hawk Point|Strix|Picasso|Raven|Lucienne|Mendocino|Van Gogh|Kaveri|Carrizo|Bristol Ridge|Kabini|Mullins|Beema|Raphael|Granite Ridge/i.test(s)) return false;
+	// Positively match discrete GPUs only (NVIDIA, discrete AMD Radeon/FirePro, discrete Intel Arc A/B-series)
+	if (/\b(?:NVIDIA|GeForce|RTX|GTX|Quadro|TITAN|Tesla)\b/i.test(s)) return true;
+	if (/\b(?:Radeon(?:\s*\(TM\)|\s*™)?\s*(?:RX|PRO|VII|R9|Fury|HD\s*\d{4}|Vega\s*(?:56|64))|FirePro)\b/i.test(s)) return true;
+	if (/\bIntel\b.*\bArc(?:\s*\(TM\)|\s*™)?\s*(?:Pro\s*)?[AB]\d{2,3}M?\b/i.test(s)) return true;
+	return false;
+}
+function hasDiscreteGpu() {
+	if (_cachedDiscreteGpu !== null) return _cachedDiscreteGpu;
+	if (typeof document === "undefined" || isMobileDevice()) {
+		_cachedDiscreteGpu = false;
+		return false;
+	}
+	let result = false;
+	try {
+		const canvas = document.createElement("canvas");
+		const gl = canvas.getContext("webgl2", { powerPreference: "high-performance", failIfMajorPerformanceCaveat: true })
+			|| canvas.getContext("webgl", { powerPreference: "high-performance", failIfMajorPerformanceCaveat: true })
+			|| canvas.getContext("webgl2", { powerPreference: "high-performance" })
+			|| canvas.getContext("webgl", { powerPreference: "high-performance" });
+		if (gl) {
+			const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+			const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "") : String(gl.getParameter(gl.RENDERER) || "");
+			result = classifyDiscreteGpu(renderer);
+			gl.getExtension("WEBGL_lose_context")?.loseContext();
+		}
+	} catch {
+		result = false;
+	}
+	_cachedDiscreteGpu = result;
+	return result;
+}
 function defaultSettings() {
 	return {
 		sens: .0021,
@@ -138,7 +179,8 @@ function defaultSettings() {
 		muted: false,
 		audioVolume: 1,
 		musicVolume: .75,
-		shadowsEnabled: !isMobileDevice(),
+		shadowsEnabled: hasDiscreteGpu(),
+		shadowsUserSet: false,
 		godMode: false,
 		infAmmo: false,
 		infHealth: false,
@@ -172,7 +214,10 @@ function sanitize(raw, base = defaultSettings()) {
 	if (typeof obj.audioVolume === "number" && Number.isFinite(obj.audioVolume)) out.audioVolume = clamp$1(Math.round(obj.audioVolume * 100) / 100, 0, 1);
 	else if (obj.muted === true) out.audioVolume = 0;
 	if (typeof obj.musicVolume === "number" && Number.isFinite(obj.musicVolume)) out.musicVolume = clamp$1(Math.round(obj.musicVolume * 100) / 100, 0, 1);
-	if (typeof obj.shadowsEnabled === "boolean") out.shadowsEnabled = obj.shadowsEnabled;
+	if (obj.shadowsUserSet === true && typeof obj.shadowsEnabled === "boolean") {
+		out.shadowsEnabled = obj.shadowsEnabled;
+		out.shadowsUserSet = true;
+	}
 	if (typeof obj.godMode === "boolean") out.godMode = obj.godMode;
 	if (typeof obj.infAmmo === "boolean") out.infAmmo = obj.infAmmo;
 	if (typeof obj.infHealth === "boolean") out.infHealth = obj.infHealth;
@@ -243,11 +288,6 @@ function readLegacyLocalStorage(base) {
 		if (Number.isFinite(audioVol) && audioVol >= 0 && audioVol <= 1) {
 			out.audioVolume = clamp$1(Math.round(audioVol * 100) / 100, 0, 1);
 			out.muted = out.audioVolume <= 0;
-			found = true;
-		}
-		const shadows = localStorage.getItem("bloodkeep.shadows");
-		if (shadows === "0" || shadows === "1") {
-			out.shadowsEnabled = shadows !== "0";
 			found = true;
 		}
 		const rawBinds = localStorage.getItem("bloodkeep.bindings");
@@ -453,4 +493,4 @@ function saveSettings(partial) {
 	};
 }
 
-export { ACTION_ORDER, PAD_ACTIONS, PAD_KEYS, PAD2_KEYS, ALL_BIND_KEYS, ACTION_LABELS, DEFAULT_BINDINGS, padIndexOf, PAD_NAMES, formatBindLabel, STORAGE_KEY, WINDOW_NAME_PREFIX, COOKIE_NAME, IDB_NAME, IDB_STORE, IDB_KEY, isMobileDevice, defaultSettings, clamp$1, sanitize, readLegacyLocalStorage, readCookie, writeCookie, readWindowName, writeWindowName, openSettingsDb, readIndexedDb, writeIndexedDb, cachedSettings, loadedFromSyncStore, loadSettingsSync, hydrateSettingsFromIndexedDb, saveSettings, RES_OPTIONS };
+export { ACTION_ORDER, PAD_ACTIONS, PAD_KEYS, PAD2_KEYS, ALL_BIND_KEYS, ACTION_LABELS, DEFAULT_BINDINGS, padIndexOf, PAD_NAMES, formatBindLabel, STORAGE_KEY, WINDOW_NAME_PREFIX, COOKIE_NAME, IDB_NAME, IDB_STORE, IDB_KEY, isMobileDevice, classifyDiscreteGpu, hasDiscreteGpu, defaultSettings, clamp$1, sanitize, readLegacyLocalStorage, readCookie, writeCookie, readWindowName, writeWindowName, openSettingsDb, readIndexedDb, writeIndexedDb, cachedSettings, loadedFromSyncStore, loadSettingsSync, hydrateSettingsFromIndexedDb, saveSettings, RES_OPTIONS };
