@@ -1,4 +1,4 @@
-import { ACTION_ORDER, DEFAULT_BINDINGS, PAD_KEYS, loadSettingsSync, padIndexOf, saveSettings } from "../game/settings.js";
+import { ACTION_ORDER, DEFAULT_BINDINGS, PAD2_KEYS, PAD_KEYS, loadSettingsSync, padIndexOf, saveSettings } from "../game/settings.js";
 // src/input/InputManager.ts
 /**
  * Only a real game controller counts. Some USB devices (certain keyboards, headsets, tablets, flight-stick drivers)
@@ -48,12 +48,23 @@ var InputManager = class {
 		};
 		this.padSensMult = 1;
 		this.padFriction = 1; // set each frame by the game: <1 slows controller aim over enemies
+		this.pad2Friction = 1;
+		this.coopMode = false;
 		this.invertY = false;
 		this.bindings = { ...DEFAULT_BINDINGS };
 		this.padIndex = -1;
 		this.prevPadAct = {};
+		this.prevPad2Act = {};
 		this.lastDevice = "kbm";
 		this.prevPad = {
+			start: false,
+			a: false,
+			b: false,
+			y: false,
+			back: false,
+			r3: false
+		};
+		this.prevPad2 = {
 			start: false,
 			a: false,
 			b: false,
@@ -67,6 +78,7 @@ var InputManager = class {
 		};
 		this.padNavTimer = 0;
 		this.edges = emptyEdges();
+		this.edges2 = emptyEdges();
 		this.onLockChange = null;
 		this.onPadChange = null;
 		this.onSettingsChange = null;
@@ -219,6 +231,7 @@ var InputManager = class {
 		this.mouseDX = 0;
 		this.mouseDY = 0;
 		this.edges = emptyEdges();
+		this.edges2 = emptyEdges();
 		this.padNavDir = {
 			x: 0,
 			y: 0
@@ -236,24 +249,24 @@ var InputManager = class {
 		this.onSettingsChange?.();
 	}
 	setSensX(val) {
-		this.sensX = Math.max(.4, Math.min(2, Math.round(val * 20) / 20));
+		this.sensX = Math.max(.4, Math.min(2, Math.round(val * 100) / 100));
 		saveSettings({ sensX: this.sensX });
 		this.onSettingsChange?.();
 	}
 	setSensY(val) {
-		this.sensY = Math.max(.4, Math.min(2, Math.round(val * 20) / 20));
+		this.sensY = Math.max(.4, Math.min(2, Math.round(val * 100) / 100));
 		saveSettings({ sensY: this.sensY });
 		this.onSettingsChange?.();
 	}
 	setPadSensMult(val) {
-		this.padSensMult = Math.max(.4, Math.min(2.2, Math.round(val * 20) / 20));
+		this.padSensMult = Math.max(.4, Math.min(2.2, Math.round(val * 100) / 100));
 		saveSettings({ padSensMult: this.padSensMult });
 		this.onSettingsChange?.();
 	}
 	setBinding(action, code) {
 		const prevCode = this.bindings[action];
 		const next = { ...this.bindings };
-		const group = action.startsWith("pad_") ? PAD_KEYS : ACTION_ORDER;
+		const group = action.startsWith("pad2_") ? PAD2_KEYS : action.startsWith("pad_") ? PAD_KEYS : ACTION_ORDER;
 		for (const other of group) if (other !== action && next[other] === code) next[other] = prevCode;
 		next[action] = code;
 		this.bindings = next;
@@ -315,14 +328,34 @@ var InputManager = class {
 	releaseLock() {
 		if (document.pointerLockElement) document.exitPointerLock();
 	}
+	getRealPads() {
+		const raw = navigator.getGamepads ? navigator.getGamepads() : [];
+		const out = [];
+		for (const p of raw) if (isRealPad(p)) out.push(p);
+		return out;
+	}
+	getAssignedPads() {
+		const pads = this.getRealPads();
+		if (!this.coopMode) return { pad1: pads[0] || null, pad2: null };
+		if (pads.length >= 2) return { pad1: pads[0], pad2: pads[1] };
+		if (pads.length === 1) return { pad1: null, pad2: pads[0] };
+		return { pad1: null, pad2: null };
+	}
 	get pad() {
-		const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-		if (this.padIndex >= 0 && isRealPad(pads[this.padIndex])) return pads[this.padIndex];
-		for (const p of pads) if (isRealPad(p)) {
-			this.padIndex = p.index;
-			return p;
+		const { pad1 } = this.getAssignedPads();
+		if (pad1) {
+			this.padIndex = pad1.index;
+			return pad1;
+		}
+		const pads = this.getRealPads();
+		if (pads.length) {
+			this.padIndex = pads[0].index;
+			return pads[0];
 		}
 		return null;
+	}
+	get pad2() {
+		return this.getAssignedPads().pad2;
 	}
 	poll(dt) {
 		const b = this.bindings;
@@ -338,8 +371,9 @@ var InputManager = class {
 		let fire = this._isCodeHeld(b.fire);
 		let slowMo = this._isCodeHeld(b.slowMo);
 		let harpoonPad = false;
-		const pad = this.pad;
-		// no controller plugged in: always keyboard + mouse
+		const { pad1, pad2 } = this.getAssignedPads();
+		const pad = pad1;
+		// no controller assigned to P1: P1 uses keyboard + mouse
 		if (!pad) this.lastDevice = "kbm";
 		if (pad && !this.capturingBinding) {
 			const btn = (idx) => !!(pad.buttons[idx] && (pad.buttons[idx].pressed || pad.buttons[idx].value > .3));
@@ -429,6 +463,51 @@ var InputManager = class {
 			moveX /= len;
 			moveZ /= len;
 		}
+		// Player 2 controller polling (using pad2_* bindings)
+		let p2MoveX = 0, p2MoveZ = 0, p2LookYaw = 0, p2LookPitch = 0;
+		let p2Fire = false, p2Harpoon = false, p2Fly = false, p2SlowMo = false;
+		const p2Edges = this.edges2;
+		this.edges2 = emptyEdges();
+		if (pad2 && !this.capturingBinding) {
+			const btn2 = (idx) => !!(pad2.buttons[idx] && (pad2.buttons[idx].pressed || pad2.buttons[idx].value > .3));
+			const [lx2, ly2] = deadzone(pad2.axes[0] || 0, pad2.axes[1] || 0);
+			const [rx2, ry2] = deadzone(pad2.axes[2] || 0, pad2.axes[3] || 0);
+			const curve2 = (v) => Math.sign(v) * Math.pow(Math.abs(v), 1.7);
+			if (lx2 || ly2) {
+				p2MoveX = lx2;
+				p2MoveZ = -ly2;
+			}
+			if (rx2 || ry2) {
+				p2LookYaw = -curve2(rx2) * this.padSens.yaw * this.padSensMult * this.pad2Friction * this.sensX * dt;
+				p2LookPitch = (this.invertY ? 1 : -1) * curve2(ry2) * this.padSens.pitch * this.padSensMult * this.pad2Friction * this.sensY * dt;
+			}
+			const pb2 = (a) => btn2(padIndexOf(b["pad2_" + a]));
+			const pad2Edge = (a) => {
+				const now = pb2(a);
+				const was = this.prevPad2Act[a];
+				this.prevPad2Act[a] = now;
+				return now && !was;
+			};
+			p2Fire = pb2("fire");
+			p2Harpoon = pb2("harpoon");
+			p2Fly = pb2("fly");
+			p2SlowMo = pb2("slowMo");
+			if (pad2Edge("execute")) p2Edges.execute = true;
+			if (pad2Edge("sword")) p2Edges.sword = true;
+			if (pad2Edge("disengage")) p2Edges.disengage = true;
+			if (pad2Edge("pause")) {
+				p2Edges.pause = true;
+				this.edges.pause = true;
+			}
+			const back2 = pb2("map");
+			if (back2 && !this.prevPad2.back) p2Edges.map = true;
+			this.prevPad2.back = back2;
+		}
+		const len2 = Math.hypot(p2MoveX, p2MoveZ);
+		if (len2 > 1) {
+			p2MoveX /= len2;
+			p2MoveZ /= len2;
+		}
 		const edges = this.edges;
 		this.edges = emptyEdges();
 		return {
@@ -442,11 +521,25 @@ var InputManager = class {
 			harpoonPad,
 			slowMo,
 			edges,
-			pad
+			pad,
+			p2: {
+				moveX: p2MoveX,
+				moveZ: p2MoveZ,
+				lookYaw: p2LookYaw,
+				lookPitch: p2LookPitch,
+				fly: p2Fly,
+				fire: p2Fire,
+				harpoon: p2Harpoon,
+				harpoonPad: p2Harpoon,
+				slowMo: p2SlowMo,
+				edges: p2Edges,
+				pad: pad2
+			}
 		};
 	}
-	rumble(strong, weak, duration) {
-		const pad = this.pad;
+	rumble(strong, weak, duration, playerIndex = 0) {
+		const { pad1, pad2 } = this.getAssignedPads();
+		const pad = playerIndex === 1 ? pad2 : pad1;
 		const act = pad && (pad.vibrationActuator || pad.hapticActuators && pad.hapticActuators[0]);
 		if (!act) return;
 		try {
@@ -466,37 +559,32 @@ var InputManager = class {
 };
 function bindRumble(world, input) {
 	const bus = world.bus;
-	const falloff = (x, z, maxD) => Math.max(0, 1 - Math.hypot(world.player.x - x, world.player.z - z) / maxD);
+	const rumbleNear = (x, z, maxD, strong, weak, dur) => {
+		const players = world.players || [world.player];
+		for (const pl of players) {
+			const k = Math.max(0, 1 - Math.hypot(pl.x - x, pl.z - z) / maxD);
+			if (k > 0) input.rumble(strong * k, weak * k, dur, pl.id || 0);
+		}
+	};
 	const unsubs = [
-		bus.on("weapon:fire", () => input.rumble(.9, .7, 140)),
-		bus.on("harpoon:fire", () => input.rumble(.32, .55, 85)),
-		bus.on("harpoon:hook", () => input.rumble(.65, .8, 140)),
-		bus.on("enemy:armorBreak", ({ x, z }) => {
-			const k = falloff(x, z, 12);
-			if (k > 0) input.rumble(.45 * k, .65 * k, 110);
+		bus.on("weapon:fire", (ev) => input.rumble(.9, .7, 140, ev?.playerIndex || 0)),
+		bus.on("harpoon:fire", (ev) => input.rumble(.32, .55, 85, ev?.playerIndex || 0)),
+		bus.on("harpoon:hook", (ev) => input.rumble(.65, .8, 140, ev?.playerIndex || 0)),
+		bus.on("enemy:armorBreak", ({ x, z }) => rumbleNear(x, z, 12, .45, .65, 110)),
+		bus.on("player:hurt", ({ dmg, playerIndex }) => input.rumble(Math.min(1, .3 + dmg * .03), Math.min(1, .4 + dmg * .03), 160 + dmg * 6, playerIndex || 0)),
+		bus.on("player:ignite", ({ playerIndex }) => input.rumble(.85, .7, 360, playerIndex || 0)),
+		bus.on("player:wingStart", (ev) => input.rumble(.22, .36, 150, ev?.playerIndex || 0)),
+		bus.on("player:wingFlap", (ev) => input.rumble(.18, .28, 170, ev?.playerIndex || 0)),
+		bus.on("player:die", () => {
+			input.rumble(1, 1, 900, 0);
+			if (world.coop) input.rumble(1, 1, 900, 1);
 		}),
-		bus.on("player:hurt", ({ dmg }) => input.rumble(Math.min(1, .3 + dmg * .03), Math.min(1, .4 + dmg * .03), 160 + dmg * 6)),
-		bus.on("player:wingStart", () => input.rumble(.22, .36, 150)),
-		bus.on("player:wingFlap", () => input.rumble(.18, .28, 170)),
-		bus.on("player:die", () => input.rumble(1, 1, 900)),
-		bus.on("enemy:gib", ({ x, z }) => {
-			const k = falloff(x, z, 14);
-			if (k > 0) input.rumble(.8 * k, .5 * k, 260);
-		}),
-		bus.on("enemy:crash", (e) => {
-			const k = falloff(e.x, e.z, 16);
-			if (k > 0) input.rumble(.9 * k, .3 * k, 320);
-		}),
-		bus.on("enemy:charge", (e) => {
-			const k = falloff(e.x, e.z, 12);
-			if (k > 0) input.rumble(.4 * k, .2 * k, 500);
-		}),
-		bus.on("enemy:sever", ({ x, z }) => {
-			const k = falloff(x, z, 8);
-			if (k > 0) input.rumble(.35 * k, .5 * k, 110);
-		}),
-		bus.on("exec:hit", ({ kind, last }) => input.rumble(kind === "stomp" ? last ? 1 : .8 : .55, kind === "stomp" ? .6 : .8, kind === "stomp" ? 260 : 120)),
-		bus.on("player:land", ({ speed }) => input.rumble(Math.min(.6, speed * .04), .1, 90))
+		bus.on("enemy:gib", ({ x, z }) => rumbleNear(x, z, 14, .8, .5, 260)),
+		bus.on("enemy:crash", (e) => rumbleNear(e.x, e.z, 16, .9, .3, 320)),
+		bus.on("enemy:charge", (e) => rumbleNear(e.x, e.z, 12, .4, .2, 500)),
+		bus.on("enemy:sever", ({ x, z }) => rumbleNear(x, z, 8, .35, .5, 110)),
+		bus.on("exec:hit", ({ kind, last, playerIndex }) => input.rumble(kind === "stomp" ? last ? 1 : .8 : .55, kind === "stomp" ? .6 : .8, kind === "stomp" ? 260 : 120, playerIndex || 0)),
+		bus.on("player:land", ({ speed, playerIndex }) => input.rumble(Math.min(.6, speed * .04), .1, 90, playerIndex || 0))
 	];
 	return () => {
 		for (const u of unsubs) u();

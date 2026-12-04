@@ -76,6 +76,13 @@ var ParticleSim = class {
 			this.spawn(6, x + rng.range(-.14, .14), y + rng.range(0, .14), z + rng.range(-.14, .14), dx * s + rng.range(-spread, spread), dy * s + rng.range(.35, 1.25), dz * s + rng.range(-spread, spread), rng.range(.55, 1.25), rng.range(.2, .42));
 		}
 	}
+	fire(x, y, z, dx, dy, dz, count, speed = 1.4, spread = .85) {
+		const rng = this.rng;
+		for (let i = 0; i < count; i++) {
+			const s = speed * rng.range(.35, 1.15);
+			this.spawn(7, x + rng.range(-.18, .18), y + rng.range(-.08, .18), z + rng.range(-.18, .18), dx * s + rng.range(-spread, spread), dy * s + rng.range(.55, 1.9), dz * s + rng.range(-spread, spread), rng.range(.28, .68), rng.range(.16, .34));
+		}
+	}
 	update(dt) {
 		const level = this.level;
 		const rng = this.rng;
@@ -93,6 +100,11 @@ var ParticleSim = class {
 					const damp = Math.max(0, 1 - 2.2 * dt);
 					this.vx[i] *= damp;
 					this.vy[i] = this.vy[i] * damp + 1.15 * dt;
+					this.vz[i] *= damp;
+				} else if (k === 7) {
+					const damp = Math.max(0, 1 - 2.6 * dt);
+					this.vx[i] *= damp;
+					this.vy[i] = this.vy[i] * damp + 3.4 * dt;
 					this.vz[i] *= damp;
 				} else if (k === 3) {
 					const damp = Math.max(0, 1 - 4.2 * dt);

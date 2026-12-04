@@ -36,33 +36,169 @@ var isBigEnemy = (type) => type === "fiend" || type === "juggernaut" || type ===
 var canSlump = (e) => isBigEnemy(e.type) && !e.cutscene && !!SLUMP_CFG.finisher[e.type];
 /** A fresh random number for a new run, so every playthrough gets new levels and enemies. */
 var randomSeed = () => 1 + Math.floor(Math.random() * 2147483646);
+var createHarpoonState = () => ({
+	phase: "idle",
+	x: 0,
+	y: 0,
+	z: 0,
+	vx: 0,
+	vy: 0,
+	vz: 0,
+	dx: 0,
+	dy: 0,
+	dz: -1,
+	traveled: 0,
+	cooldown: 0,
+	cooldownMax: HARPOON_CFG.cooldown,
+	recoil: 0,
+	reelSpin: 0,
+	reelTick: 0,
+	target: null,
+	targetPart: "torso",
+	aimedUnaware: false,
+	firedAirborne: false,
+	carry: null,
+	thrown: null,
+	reelProp: null
+});
+var PLAYER_LIMB_NAMES = ["armL", "armR", "legL", "legR"];
+var PLAYER_PART_NAMES = ["head", "torso", "armL", "armR", "legL", "legR"];
+/**
+ * Raycast against a living player's localized damage boxes (standing or crawling).
+ * Head is hittable for critical damage, but NEVER severed; all 4 limbs can be severed.
+ */
+function raycastPlayerParts(target, ox, oy, oz, dx, dy, dz, maxT) {
+	if (!target || !target.alive) return null;
+	const c = target.crawlBlend || 0;
+	const cy = Math.cos(target.yaw);
+	const sy = Math.sin(target.yaw);
+	const relX = ox - target.x;
+	const relY = oy - target.y;
+	const relZ = oz - target.z;
+	// Transform ray into target local space (inverse of Three.js rotation.y = yaw)
+	const lox = relX * cy - relZ * sy;
+	const loy = relY;
+	const loz = relX * sy + relZ * cy;
+	const ldx = dx * cy - dz * sy;
+	const ldy = dy;
+	const ldz = dx * sy + dz * cy;
+	const lerp = (a, b) => a + (b - a) * c;
+	const boxes = [
+		{ part: "head", cx: 0, cy: lerp(1.84, .6), cz: lerp(0, -.18), hx: .22, hy: lerp(.22, .2), hz: .22 },
+		{ part: "torso", cx: 0, cy: lerp(1.24, .42), cz: lerp(0, .08), hx: lerp(.27, .3), hy: lerp(.36, .24), hz: lerp(.22, .34) }
+	];
+	if (!target.limbs?.armL?.severed) {
+		boxes.push({ part: "armL", cx: -.42, cy: lerp(1.28, .42), cz: lerp(-.08, -.16), hx: .18, hy: lerp(.35, .2), hz: lerp(.24, .26) });
+	}
+	if (!target.limbs?.armR?.severed) {
+		boxes.push({ part: "armR", cx: .42, cy: lerp(1.28, .42), cz: lerp(-.08, -.16), hx: .18, hy: lerp(.35, .2), hz: lerp(.24, .26) });
+	}
+	if (!target.limbs?.legL?.severed) {
+		boxes.push({ part: "legL", cx: -.17, cy: .46, cz: 0, hx: .16, hy: .46, hz: .18 });
+	}
+	if (!target.limbs?.legR?.severed) {
+		boxes.push({ part: "legR", cx: .17, cy: .46, cz: 0, hx: .16, hy: .46, hz: .18 });
+	}
+	let best = null;
+	for (let i = 0; i < boxes.length; i++) {
+		const b = boxes[i];
+		let tmin = 0;
+		let tmax = maxT;
+		let hitAxis = -1;
+		let hitSign = 0;
+		const axes = [
+			[lox - b.cx, ldx, b.hx],
+			[loy - b.cy, ldy, b.hy],
+			[loz - b.cz, ldz, b.hz]
+		];
+		let miss = false;
+		for (let a = 0; a < 3; a++) {
+			const [o, d, h] = axes[a];
+			if (Math.abs(d) < 1e-7) {
+				if (o < -h || o > h) {
+					miss = true;
+					break;
+				}
+			} else {
+				const inv = 1 / d;
+				let t1 = (-h - o) * inv;
+				let t2 = (h - o) * inv;
+				let s = -1;
+				if (t1 > t2) {
+					const tmp = t1;
+					t1 = t2;
+					t2 = tmp;
+					s = 1;
+				}
+				if (t1 > tmin) {
+					tmin = t1;
+					hitAxis = a;
+					hitSign = s;
+				}
+				if (t2 < tmax) tmax = t2;
+				if (tmin > tmax) {
+					miss = true;
+					break;
+				}
+			}
+		}
+		if (miss || tmin <= 0 || tmin > maxT) continue;
+		if (!best || tmin < best.t) {
+			const lnx = hitAxis === 0 ? hitSign : 0;
+			const lny = hitAxis === 1 ? hitSign : 0;
+			const lnz = hitAxis === 2 ? hitSign : 0;
+			const wnx = lnx * cy + lnz * sy;
+			const wnz = -lnx * sy + lnz * cy;
+			best = {
+				part: b.part,
+				t: tmin,
+				px: ox + dx * tmin,
+				py: oy + dy * tmin,
+				pz: oz + dz * tmin,
+				nx: wnx,
+				ny: lny,
+				nz: wnz
+			};
+		}
+	}
+	return best;
+}
+function playerPartWorldCenter(target, part) {
+	const c = target.crawlBlend || 0;
+	const lerp = (a, b) => a + (b - a) * c;
+	let lx = 0, ly = lerp(1.24, .42), lz = 0;
+	if (part === "head") { ly = lerp(1.84, .6); lz = lerp(0, -.18); }
+	else if (part === "armL") { lx = -.42; ly = lerp(1.28, .42); lz = lerp(-.08, -.16); }
+	else if (part === "armR") { lx = .42; ly = lerp(1.28, .42); lz = lerp(-.08, -.16); }
+	else if (part === "legL") { lx = -.17; ly = .46; }
+	else if (part === "legR") { lx = .17; ly = .46; }
+	const cy = Math.cos(target.yaw);
+	const sy = Math.sin(target.yaw);
+	return {
+		x: target.x + lx * cy + lz * sy,
+		y: target.y + ly,
+		z: target.z - lx * sy + lz * cy
+	};
+}
 var GameWorld = class {
 	constructor(seed = 1337) {
-		this.harpoon = {
-			phase: "idle",
-			x: 0,
-			y: 0,
-			z: 0,
-			vx: 0,
-			vy: 0,
-			vz: 0,
-			dx: 0,
-			dy: 0,
-			dz: -1,
-			traveled: 0,
-			cooldown: 0,
-			cooldownMax: HARPOON_CFG.cooldown,
-			recoil: 0,
-			reelSpin: 0,
-			reelTick: 0,
-			target: null,
-			targetPart: "torso",
-			aimedUnaware: false,
-			firedAirborne: false,
-			carry: null,
-			thrown: null,
-			reelProp: null
-		};
+		this.coop = false;
+		this.deathmatch = false;
+		this.activeSlots = [0];
+		this.playerCount = 1;
+		this.localSlot = 0;
+		this.dmWinner = -1;
+		this.dmMatchOver = false;
+		this.dmTimer = 0;
+		this.dmSuddenDeath = false;
+		this.dmSuddenTick = 0;
+		this.dmStandings = [];
+		this.onlineRole = null; // null | "host" | "guest"
+		this._enemyByNetId = /* @__PURE__ */ new Map();
+		this._netTgts = [null, null, null, null];
+		this._netInits = [false, false, false, false];
+		this._netP1Tgt = null;
+		this._netP2Tgt = null;
 		this.enemies = [];
 		this.pickups = [];
 		this.bloodPools = [];
@@ -77,6 +213,11 @@ var GameWorld = class {
 		this.slowMoEnemy = null;
 		this.slowMoHeld = false;
 		this.slowMoT = 0;
+		this.godMode = false;
+		this.infAmmo = false;
+		this.infHealth = false;
+		this.infFly = false;
+		this.infSlowMo = false;
 		this.seed = seed;
 		this.bus = new EventBus();
 		this.rng = new Rng(seed);
@@ -88,13 +229,29 @@ var GameWorld = class {
 		this.particles = new ParticleSim(this.level, this.bus, this.rng);
 		this.gibs = new GibSim(this.level, this.particles, this.bus, this.rng);
 		this.gibs.physics = this.physics;
-		this.player = new Player(this.level, this.physics, this.bus);
-		this.weapon = new Shotgun(this.bus);
+		this.allPlayers = [0, 1, 2, 3].map((id) => new Player(this.level, this.physics, this.bus, id));
+		this.allWeapons = [0, 1, 2, 3].map((id) => new Shotgun(this.bus, id));
+		this.allSwords = [0, 1, 2, 3].map(() => ({ t: -1, dur: .54, cool: 0, hit: new Set() }));
+		this.allHarpoons = [0, 1, 2, 3].map(() => createHarpoonState());
+		this._hpPrevHelds = [false, false, false, false];
+		this.player = this.allPlayers[0];
+		this.player2 = this.allPlayers[1];
+		this.weapon = this.allWeapons[0];
+		this.weapon2 = this.allWeapons[1];
+		this.sword = this.allSwords[0];
+		this.sword2 = this.allSwords[1];
+		this.harpoon = this.allHarpoons[0];
+		this.harpoon2 = this.allHarpoons[1];
 		this.projectiles = new ProjectileSim(this);
 		this.props = new PropSim(this);
 		this.explored = new Uint8Array(this.level.size * this.level.size);
 		this.aimFriction = 1;
-		this.sword = { t: -1, dur: .46, cool: 0, hit: new Set() };
+		this._hpPrevHeld = false;
+		this._hpPrevHeld2 = false;
+		this._p1 = this.player;
+		this._w1 = this.weapon;
+		this._s1 = this.sword;
+		this._h1 = this.harpoon;
 		this.exec = new ExecutionSystem(this);
 		this.ctx = {
 			level: this.level,
@@ -118,40 +275,359 @@ var GameWorld = class {
 		});
 		this.bus.on("player:acidEnter", (ev) => {
 			// a caustic green splash where you fall into the Black Ravine acid
+			const pl = ev?.player || this.player;
 			this.particles.acid(ev.x, ev.y + .12, ev.z, 0, 2.1 + Math.min(4, (ev.speed || 0) * .35), 0, 22, 3.2, 1.5);
 			this.particles.acidMist(ev.x, ev.y + .2, ev.z, 0, 1.3, 0, 10, 1.2, 1.1);
 			this.bus.emit("acid:sizzle", { x: ev.x, y: ev.y, z: ev.z });
-			this._acidDmgT = .3;
+			pl._acidDmgT = .3;
+		});
+		this.bus.on("player:lavaTouch", (ev) => {
+			const pl = ev?.player || this.player;
+			if (!pl || !pl.alive || this.state !== "playing") return;
+			this.ignitePlayer(pl, 4.4, { x: ev.x, y: ev.y + .2, z: ev.z });
+			if ((pl._lavaContactCd || 0) <= 0) {
+				pl._lavaContactCd = .48;
+				this.hurtPlayer(10, ev.x, ev.z, 0, null, "fire", pl);
+			}
 		});
 		this.bus.on("player:pitfall", (ev) => {
-			if (!this.player.alive || this.state !== "playing") return;
-			// a splash where you went into the blood
+			const pl = ev?.player || this.player;
+			if (!pl || !pl.alive || this.state !== "playing") return;
+			// a splash where you went into the blood or lava
 			const lavaPit = ev && this.level.bloodPits.find((b) => b.lava && ev.fromX >= b.x0 && ev.fromX <= b.x1 && ev.fromZ >= b.z0 && ev.fromZ <= b.z1);
-			if (lavaPit) {
-				// into the lava: a burst of fire and sparks instead of blood
-				this.particles.sparks(ev.fromX, lavaPit.y + .6, ev.fromZ, 0, 1, 0, 40);
-				this.bus.emit("lava:burn", { x: ev.fromX, y: lavaPit.y, z: ev.fromZ });
+			const isLava = !!lavaPit || (this.level.lavaSurfaceAt && this.level.lavaSurfaceAt(ev.fromX, ev.fromZ) !== null);
+			if (isLava) {
+				const ly = lavaPit ? lavaPit.y : (this.level.lavaSurfaceAt(ev.fromX, ev.fromZ) ?? 0);
+				this.particles.sparks(ev.fromX, ly + .6, ev.fromZ, 0, 1, 0, 40);
+				this.particles.fire(ev.fromX, ly + .5, ev.fromZ, 0, 2.2, 0, 24, 2.5, 1.4);
+				this.bus.emit("lava:burn", { x: ev.fromX, y: ly, z: ev.fromZ });
+				this.ignitePlayer(pl, 4.5, { x: pl.x, y: pl.y + .7, z: pl.z });
 			} else if (ev && ev.bloodY !== null && ev.bloodY !== undefined) this.particles.blood(ev.fromX, ev.bloodY + .1, ev.fromZ, 0, 3.2, 0, 26, 3.6, 1.6);
-			if (!this.godMode) this.player.health = Math.max(1, this.player.health - 12);
+			if (!(this.godMode || this.infHealth)) pl.health = Math.max(1, pl.health - 12);
 			this.bus.emit("player:hurt", {
 				dmg: 12,
 				rel: 0,
-				health: this.player.health,
-				src: null
+				health: pl.health,
+				src: null,
+				kind: isLava ? "fire" : "pitfall",
+				playerIndex: pl.id,
+				player: pl
 			});
 		});
-		this.bus.on("player:step", () => {
-			this._emitFootprint(false);
+		this.bus.on("player:step", (ev) => {
+			const pl = ev?.player || this.player;
+			this._withPlayer(pl, () => this._emitFootprint(false));
 		});
-		this.bus.on("player:land", () => {
-			if (this.player.bloodyBoots > .14) this._emitFootprint(true);
+		this.bus.on("player:land", (ev) => {
+			const pl = ev?.player || this.player;
+			if (pl.bloodyBoots > .14) this._withPlayer(pl, () => this._emitFootprint(true));
 		});
-		this.bus.on("player:wingStart", () => {
-			this._blowBloodPoolsFromWings(true);
+		this.bus.on("player:wingStart", (ev) => {
+			const pl = ev?.player || this.player;
+			this._withPlayer(pl, () => this._blowBloodPoolsFromWings(true));
 		});
-		this.bus.on("player:wingFlap", () => {
-			this._blowBloodPoolsFromWings(false);
+		this.bus.on("player:wingFlap", (ev) => {
+			const pl = ev?.player || this.player;
+			this._withPlayer(pl, () => this._blowBloodPoolsFromWings(false));
 		});
+	}
+	get players() {
+		if (this.deathmatch) {
+			return this.activeSlots.map((s) => this.allPlayers[s]).filter(Boolean);
+		}
+		return this.coop ? [this._p1, this.player2] : [this._p1];
+	}
+	get localPlayer() {
+		return this.allPlayers[this.localSlot] || this._p1;
+	}
+	setCoop(enabled) {
+		this.coop = !!enabled;
+		if (this.coop) {
+			this.deathmatch = false;
+			this.activeSlots = [0, 1];
+			this.playerCount = 2;
+		} else if (!this.deathmatch) {
+			this.activeSlots = [0];
+			this.playerCount = 1;
+		}
+	}
+	setDeathmatch(enabled, activeSlots = [0, 1]) {
+		this.deathmatch = !!enabled;
+		if (this.deathmatch) {
+			this.coop = false;
+			const clean = Array.isArray(activeSlots) && activeSlots.length > 0
+				? Array.from(new Set(activeSlots.filter((s) => Number.isInteger(s) && s >= 0 && s < 4))).sort((a, b) => a - b)
+				: [0, 1];
+			this.activeSlots = clean.length > 0 ? clean : [0, 1];
+			this.playerCount = this.activeSlots.length;
+		} else {
+			this.activeSlots = this.coop ? [0, 1] : [0];
+			this.playerCount = this.activeSlots.length;
+		}
+	}
+	setOnlineRole(role, localSlot = null) {
+		this.onlineRole = role === "host" || role === "guest" ? role : null;
+		this.localSlot = typeof localSlot === "number" && localSlot >= 0 && localSlot < 4
+			? localSlot
+			: role === "guest" ? 1 : 0;
+		this._netTgts = [null, null, null, null];
+		this._netInits = [false, false, false, false];
+		this._netP1Tgt = null;
+		this._netP2Tgt = null;
+		this._netP1Init = false;
+		this._netP2Init = false;
+	}
+	_withPlayer(pl, fn) {
+		const idx = pl && typeof pl.id === "number" && pl.id >= 0 && pl.id < 4 ? pl.id : 0;
+		if (idx === 0) {
+			const prevCtx = this.ctx.player;
+			this.ctx.player = this._p1;
+			try {
+				return fn();
+			} finally {
+				this.ctx.player = prevCtx;
+			}
+		}
+		const prevP = this.player;
+		const prevW = this.weapon;
+		const prevS = this.sword;
+		const prevH = this.harpoon;
+		const prevCtx = this.ctx.player;
+		this.player = this.allPlayers[idx];
+		this.weapon = this.allWeapons[idx];
+		this.sword = this.allSwords[idx];
+		this.harpoon = this.allHarpoons[idx];
+		this.ctx.player = this.allPlayers[idx];
+		try {
+			return fn();
+		} finally {
+			this.player = prevP;
+			this.weapon = prevW;
+			this.sword = prevS;
+			this.harpoon = prevH;
+			this.ctx.player = prevCtx;
+		}
+	}
+	_nearestLivingPlayer(x, z) {
+		const list = this.players;
+		let best = list[0] || this._p1;
+		let bestD = Infinity;
+		for (let i = 0; i < list.length; i++) {
+			const p = list[i];
+			if (!p.alive) continue;
+			const d = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z);
+			if (d < bestD) {
+				bestD = d;
+				best = p;
+			}
+		}
+		return best;
+	}
+	_placeDeathmatchSpawns(sub) {
+		const st = sub.start;
+		const active = this.players;
+		const baseY = st.y;
+		const candidates = [];
+		const okPos = (x, z) => {
+			const gx = Math.floor(x / this.level.cell);
+			const gz = Math.floor(z / this.level.cell);
+			if (!this.level.inBounds(gx, gz) || this.level.isSolid(gx, gz) || this.level.isPitAt(x, z)) return null;
+			const y = this.level.floorAtForY(x, z, baseY + .5, 1.2);
+			if (Math.abs(y - baseY) > 2.4) return null;
+			// Ensure wall clearance around spawn
+			const pad = PLAYER_CFG.radius * 1.45;
+			for (const [ox, oz] of [[pad, 0], [-pad, 0], [0, pad], [0, -pad]]) {
+				const cx = Math.floor((x + ox) / this.level.cell);
+				const cz = Math.floor((z + oz) / this.level.cell);
+				if (!this.level.inBounds(cx, cz) || this.level.isSolid(cx, cz) || this.level.isPitAt(x + ox, z + oz)) return null;
+			}
+			return y;
+		};
+		// Search a compact ring around level start (6m..15m) so players engage quickly and matches stay short
+		const radii = [8.5, 11.5, 6.2, 14.5, 4.5];
+		for (const rad of radii) {
+			for (let k = 0; k < 16; k++) {
+				const ang = st.yaw + (k / 16) * Math.PI * 2;
+				const x = st.x + Math.cos(ang) * rad;
+				const z = st.z + Math.sin(ang) * rad;
+				const y = okPos(x, z);
+				if (y !== null) candidates.push({ x, y, z });
+			}
+		}
+		const chosen = [{ x: st.x, y: st.y, z: st.z }];
+		for (let i = 1; i < active.length; i++) {
+			let best = null;
+			let bestMinDist = -1;
+			for (let j = 0; j < candidates.length; j++) {
+				const c = candidates[j];
+				let minD = Infinity;
+				for (const prev of chosen) {
+					minD = Math.min(minD, Math.hypot(c.x - prev.x, c.z - prev.z));
+				}
+				// Prefer 6m..16m spacing so nobody spawns on top of another player yet fights happen fast
+				const score = minD > 16 ? 16 - (minD - 16) * .4 : minD;
+				if (score > bestMinDist) {
+					bestMinDist = score;
+					best = c;
+				}
+			}
+			if (best && bestMinDist > 2.2) chosen.push(best);
+			else chosen.push({ x: st.x, y: st.y, z: st.z });
+		}
+		// Compute centroid so every player spawns facing inward toward the arena center
+		let cx = 0, cz = 0;
+		for (const pt of chosen) {
+			cx += pt.x;
+			cz += pt.z;
+		}
+		cx /= chosen.length;
+		cz /= chosen.length;
+		for (let i = 0; i < active.length; i++) {
+			const pl = active[i];
+			const pt = chosen[i];
+			if (i > 0 && pt.x === st.x && pt.z === st.z) {
+				this._placeNear(pl, active[0]);
+			} else {
+				pl.x = pt.x;
+				pl.y = pt.y;
+				pl.z = pt.z;
+			}
+			const dx = cx - pl.x;
+			const dz = cz - pl.z;
+			pl.yaw = Math.hypot(dx, dz) > .5 ? yawToward(dx, dz) : st.yaw + i * (Math.PI * .5);
+			pl.pitch = 0;
+			pl.safeX = pl.x;
+			pl.safeY = pl.y;
+			pl.safeZ = pl.z;
+		}
+	}
+	_placeNear(target, anchor) {
+		const rightX = Math.cos(anchor.yaw);
+		const rightZ = -Math.sin(anchor.yaw);
+		const fwdX = -Math.sin(anchor.yaw);
+		const fwdZ = -Math.cos(anchor.yaw);
+		const offsets = [
+			[rightX * 1.35, rightZ * 1.35],
+			[-rightX * 1.35, -rightZ * 1.35],
+			[-fwdX * 1.35, -fwdZ * 1.35],
+			[fwdX * 1.2, fwdZ * 1.2]
+		];
+		let sx = anchor.x;
+		let sz = anchor.z;
+		let sy = anchor.y;
+		for (const [ox, oz] of offsets) {
+			const tx = anchor.x + ox;
+			const tz = anchor.z + oz;
+			if (!this.level.isSolidAt(tx, tz) && !this.level.isPitAt(tx, tz)) {
+				const moved = this.physics.moveCircle(anchor.x, anchor.z, ox, oz, target.radius, anchor.y, PLAYER_CFG.stepHeight, true);
+				if (Math.hypot(moved.x - anchor.x, moved.z - anchor.z) > .55) {
+					sx = moved.x;
+					sz = moved.z;
+					sy = this.level.floorAtForY(sx, sz, anchor.y + .4, PLAYER_CFG.stepHeight);
+					break;
+				}
+			}
+		}
+		target.x = sx;
+		target.z = sz;
+		target.y = sy;
+		target.yaw = anchor.yaw;
+		target.pitch = 0;
+		target.vx = 0;
+		target.vy = 0;
+		target.vz = 0;
+		target.safeX = sx;
+		target.safeY = sy;
+		target.safeZ = sz;
+	}
+	ignitePlayer(pl, duration = 4.4, lavaPos = null) {
+		if (!pl || !pl.alive || this.state !== "playing" || this.cutscene) return;
+		const wasBurning = pl.burnT > .15;
+		pl.burnT = Math.max(pl.burnT, duration);
+		pl.burnMax = Math.max(pl.burnMax || duration, pl.burnT);
+		const fx = lavaPos ? lavaPos.x : pl.x;
+		const fy = lavaPos ? lavaPos.y : pl.y + .85;
+		const fz = lavaPos ? lavaPos.z : pl.z;
+		this.particles.fire(fx, fy, fz, 0, 1.8, 0, wasBurning ? 6 : 20, 2.1, 1.1);
+		this.particles.sparks(fx, fy, fz, 0, 1.4, 0, wasBurning ? 5 : 18);
+		if (lavaPos) this.bus.emit("lava:burn", { x: fx, y: fy, z: fz });
+		if (!wasBurning) {
+			this.bus.emit("player:ignite", {
+				player: pl,
+				playerIndex: pl.id,
+				x: pl.x,
+				y: pl.y + 1,
+				z: pl.z
+			});
+		}
+		if ((pl.screamCd || 0) <= 0) {
+			pl.screamCd = 2.15;
+			this.bus.emit("player:scream", {
+				player: pl,
+				playerIndex: pl.id,
+				x: pl.x,
+				y: pl.eyeY,
+				z: pl.z
+			});
+		}
+	}
+	_updatePlayerHazards(pl, simDt) {
+		pl._lavaContactCd = Math.max(0, (pl._lavaContactCd || 0) - simDt);
+		// drowning in a castle blood pool: a hit every 0.6 s while your head is under
+		if (pl.bloodDrown && pl.alive) {
+			pl._drownT = (pl._drownT || 0) + simDt;
+			if (pl._drownT >= .6) {
+				pl._drownT = 0;
+				this.hurtPlayer(6, pl.x, pl.z, 0, null, "drown", pl);
+				this.particles.blood(pl.x, pl.y + PLAYER_CFG.eye + .3, pl.z, 0, 1.5, 0, 4, 1.5, .8);
+			}
+		} else pl._drownT = 0;
+		// forest Black Ravine acid: burns continuously while inside (harder when submerged) until you fly out
+		if (pl.inAcid && pl.alive) {
+			pl._acidDmgT = (pl._acidDmgT || 0) + simDt;
+			if (pl._acidDmgT >= .45) {
+				pl._acidDmgT = 0;
+				const dmg = pl.acidSubmerged ? 12 : 8;
+				this.hurtPlayer(dmg, pl.x, pl.z, 0, null, "acid", pl);
+				const ap = this.level.acidPoolAt ? this.level.acidPoolAt(pl.x, pl.z) : null;
+				const sy = ap ? ap.y : pl.y + .6;
+				this.particles.acid(pl.x, sy + .12, pl.z, 0, 1.8, 0, 8, 2.2, 1.1);
+				this.particles.acidMist(pl.x, sy + .22, pl.z, 0, 1.2, 0, 4, 1, .8);
+				this.bus.emit("acid:sizzle", { x: pl.x, y: sy, z: pl.z });
+			}
+		} else pl._acidDmgT = 0;
+		// caught on fire from lava: flames rise around the player, dealing burn ticks & screaming
+		if (pl.burnT > 0 && pl.alive) {
+			pl.burnT = Math.max(0, pl.burnT - simDt);
+			pl.screamCd = Math.max(0, (pl.screamCd || 0) - simDt);
+			pl.burnFxT = (pl.burnFxT || 0) - simDt;
+			if (pl.burnFxT <= 0) {
+				pl.burnFxT = .055;
+				const rx = (this.rng.float() - .5) * .65;
+				const rz = (this.rng.float() - .5) * .65;
+				this.particles.fire(pl.x + rx, pl.y + .35 + this.rng.float() * 1.1, pl.z + rz, pl.vx * .15, 1.7, pl.vz * .15, 3, 1.45, .65);
+				if (this.rng.float() < .45) this.particles.sparks(pl.x + rx, pl.y + .5 + this.rng.float() * .9, pl.z + rz, pl.vx * .12, 1.4, pl.vz * .12, 2);
+			}
+			pl.burnDmgT = (pl.burnDmgT || 0) + simDt;
+			if (pl.burnDmgT >= .55) {
+				pl.burnDmgT = 0;
+				this.hurtPlayer(5, pl.x, pl.z, 0, null, "fire", pl);
+				if (pl.alive && pl.burnT > 1.35 && pl.screamCd <= 0) {
+					pl.screamCd = 2.4;
+					this.bus.emit("player:scream", {
+						player: pl,
+						playerIndex: pl.id,
+						x: pl.x,
+						y: pl.eyeY,
+						z: pl.z
+					});
+				}
+			}
+		} else {
+			pl.burnDmgT = 0;
+			pl.burnFxT = 0;
+			pl.screamCd = Math.max(0, (pl.screamCd || 0) - simDt);
+		}
 	}
 	/** Highest walkable surface under a body (centre + 4 points around it) so slopes/platform edges never swallow it. */
 	_supportUnder(x, z, refY, r, step) {
@@ -314,6 +790,18 @@ var GameWorld = class {
 		}
 	}
 	start() {
+		this._netTgts = [null, null, null, null];
+		this._netInits = [false, false, false, false];
+		this._netP1Init = false;
+		this._netP2Init = false;
+		this._netP1Tgt = null;
+		this._netP2Tgt = null;
+		this.dmWinner = -1;
+		this.dmMatchOver = false;
+		this.dmTimer = 0;
+		this.dmSuddenDeath = false;
+		this.dmSuddenTick = 0;
+		this.dmStandings = [];
 		this.bus.emit("world:reset");
 		this.enemies.length = 0;
 		this.pickups.length = 0;
@@ -330,20 +818,33 @@ var GameWorld = class {
 		this.particles.rng = this.rng;
 		this.gibs.rng = this.rng;
 		this.ctx.rng = this.rng;
-		this.player.reset();
+		for (let i = 0; i < this.allPlayers.length; i++) {
+			this.allPlayers[i].reset();
+			if (this.deathmatch) this.allPlayers[i].shells = PLAYER_CFG.maxShells;
+			this.allWeapons[i].phase = "ready";
+			this.allWeapons[i].t = 0;
+			this.allSwords[i].t = -1;
+			this.allSwords[i].cool = 0;
+			this.allSwords[i].hit.clear();
+			this._hpPrevHelds[i] = false;
+		}
 		this._enterLevel(this.startIndex || 1, true);
 		this.exec.reset();
-		this.weapon.phase = "ready";
-		this.weapon.t = 0;
-		this.releaseHarpoon();
-		this.harpoon.carry = null;
-		this.harpoon.thrown = null;
-		this.harpoon.reelProp = null;
-		this.harpoon.cooldown = 0;
-		this.harpoon.cooldownMax = HARPOON_CFG.cooldown;
-		this.harpoon.recoil = 0;
-		this.harpoon.aimedUnaware = false;
-		this.harpoon.flingHold = false;
+		for (let i = 0; i < this.allPlayers.length; i++) {
+			this._withPlayer(this.allPlayers[i], () => {
+				this.releaseHarpoon();
+				this.harpoon.carry = null;
+				this.harpoon.thrown = null;
+				this.harpoon.reelProp = null;
+				this.harpoon.cooldown = 0;
+				this.harpoon.cooldownMax = HARPOON_CFG.cooldown;
+				this.harpoon.recoil = 0;
+				this.harpoon.aimedUnaware = false;
+				this.harpoon.flingHold = false;
+			});
+		}
+		this._hpPrevHeld = false;
+		this._hpPrevHeld2 = false;
 		this.state = "playing";
 		this.time = 0;
 		this.msgCool = 0;
@@ -356,29 +857,35 @@ var GameWorld = class {
 		// running tally per level: how many enemies each level has, and how many of them are dead
 		this.levelTotals = {};
 		this.levelKills = {};
-		for (const spec of this.level.enemySpawns) {
-			this.levelTotals[spec.level] = (this.levelTotals[spec.level] || 0) + 1;
-			const enemy = createEnemy(spec.type, spec.x, spec.z, spec.yaw);
-			enemy.homeLevel = spec.level;
-			// perched on a forest canopy walkway: never walks off it on its own
-			enemy.perch = !!spec.perch;
-			enemy.y = spec.y ?? this.level.floorAt(spec.x, spec.z);
-			enemy.leapY = 0;
-			enemy.ai = ENEMY_AIS[spec.type];
-			enemy.ai.init(enemy, this.ctx);
-			this.enemies.push(enemy);
-			this.bus.emit("enemy:spawn", enemy);
+		this._enemyByNetId.clear();
+		// During Deathmatch, remove ALL enemies from every level for pure PvP combat
+		if (!this.deathmatch) {
+			let netEnemyId = 1;
+			for (const spec of this.level.enemySpawns) {
+				this.levelTotals[spec.level] = (this.levelTotals[spec.level] || 0) + 1;
+				const enemy = createEnemy(spec.type, spec.x, spec.z, spec.yaw);
+				enemy.netId = netEnemyId++;
+				enemy.homeLevel = spec.level;
+				// perched on a forest canopy walkway: never walks off it on its own
+				enemy.perch = !!spec.perch;
+				enemy.y = spec.y ?? this.level.floorAt(spec.x, spec.z);
+				enemy.leapY = 0;
+				enemy.ai = ENEMY_AIS[spec.type];
+				enemy.ai.init(enemy, this.ctx);
+				this.enemies.push(enemy);
+				this._enemyByNetId.set(enemy.netId, enemy);
+				this.bus.emit("enemy:spawn", enemy);
+			}
 		}
 		this.totalEnemies = this.enemies.length;
 		this.boss = this.enemies.find((e) => e.type === "satan") || null;
 		this.winT = null;
-		this.sword.t = -1;
-		this.sword.cool = 0;
 		this.explored.fill(0);
 		this.props.reset();
-		this.props.scatter(this.level, this.nav, this.level.enemySpawns);
+		this.props.scatter(this.level, this.nav, this.deathmatch ? [] : this.level.enemySpawns);
 		let pickupId = 1;
 		for (const spec of this.level.pickupSpawns) {
+			if (this.deathmatch && spec.kind === "key") continue;
 			const item = {
 				id: pickupId++,
 				kind: spec.kind,
@@ -405,27 +912,35 @@ var GameWorld = class {
 		W.exit = sub.exit;
 		W.playerStart = sub.start;
 		const gate = W.gates[n - 1];
-		this.player.hasKey = !!(gate && gate.unlocked);
+		const hasKey = !!(gate && gate.unlocked);
+		for (const pl of this.allPlayers) pl.hasKey = this.deathmatch ? false : hasKey;
 		if (spawn) {
 			// starting part-way through (level select / retry): the earlier doors are already open
 			for (const g of W.gates) {
 				// the tower's golden gate never needs a key
-				g.unlocked = g.level < n || g.level === 3;
-				g.open = g.level < n ? 1 : 0;
+				g.unlocked = this.deathmatch ? false : (g.level < n || g.level === 3);
+				g.open = this.deathmatch ? 0 : (g.level < n ? 1 : 0);
 			}
-			this.player.hasKey = false;
+			for (const pl of this.allPlayers) pl.hasKey = false;
+			if (this.deathmatch) {
+				this._placeDeathmatchSpawns(sub);
+				return;
+			}
 			const st = sub.start;
 			this.player.x = st.x;
 			this.player.z = st.z;
 			this.player.y = st.y;
 			this.player.yaw = st.yaw;
+			this._placeNear(this.player2, this.player);
 			return;
 		}
 		this.bus.emit("level:enter", { index: n });
 	}
-	/** Each frame: has the player walked into another level? */
+	/** Each frame: has a player walked into another level? */
 	_trackLevel() {
-		const r = this.level.regionAt(this.player.x, this.player.z);
+		if (this.deathmatch) return;
+		const pl = this.player.alive ? this.player : (this.coop && this.player2.alive ? this.player2 : this.player);
+		const r = this.level.regionAt(pl.x, pl.z);
 		if (r && r.level && r.level !== this.levelIndex) this._enterLevel(r.level);
 	}
 	/** Each level in a run gets its own layout, worked out from the run's random number. */
@@ -441,9 +956,14 @@ var GameWorld = class {
 	/** Swap to another level in place, carrying health and ammo over. */
 	loadLevel(index, carryOver = true) {
 		const prev = this.player;
+		const prev2 = this.player2;
 		const carry = {
 			health: prev.health,
 			shells: prev.shells
+		};
+		const carry2 = {
+			health: prev2.health,
+			shells: prev2.shells
 		};
 		this.levelIndex = index;
 		this.startIndex = index;
@@ -453,29 +973,29 @@ var GameWorld = class {
 		this.nav = new NavGrid(this.level, this.physics);
 		this.particles.level = this.level;
 		this.gibs.level = this.level;
-		prev.level = this.level;
-		prev.physics = this.physics;
+		for (const pl of this.allPlayers) {
+			pl.level = this.level;
+			pl.physics = this.physics;
+		}
 		this.ctx.level = this.level;
 		this.ctx.physics = this.physics;
 		this.ctx.nav = this.nav;
 		this.bus.emit("level:loaded", { index });
 		this.start();
-		if (carryOver) {
+		if (carryOver && !this.deathmatch) {
 			this.player.health = Math.max(carry.health, 40);
 			this.player.shells = PLAYER_CFG.maxShells;
+			this.player2.health = Math.max(carry2.health, 40);
+			this.player2.shells = PLAYER_CFG.maxShells;
 		}
 	}
-	update(dt, input) {
-		if (this.hitstop > 0) {
-			this.hitstop = Math.max(0, this.hitstop - dt);
-			for (const enemy of this.enemies) enemy.hurtFlash = Math.max(0, enemy.hurtFlash - dt);
-			return;
-		}
-		const canAimHarpoon = this.state === "playing" && !this.exec.active && this.player.alive;
-		const rawHeld = !!input.harpoon;
+	_stepHarpoonInput(inp, prevHeldSlot = 0) {
+		const idx = typeof prevHeldSlot === "number" ? prevHeldSlot : prevHeldSlot === "_hpPrevHeld2" ? 1 : 0;
+		const canAimHarpoon = this.state === "playing" && !this.exec.active && this.player.alive && this.player.canUseShotgun;
+		const rawHeld = !!inp.harpoon;
 		const harpoonHeld = canAimHarpoon && rawHeld;
-		const harpoonPressed = harpoonHeld && !this._hpPrevHeld;
-		this._hpPrevHeld = harpoonHeld;
+		const harpoonPressed = harpoonHeld && !this._hpPrevHelds[idx];
+		this._hpPrevHelds[idx] = harpoonHeld;
 		const hp = this.harpoon;
 		if (!harpoonHeld) hp.reeling = false;
 		hp.aimHold = false;
@@ -484,7 +1004,6 @@ var GameWorld = class {
 				if (hp.phase === "idle") {
 					this.fireHarpoon();
 				} else if (hp.phase === "pulling") {
-					// Fully reeled in? Press and HOLD to slow time and aim; letting go shoots the enemy out. Otherwise keep reeling.
 					if (this._reeledIn()) hp.flingHold = true;
 					else hp.reeling = true;
 				}
@@ -496,66 +1015,157 @@ var GameWorld = class {
 					this._flingReeled();
 				}
 			}
-			if (input.disengage) {
+			if (inp.disengage) {
 				if (hp.phase === "pulling") this._releaseTether();
 				else if (hp.phase === "flying") hp.phase = "retracting";
 			}
 		} else {
 			hp.flingHold = false;
 		}
-		this.slowMoEnemy = null;
-		const execSlow = !!this.exec.active;
-		// LT slow motion: works at any time, still limited to slowMoMaxSeconds per hold
-		if (input.slowMo) this.slowMoT = (this.slowMoT || 0) + dt;
-		else this.slowMoT = 0;
-		const buttonSlow = !!input.slowMo && this.slowMoT < HARPOON_CFG.slowMoMaxSeconds;
-		const aimSlow = !!hp.flingHold && !input.harpoonPad;
-		const wantSlowMo = this.player.alive && this.state === "playing" && (execSlow || buttonSlow || aimSlow);
-		const targetScale = execSlow ? HARPOON_CFG.slowMoExecScale : HARPOON_CFG.slowMoAimScale;
-		if (wantSlowMo && !this.slowMoHeld) this.bus.emit("world:slowmo", {
-			active: true,
-			scale: targetScale
-		});
-		this.slowMoHeld = wantSlowMo;
-		if (wantSlowMo) this.timeScale += (targetScale - this.timeScale) * Math.min(1, dt * HARPOON_CFG.slowMoEaseIn);
-		else {
-			this.timeScale += (1 - this.timeScale) * Math.min(1, dt * HARPOON_CFG.slowMoEaseOut);
-			if (this.timeScale >= .995) this.timeScale = 1;
+	}
+	update(dt, input, input2 = null, extraInputs = null) {
+		if (this.hitstop > 0) {
+			this.hitstop = Math.max(0, this.hitstop - dt);
+			for (const enemy of this.enemies) enemy.hurtFlash = Math.max(0, enemy.hurtFlash - dt);
+			return;
 		}
-		this.slowMoStrength = Math.max(0, Math.min(1, (1 - this.timeScale) / .72));
+		const activePlayers = this.players;
+		const getInputFor = (pl) => {
+			if (pl.id === 0) return input || EMPTY_INPUT;
+			if (extraInputs && extraInputs[pl.id]) return extraInputs[pl.id];
+			if (pl.id === 1 && input2) return input2;
+			return EMPTY_INPUT;
+		};
+		for (let i = 0; i < activePlayers.length; i++) {
+			const pl = activePlayers[i];
+			const inp = getInputFor(pl);
+			this._withPlayer(pl, () => this._stepHarpoonInput(inp, pl.id));
+		}
+		this.slowMoEnemy = null;
+		if (this.deathmatch) {
+			// NO slow-motion in Deathmatch
+			this.timeScale = 1;
+			this.slowMoStrength = 0;
+			this.slowMoHeld = false;
+			this.slowMoT = 0;
+		} else {
+			const inp2 = this.coop && input2 ? input2 : EMPTY_INPUT;
+			const execSlow = !!this.exec.active;
+			const anySlowMo = !!input.slowMo || (this.coop && !!inp2.slowMo);
+			const hasInfSlowMo = this.godMode || this.infSlowMo;
+			// LT slow motion: works at any time, limited to slowMoMaxSeconds per hold unless god mode or infinite slo-mo cheat is enabled
+			if (anySlowMo && !hasInfSlowMo) this.slowMoT = (this.slowMoT || 0) + dt;
+			else this.slowMoT = 0;
+			const buttonSlow = anySlowMo && (hasInfSlowMo || this.slowMoT < HARPOON_CFG.slowMoMaxSeconds);
+			const aimSlow = (!!this.harpoon.flingHold && !input.harpoonPad) || (this.coop && !!this.harpoon2.flingHold && !inp2.harpoonPad);
+			const anyAlive = activePlayers.some((p) => p.alive);
+			const wantSlowMo = anyAlive && this.state === "playing" && (execSlow || buttonSlow || aimSlow);
+			const targetScale = execSlow ? HARPOON_CFG.slowMoExecScale : HARPOON_CFG.slowMoAimScale;
+			if (wantSlowMo && !this.slowMoHeld) this.bus.emit("world:slowmo", {
+				active: true,
+				scale: targetScale
+			});
+			this.slowMoHeld = wantSlowMo;
+			if (wantSlowMo) this.timeScale += (targetScale - this.timeScale) * Math.min(1, dt * HARPOON_CFG.slowMoEaseIn);
+			else {
+				this.timeScale += (1 - this.timeScale) * Math.min(1, dt * HARPOON_CFG.slowMoEaseOut);
+				if (this.timeScale >= .995) this.timeScale = 1;
+			}
+			this.slowMoStrength = Math.max(0, Math.min(1, (1 - this.timeScale) / .72));
+		}
 		const simDt = dt * this.timeScale;
 		this.time += simDt;
-		if (this.godMode && this.player.alive) {
-			// god mode (settings): always full health and a full shotgun
-			this.player.health = PLAYER_CFG.maxHealth;
-			this.player.shells = PLAYER_CFG.maxShells;
+		// Cheats are disabled in competitive Deathmatch
+		const hasInfHealth = !this.deathmatch && (this.godMode || this.infHealth);
+		const hasInfAmmo = !this.deathmatch && (this.godMode || this.infAmmo);
+		const hasInfFly = !this.deathmatch && (this.godMode || this.infFly);
+		if (hasInfHealth || hasInfAmmo) {
+			for (const pl of activePlayers) {
+				if (!pl.alive) continue;
+				if (hasInfHealth) pl.health = PLAYER_CFG.maxHealth;
+				if (hasInfAmmo) pl.shells = PLAYER_CFG.maxShells;
+			}
 		}
-		const effectiveInput = this.state === "playing" && !this.exec.active && !this.cutscene ? input : EMPTY_INPUT;
 		// during a story scene the scene moves the player itself
-		if (!this.cutscene) this.player.update(simDt, effectiveInput);
-		// drowning in a castle blood pool: a hit every 0.6 s while your head is under
-		if (this.player.bloodDrown && this.player.alive) {
-			this._drownT = (this._drownT || 0) + simDt;
-			if (this._drownT >= .6) {
-				this._drownT = 0;
-				this.hurtPlayer(6, this.player.x, this.player.z, 0, null, "drown");
-				this.particles.blood(this.player.x, this.player.y + PLAYER_CFG.eye + .3, this.player.z, 0, 1.5, 0, 4, 1.5, .8);
+		if (!this.cutscene) {
+			for (let i = 0; i < activePlayers.length; i++) {
+				const pl = activePlayers[i];
+				const rawInp = getInputFor(pl);
+				const eff = this.state === "playing" && !this.exec.active && !this.cutscene ? rawInp : EMPTY_INPUT;
+				pl.update(simDt, eff, hasInfFly);
 			}
-		} else this._drownT = 0;
-		// forest Black Ravine acid: burns continuously while inside (harder when submerged) until you fly out
-		if (this.player.inAcid && this.player.alive) {
-			this._acidDmgT = (this._acidDmgT || 0) + simDt;
-			if (this._acidDmgT >= .45) {
-				this._acidDmgT = 0;
-				const dmg = this.player.acidSubmerged ? 12 : 8;
-				this.hurtPlayer(dmg, this.player.x, this.player.z, 0, null, "acid");
-				const ap = this.level.acidPoolAt ? this.level.acidPoolAt(this.player.x, this.player.z) : null;
-				const sy = ap ? ap.y : this.player.y + .6;
-				this.particles.acid(this.player.x, sy + .12, this.player.z, 0, 1.8, 0, 8, 2.2, 1.1);
-				this.particles.acidMist(this.player.x, sy + .22, this.player.z, 0, 1.2, 0, 4, 1, .8);
-				this.bus.emit("acid:sizzle", { x: this.player.x, y: sy, z: this.player.z });
+			// Pairwise soft body separation so players never clip inside each other
+			for (let i = 0; i < activePlayers.length; i++) {
+				const a = activePlayers[i];
+				if (!a.alive) continue;
+				for (let j = i + 1; j < activePlayers.length; j++) {
+					const b = activePlayers[j];
+					if (!b.alive) continue;
+					if (Math.abs(a.y - b.y) >= 1.95) continue;
+					const dx = b.x - a.x;
+					const dz = b.z - a.z;
+					const d = Math.hypot(dx, dz);
+					const minD = .76;
+					if (d > 1e-4 && d < minD) {
+						const push = (minD - d) * .5;
+						const nx = dx / d;
+						const nz = dz / d;
+						const m1 = this.physics.moveCircle(a.x, a.z, -nx * push, -nz * push, a.radius, a.y, a.isCrawling ? .22 : PLAYER_CFG.stepHeight, true);
+						const m2 = this.physics.moveCircle(b.x, b.z, nx * push, nz * push, b.radius, b.y, b.isCrawling ? .22 : PLAYER_CFG.stepHeight, true);
+						a.x = m1.x;
+						a.z = m1.z;
+						b.x = m2.x;
+						b.z = m2.z;
+					}
+				}
 			}
-		} else this._acidDmgT = 0;
+		}
+		for (const pl of activePlayers) this._updatePlayerHazards(pl, simDt);
+		// Deathmatch short-match clock & sudden-death bleed after 75s so rounds never drag out
+		if (this.deathmatch && this.state === "playing" && !this.dmMatchOver) {
+			this.dmTimer += simDt;
+			if (!this.dmSuddenDeath && this.dmTimer >= 75) {
+				this.dmSuddenDeath = true;
+				this.dmSuddenTick = 0;
+				this.bus.emit("hud:message", { text: "SUDDEN DEATH — BLOOD CURSE RISING!", time: 3.5, playerIndex: null });
+			}
+			if (this.dmSuddenDeath) {
+				this.dmSuddenTick += simDt;
+				if (this.dmSuddenTick >= 1) {
+					this.dmSuddenTick -= 1;
+					for (const pl of activePlayers) {
+						if (pl.alive) this.hurtPlayer(5, pl.x, pl.z, 0, null, "acid", pl);
+					}
+				}
+			}
+		}
+		// Co-op teammate respawn ONLY (NEVER respawn in Deathmatch)
+		if (this.coop && !this.deathmatch && this.state === "playing" && !this.cutscene) {
+			const pairs = [[this.player, this.player2], [this.player2, this.player]];
+			for (const [fallen, partner] of pairs) {
+				if (!fallen.alive && partner.alive) {
+					if (fallen.respawnT <= 0) fallen.respawnT = 5;
+					fallen.respawnT = Math.max(0, fallen.respawnT - dt);
+					if (fallen.respawnT <= 0) {
+						fallen.alive = true;
+						fallen.health = 75;
+						fallen.shells = Math.max(fallen.shells, 6);
+						fallen.burnT = 0;
+						fallen.inBlood = false;
+						fallen.inAcid = false;
+						fallen.bloodDrown = false;
+						this._placeNear(fallen, partner);
+						this.bus.emit("hud:message", {
+							text: (fallen.id === 0 ? "Player 1" : "Player 2") + " rejoined the fight!",
+							time: 2.2,
+							playerIndex: fallen.id
+						});
+					}
+				} else {
+					fallen.respawnT = 0;
+				}
+			}
+		}
 		for (let i = 0; i < this.bloodPools.length; i++) {
 			const pool = this.bloodPools[i];
 			if (pool.age < pool.dur) {
@@ -565,27 +1175,45 @@ var GameWorld = class {
 				pool.radius = Math.max(pool.radius, .24 + (pool.targetRadius - .24) * eased);
 			}
 		}
-		if (this.isPlayerInBloodPool()) this.player.bloodyBoots = 1;
-		else if (this.player.bloodyBoots > 0) this.player.bloodyBoots = Math.max(0, this.player.bloodyBoots - simDt * .032);
-		if (this.state === "playing") this.exec.update(simDt, !!input.execute);
+		for (const pl of activePlayers) {
+			this._withPlayer(pl, () => {
+				if (this.isPlayerInBloodPool()) pl.bloodyBoots = 1;
+				else if (pl.bloodyBoots > 0) pl.bloodyBoots = Math.max(0, pl.bloodyBoots - simDt * .032);
+			});
+		}
+		if (!this.deathmatch && this.state === "playing") this.exec.update(simDt, !!input.execute);
 		this._trackLevel();
-		// the Throne of Heaven: come close to God and Satan drags you down to hell
+		// the Throne of Heaven: come close to God and Satan drags you down to hell (campaign/co-op only)
 		const th = this.level.subs && this.level.subs[4] && this.level.subs[4].throne;
-		if (!this.cutscene && !this.draggedToHell && this.state === "playing" && this.player.alive && this.levelIndex === 4 && th && Math.hypot(this.player.x - th.x, this.player.z - th.z) < 11) this._startHellDrag(th);
+		if (!this.deathmatch && !this.cutscene && !this.draggedToHell && this.state === "playing" && this.levelIndex === 4 && th && activePlayers.some((pl) => pl.alive && Math.hypot(pl.x - th.x, pl.z - th.z) < 11)) this._startHellDrag(th);
 		if (this.cutscene) this._updateCutscene(simDt);
-		this._updateWin(simDt);
-		this._markExplored();
+		if (!this.deathmatch) this._updateWin(simDt);
+		for (const pl of activePlayers) this._withPlayer(pl, () => this._markExplored());
 		this._markSeen(dt);
-		this.aimFriction = this._calcAimFriction();
-		this._updateSword(simDt, !!input.sword);
 		this.props.update(simDt);
-		if (this.state === "playing" && !this.exec.active && this.weapon.update(simDt, effectiveInput.fire, this.player)) this.fireShotgun();
-		this._updateHarpoon(simDt, dt);
-		this._updateRope(simDt);
-		this._updateHarpoonAim();
+		for (let i = 0; i < activePlayers.length; i++) {
+			const pl = activePlayers[i];
+			const rawInp = getInputFor(pl);
+			const eff = this.state === "playing" && !this.exec.active && !this.cutscene ? rawInp : EMPTY_INPUT;
+			this._withPlayer(pl, () => {
+				pl.aimFriction = this._calcAimFriction();
+				if (pl.id === 0) this.aimFriction = pl.aimFriction;
+				this._updateSword(simDt, !!rawInp.sword);
+				// Right arm removed disables shotgun firing completely
+				const wantFire = eff.fire && pl.canUseShotgun;
+				if (this.state === "playing" && !this.exec.active && this.weapon.update(simDt, wantFire, this.player, hasInfAmmo)) {
+					if (pl.canUseShotgun) this.fireShotgun();
+				}
+				this._updateHarpoon(simDt, dt);
+				this._updateRope(simDt);
+				this._updateHarpoonAim();
+			});
+		}
 		this.nav.tick(simDt);
 		this.msgCool -= dt;
 		for (const enemy of this.enemies) {
+			const nearP = this._nearestLivingPlayer(enemy.x, enemy.z);
+			this.ctx.player = nearP;
 			if (enemy.alive && this.exec.active && this.exec.active.enemy !== enemy) {
 				// assassination in progress: everyone else is frozen
 			} else if (enemy.alive) {
@@ -597,13 +1225,13 @@ var GameWorld = class {
 							enemy.alert = true;
 							enemy.stunned = false;
 							enemy.lastKnown = {
-								x: this.player.x,
-								z: this.player.z
+								x: nearP.x,
+								z: nearP.z
 							};
 						}
 					}
-					// enemies far away in other parts of the world sleep until the player comes near
-					const far = Math.abs(enemy.x - this.player.x) + Math.abs(enemy.z - this.player.z) > 110;
+					// enemies far away in other parts of the world sleep until any player comes near
+					const far = this.players.every((pl) => Math.abs(enemy.x - pl.x) + Math.abs(enemy.z - pl.z) > 110);
 					if (!enemy.slumped && canSlump(enemy) && enemy.parts.torso.hp <= enemy.parts.torso.max * SLUMP_CFG.at) this._slumpEnemy(enemy);
 					if (!enemy.exec && !enemy.harpooned && enemy.ai && !far) runEnemyAI(enemy, this.ctx, simDt);
 					if (FLYERS[enemy.type]) {
@@ -628,6 +1256,7 @@ var GameWorld = class {
 				if (enemy.harpooned) {
 					enemy.harpooned = false;
 					if (this.harpoon.target === enemy) this.releaseHarpoon();
+					if (this.harpoon2.target === enemy) this._withPlayer(this.player2, () => this.releaseHarpoon());
 				}
 				this._updateCorpse(enemy, simDt);
 			}
@@ -635,6 +1264,7 @@ var GameWorld = class {
 			enemy.flinch = Math.max(0, enemy.flinch - simDt);
 			this._updateStumps(enemy, simDt);
 		}
+		this.ctx.player = this._p1;
 		for (let i = this.enemies.length - 1; i >= 0; i--) if (this.enemies[i].removed) this.enemies.splice(i, 1);
 		if (this.slowMoEnemy && (!this.slowMoEnemy.alive || this.slowMoEnemy.removed)) this.slowMoEnemy = null;
 		if (!this.exec.active) this.projectiles.update(simDt);
@@ -646,7 +1276,7 @@ var GameWorld = class {
 		this._updateSpikeImpales(simDt);
 		this._updateSkewers(simDt);
 		this._bleedStaked(simDt);
-		this._pickups();
+		for (const pl of this.players) this._withPlayer(pl, () => this._pickups());
 		this._exit(simDt);
 	}
 	/** Neon broadsword (left hand): one swing per press. It cuts enemies in front of you and shatters / blocks projectiles. */
@@ -686,11 +1316,15 @@ var GameWorld = class {
 		this._seenT = (this._seenT || 0) - dt;
 		if (this._seenT > 0) return;
 		this._seenT = .2;
-		const pl = this.player, eyeY = pl.y + 1.6;
 		const look = (x, y, z) => {
-			const d = Math.hypot(x - pl.x, z - pl.z);
-			if (d < 3) return true;
-			return d < 40 && Math.abs(y - pl.y) < 30 && this.physics.hasLOS(pl.x, eyeY, pl.z, x, y, z);
+			for (const pl of this.players) {
+				if (!pl.alive) continue;
+				const eyeY = pl.eyeY;
+				const d = Math.hypot(x - pl.x, z - pl.z);
+				if (d < 3) return true;
+				if (d < 40 && Math.abs(y - pl.y) < 30 && this.physics.hasLOS(pl.x, eyeY, pl.z, x, y, z)) return true;
+			}
+			return false;
 		};
 		for (const g of this.level.gates || []) {
 			// look at the middle of the doorway, a little in front of it on the player's side
@@ -712,20 +1346,21 @@ var GameWorld = class {
 		const s = this.sword;
 		const player = this.player;
 		if (s.cool > 0) s.cool -= dt;
-		if (this.state !== "playing" || this.exec.active || !player.alive) {
+		// Left arm removed disables sword use completely
+		if (this.state !== "playing" || this.exec.active || !player.alive || !player.canUseSword) {
 			s.t = -1;
 			return;
 		}
 		if (pressed && s.t < 0 && s.cool <= 0) {
 			s.t = 0;
 			s.hit.clear();
-			this.bus.emit("sword:swing", {});
+			this.bus.emit("sword:swing", { playerIndex: player.id });
 		}
 		if (s.t < 0) return;
 		s.t += dt;
 		const p = s.t / s.dur;
-		if (p >= .2 && p <= .75) this._swordStrike();
-		if (p >= .05 && p <= .85) this._swordBlock();
+		if (p >= .22 && p <= .62) this._swordStrike();
+		if (p >= .12 && p <= .78) this._swordBlock();
 		if (s.t >= s.dur) {
 			s.t = -1;
 			s.cool = .1;
@@ -738,7 +1373,46 @@ var GameWorld = class {
 		const fl = Math.hypot(fwd.x, fwd.z) || 1;
 		const fx = fwd.x / fl;
 		const fz = fwd.z / fl;
-		const tip = { x: player.x + fx * 1.7, y: player.eyeY - .5, z: player.z + fz * 1.7 };
+		const tip = { x: player.x + fwd.x * 1.7, y: player.eyeY - .35 + fwd.y * 1.2, z: player.z + fwd.z * 1.7 };
+		if (this.deathmatch) {
+			for (const other of this.players) {
+				if (other === player || !other.alive || s.hit.has(other)) continue;
+				const dx = other.x - player.x;
+				const dz = other.z - player.z;
+				const dist = Math.hypot(dx, dz);
+				const reach = 2.95 + other.radius;
+				if (dist > reach || dist < 1e-3) continue;
+				if ((dx * fx + dz * fz) / dist < .32) continue;
+				const otherTop = other.y + (other.isCrawling ? .95 : 2.15);
+				if (other.y > player.y + 2.3 || otherTop < player.y - .3) continue;
+				if (!this.physics.hasLOS(player.x, player.eyeY, player.z, other.x, other.y + (other.isCrawling ? .45 : 1.1), other.z)) continue;
+				// Choose closest intact part to the sword blade tip (arms/legs easily severed by aimed slashes; head never severed)
+				let bestPart = "torso";
+				let bestD = Infinity;
+				for (const part of PLAYER_PART_NAMES) {
+					if (part !== "head" && part !== "torso" && other.limbs?.[part]?.severed) continue;
+					const c = playerPartWorldCenter(other, part);
+					const d = Math.hypot(c.x - tip.x, c.y - tip.y, c.z - tip.z) - (part !== "torso" && part !== "head" ? .14 : 0);
+					if (d < bestD) {
+						bestD = d;
+						bestPart = part;
+					}
+				}
+				const c = playerPartWorldCenter(other, bestPart);
+				s.hit.add(other);
+				this.bus.emit("sword:hit", { x: c.x, y: c.y, z: c.z });
+				const crit = this._hitPlayerPvp(player, other, {
+					part: bestPart,
+					px: c.x,
+					py: c.y,
+					pz: c.z,
+					nx: -fx,
+					ny: .1,
+					nz: -fz
+				}, { x: fx, y: .08, z: fz }, 44, "sword");
+				this.bus.emit("player:hitconfirm", { critical: crit, playerIndex: player.id });
+			}
+		}
 		for (const enemy of this.enemies) {
 			if (!enemy.alive || enemy.gibbed || s.hit.has(enemy) || enemy.exec) continue;
 			const dx = enemy.x - player.x;
@@ -992,6 +1666,7 @@ var GameWorld = class {
 	}
 	fireHarpoon() {
 		const player = this.player;
+		if (!player.canUseShotgun) return;
 		const h = this.harpoon;
 		const fwd = player.forward();
 		const rightX = Math.cos(player.yaw);
@@ -1001,6 +1676,14 @@ var GameWorld = class {
 		const oz = player.z;
 		const wallHit = this.physics.raycast(ox, oy, oz, fwd.x, fwd.y, fwd.z, HARPOON_CFG.maxRange);
 		let aimDist = wallHit ? wallHit.t : HARPOON_CFG.maxRange;
+		if (this.deathmatch) {
+			for (const other of this.players) {
+				if (other === player || !other.alive) continue;
+				if (Math.hypot(other.x - ox, other.z - oz) > aimDist + 2.5) continue;
+				const pHit = raycastPlayerParts(other, ox, oy, oz, fwd.x, fwd.y, fwd.z, aimDist);
+				if (pHit && pHit.t < aimDist) aimDist = pHit.t;
+			}
+		}
 		for (const enemy of this.enemies) {
 			if (!enemy.alive || enemy.gibbed) continue;
 			if (Math.hypot(enemy.x - ox, enemy.z - oz) > aimDist + 2.5) continue;
@@ -1051,7 +1734,8 @@ var GameWorld = class {
 		this.bus.emit("harpoon:fire", {
 			x: h.x,
 			y: h.y,
-			z: h.z
+			z: h.z,
+			playerIndex: player.id
 		});
 	}
 	_updateHarpoonAim() {
@@ -1093,7 +1777,7 @@ var GameWorld = class {
 			if (prevCd > 0 && h.cooldown <= 0) this.bus.emit("harpoon:ready");
 			return;
 		}
-		if (!player.alive) {
+		if (!player.alive || !player.canUseShotgun) {
 			this.releaseHarpoon();
 			return;
 		}
@@ -1110,6 +1794,19 @@ var GameWorld = class {
 			const maxT = wall ? wall.t : stepDist;
 			let bestHit = null;
 			let bestEnemy = null;
+			let bestPlHit = null;
+			let bestPl = null;
+			if (this.deathmatch) {
+				for (const other of this.players) {
+					if (other === player || !other.alive) continue;
+					if (Math.hypot(other.x - h.x, other.z - h.z) > maxT + 2.5) continue;
+					const pHit = raycastPlayerParts(other, h.x, h.y, h.z, h.dx, h.dy, h.dz, maxT);
+					if (pHit && (!bestPlHit || pHit.t < bestPlHit.t)) {
+						bestPlHit = pHit;
+						bestPl = other;
+					}
+				}
+			}
 			for (const enemy of this.enemies) {
 				if (!enemy.alive || enemy.gibbed) continue;
 				if (Math.hypot(enemy.x - h.x, enemy.z - h.z) > maxT + 2.5) continue;
@@ -1118,6 +1815,20 @@ var GameWorld = class {
 					bestHit = hit;
 					bestEnemy = enemy;
 				}
+			}
+			if (bestPlHit && bestPl && (!bestHit || bestPlHit.t < bestHit.t)) {
+				h.x = bestPlHit.px;
+				h.y = bestPlHit.py;
+				h.z = bestPlHit.pz;
+				const crit = this._hitPlayerPvp(player, bestPl, bestPlHit, { x: h.dx, y: h.dy, z: h.dz }, 36, "harpoon");
+				bestPl.vx -= h.dx * 7.5;
+				bestPl.vz -= h.dz * 7.5;
+				bestPl.vy = Math.max(bestPl.vy, 2.2);
+				this.bus.emit("harpoon:hook", { x: h.x, y: h.y, z: h.z });
+				this.bus.emit("player:hitconfirm", { critical: crit, playerIndex: player.id });
+				h.phase = "retracting";
+				h.cooldown = HARPOON_CFG.missCooldown;
+				return;
 			}
 			// a stalactite (hanging from the ceiling or stuck in the floor): the hook breaks it off and reels it in
 			if (!h.thrown && !h.carry) {
@@ -1197,7 +1908,7 @@ var GameWorld = class {
 					}
 					bestEnemy.flinch = .25;
 					bestEnemy.hurtFlash = .2;
-					this.bus.emit("player:hitconfirm", { critical: true });
+					this.bus.emit("player:hitconfirm", { critical: true, playerIndex: player.id });
 					this.slowMoEnemy = null;
 					h.phase = "retracting";
 					return;
@@ -1208,7 +1919,7 @@ var GameWorld = class {
 					bestEnemy.flinch = .25;
 					bestEnemy.hurtFlash = .2;
 					this.particles.blood(bestHit.px, bestHit.py, bestHit.pz, -h.dx * .5, .45, -h.dz * .5, 14, 4.2, 1.6);
-					this.bus.emit("player:hitconfirm", { critical: true });
+					this.bus.emit("player:hitconfirm", { critical: true, playerIndex: player.id });
 					if (bestEnemy.parts.torso.hp <= 0) this.killEnemy(bestEnemy, "harpoon", { x: h.dx, y: 0, z: h.dz });
 					h.phase = "retracting";
 					return;
@@ -1230,12 +1941,13 @@ var GameWorld = class {
 					bestEnemy.parts.torso.hp = Math.max(10, bestEnemy.parts.torso.hp - HARPOON_CFG.unawareDmg);
 					this.particles.blood(bestHit.px, bestHit.py, bestHit.pz, -h.dx * .5, .45, -h.dz * .5, 10, 4.2, 1.6);
 					this.particles.sparks(bestHit.px, bestHit.py, bestHit.pz, -h.dx, .35, -h.dz, 6);
-					this.bus.emit("player:hitconfirm", { critical: true });
+					this.bus.emit("player:hitconfirm", { critical: true, playerIndex: player.id });
 					this.bus.emit("harpoon:hook", {
 						enemy: bestEnemy,
 						x: bestHit.px,
 						y: bestHit.py,
-						z: bestHit.pz
+						z: bestHit.pz,
+						playerIndex: player.id
 					});
 					return;
 				}
@@ -1433,7 +2145,6 @@ var GameWorld = class {
 			target.stagger = HARPOON_CFG.stunDur;
 			target.parriedT = HARPOON_CFG.stunDur;
 			target.stunned = true;
-			target.yaw = yawToward(target.x - player.x, target.z - player.z);
 			const center = partWorldCenter(target, target.parts[h.targetPart].severed ? "torso" : h.targetPart);
 			h.x = center.x;
 			h.y = center.y;
@@ -1653,10 +2364,10 @@ var GameWorld = class {
 		const gain = Math.min(PLAYER_CFG.maxShells - this.player.shells, 3);
 		if (gain > 0) {
 			this.player.shells += gain;
-			this.bus.emit("ammo:gain", { amount: gain });
-			this.bus.emit("hud:message", { text: `Shotgun shells +${gain}`, time: 2.2 });
+			this.bus.emit("ammo:gain", { amount: gain, playerIndex: this.player.id });
+			this.bus.emit("hud:message", { text: `Shotgun shells +${gain}`, time: 2.2, playerIndex: this.player.id });
 		} else {
-			this.bus.emit("hud:message", { text: "Shotgun shells full", time: 1.6 });
+			this.bus.emit("hud:message", { text: "Shotgun shells full", time: 1.6, playerIndex: this.player.id });
 		}
 	}
 	/** A harpooned crate or barrel reached the player: smash it open and award shotgun shells. */
@@ -1684,7 +2395,8 @@ var GameWorld = class {
 		player.health += healed;
 		this.bus.emit("hud:message", {
 			text: "+" + Math.round(healed) + " health",
-			time: 1.2
+			time: 1.2,
+			playerIndex: player.id
 		});
 	}
 	/** A thrown limb/head struck an enemy: injure them, then the harpoon returns empty. */
@@ -2090,6 +2802,7 @@ var GameWorld = class {
 	}
 	fireShotgun() {
 		const player = this.player;
+		if (!player.canUseShotgun) return;
 		const cfg = SHOTGUN_CFG;
 		const fwd = player.forward();
 		const rightX = Math.cos(player.yaw);
@@ -2107,11 +2820,13 @@ var GameWorld = class {
 			z: oz + fwd.z * .8,
 			dx: fwd.x,
 			dy: fwd.y,
-			dz: fwd.z
+			dz: fwd.z,
+			playerIndex: player.id
 		});
 		this.bus.emit("player:shot", {
 			x: player.x,
-			z: player.z
+			z: player.z,
+			playerIndex: player.id
 		});
 		player.kickPitch += cfg.kick;
 		player.vx -= fwd.x * 1.2;
@@ -2132,6 +2847,19 @@ var GameWorld = class {
 			const maxT = worldHit ? worldHit.t : cfg.range;
 			let bestHit = null;
 			let bestEnemy = null;
+			let bestPlHit = null;
+			let bestPl = null;
+			if (this.deathmatch) {
+				for (const other of this.players) {
+					if (other === player || !other.alive) continue;
+					if (Math.hypot(other.x - ox, other.z - oz) > maxT + 2.8) continue;
+					const pHit = raycastPlayerParts(other, ox, oy, oz, dx, dy, dz, maxT);
+					if (pHit && (!bestPlHit || pHit.t < bestPlHit.t)) {
+						bestPlHit = pHit;
+						bestPl = other;
+					}
+				}
+			}
 			for (const enemy of this.enemies) {
 				if (enemy.gibbed || Math.hypot(enemy.x - ox, enemy.z - oz) > maxT + 3.5) continue;
 				const hit = raycastEnemyParts(enemy, ox, oy, oz, dx, dy, dz, maxT, true);
@@ -2140,13 +2868,20 @@ var GameWorld = class {
 					bestEnemy = enemy;
 				}
 			}
-			const propHit = this.props.raycast(ox, oy, oz, dx, dy, dz, bestHit ? bestHit.t : maxT, .04);
-			if (propHit && (!bestHit || propHit.t < bestHit.t)) {
+			const nearestFleshT = Math.min(bestHit ? bestHit.t : maxT, bestPlHit ? bestPlHit.t : maxT);
+			const propHit = this.props.raycast(ox, oy, oz, dx, dy, dz, nearestFleshT, .04);
+			if (propHit && propHit.t < nearestFleshT) {
 				const dist = propHit.t;
 				const falloff = dist <= cfg.nearDist ? 0 : dist >= cfg.farDist ? 1 : (dist - cfg.nearDist) / (cfg.farDist - cfg.nearDist);
 				const dmg = cfg.dmgNear + (cfg.dmgFar - cfg.dmgNear) * falloff;
 				const broke = this.props.damage(propHit.prop, dmg, { x: dx, y: dy, z: dz }, propHit, true);
 				if (!broke && rng.float() < .5) this.particles.sparks(propHit.px, propHit.py, propHit.pz, propHit.nx, propHit.ny, propHit.nz, 2);
+			} else if (bestPlHit && bestPl && (!bestHit || bestPlHit.t <= bestHit.t)) {
+				hitAnyFlesh = true;
+				const dist = bestPlHit.t;
+				const falloff = dist <= cfg.nearDist ? 0 : dist >= cfg.farDist ? 1 : (dist - cfg.nearDist) / (cfg.farDist - cfg.nearDist);
+				const dmg = (cfg.dmgNear + (cfg.dmgFar - cfg.dmgNear) * falloff) * .66;
+				if (this._hitPlayerPvp(player, bestPl, bestPlHit, { x: dx, y: dy, z: dz }, dmg, "shotgun")) criticalHit = true;
 			} else if (bestHit && bestEnemy) {
 				hitAnyFlesh = true;
 				const dist = bestHit.t;
@@ -2171,7 +2906,154 @@ var GameWorld = class {
 				if (rng.float() < .5) this.particles.sparks(worldHit.x, worldHit.y, worldHit.z, worldHit.nx, worldHit.ny, worldHit.nz, 2);
 			}
 		}
-		if (hitAnyFlesh) this.bus.emit("player:hitconfirm", { critical: criticalHit });
+		if (hitAnyFlesh) this.bus.emit("player:hitconfirm", { critical: criticalHit, playerIndex: player.id });
+	}
+	_hitPlayerPvp(attacker, victim, hit, dir, dmg, weaponKind = "shotgun") {
+		if (!victim || !victim.alive || this.state !== "playing") return false;
+		const part = hit.part || "torso";
+		let isCrit = false;
+		let bodyDmg = dmg;
+		this.particles.blood(hit.px, hit.py, hit.pz, (hit.nx || 0) * .6 - dir.x * .25, (hit.ny || 0) * .5 + .35, (hit.nz || 0) * .6 - dir.z * .25, 3 + Math.floor(dmg / 3), 4.6, 1.8);
+		this.particles.bloodMist(hit.px, hit.py, hit.pz, -dir.x * .35, .28, -dir.z * .35, 2, 2.2, 1.1);
+		if (dmg >= 6) this.particles.bloodClots(hit.px, hit.py, hit.pz, dir.x * .5, .6, dir.z * .5, 2, 4.0, 1.6);
+		if (part === "head") {
+			// Headshots deal critical damage, but head is NEVER severed in Deathmatch.
+			bodyDmg = dmg * 1.45;
+			isCrit = true;
+		} else if (victim.limbs && victim.limbs[part] && !victim.limbs[part].severed) {
+			const limbMult = weaponKind === "sword" ? 1.45 : weaponKind === "harpoon" ? 1.4 : 1.35;
+			victim.limbs[part].hp = Math.max(0, victim.limbs[part].hp - dmg * limbMult);
+			bodyDmg = dmg * .85;
+			if (victim.limbs[part].hp <= 0) {
+				this._severPlayerLimb(victim, part, attacker, hit, dir);
+				isCrit = true;
+				bodyDmg += 8;
+			}
+		}
+		const knock = weaponKind === "sword" ? 5.5 : weaponKind === "harpoon" ? 2.5 : .42;
+		this.hurtPlayer(bodyDmg, attacker ? attacker.x : hit.px, attacker ? attacker.z : hit.pz, knock, attacker, weaponKind, victim);
+		return isCrit;
+	}
+	_severPlayerLimb(victim, part, attacker, hit, dir) {
+		if (!PLAYER_LIMB_NAMES.includes(part)) return;
+		const limb = victim.limbs?.[part];
+		if (!limb || limb.severed) return;
+		limb.severed = true;
+		limb.hp = 0;
+		if (attacker && attacker !== victim) attacker.limbsSevered = (attacker.limbsSevered || 0) + 1;
+		// Disable weapons or flight tied to the severed limb immediately
+		if (part === "armR") {
+			this._withPlayer(victim, () => this.releaseHarpoon());
+			const wp = this.allWeapons[victim.id];
+			if (wp) {
+				wp.phase = "ready";
+				wp.t = 0;
+			}
+		} else if (part === "armL") {
+			const sw = this.allSwords[victim.id];
+			if (sw) sw.t = -1;
+		}
+		if (victim.isCrawling) victim.wingFlying = false;
+		const px = hit?.px ?? victim.x;
+		const py = hit?.py ?? (victim.y + 1);
+		const pz = hit?.pz ?? victim.z;
+		const dx = dir?.x ?? 0;
+		const dz = dir?.z ?? 0;
+		this.particles.blood(px, py, pz, -dx * .4, .8, -dz * .4, 24, 5.6, 2.3);
+		this.particles.bloodClots(px, py, pz, dx * .5, .9, dz * .5, 6, 4.8, 1.9);
+		const floorY = this.level.floorAtForY(px, pz, victim.y + .4, PLAYER_CFG.stepHeight);
+		this.bus.emit("blood:splat", { x: px, y: floorY, z: pz, size: .95 });
+		this.gibs.spawn({
+			kind: "flesh",
+			part,
+			type: "player",
+			x: px,
+			y: py,
+			z: pz,
+			vx: dx * 4.5 + (this.rng.float() - .5) * 3.4,
+			vy: 2.8 + this.rng.float() * 2.2,
+			vz: dz * 4.5 + (this.rng.float() - .5) * 3.4,
+			size: .26
+		});
+		this.bus.emit("player:sever", {
+			playerIndex: victim.id,
+			attackerIndex: attacker ? attacker.id : -1,
+			part,
+			x: px,
+			y: py,
+			z: pz
+		});
+		let victimMsg = "";
+		if (part === "armL") victimMsg = "LEFT ARM SEVERED! Sword lost!";
+		else if (part === "armR") victimMsg = "RIGHT ARM SEVERED! Shotgun lost!";
+		else if (victim.isCrawling) victimMsg = "BOTH LEGS SEVERED! Crawling!";
+		else victimMsg = "LEG SEVERED! Movement slowed!";
+		this.bus.emit("hud:message", { text: victimMsg, time: 3.2, playerIndex: victim.id });
+		if (attacker && attacker !== victim) {
+			const label = part === "armL" ? "left arm" : part === "armR" ? "right arm" : "leg";
+			this.bus.emit("hud:message", {
+				text: "Severed P" + (victim.id + 1) + "'s " + label + "!",
+				time: 2.4,
+				playerIndex: attacker.id
+			});
+		}
+	}
+	_checkDeathmatchWin() {
+		if (!this.deathmatch || this.state !== "playing" || this.dmMatchOver) return;
+		const active = this.players;
+		const living = active.filter((p) => p.alive);
+		if (active.length <= 1) {
+			if (living.length === 0) {
+				this.state = "dead";
+				this.bus.emit("player:die");
+			}
+			return;
+		}
+		if (living.length <= 1) {
+			this.dmMatchOver = true;
+			this.dmWinner = living.length === 1 ? living[0].id : -1;
+			this.dmStandings = active.slice().sort((a, b) => {
+				if (a.alive !== b.alive) return a.alive ? -1 : 1;
+				if ((b.eliminatedAt || 0) !== (a.eliminatedAt || 0)) return (b.eliminatedAt || 0) - (a.eliminatedAt || 0);
+				if ((b.kills || 0) !== (a.kills || 0)) return (b.kills || 0) - (a.kills || 0);
+				return (b.limbsSevered || 0) - (a.limbsSevered || 0);
+			}).map((p, rank) => ({
+				rank: rank + 1,
+				id: p.id,
+				alive: p.alive,
+				kills: p.kills || 0,
+				limbsSevered: p.limbsSevered || 0,
+				limbMask: p.limbMask,
+				eliminatedAt: Math.round((p.eliminatedAt || 0) * 10) / 10
+			}));
+			this.state = "won";
+			this.bus.emit("dm:gameover", {
+				winner: this.dmWinner,
+				standings: this.dmStandings,
+				duration: Math.round(this.dmTimer * 10) / 10
+			});
+			this.bus.emit("game:won");
+		}
+	}
+	handlePlayerDisconnect(slot) {
+		if (!this.deathmatch || this.state !== "playing") return;
+		if (!this.activeSlots.includes(slot)) return;
+		const pl = this.allPlayers[slot];
+		if (pl && pl.alive) {
+			pl.health = 0;
+			pl.alive = false;
+			pl.burnT = 0;
+			pl.wingFlying = false;
+			pl.eliminatedAt = this.dmTimer;
+			this.bus.emit("player:eliminated", {
+				playerIndex: slot,
+				killerIndex: -1,
+				disconnected: true,
+				aliveCount: this.players.filter((p) => p.alive).length
+			});
+			this.bus.emit("hud:message", { text: "Player " + (slot + 1) + " left the match!", time: 3 });
+			this._checkDeathmatchWin();
+		}
 	}
 	_hitWing(enemy, hit, dir, dmg) {
 		const side = hit.part === "wingL" ? "L" : "R";
@@ -2408,6 +3290,7 @@ var GameWorld = class {
 		enemy.throwArm = null;
 		this.props.dropHeld(enemy);
 		if (this.harpoon.target === enemy) this.releaseHarpoon();
+		if (this.harpoon2.target === enemy) this._withPlayer(this.player2, () => this.releaseHarpoon());
 		enemy.flinch = .3;
 		enemy.hurtFlash = .2;
 		this.bus.emit("enemy:pain", enemy);
@@ -2606,11 +3489,11 @@ var GameWorld = class {
 		const b = this.boss;
 		if (b && Math.random() < dt * 9) this.particles.sparks(b.x + (Math.random() - .5) * 5, b.y + Math.random() * 3, b.z + (Math.random() - .5) * 5, 0, 1, 0, 10);
 		this.winT -= dt;
-		if (this.winT > 0 || !this.player.alive) return;
+		if (this.winT > 0 || !this.players.some((pl) => pl.alive)) return;
 		this.winT = null;
 		this.state = "won";
 		this.bus.emit("game:won", {
-			kills: this.player.kills,
+			kills: this.player.kills + (this.coop ? this.player2.kills : 0),
 			total: this.totalEnemies,
 			time: this.time
 		});
@@ -2701,6 +3584,12 @@ var GameWorld = class {
 				p.y = this.level.floorAt(st.x, st.z) + 4;
 				p.vy = -6;
 				p.onGround = false;
+				if (this.coop) {
+					this._placeNear(this.player2, p);
+					this.player2.y = p.y;
+					this.player2.vy = -6;
+					this.player2.onGround = false;
+				}
 				s.alive = false;
 				s.removed = true;
 				c.landed = true;
@@ -2833,6 +3722,7 @@ var GameWorld = class {
 			if (e.harpooned) {
 				e.harpooned = false;
 				if (this.harpoon.target === e) this.releaseHarpoon();
+				if (this.harpoon2.target === e) this._withPlayer(this.player2, () => this.releaseHarpoon());
 			}
 			if (e.alive) this.killEnemy(e, "impaled", { x: 0, y: 0, z: 0 });
 			this.particles.blood(tip.tx, tip.ty + .3, tip.tz, 0, 3, 0, 30, 4, 2);
@@ -2858,6 +3748,7 @@ var GameWorld = class {
 				e.lavaSurf = surf;
 				e.harpooned = false;
 				if (this.harpoon.target === e) this.releaseHarpoon();
+				if (this.harpoon2.target === e) this._withPlayer(this.player2, () => this.releaseHarpoon());
 				if (e.alive) this.killEnemy(e, "burned", { x: 0, y: 0, z: 0 });
 				this.particles.sparks(e.x, surf + .3, e.z, 0, 1, 0, 30);
 				this.bus.emit("lava:burn", { x: e.x, y: surf, z: e.z });
@@ -2901,6 +3792,7 @@ var GameWorld = class {
 				e.flung = false;
 				e.harpooned = false;
 				if (this.harpoon.target === e) this.releaseHarpoon();
+				if (this.harpoon2.target === e) this._withPlayer(this.player2, () => this.releaseHarpoon());
 				if (e.alive) this.killEnemy(e, "acid", { x: 0, y: 0, z: 0 });
 				this.particles.acid(e.x, surf + .22, e.z, 0, 2.2, 0, 24, 3.2, 1.6);
 				this.particles.acidMist(e.x, surf + .3, e.z, 0, 1.4, 0, 10, 1.2, 1.1);
@@ -2979,30 +3871,34 @@ var GameWorld = class {
 	_updateStalactites(dt) {
 		const list = this.stalactites;
 		if (!list || !list.length) return;
-		const p = this.player;
+		const players = this.players;
 		this._stalHitCd = Math.max(0, this._stalHitCd - dt);
-		const head = p.y + 1.85;
 		for (const st of list) {
 			// 3 broken, 4 stuck in the floor, 5 on the harpoon, 6 left in a body
 			if (st.state >= 3) continue;
-			const d = Math.hypot(p.x - st.x, p.z - st.z);
 			if (st.state === 0) {
-				if (d > 6) continue;
 				const tipY = st.top - st.len;
-				if (p.alive && head > tipY && this._stalHitCd <= 0) {
-					const up = Math.min(1, (head - tipY) / st.len); // how far up the spike your head reaches
-					if (d < st.r * up + .4) {
-						this.hurtPlayer(10, st.x, st.z, 3, null, "stalactite");
-						p.vy = Math.min(p.vy, -4);
-						this._stalHitCd = .8;
-						this.particles.dust(p.x, head, p.z, 0, -1, 0, 8);
+				for (const p of players) {
+					if (!p.alive) continue;
+					const d = Math.hypot(p.x - st.x, p.z - st.z);
+					if (d > 6) continue;
+					const head = p.y + 1.85;
+					if (head > tipY && this._stalHitCd <= 0) {
+						const up = Math.min(1, (head - tipY) / st.len);
+						if (d < st.r * up + .4) {
+							this.hurtPlayer(10, st.x, st.z, 3, null, "stalactite", p);
+							p.vy = Math.min(p.vy, -4);
+							this._stalHitCd = .8;
+							this.particles.dust(p.x, head, p.z, 0, -1, 0, 8);
+						}
 					}
-				}
-				if (st.drops && p.alive && d < 2.4 && head < tipY) {
-					st.state = 1;
-					st.t = 0;
-					this.particles.dust(st.x, st.top - .2, st.z, 0, -1, 0, 6);
-					this.bus.emit("stalactite:crack", { x: st.x, y: st.top, z: st.z });
+					if (st.drops && d < 2.4 && head < tipY) {
+						st.state = 1;
+						st.t = 0;
+						this.particles.dust(st.x, st.top - .2, st.z, 0, -1, 0, 6);
+						this.bus.emit("stalactite:crack", { x: st.x, y: st.top, z: st.z });
+						break;
+					}
 				}
 			} else if (st.state === 1) {
 				st.t += dt;
@@ -3013,8 +3909,16 @@ var GameWorld = class {
 				const tipY = st.top + st.dy - st.len;
 				const lava = this.level.lavaAt && this.level.lavaAt(st.x, st.z);
 				const floor = lava ? -.3 : this.level.floorAtForY(st.x, st.z, tipY + .6, .6);
-				const hitPlayer = p.alive && d < st.r + .45 && tipY < head && tipY > p.y - .3;
-				if (hitPlayer) this.hurtPlayer(20, st.x, st.z, 2.5, null, "stalactite");
+				let hitPlayer = false;
+				for (const p of players) {
+					if (!p.alive) continue;
+					const d = Math.hypot(p.x - st.x, p.z - st.z);
+					const head = p.y + 1.85;
+					if (d < st.r + .45 && tipY < head && tipY > p.y - .3) {
+						hitPlayer = true;
+						this.hurtPlayer(20, st.x, st.z, 2.5, null, "stalactite", p);
+					}
+				}
 				// it runs through any enemy it lands on
 				let victim = null;
 				for (const e of this.enemies) {
@@ -3047,16 +3951,17 @@ var GameWorld = class {
 			}
 		}
 	}
-	hurtPlayer(dmg, sx, sz, knock = 0, src = null, kind = "melee") {
-		const player = this.player;
-		if (!player.alive || this.state !== "playing" || this.cutscene) return;
+	hurtPlayer(dmg, sx, sz, knock = 0, src = null, kind = "melee", targetPlayer = null) {
+		const player = targetPlayer || this.ctx.player || this.player;
+		if (!player || !player.alive || this.state !== "playing" || this.cutscene) return;
 		if (this.exec.active) return;
 		const dx = player.x - sx;
 		const dz = player.z - sz;
 		const dist = Math.hypot(dx, dz) || 1;
 		const rel = angleDiff(player.yaw, yawToward(sx - player.x, sz - player.z));
-		// god mode: hits still shove and flash, but never cost health
-		if (!this.godMode) player.health -= dmg;
+		// god mode / infinite health: hits still shove and flash, but never cost health (disabled in deathmatch)
+		if (this.deathmatch || !(this.godMode || this.infHealth)) player.health -= dmg;
+		player.hurtFlash = .24;
 		player.vx += dx / dist * knock;
 		player.vz += dz / dist * knock;
 		player.kickPitch += .04 + dmg * .002;
@@ -3065,13 +3970,47 @@ var GameWorld = class {
 			dmg,
 			rel,
 			health: Math.max(0, player.health),
-			src
+			src,
+			kind,
+			playerIndex: player.id,
+			player
 		});
 		if (player.health <= 0) {
 			player.health = 0;
 			player.alive = false;
-			this.state = "dead";
-			this.bus.emit("player:die");
+			player.burnT = 0;
+			player.wingFlying = false;
+			if (this.deathmatch) {
+				player.eliminatedAt = this.dmTimer;
+				const killerIsPlayer = src && typeof src.id === "number" && src !== player && this.allPlayers[src.id] === src;
+				if (killerIsPlayer) src.kills = (src.kills || 0) + 1;
+				const aliveCount = this.players.filter((pl) => pl.alive).length;
+				this.bus.emit("player:eliminated", {
+					playerIndex: player.id,
+					killerIndex: killerIsPlayer ? src.id : -1,
+					aliveCount
+				});
+				this.bus.emit("hud:message", {
+					text: killerIsPlayer
+						? "P" + (src.id + 1) + " eliminated P" + (player.id + 1) + "! (" + aliveCount + " left)"
+						: "P" + (player.id + 1) + " eliminated! (" + aliveCount + " left)",
+					time: 3
+				});
+				this._checkDeathmatchWin();
+				return;
+			}
+			const anyLiving = this.players.some((pl) => pl.alive);
+			if (this.coop && anyLiving) {
+				player.respawnT = 5;
+				this.bus.emit("hud:message", {
+					text: (player.id === 0 ? "Player 1" : "Player 2") + " down! Respawning in 5s...",
+					time: 3,
+					playerIndex: player.id
+				});
+			} else {
+				this.state = "dead";
+				this.bus.emit("player:die");
+			}
 		}
 	}
 	_pickups() {
@@ -3099,33 +4038,674 @@ var GameWorld = class {
 				const lv = item.level || this.levelIndex;
 				const gate = this.level.gates[lv - 1];
 				if (gate) gate.unlocked = true;
-				if (lv === this.levelIndex) player.hasKey = true;
+				if (lv === this.levelIndex) {
+					for (const pl of this.players) pl.hasKey = true;
+				}
 				took = true;
 			}
 			if (took) {
 				item.taken = true;
-				this.bus.emit("pickup:take", item);
+				this.bus.emit("pickup:take", { ...item, playerIndex: player.id });
 				if (text) this.bus.emit("hud:message", {
 					text,
-					time: 3.5
+					time: 3.5,
+					playerIndex: player.id
 				});
 			}
 		}
 	}
 	_exit(dt = 1 / 60) {
-		const player = this.player;
+		const players = this.players;
 		for (const g of this.level.gates) {
-			// an unlocked door slides open once the player comes close, and then stays open
-			if (g.unlocked && g.open < 1 && (g.open > 0 || Math.hypot(player.x - g.x, player.z - g.z) < 7 && Math.abs(player.y - g.y) < 3)) {
+			// an unlocked door slides open once either player comes close, and then stays open
+			const near = players.some((pl) => Math.hypot(pl.x - g.x, pl.z - g.z) < 7 && Math.abs(pl.y - g.y) < 3);
+			if (g.unlocked && g.open < 1 && (g.open > 0 || near)) {
 				if (g.open === 0) this.bus.emit("gate:open", g);
 				g.open = Math.min(1, g.open + dt * .55);
 			}
 		}
-		if (!player.alive || this.state !== "playing") return;
-		for (const g of this.level.gates) {
-			if (Math.hypot(player.x - g.x, player.z - g.z) >= 3.2 || Math.abs(player.y - g.y) >= 2) continue;
-			// (the game is won by defeating Satan, not by a door)
+	}
+	// ============================================================================
+	// Online Co-op & 4P Deathmatch Host Serialization & Guest Sync
+	// ============================================================================
+	serializeNetState() {
+		const r2 = (n) => Math.round((n || 0) * 100) / 100;
+		const r3 = (n) => Math.round((n || 0) * 1000) / 1000;
+		const packPlayer = (pl, wp, sw, hp) => [
+			r3(pl.x),
+			r3(pl.y),
+			r3(pl.z),
+			r2(pl.vx),
+			r2(pl.vy),
+			r2(pl.vz),
+			r3(pl.yaw),
+			r3(pl.pitch),
+			Math.round(pl.health),
+			Math.round(pl.shells),
+			pl.alive ? 1 : 0,
+			pl.hasKey ? 1 : 0,
+			r2(pl.wingEnergy),
+			pl.wingFlying ? 1 : 0,
+			r2(pl.burnT),
+			pl.kills || 0,
+			r2(pl.respawnT),
+			wp.phase || "ready",
+			r2(wp.t),
+			r2(sw.t),
+			hp.phase || "idle",
+			r2(hp.x),
+			r2(hp.y),
+			r2(hp.z),
+			hp.target?.netId || 0,
+			r2(hp.cooldown),
+			pl.bloodyBoots > .05 ? r2(pl.bloodyBoots) : 0,
+			pl.limbMask || 0,
+			r2(pl.crawlBlend || 0),
+			r2(pl.hurtFlash || 0),
+			pl.limbsSevered || 0
+		];
+		const p1 = this.player;
+		const p2 = this.player2;
+		const packedPlayers = this.activeSlots.map((slot) => [
+			slot,
+			...packPlayer(this.allPlayers[slot], this.allWeapons[slot], this.allSwords[slot], this.allHarpoons[slot])
+		]);
+		const enemies = [];
+		if (!this.deathmatch) {
+			for (let i = 0; i < this.enemies.length; i++) {
+				const e = this.enemies[i];
+				if (!e.netId) continue;
+				const d1 = Math.abs(e.x - p1.x) + Math.abs(e.z - p1.z);
+				const d2 = Math.abs(e.x - p2.x) + Math.abs(e.z - p2.z);
+				const isBoss = e.type === "satan";
+				if (!isBoss && e.alive && !e.slumped && e.state === "idle" && Math.min(d1, d2) > 95) continue;
+				let severMask = 0;
+				let armorMask = 0;
+				for (let k = 0; k < PART_NAMES.length; k++) {
+					const pt = e.parts[PART_NAMES[k]];
+					if (pt?.severed) severMask |= 1 << k;
+					if (pt?.armorBroken) armorMask |= 1 << k;
+				}
+				const wingMask = (e.wingLost?.L ? 1 : 0) | (e.wingLost?.R ? 2 : 0);
+				enemies.push([
+					e.netId,
+					r2(e.x),
+					r2(e.y),
+					r2(e.z),
+					r2(e.yaw),
+					r2(e.pitch),
+					r2(e.leapY || 0),
+					e.alive ? 1 : 0,
+					e.gibbed ? 1 : 0,
+					e.slumped ? 1 : 0,
+					e.state || "idle",
+					r2(e.walkPhase || 0),
+					r2(e.speedNow || 0),
+					r2(e.hurtFlash || 0),
+					r2(e.attackT || 0),
+					Math.round(e.parts?.torso?.hp || 0),
+					severMask,
+					armorMask,
+					wingMask,
+					r2(e.deathT || 0),
+					r2(e.flapPhase || 0)
+				]);
+			}
 		}
+		const removedIds = [];
+		if (!this.deathmatch) {
+			for (const [netId, e] of this._enemyByNetId) {
+				if (e.removed) removedIds.push(netId);
+			}
+		}
+		const projectiles = [];
+		for (let i = 0; i < this.projectiles.list.length; i++) {
+			const pr = this.projectiles.list[i];
+			projectiles.push([
+				pr.id,
+				pr.kind,
+				r2(pr.x),
+				r2(pr.y),
+				r2(pr.z),
+				r2(pr.vx),
+				r2(pr.vy),
+				r2(pr.vz),
+				r2(pr.life)
+			]);
+		}
+		const shockwaves = [];
+		for (let i = 0; i < this.projectiles.shockwaves.length; i++) {
+			const sw = this.projectiles.shockwaves[i];
+			shockwaves.push([sw.id, r2(sw.x), r2(sw.y), r2(sw.z), r2(sw.radius), r2(sw.maxRadius), sw.color || "crimson"]);
+		}
+		const takenPickups = [];
+		for (let i = 0; i < this.pickups.length; i++) {
+			if (this.pickups[i].taken) takenPickups.push(this.pickups[i].id);
+		}
+		const gates = (this.level.gates || []).map((g) => [g.unlocked ? 1 : 0, Math.round((g.open || 0) * 100)]);
+		return {
+			t: r2(this.time),
+			lv: this.levelIndex,
+			st: this.state,
+			sm: this.deathmatch ? 0 : r2(this.slowMoStrength),
+			ts: this.deathmatch ? 1 : r2(this.timeScale),
+			lk: this.levelKills,
+			p1: packPlayer(p1, this.weapon, this.sword, this.harpoon),
+			p2: packPlayer(p2, this.weapon2, this.sword2, this.harpoon2),
+			pl: packedPlayers,
+			dm: this.deathmatch ? {
+				t: r2(this.dmTimer),
+				sd: this.dmSuddenDeath ? 1 : 0,
+				w: this.dmWinner,
+				mo: this.dmMatchOver ? 1 : 0,
+				st: this.dmStandings
+			} : null,
+			e: enemies,
+			rm: removedIds,
+			pr: projectiles,
+			sw: shockwaves,
+			pk: takenPickups,
+			g: gates,
+			ch: [this.godMode ? 1 : 0, this.infAmmo ? 1 : 0, this.infHealth ? 1 : 0, this.infFly ? 1 : 0, this.infSlowMo ? 1 : 0]
+		};
+	}
+	bindNetEvents(sendEvent) {
+		const bus = this.bus;
+		const r2 = (n) => Math.round((n || 0) * 100) / 100;
+		const unsubs = [
+			bus.on("weapon:fire", (ev) => sendEvent("weapon:fire", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("weapon:pump", (ev) => sendEvent("weapon:pump", { playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("sword:swing", (ev) => sendEvent("sword:swing", { playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("sword:hit", (ev) => sendEvent("sword:hit", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("sword:block", (ev) => sendEvent("sword:block", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("harpoon:fire", (ev) => sendEvent("harpoon:fire", { playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("harpoon:hook", (ev) => sendEvent("harpoon:hook", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("harpoon:wall", (ev) => sendEvent("harpoon:wall", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("harpoon:deflect", (ev) => sendEvent("harpoon:deflect", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("harpoon:fling", (ev) => sendEvent("harpoon:fling", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("pellet:wall", (ev) => sendEvent("pellet:wall", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), nx: r2(ev?.nx), ny: r2(ev?.ny), nz: r2(ev?.nz) })),
+			bus.on("enemy:die", (ev) => sendEvent("enemy:die", { netId: ev?.enemy?.netId || 0, x: r2(ev?.enemy?.x), y: r2(ev?.enemy?.y), z: r2(ev?.enemy?.z), gibbed: !!ev?.enemy?.gibbed })),
+			bus.on("enemy:gib", (ev) => sendEvent("enemy:gib", { netId: ev?.enemy?.netId || 0, x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("enemy:splat", (ev) => sendEvent("enemy:splat", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("enemy:crash", (ev) => sendEvent("enemy:crash", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("enemy:charge", (ev) => sendEvent("enemy:charge", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("player:hurt", (ev) => sendEvent("player:hurt", { dmg: r2(ev?.dmg), rel: r2(ev?.rel), health: r2(ev?.health), kind: ev?.kind || "melee", playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("player:hitconfirm", (ev) => sendEvent("player:hitconfirm", { critical: !!ev?.critical, playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("player:sever", (ev) => sendEvent("player:sever", { playerIndex: ev?.playerIndex ?? 0, attackerIndex: ev?.attackerIndex ?? -1, part: ev?.part || "armL", x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("player:eliminated", (ev) => sendEvent("player:eliminated", { playerIndex: ev?.playerIndex ?? 0, killerIndex: ev?.killerIndex ?? -1, aliveCount: ev?.aliveCount ?? 0, disconnected: !!ev?.disconnected })),
+			bus.on("dm:gameover", (ev) => sendEvent("dm:gameover", { winner: ev?.winner ?? -1, standings: ev?.standings || [], duration: r2(ev?.duration || 0) })),
+			bus.on("player:ignite", (ev) => sendEvent("player:ignite", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("player:scream", (ev) => sendEvent("player:scream", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("player:die", () => sendEvent("player:die", {})),
+			bus.on("blood:splat", (ev) => sendEvent("blood:splat", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), size: r2(ev?.size || .7) })),
+			bus.on("blood:wallsplat", (ev) => sendEvent("blood:wallsplat", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), nx: r2(ev?.nx), nz: r2(ev?.nz), size: r2(ev?.size || .7) })),
+			bus.on("crate:smash", (ev) => sendEvent("crate:smash", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("lava:burn", (ev) => sendEvent("lava:burn", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("acid:sizzle", (ev) => sendEvent("acid:sizzle", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("projectile:impact", (ev) => sendEvent("projectile:impact", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), nx: r2(ev?.nx), ny: r2(ev?.ny), nz: r2(ev?.nz), kind: ev?.kind || "arrow" })),
+			bus.on("hud:message", (ev) => {
+				if (ev?.text && (ev.playerIndex == null || ev.playerIndex >= 1)) {
+					sendEvent("hud:message", { text: String(ev.text).slice(0, 120), time: r2(ev.time || 2.5), playerIndex: ev.playerIndex ?? null });
+				}
+			}),
+			bus.on("level:complete", (ev) => sendEvent("level:complete", { level: ev?.level || this.levelIndex })),
+			bus.on("game:won", () => sendEvent("game:won", {}))
+		];
+		return () => {
+			for (const off of unsubs) off();
+		};
+	}
+	applyNetState(snap) {
+		if (!snap || this.onlineRole !== "guest") return;
+		if (typeof snap.t === "number") this.time = snap.t;
+		if (typeof snap.lv === "number" && snap.lv !== this.levelIndex) {
+			this._enterLevel(snap.lv, false);
+		}
+		if (snap.dm && typeof snap.dm === "object") {
+			this.dmTimer = typeof snap.dm.t === "number" ? snap.dm.t : this.dmTimer;
+			this.dmSuddenDeath = !!snap.dm.sd;
+			this.dmWinner = typeof snap.dm.w === "number" ? snap.dm.w : -1;
+			this.dmMatchOver = !!snap.dm.mo;
+			if (Array.isArray(snap.dm.st)) this.dmStandings = snap.dm.st;
+		}
+		if (typeof snap.st === "string") {
+			const prevState = this.state;
+			this.state = snap.st;
+			if (prevState === "playing" && snap.st === "dead") this.bus.emit("player:die");
+			else if (prevState === "playing" && snap.st === "won") this.bus.emit("game:won");
+		}
+		if (this.deathmatch) {
+			this.slowMoStrength = 0;
+			this.timeScale = 1;
+		} else {
+			if (typeof snap.sm === "number") this.slowMoStrength = snap.sm;
+			if (typeof snap.ts === "number") this.timeScale = Math.max(.1, Math.min(1, snap.ts));
+		}
+		if (snap.lk && typeof snap.lk === "object") this.levelKills = { ...snap.lk };
+		if (Array.isArray(snap.ch) && snap.ch.length >= 5) {
+			this.godMode = !this.deathmatch && !!snap.ch[0];
+			this.infAmmo = !this.deathmatch && !!snap.ch[1];
+			this.infHealth = !this.deathmatch && !!snap.ch[2];
+			this.infFly = !this.deathmatch && !!snap.ch[3];
+			this.infSlowMo = !this.deathmatch && !!snap.ch[4];
+		}
+
+		const applyPlayerMeta = (slot, arr) => {
+			if (!Array.isArray(arr) || arr.length < 25) return null;
+			const pl = this.allPlayers[slot];
+			const wp = this.allWeapons[slot];
+			const sw = this.allSwords[slot];
+			const hp = this.allHarpoons[slot];
+			if (!pl || !wp || !sw || !hp) return null;
+			const isLocal = slot === this.localSlot;
+			const [x, y, z, vx, vy, vz, yaw, pitch, health, shells, alive, hasKey, wingEnergy, wingFlying, burnT, kills, respawnT, wpPhase, wpT, swT, hpPhase, hpX, hpY, hpZ, hpTargetId, hpCd, bloodyBoots, limbMask, crawlBlend, hurtFlash, limbsSevered] = arr;
+			const wasAlive = pl.alive;
+			pl.health = health;
+			pl.shells = shells;
+			pl.alive = !!alive;
+			pl.hasKey = !!hasKey;
+			if (typeof limbMask === "number") pl.setLimbMask(limbMask);
+			if (typeof hurtFlash === "number") pl.hurtFlash = Math.max(pl.hurtFlash || 0, hurtFlash);
+			if (typeof limbsSevered === "number") pl.limbsSevered = limbsSevered;
+			if (!isLocal) {
+				pl.wingEnergy = wingEnergy;
+				pl.wingFlying = !!wingFlying;
+				pl.vx = vx;
+				pl.vy = vy;
+				pl.vz = vz;
+				if (typeof crawlBlend === "number") pl.crawlBlend = crawlBlend;
+			} else {
+				pl.wingEnergy += (wingEnergy - pl.wingEnergy) * .35;
+				if (pl.isCrawling) pl.wingFlying = false;
+				if (!wasAlive && pl.alive) {
+					pl.x = x;
+					pl.y = y;
+					pl.z = z;
+					pl.vx = 0;
+					pl.vy = 0;
+					pl.vz = 0;
+					pl.deathT = 0;
+				}
+			}
+			pl.burnT = burnT;
+			pl.kills = kills;
+			pl.respawnT = respawnT;
+			pl.bloodyBoots = bloodyBoots || 0;
+			wp.phase = wpPhase || "ready";
+			wp.t = wpT || 0;
+			sw.t = typeof swT === "number" ? swT : -1;
+			hp.phase = hpPhase || "idle";
+			hp.x = hpX || 0;
+			hp.y = hpY || 0;
+			hp.z = hpZ || 0;
+			hp.cooldown = hpCd || 0;
+			hp.target = hpTargetId ? this._enemyByNetId.get(hpTargetId) || null : null;
+			const tgt = { x, y, z, vx, vy, vz, yaw, pitch };
+			this._netTgts[slot] = tgt;
+			if (!this._netInits[slot]) {
+				this._netInits[slot] = true;
+				pl.x = x;
+				pl.y = y;
+				pl.z = z;
+				pl.yaw = yaw;
+				pl.pitch = pitch;
+			}
+			return tgt;
+		};
+
+		if (Array.isArray(snap.pl) && snap.pl.length > 0) {
+			const slots = [];
+			for (let i = 0; i < snap.pl.length; i++) {
+				const row = snap.pl[i];
+				if (!Array.isArray(row) || row.length < 26) continue;
+				const slot = row[0];
+				if (slot >= 0 && slot < 4) {
+					slots.push(slot);
+					applyPlayerMeta(slot, row.slice(1));
+				}
+			}
+			if (slots.length > 0) {
+				this.activeSlots = slots;
+				this.playerCount = slots.length;
+			}
+		} else {
+			applyPlayerMeta(0, snap.p1);
+			applyPlayerMeta(1, snap.p2);
+		}
+		this._netP1Tgt = this._netTgts[0];
+		this._netP2Tgt = this._netTgts[1];
+
+		// Sync gates
+		if (Array.isArray(snap.g) && this.level.gates) {
+			for (let i = 0; i < Math.min(snap.g.length, this.level.gates.length); i++) {
+				const g = this.level.gates[i];
+				const sg = snap.g[i];
+				if (!Array.isArray(sg)) continue;
+				g.unlocked = !!sg[0];
+				g.open = Math.max(0, Math.min(1, (sg[1] || 0) / 100));
+			}
+		}
+
+		// Sync pickups
+		if (Array.isArray(snap.pk)) {
+			const takenSet = new Set(snap.pk);
+			for (let i = 0; i < this.pickups.length; i++) {
+				const it = this.pickups[i];
+				if (!it.taken && takenSet.has(it.id)) {
+					it.taken = true;
+					this.bus.emit("pickup:take", { ...it, playerIndex: this.localSlot });
+				}
+			}
+		}
+
+		// Sync removed enemies
+		if (Array.isArray(snap.rm)) {
+			for (let i = 0; i < snap.rm.length; i++) {
+				const e = this._enemyByNetId.get(snap.rm[i]);
+				if (e && !e.removed) {
+					e.removed = true;
+					e.alive = false;
+				}
+			}
+		}
+
+		// Sync active enemies
+		if (Array.isArray(snap.e)) {
+			for (let i = 0; i < snap.e.length; i++) {
+				const row = snap.e[i];
+				if (!Array.isArray(row) || row.length < 20) continue;
+				const [netId, x, y, z, yaw, pitch, leapY, alive, gibbed, slumped, state, walkPhase, speedNow, hurtFlash, attackT, torsoHp, severMask, armorMask, wingMask, deathT, flapPhase] = row;
+				const e = this._enemyByNetId.get(netId);
+				if (!e) continue;
+				const wasAlive = e.alive;
+				if (!e._netInit) {
+					e._netInit = true;
+					e.x = x;
+					e.y = y;
+					e.z = z;
+					e.yaw = yaw;
+					e.pitch = pitch;
+					e.leapY = leapY;
+				}
+				e._netTgt = { x, y, z, yaw, pitch, leapY };
+				e.alive = !!alive;
+				e.gibbed = !!gibbed;
+				e.slumped = !!slumped;
+				if (e.slumped && !e.slumpDrop) e.slumpDrop = .42;
+				e.state = state;
+				e.walkPhase = walkPhase;
+				e.speedNow = speedNow;
+				e.hurtFlash = Math.max(e.hurtFlash || 0, hurtFlash);
+				e.attackT = attackT;
+				e.deathT = deathT;
+				if (typeof flapPhase === "number") e.flapPhase = flapPhase;
+				if (e.parts?.torso) e.parts.torso.hp = torsoHp;
+				for (let k = 0; k < PART_NAMES.length; k++) {
+					const name = PART_NAMES[k];
+					const pt = e.parts[name];
+					if (!pt) continue;
+					const wantSev = !!(severMask & (1 << k));
+					if (wantSev && !pt.severed) {
+						pt.severed = true;
+						pt.hp = 0;
+						this.bus.emit("enemy:sever", { enemy: e, part: name });
+					}
+					const wantArm = !!(armorMask & (1 << k));
+					if (wantArm && !pt.armorBroken) {
+						pt.armorBroken = true;
+						pt.armor = 0;
+						this.bus.emit("enemy:armorBreak", { enemy: e, part: name, x: e.x, z: e.z });
+					}
+				}
+				if (e.wingLost) {
+					const wantL = !!(wingMask & 1);
+					const wantR = !!(wingMask & 2);
+					if (wantL && !e.wingLost.L) {
+						e.wingLost.L = true;
+						this.bus.emit("enemy:wingLost", { enemy: e, side: "L" });
+					}
+					if (wantR && !e.wingLost.R) {
+						e.wingLost.R = true;
+						this.bus.emit("enemy:wingLost", { enemy: e, side: "R" });
+					}
+				}
+				if (wasAlive && !e.alive && !e._netDeathEmitted) {
+					e._netDeathEmitted = true;
+					this.bus.emit("enemy:die", { enemy: e });
+				}
+			}
+		}
+
+		// Sync projectiles by id
+		if (Array.isArray(snap.pr)) {
+			const seenIds = new Set();
+			for (let i = 0; i < snap.pr.length; i++) {
+				const row = snap.pr[i];
+				if (!Array.isArray(row) || row.length < 9) continue;
+				const [id, kind, x, y, z, vx, vy, vz, life] = row;
+				seenIds.add(id);
+				let pr = this.projectiles.list.find((p) => p.id === id);
+				if (!pr) {
+					pr = { id, kind, shape: kind, x, y, z, vx, vy, vz, life, dmg: 0, owner: null, gravity: 0 };
+					this.projectiles.list.push(pr);
+					this.bus.emit("projectile:spawn", pr);
+				} else {
+					pr.x = x;
+					pr.y = y;
+					pr.z = z;
+					pr.vx = vx;
+					pr.vy = vy;
+					pr.vz = vz;
+					pr.life = life;
+				}
+			}
+			for (let i = this.projectiles.list.length - 1; i >= 0; i--) {
+				const pr = this.projectiles.list[i];
+				if (!seenIds.has(pr.id)) {
+					this.bus.emit("projectile:remove", pr.id);
+					this.projectiles.list.splice(i, 1);
+				}
+			}
+		}
+
+		// Sync shockwaves by id
+		if (Array.isArray(snap.sw)) {
+			const seenSw = new Set();
+			for (let i = 0; i < snap.sw.length; i++) {
+				const row = snap.sw[i];
+				if (!Array.isArray(row) || row.length < 7) continue;
+				const [id, x, y, z, radius, maxRadius, color] = row;
+				seenSw.add(id);
+				let sw = this.projectiles.shockwaves.find((s) => s.id === id);
+				if (!sw) {
+					sw = { id, x, y, z, radius, maxRadius, speed: 12, dmg: 0, color, hitPlayer: false, hitPlayers: new Set(), owner: null };
+					this.projectiles.shockwaves.push(sw);
+					this.bus.emit("shockwave:spawn", sw);
+				} else {
+					sw.radius = radius;
+				}
+			}
+			for (let i = this.projectiles.shockwaves.length - 1; i >= 0; i--) {
+				const sw = this.projectiles.shockwaves[i];
+				if (!seenSw.has(sw.id)) {
+					this.bus.emit("shockwave:remove", sw.id);
+					this.projectiles.shockwaves.splice(i, 1);
+				}
+			}
+		}
+	}
+	applyNetEvent(kind, data) {
+		if (this.onlineRole !== "guest" || !kind) return;
+		const d = data || {};
+		if (kind === "enemy:die") {
+			const e = d.netId ? this._enemyByNetId.get(d.netId) : null;
+			if (e && !e._netDeathEmitted) {
+				e._netDeathEmitted = true;
+				e.alive = false;
+				e.gibbed = !!d.gibbed;
+				this.bus.emit("enemy:die", { enemy: e });
+			}
+			if (typeof d.x === "number") this.particles.blood(d.x, (d.y || 0) + 1, d.z, 0, 2.4, 0, 18, 3.2, 1.3);
+			return;
+		}
+		if (kind === "enemy:gib") {
+			const e = d.netId ? this._enemyByNetId.get(d.netId) : null;
+			this.bus.emit("enemy:gib", { x: d.x || 0, y: d.y || 0, z: d.z || 0, enemy: e });
+			this.particles.blood(d.x || 0, (d.y || 0) + 1, d.z || 0, 0, 3.6, 0, 30, 4.2, 1.6);
+			return;
+		}
+		if (kind === "pellet:wall") {
+			this.particles.sparks(d.x || 0, d.y || 0, d.z || 0, (d.nx || 0) * .8, (d.ny || 0) * .8 + .3, (d.nz || 0) * .8, 5);
+			this.bus.emit("pellet:wall", d);
+			return;
+		}
+		if (kind === "player:sever") {
+			const pl = this.allPlayers[d.playerIndex ?? 0];
+			if (pl && pl.limbs?.[d.part]) {
+				pl.limbs[d.part].severed = true;
+				pl.limbs[d.part].hp = 0;
+			}
+			if (typeof d.x === "number") {
+				this.particles.blood(d.x, d.y || 1, d.z || 0, 0, 1.2, 0, 22, 5.2, 2.1);
+				this.particles.bloodClots(d.x, d.y || 1, d.z || 0, 0, 1.4, 0, 5, 4.4, 1.8);
+				this.gibs.spawn({
+					kind: "flesh",
+					part: d.part || "armL",
+					type: "player",
+					x: d.x,
+					y: d.y || 1,
+					z: d.z || 0,
+					vx: (Math.random() - .5) * 4,
+					vy: 3 + Math.random() * 2,
+					vz: (Math.random() - .5) * 4,
+					size: .26
+				});
+			}
+			this.bus.emit("player:sever", d);
+			return;
+		}
+		if (kind === "dm:gameover") {
+			this.dmWinner = d.winner ?? -1;
+			this.dmStandings = Array.isArray(d.standings) ? d.standings : [];
+			this.dmMatchOver = true;
+			this.state = "won";
+			this.bus.emit("dm:gameover", d);
+			return;
+		}
+		if (kind === "player:hurt") {
+			const idx = d.playerIndex ?? 0;
+			const target = this.allPlayers[idx] || this.player;
+			target.hurtFlash = .24;
+			if (idx === this.localSlot) {
+				target.kickPitch += .04 + (d.dmg || 0) * .002;
+				target.kickRoll += (Math.random() - .5) * .12;
+			}
+			this.bus.emit("player:hurt", {
+				dmg: d.dmg || 0,
+				rel: d.rel || 0,
+				health: d.health ?? target.health,
+				src: null,
+				kind: d.kind || "melee",
+				playerIndex: idx,
+				player: target
+			});
+			return;
+		}
+		this.bus.emit(kind, d);
+	}
+	stepGuest(dt, localInput) {
+		const simDt = dt * (this.deathmatch ? 1 : this.timeScale);
+		this.time += simDt;
+		const hasInfFly = !this.deathmatch && (this.godMode || this.infFly);
+		const localSlot = this.localSlot;
+		const me = this.allPlayers[localSlot] || this.player2;
+		const effective = this.state === "playing" && me.alive ? localInput : EMPTY_INPUT;
+		// Instant local look + movement prediction for the local guest slot
+		me.update(simDt, effective, hasInfFly);
+		const myTgt = this._netTgts[localSlot];
+		if (myTgt) {
+			const dx = myTgt.x - me.x;
+			const dy = myTgt.y - me.y;
+			const dz = myTgt.z - me.z;
+			const err = Math.hypot(dx, dy, dz);
+			if (err > 2.8) {
+				me.x = myTgt.x;
+				me.y = myTgt.y;
+				me.z = myTgt.z;
+			} else if (err > .06) {
+				const k = Math.min(1, dt * 11);
+				me.x += dx * k;
+				me.y += dy * k;
+				me.z += dz * k;
+			}
+		}
+		// Smoothly interpolate all remote players (Host + any other guests)
+		const k = Math.min(1, dt * 16);
+		for (let i = 0; i < this.activeSlots.length; i++) {
+			const slot = this.activeSlots[i];
+			if (slot === localSlot) continue;
+			const pl = this.allPlayers[slot];
+			const tgt = this._netTgts[slot];
+			if (!pl || !tgt) continue;
+			const dPos = Math.hypot(tgt.x - pl.x, tgt.y - pl.y, tgt.z - pl.z);
+			if (dPos > 6) {
+				pl.x = tgt.x;
+				pl.y = tgt.y;
+				pl.z = tgt.z;
+			} else {
+				pl.x += (tgt.x - pl.x) * k;
+				pl.y += (tgt.y - pl.y) * k;
+				pl.z += (tgt.z - pl.z) * k;
+			}
+			pl.yaw += angleDiff(pl.yaw, tgt.yaw) * k;
+			pl.pitch += (tgt.pitch - pl.pitch) * k;
+			const spd = Math.hypot(pl.vx, pl.vz);
+			pl.bobAmp = Math.min(1, spd / 5);
+			pl.bobPhase += simDt * (2 + spd * 1.4);
+			pl.wingUnfurl += ((pl.wingFlying ? 1 : 0) - pl.wingUnfurl) * Math.min(1, simDt * 8);
+			if (pl.wingFlying) pl.wingFlapPhase += simDt * 12;
+			pl.hurtFlash = Math.max(0, (pl.hurtFlash || 0) - simDt);
+			const targetCrawl = pl.isCrawling ? 1 : 0;
+			pl.crawlBlend += (targetCrawl - (pl.crawlBlend || 0)) * Math.min(1, simDt * 8);
+			if (!pl.alive) pl.deathT = Math.min(2, (pl.deathT || 0) + simDt);
+			else pl.deathT = 0;
+		}
+		// Smoothly interpolate enemies
+		const ek = Math.min(1, dt * 14);
+		for (let i = 0; i < this.enemies.length; i++) {
+			const e = this.enemies[i];
+			if (e.removed) continue;
+			if (e._netTgt) {
+				const t = e._netTgt;
+				const jump = Math.hypot(t.x - e.x, t.z - e.z);
+				if (jump > 6) {
+					e.x = t.x;
+					e.y = t.y;
+					e.z = t.z;
+				} else {
+					e.x += (t.x - e.x) * ek;
+					e.y += (t.y - e.y) * ek;
+					e.z += (t.z - e.z) * ek;
+				}
+				e.yaw += angleDiff(e.yaw, t.yaw) * ek;
+				e.pitch += (t.pitch - e.pitch) * ek;
+				e.leapY = (e.leapY || 0) + (t.leapY - (e.leapY || 0)) * ek;
+			}
+			e.hurtFlash = Math.max(0, (e.hurtFlash || 0) - simDt);
+		}
+		// Extrapolate projectiles between snapshots
+		for (let i = 0; i < this.projectiles.list.length; i++) {
+			const pr = this.projectiles.list[i];
+			pr.x += pr.vx * simDt;
+			pr.y += pr.vy * simDt;
+			pr.z += pr.vz * simDt;
+		}
+		this.particles.update(simDt);
+		this.gibs.update(simDt);
+		this.props.update(simDt);
+		this._withPlayer(me, () => this._markExplored());
+		this._markSeen(dt);
+		me.aimFriction = this._withPlayer(me, () => this._calcAimFriction());
 	}
 };
 

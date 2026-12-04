@@ -5,22 +5,113 @@ import { SFX_URLS, decodeSfxAsset } from "./sfxAssets.js";
 import { VOICE_URLS } from "./voiceAssets.js";
 // src/audio/SoundEngine.ts
 var MAX_ACTIVE_VOICES = 28;
-// player footsteps per surface (Level.footSurface): the step sample's pitch/brightness plus extra noise layers
+// player footsteps per surface (Level.footSurface): deep heavy Doc Martens boot thud + distinct surface textures
 var FOOTSTEP_SURFACES = {
-	// castle / tower stone blocks: deep thud + a short gritty scuff
-	stone: { rate: .72, vol: .5, lowpass: 2000, wet: .12, layers: [{ dur: .05, ftype: "bandpass", f0: 1700, q: 1.4, vol: .05 }] },
-	// wooden walkways, ramps, the drawbridge, logs: hollow boomy knock
-	wood: { rate: .66, vol: .5, lowpass: 1500, wet: .1, knock: 125, layers: [{ dur: .07, ftype: "bandpass", f0: 480, q: 2.2, vol: .13 }] },
-	// forest floor: soft muffled step + dry leaf crunch and a twig tick
-	forest: { rate: .78, vol: .36, lowpass: 1100, wet: .04, layers: [{ dur: .13, ftype: "highpass", f0: 2600, q: .7, vol: .1, attack: .01 }, { dur: .025, ftype: "bandpass", f0: 3400, q: 3, vol: .06, delay: .05 }] },
-	// clouds: a very soft, airy puff
-	cloud: { rate: .6, vol: .2, lowpass: 450, wet: .2, layers: [{ dur: .22, ftype: "lowpass", f0: 700, q: .5, vol: .09, attack: .04 }] },
-	// hell: crunching ash and loose volcanic rock
-	hell: { rate: .64, vol: .48, lowpass: 1700, wet: .14, layers: [{ dur: .11, ftype: "bandpass", f0: 1300, q: .9, vol: .13 }, { dur: .04, ftype: "bandpass", f0: 2600, q: 2, vol: .06, delay: .04 }] }
+	// castle / tower stone flagstones: heavy deep heel thud + dry gritty sole scuff
+	stone: {
+		rate: .52, vol: .54, lowpass: 1350, wet: .16, thump: 58, thumpVol: .19, heavyMix: .14,
+		layers: [
+			{ dur: .055, ftype: "bandpass", f0: 1150, f1: 720, q: 1.5, vol: .06, delay: .022 },
+			{ dur: .03, ftype: "bandpass", f0: 2100, q: 2.2, vol: .04, delay: .038, chance: .55 }
+		]
+	},
+	// outdoor courtyard cobbles & loose gravel: deep stomp + crunchy stone grit scatter
+	gravel: {
+		rate: .5, vol: .5, lowpass: 1550, wet: .08, thump: 54, thumpVol: .16, heavyMix: .12,
+		layers: [
+			{ dur: .095, ftype: "bandpass", f0: 1650, f1: 950, q: 1.1, vol: .14, attack: .006 },
+			{ dur: .048, ftype: "bandpass", f0: 2750, f1: 1850, q: 2.1, vol: .09, delay: .03 },
+			{ dur: .032, ftype: "highpass", f0: 3200, q: 1.2, vol: .055, delay: .062, chance: .6 }
+		]
+	},
+	// bone crypt & catacombs: low cavernous hollow stone thud + dark reverb + occasional dry pebble/bone rattle
+	crypt: {
+		rate: .47, vol: .52, lowpass: 1200, wet: .32, thump: 50, thumpVol: .22, knock: 94, knockVol: .11, heavyMix: .16,
+		layers: [
+			{ dur: .065, ftype: "bandpass", f0: 980, f1: 540, q: 1.8, vol: .075, delay: .018 },
+			{ dur: .026, ftype: "bandpass", f0: 2400, f1: 1700, q: 3.4, vol: .05, delay: .046, chance: .45 }
+		]
+	},
+	// blood-slicked chapel / slaughter stone: heavy damp thump + subtle sticky wet sole peel
+	bloodStone: {
+		rate: .5, vol: .5, lowpass: 1250, wet: .2, thump: 55, thumpVol: .18,
+		layers: [
+			{ dur: .075, ftype: "bandpass", f0: 880, f1: 420, q: 2.4, vol: .11, attack: .008, delay: .014 },
+			{ dur: .048, ftype: "bandpass", f0: 1850, f1: 2600, q: 3.0, vol: .06, delay: .044, chance: .65 }
+		]
+	},
+	// wading through deep blood pools: muffled submerged stomp + wet squelch & splash
+	blood: {
+		rate: .45, vol: .42, lowpass: 860, wet: .24, thump: 48, thumpVol: .16,
+		layers: [
+			{ dur: .14, ftype: "bandpass", f0: 760, f1: 310, q: 1.5, vol: .22, attack: .01 },
+			{ dur: .11, ftype: "bandpass", f0: 1650, f1: 920, q: 2.4, vol: .13, delay: .028 },
+			{ dur: .055, ftype: "bandpass", f0: 2500, f1: 3400, q: 3.5, vol: .07, delay: .065, chance: .7 }
+		]
+	},
+	// thick velvet castle carpets: deep soft muffled thud + gentle fabric brush
+	carpet: {
+		rate: .46, vol: .34, lowpass: 620, wet: .08, thump: 48, thumpVol: .15,
+		layers: [
+			{ dur: .085, ftype: "lowpass", f0: 540, q: .7, vol: .09, attack: .014 },
+			{ dur: .06, ftype: "bandpass", f0: 1100, f1: 720, q: 1.0, vol: .035, delay: .022, chance: .6 }
+		]
+	},
+	// wooden walkways, ramps, drawbridge, crates: deep hollow timber boom + plank knock & occasional creak
+	wood: {
+		rate: .49, vol: .52, lowpass: 1120, wet: .12, thump: 62, thumpVol: .18, knock: 98, knockVol: .16, heavyMix: .1,
+		layers: [
+			{ dur: .085, ftype: "bandpass", f0: 360, f1: 210, q: 2.4, vol: .17 },
+			{ dur: .045, ftype: "bandpass", f0: 840, f1: 520, q: 1.8, vol: .07, delay: .026 },
+			{ dur: .09, ftype: "bandpass", f0: 620, f1: 440, q: 5.2, vol: .055, attack: .018, delay: .045, chance: .35 }
+		]
+	},
+	// forest dirt, pine needles & fallen leaves: soft earthy thump + crisp leaf rustle & occasional twig snap
+	forest: {
+		rate: .55, vol: .38, lowpass: 920, wet: .05, thump: 52, thumpVol: .13,
+		layers: [
+			{ dur: .14, ftype: "bandpass", f0: 2100, f1: 1200, q: .85, vol: .13, attack: .012 },
+			{ dur: .09, ftype: "highpass", f0: 2600, q: .7, vol: .08, delay: .028 },
+			{ dur: .022, ftype: "bandpass", f0: 3100, f1: 1900, q: 3.4, vol: .085, delay: .048, chance: .42 }
+		]
+	},
+	// heaven clouds: ultra-deep pillowy air puff + warm airy sweep
+	cloud: {
+		rate: .44, vol: .2, lowpass: 380, wet: .28, thump: 42, thumpVol: .09,
+		layers: [
+			{ dur: .24, ftype: "lowpass", f0: 560, f1: 280, q: .55, vol: .11, attack: .045 },
+			{ dur: .16, ftype: "bandpass", f0: 880, f1: 460, q: .9, vol: .045, attack: .03, delay: .035, chance: .6 }
+		]
+	},
+	// heaven golden marble & throne floor: deep solid heel strike + crisp shimmering marble/gold resonance
+	gold: {
+		rate: .53, vol: .5, lowpass: 1950, wet: .34, thump: 60, thumpVol: .18, ring: 520, ringVol: .055, heavyMix: .1,
+		layers: [
+			{ dur: .045, ftype: "bandpass", f0: 1900, f1: 1350, q: 2.2, vol: .085, delay: .012 },
+			{ dur: .075, ftype: "bandpass", f0: 3200, f1: 2400, q: 3.8, vol: .04, delay: .026, chance: .6 }
+		]
+	},
+	// metal grates / iron props: heavy clunk + low resonant iron ring
+	metal: {
+		rate: .51, vol: .5, lowpass: 1800, wet: .18, thump: 64, thumpVol: .18, knock: 165, knockVol: .12, ring: 420, ringVol: .085,
+		layers: [
+			{ dur: .065, ftype: "bandpass", f0: 1550, f1: 980, q: 3.2, vol: .11, delay: .01 },
+			{ dur: .08, ftype: "bandpass", f0: 2700, f1: 1900, q: 4.5, vol: .065, delay: .024 }
+		]
+	},
+	// hell volcanic rock & charred ash: deep crunchy basalt stomp + brittle cinder crackle
+	hell: {
+		rate: .47, vol: .52, lowpass: 1350, wet: .18, thump: 50, thumpVol: .21, heavyMix: .15,
+		layers: [
+			{ dur: .12, ftype: "bandpass", f0: 1180, f1: 640, q: 1.0, vol: .16, attack: .006 },
+			{ dur: .05, ftype: "bandpass", f0: 2350, f1: 1450, q: 2.2, vol: .085, delay: .034 },
+			{ dur: .03, ftype: "highpass", f0: 3400, q: 1.5, vol: .06, delay: .058, chance: .55 }
+		]
+	}
 };
 // injury and attack sounds (player and enemies): heard over the fight music
 var COMBAT_SFX_EVENTS = new Set([
-	"player:hurt", "player:die", "weapon:fire", "sword:swing", "sword:hit", "sword:block", "harpoon:fire", "harpoon:hook", "harpoon:fling",
+	"player:hurt", "player:die", "player:ignite", "player:scream", "weapon:fire", "sword:swing", "sword:hit", "sword:block", "harpoon:fire", "harpoon:hook", "harpoon:fling",
 	"enemy:pain", "enemy:attack", "enemy:lunge", "enemy:roar", "enemy:charge", "enemy:crash", "enemy:whiff", "enemy:die", "enemy:sever",
 	"enemy:cast", "enemy:howl", "enemy:spit", "enemy:pound", "enemy:screech", "enemy:splat", "enemy:gib", "enemy:armorBreak",
 	"exec:start", "exec:hit", "pellet:flesh", "projectile:spawn", "projectile:impact", "shockwave:spawn"
@@ -129,7 +220,7 @@ var SoundEngine = class {
 		return clamped;
 	}
 	setMusicVolume(vol, persist = true) {
-		const clamped = Math.max(0, Math.min(1, Math.round(vol * 20) / 20));
+		const clamped = Math.max(0, Math.min(1, Math.round(vol * 100) / 100));
 		this.musicVolume = clamped;
 		this.music.setVolume(clamped);
 		if (persist) saveSettings({ musicVolume: clamped });
@@ -538,7 +629,7 @@ var SoundEngine = class {
 	}
 	/** Each frame: the 3 nearest fireballs each carry a looping crackle, placed in 3D, pitched by how fast it closes in. */
 	_fireLoops() {
-		const ctx = this.ctx, pl = this.world.player;
+		const ctx = this.ctx, pl = this.world.onlineRole === "guest" ? this.world.player2 : this.world.player;
 		if (!this.fireVoices) this.fireVoices = new Map();
 		const near = [];
 		for (const p of this.world.projectiles.list) {
@@ -622,10 +713,58 @@ var SoundEngine = class {
 	_stopFireLoops() {
 		if (this.fireVoices) for (const [id, v] of this.fireVoices) this._endFireLoop(id, v);
 		if (this.torchVoices) for (const [t, v] of this.torchVoices) this._endTorchLoop(t, v);
+		this._endPlayerBurnLoop();
+	}
+	/** Continuous crackling fire sound around the player while burning from lava. */
+	_playerBurnLoop() {
+		const ctx = this.ctx;
+		if (!ctx || !this.dry) return;
+		const players = this.world.players || [this.world.player];
+		let maxBurn = 0;
+		for (const pl of players) if (pl && pl.alive && pl.burnT > maxBurn) maxBurn = pl.burnT;
+		if (maxBurn > .05) {
+			if (!this.playerBurnVoice) {
+				const src = ctx.createBufferSource();
+				src.buffer = this._crackleBuffer();
+				src.loop = true;
+				src.playbackRate.value = 1.12;
+				const bp = ctx.createBiquadFilter();
+				bp.type = "bandpass";
+				bp.frequency.value = 1150;
+				bp.Q.value = .65;
+				const gain = ctx.createGain();
+				gain.gain.value = 0;
+				src.connect(bp);
+				bp.connect(gain);
+				gain.connect(this.dry);
+				src.start(ctx.currentTime, Math.random() * 1.8);
+				this.playerBurnVoice = { src, bp, gain };
+			}
+			const intensity = Math.min(1, maxBurn / 1.3);
+			this.playerBurnVoice.gain.gain.setTargetAtTime(.46 * intensity, ctx.currentTime, .08);
+		} else if (this.playerBurnVoice) {
+			this._endPlayerBurnLoop();
+		}
+	}
+	_endPlayerBurnLoop() {
+		const v = this.playerBurnVoice;
+		if (!v) return;
+		this.playerBurnVoice = null;
+		const t = this.ctx ? this.ctx.currentTime : 0;
+		try {
+			v.gain.gain.cancelScheduledValues(t);
+			v.gain.gain.setTargetAtTime(0, t, .06);
+			v.src.stop(t + .32);
+		} catch {}
+		v.src.onended = () => {
+			for (const n of [v.src, v.bp, v.gain]) try {
+				n.disconnect();
+			} catch {}
+		};
 	}
 	/** Faint crackle from the two nearest torches / braziers within a few metres. */
 	_torchLoops(dt) {
-		const ctx = this.ctx, pl = this.world.player, now = ctx.currentTime;
+		const ctx = this.ctx, pl = this.world.onlineRole === "guest" ? this.world.player2 : this.world.player, now = ctx.currentTime;
 		if (!this.torchVoices) this.torchVoices = new Map();
 		this.torchPick = (this.torchPick || 0) - dt;
 		if (this.torchPick <= 0 || this.torchLevel !== this.world.level) {
@@ -716,7 +855,8 @@ var SoundEngine = class {
 		}
 		this._fireLoops();
 		this._torchLoops(dt);
-		const p = this.world.player;
+		this._playerBurnLoop();
+		const p = this.world.onlineRole === "guest" ? this.world.player2 : this.world.player;
 		const ctx = this.ctx;
 		const listener = ctx.listener;
 		if (this.slowMoFilter) {
@@ -1097,46 +1237,98 @@ var SoundEngine = class {
 				vol: .4
 			});
 		});
-		on("player:step", () => {
-			if (!this._ok("step", .16)) return;
-			const pl = this.world.player, lvl = this.world.level;
+		on("player:step", (ev) => {
+			const pid = ev?.playerIndex || 0;
+			if (!this._ok(pid ? "step2" : "step", .15)) return;
+			const pl = ev?.player || this.world.player, lvl = this.world.level;
 			const surface = lvl && lvl.footSurface ? lvl.footSurface(pl.x, pl.z, pl.y) : "stone";
 			const S = FOOTSTEP_SURFACES[surface] || FOOTSTEP_SURFACES.stone;
-			const o = this._out(null, S.wet, .16);
-			const stepKeys = [
-				"step1",
-				"step2",
-				"step3"
-			];
-			const key = stepKeys[this.stepIdx++ % stepKeys.length];
-			// the boot itself: a deep thud (lower pitch than before), coloured by the surface
+			const o = this._out(pid ? { x: pl.x, y: pl.y, z: pl.z } : null, S.wet, .18);
+			// Left/right foot gait alternation + non-repeating sample choice + organic per-step variation
+			this.stepFoot = (this.stepFoot || 0) ^ 1;
+			const footPitch = this.stepFoot ? 1.045 : .955;
+			const footBright = this.stepFoot ? 1.08 : .92;
+			const stepKeys = ["step1", "step2", "step3"];
+			const prevIdx = this.lastStepSample ?? -1;
+			let pick = Math.floor(Math.random() * stepKeys.length);
+			if (pick === prevIdx) pick = (pick + 1 + Math.floor(Math.random() * (stepKeys.length - 1))) % stepKeys.length;
+			this.lastStepSample = pick;
+			const key = stepKeys[pick];
+			const rateVar = S.rate * footPitch * (.88 + Math.random() * .24);
+			const volVar = S.vol * (.86 + Math.random() * .28);
+			const lpVar = S.lowpass * footBright * (.8 + Math.random() * .4);
+			// Heavy lower-pitched Doc Martens boot strike colored by the surface
 			if (!this._play(o, key, {
-				vol: S.vol,
-				rate: S.rate,
-				jitter: .08,
-				lowpass: S.lowpass
+				vol: volVar,
+				rate: rateVar,
+				jitter: .04,
+				lowpass: lpVar
 			})) this._noise(o, {
-				dur: .08,
-				f0: 260 + Math.random() * 100,
-				vol: .14
-			});
-			// what the surface adds: hollow knock, leaf crunch, soft puff, gravel crunch, stone scuff
-			for (const n of S.layers) this._noise(o, {
-				dur: n.dur * (.85 + Math.random() * .3),
-				ftype: n.ftype,
-				f0: n.f0 * (.9 + Math.random() * .2),
-				q: n.q,
-				vol: n.vol,
-				attack: n.attack,
-				delay: n.delay || 0
-			});
-			if (S.knock) this._tone(o, {
-				type: "sine",
-				f0: S.knock * (.92 + Math.random() * .16),
-				f1: S.knock * .6,
 				dur: .09,
-				vol: .1
+				ftype: "lowpass",
+				f0: 210 + Math.random() * 90,
+				vol: .16
 			});
+			// Occasional subtle low-end stomp transient on hard surfaces for richer step-to-step variety
+			if (S.heavyMix && Math.random() < .42) {
+				this._play(o, "heavy_stomp", {
+					vol: S.heavyMix * (.75 + Math.random() * .5),
+					rate: .52 + Math.random() * .16,
+					dur: .16,
+					lowpass: Math.min(680, lpVar)
+				});
+			}
+			// Weighty low-frequency boot heel thump
+			if (S.thump) {
+				const f0 = S.thump * footPitch * (.88 + Math.random() * .24);
+				this._tone(o, {
+					type: "sine",
+					f0,
+					f1: f0 * .52,
+					dur: .075 + Math.random() * .035,
+					vol: (S.thumpVol || .15) * (.85 + Math.random() * .3)
+				});
+			}
+			// Distinct per-surface texture layers (scuff, gravel grit, leaf crunch, twig snap, blood squelch, carpet brush, wood creak, cinder crackle)
+			for (const n of S.layers) {
+				if (n.chance !== undefined && Math.random() > n.chance) continue;
+				const f0 = n.f0 * footBright * (.82 + Math.random() * .36);
+				const f1 = n.f1 ? n.f1 * (.82 + Math.random() * .36) : undefined;
+				const delay = (n.delay || 0) * (.75 + Math.random() * .55) + (this.stepFoot ? .005 : 0);
+				this._noise(o, {
+					dur: n.dur * (.8 + Math.random() * .42),
+					ftype: n.ftype,
+					f0,
+					f1,
+					q: (n.q || 1) * (.85 + Math.random() * .3),
+					vol: n.vol * (.8 + Math.random() * .4),
+					attack: n.attack,
+					delay
+				});
+			}
+			// Hollow wood/crypt/metal knock resonance
+			if (S.knock) {
+				const k0 = S.knock * footPitch * (.88 + Math.random() * .24);
+				this._tone(o, {
+					type: "triangle",
+					f0: k0,
+					f1: k0 * .58,
+					dur: .085 + Math.random() * .03,
+					vol: (S.knockVol || .11) * (.85 + Math.random() * .3)
+				});
+			}
+			// Metallic / golden marble subtle harmonic ring
+			if (S.ring) {
+				const r0 = S.ring * (.9 + Math.random() * .2);
+				this._tone(o, {
+					type: "sine",
+					f0: r0,
+					f1: r0 * .94,
+					dur: .11 + Math.random() * .04,
+					vol: (S.ringVol || .06) * (.8 + Math.random() * .4),
+					delay: .006
+				});
+			}
 		});
 		on("player:pitfall", () => {
 			const o = this._out(null, .45, .85);
@@ -1163,19 +1355,44 @@ var SoundEngine = class {
 			this._noise(o, { dur: .32, ftype: "bandpass", f0: 3400, f1: 1450, q: 2.1, vol: .32, attack: .01 });
 			this._noise(o, { dur: .2, ftype: "bandpass", f0: 1200, f1: 580, q: 3.2, vol: .16, attack: .015, delay: .04 });
 		});
-		on("player:land", ({ speed }) => {
+		on("player:land", (ev) => {
 			if (!this._ok("land", .09)) return;
-			const o = this._out(null, .14, .42);
-			const v = Math.max(.2, Math.min(.62, speed * .055));
+			const speed = ev?.speed || 6;
+			const pl = ev?.player || this.world.player, lvl = this.world.level;
+			const surface = lvl && lvl.footSurface ? lvl.footSurface(pl.x, pl.z, pl.y) : "stone";
+			const S = FOOTSTEP_SURFACES[surface] || FOOTSTEP_SURFACES.stone;
+			const o = this._out(null, Math.max(.14, S.wet), .42);
+			const v = Math.max(.22, Math.min(.68, speed * .058));
 			if (!this._play(o, "heavy_stomp", {
-				vol: v * .72,
-				rate: 1.18,
-				dur: .3
+				vol: v * .74 * (surface === "cloud" ? .45 : surface === "carpet" ? .68 : 1),
+				rate: S.rate * (1.35 + Math.random() * .2),
+				lowpass: S.lowpass * 1.15,
+				dur: .32
 			})) this._tone(o, {
-				f0: 90,
-				f1: 45,
-				dur: .14,
-				vol: v * .42
+				f0: (S.thump || 56) * 1.25,
+				f1: (S.thump || 56) * .55,
+				dur: .16,
+				vol: v * .45
+			});
+			// Surface scatter burst on landing
+			for (const n of S.layers.slice(0, 2)) {
+				this._noise(o, {
+					dur: n.dur * 1.35,
+					ftype: n.ftype,
+					f0: n.f0 * (.9 + Math.random() * .2),
+					f1: n.f1,
+					q: n.q,
+					vol: n.vol * (1.1 + v * .8),
+					attack: n.attack,
+					delay: (n.delay || 0) * .7
+				});
+			}
+			if (S.knock) this._tone(o, {
+				type: "triangle",
+				f0: S.knock * (.9 + Math.random() * .16),
+				f1: S.knock * .52,
+				dur: .13,
+				vol: (S.knockVol || .12) * 1.4
 			});
 		});
 		on("player:wingStart", () => {
@@ -1251,8 +1468,25 @@ var SoundEngine = class {
 				attack: .02
 			});
 		});
-		on("player:hurt", ({ dmg }) => {
+		on("player:ignite", ({ x, y, z, fresh }) => {
+			if (!this._ok("playerIgnite", .25)) return;
+			const o = this._out(null, .26, .96);
+			this._play(o, "fire_cast", { vol: .95, rate: .82 });
+			this._crackleBurst(o, .95, 1.15);
+			this._noise(o, { dur: .65, ftype: "bandpass", f0: 2600, f1: 700, q: 1.4, vol: .44, attack: .01 });
+			this._tone(o, { type: "sawtooth", f0: 135, f1: 48, dur: .35, vol: .2, attack: .01, shape: true });
+		});
+		on("player:scream", ({ playerIndex }) => {
+			this.playerScream(playerIndex);
+		});
+		on("player:hurt", ({ dmg, kind }) => {
 			if (!this._ok("hurt", .08)) return;
+			if (kind === "fire") {
+				const o = this._out(null, .16, .74);
+				this._crackleBurst(o, .55, .32);
+				this._noise(o, { dur: .24, ftype: "bandpass", f0: 2200, f1: 950, q: 1.8, vol: .24, attack: .01 });
+				return;
+			}
 			const o = this._out(null, .18, .86);
 			const intensity = Math.min(1, .55 + dmg * .02);
 			this._play(o, "flesh_hit1", {
@@ -1938,6 +2172,85 @@ var SoundEngine = class {
 			vol: dmg >= 15 ? .95 : .85,
 			jitter: .04
 		});
+	}
+	/** Agonized burning scream when falling into lava: layers real male yell recordings with a strained formant-filtered vocal cry. */
+	playerScream(playerIndex = 0) {
+		if (!this._ok("pscream_" + (playerIndex || 0), 1.4)) return;
+		const ctx = this.ctx;
+		if (!ctx) return;
+		const o = this._out(null, .32, 1.0);
+		if (!o) return;
+		const hardPool = ["pgrunt_hard1", "pgrunt_hard2", "pgrunt_hard3", "pgrunt_hard4"].filter((k) => this.samples.has(k));
+		const pitchShift = playerIndex === 1 ? 1.07 : 1;
+		if (hardPool.length) {
+			const k1 = hardPool[Math.floor(Math.random() * hardPool.length)];
+			const rest = hardPool.filter((k) => k !== k1);
+			const k2 = rest.length ? rest[Math.floor(Math.random() * rest.length)] : k1;
+			this._play(o, k1, { vol: 1.0, rate: (1.16 + Math.random() * .08) * pitchShift });
+			this._play(o, k2, { vol: .82, rate: (1.02 + Math.random() * .08) * pitchShift, delay: .26 });
+		}
+		// Formant-filtered strained vocal scream (glottal sawtooth + throat rasp through "AH" vowel formants)
+		const t0 = ctx.currentTime + SCHEDULE_LOOKAHEAD;
+		const dur = 1.25;
+		const osc = ctx.createOscillator();
+		osc.type = "sawtooth";
+		const fBase = (340 + Math.random() * 45) * pitchShift;
+		osc.frequency.setValueAtTime(fBase * .88, t0);
+		osc.frequency.exponentialRampToValueAtTime(fBase * 1.38, t0 + .14);
+		osc.frequency.exponentialRampToValueAtTime(fBase * 1.18, t0 + .68);
+		osc.frequency.exponentialRampToValueAtTime(fBase * .68, t0 + dur);
+		const vib = ctx.createOscillator();
+		vib.frequency.value = 15 + Math.random() * 4;
+		const vibG = ctx.createGain();
+		vibG.gain.value = 18;
+		vib.connect(vibG);
+		vibG.connect(osc.frequency);
+		const env = ctx.createGain();
+		env.gain.setValueAtTime(.0001, t0);
+		env.gain.linearRampToValueAtTime(.34, t0 + .055);
+		env.gain.setValueAtTime(.3, t0 + .45);
+		env.gain.exponentialRampToValueAtTime(.0008, t0 + dur);
+		const formants = [
+			{ f: 780 * pitchShift, q: 4.5, g: 1.0 },
+			{ f: 1380 * pitchShift, q: 5.5, g: .72 },
+			{ f: 2650 * pitchShift, q: 6.5, g: .42 }
+		];
+		const nodes = [osc, vib, vibG, env];
+		for (const fm of formants) {
+			const bp = ctx.createBiquadFilter();
+			bp.type = "bandpass";
+			bp.frequency.setValueAtTime(fm.f * 1.08, t0);
+			bp.frequency.exponentialRampToValueAtTime(fm.f * .9, t0 + dur);
+			bp.Q.value = fm.q;
+			const fg = ctx.createGain();
+			fg.gain.value = fm.g;
+			osc.connect(bp);
+			bp.connect(fg);
+			fg.connect(env);
+			nodes.push(bp, fg);
+		}
+		if (this.shaper) {
+			env.connect(this.shaper);
+			const sg = ctx.createGain();
+			sg.gain.value = .62;
+			this.shaper.connect(sg);
+			sg.connect(o.input);
+			nodes.push(sg);
+		} else {
+			env.connect(o.input);
+		}
+		// Breathy vocal scream rasp
+		this._noise(o, { dur: .95, ftype: "bandpass", f0: 2100 * pitchShift, f1: 1200 * pitchShift, q: 2.2, vol: .16, attack: .04 });
+		osc.start(t0);
+		vib.start(t0);
+		osc.stop(t0 + dur + .04);
+		vib.stop(t0 + dur + .04);
+		osc.onended = () => {
+			for (const n of nodes) try {
+				n.disconnect();
+			} catch {}
+		};
+		this._extendBus(o, t0 + dur + .08);
 	}
 	/** An enemy's own growl/grunt as it attacks (mood "attack") or its cry when hurt (mood "pain"): a random real recording. */
 	vocal(enemy, mood, kind = "") {

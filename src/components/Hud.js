@@ -1,9 +1,76 @@
 import * as import_react from "react";
 import * as import_jsx_runtime from "react/jsx-runtime";
-import { Audio } from "three";
 // src/components/Hud.tsx
-var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onTogglePause }, ref) => {
+
+var drawFireOverlay = (cv, intensity, time) => {
+	if (!cv) return;
+	if (intensity <= 0.01) {
+		if (cv.style.opacity !== "0") {
+			cv.style.opacity = "0";
+			const ctx = cv.getContext("2d");
+			if (ctx) ctx.clearRect(0, 0, cv.width, cv.height);
+		}
+		return;
+	}
+	const W = 256;
+	const H = 144;
+	if (cv.width !== W || cv.height !== H) {
+		cv.width = W;
+		cv.height = H;
+	}
+	cv.style.opacity = Math.min(1, 0.45 + intensity * 0.55).toFixed(3);
+	const ctx = cv.getContext("2d");
+	if (!ctx) return;
+	ctx.clearRect(0, 0, W, H);
+
+	// Glowing fiery edge vignette
+	const vig = ctx.createRadialGradient(W * 0.5, H * 0.48, H * 0.24, W * 0.5, H * 0.52, W * 0.65);
+	vig.addColorStop(0, "rgba(255, 110, 15, 0)");
+	vig.addColorStop(0.58, `rgba(255, 82, 12, ${(0.18 * intensity).toFixed(3)})`);
+	vig.addColorStop(1, `rgba(185, 22, 4, ${(0.62 * intensity).toFixed(3)})`);
+	ctx.fillStyle = vig;
+	ctx.fillRect(0, 0, W, H);
+
+	// Flickering tongues of flame rising from the bottom & lower side edges
+	ctx.save();
+	ctx.globalCompositeOperation = "lighter";
+	const tongues = 18;
+	for (let i = 0; i < tongues; i++) {
+		const u = (i + 0.5) / tongues;
+		const edgeBoost = 1 + 0.85 * Math.pow(Math.abs(u * 2 - 1), 1.8);
+		const phase = time * (9.5 + (i % 5) * 1.7) + i * 2.13;
+		const sway = Math.sin(phase * 0.85) * 8;
+		const h = (26 + 24 * (0.5 + 0.5 * Math.sin(phase))) * intensity * edgeBoost;
+		const baseX = u * W;
+		const w = (W / tongues) * (1.55 + 0.3 * Math.cos(phase * 1.2));
+		const g = ctx.createLinearGradient(baseX, H, baseX + sway, H - h);
+		g.addColorStop(0, `rgba(255, 225, 110, ${(0.72 * intensity).toFixed(3)})`);
+		g.addColorStop(0.35, `rgba(255, 115, 18, ${(0.55 * intensity).toFixed(3)})`);
+		g.addColorStop(0.75, `rgba(215, 32, 6, ${(0.28 * intensity).toFixed(3)})`);
+		g.addColorStop(1, "rgba(180, 12, 0, 0)");
+		ctx.fillStyle = g;
+		ctx.beginPath();
+		ctx.moveTo(baseX - w * 0.55, H + 4);
+		ctx.quadraticCurveTo(baseX - w * 0.25 + sway * 0.5, H - h * 0.55, baseX + sway, H - h);
+		ctx.quadraticCurveTo(baseX + w * 0.25 + sway * 0.5, H - h * 0.55, baseX + w * 0.55, H + 4);
+		ctx.closePath();
+		ctx.fill();
+	}
+	// Rising bright embers
+	for (let i = 0; i < 14; i++) {
+		const t = (time * (0.7 + (i % 4) * 0.22) + i * 0.37) % 1;
+		const ex = ((i * 53.7 + Math.sin(time * 5 + i) * 14) % W + W) % W;
+		const ey = H - t * H * 0.85;
+		const alpha = Math.sin(t * Math.PI) * intensity * 0.85;
+		ctx.fillStyle = `rgba(255, 215, 110, ${alpha.toFixed(3)})`;
+		ctx.fillRect(ex, ey, 2.2, 2.2);
+	}
+	ctx.restore();
+};
+
+var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, containerStyle, isOnline = false, onlineInfo = null }, ref) => {
 	const damageRef = (0, import_react.useRef)(null);
+	const fireRef = (0, import_react.useRef)(null);
 	const lowHpRef = (0, import_react.useRef)(null);
 	const hurtDirRef = (0, import_react.useRef)(null);
 	const pickupRef = (0, import_react.useRef)(null);
@@ -31,6 +98,12 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 	const wingLabelRef = (0, import_react.useRef)(null);
 	const wingIconRef = (0, import_react.useRef)(null);
 	const keyIconRef = (0, import_react.useRef)(null);
+	const respawnRef = (0, import_react.useRef)(null);
+	const respawnTextRef = (0, import_react.useRef)(null);
+	const padHintRef = (0, import_react.useRef)(null);
+	const partnerHpRef = (0, import_react.useRef)(null);
+	const paneRef = (0, import_react.useRef)(null);
+
 	const stateRef = (0, import_react.useRef)({
 		hurtT: 0,
 		hurtRel: 0,
@@ -38,16 +111,23 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 		msgT: 0,
 		hitT: 0,
 		hitCrit: false,
+		bigMap: false,
 		lastHp: -1,
 		lastShells: -1,
 		lastHarpoonKey: "",
 		lastKills: -1,
 		lastTotal: -1,
+		lastLevelKills: "",
 		lastChamber: "",
 		lastHarpoonLock: false,
 		lastWingPct: -1,
-		lastWingState: ""
+		lastWingState: "",
+		keyShown: null
 	});
+
+	const getPlayer = (world) => playerIndex === 1 ? world.player2 : world.player;
+	const getHarpoon = (world) => playerIndex === 1 ? world.harpoon2 : world.harpoon;
+
 	const flashMessage = (text, duration = 3.5) => {
 		const st = stateRef.current;
 		st.msgT = duration;
@@ -56,22 +136,23 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			msgRef.current.style.opacity = "1";
 		}
 	};
-	// Line-drawn minimap: only shows places the player has already been (north up is rotated so "up" is where you look).
+
 	const drawMinimap = (world) => {
 		const cv = mapRef.current;
 		if (!cv) return;
 		const ctx = cv.getContext("2d");
-		// fullscreen map (Back button): the canvas fills the window, no background, shows a wider area
 		const big = stateRef.current.bigMap;
+		const miniSize = compact ? 128 : 176;
 		if (big) {
-			const bw = Math.round(window.innerWidth), bh = Math.round(window.innerHeight);
+			const rect = paneRef.current ? paneRef.current.getBoundingClientRect() : { width: window.innerWidth, height: window.innerHeight };
+			const bw = Math.max(120, Math.round(rect.width)), bh = Math.max(120, Math.round(rect.height));
 			if (cv.width !== bw || cv.height !== bh) {
 				cv.width = bw;
 				cv.height = bh;
 			}
-		} else if (cv.width !== 176 || cv.height !== 176) {
-			cv.width = 176;
-			cv.height = 176;
+		} else if (cv.width !== miniSize || cv.height !== miniSize) {
+			cv.width = miniSize;
+			cv.height = miniSize;
 		}
 		const W = cv.width, H = cv.height;
 		const lvl = world.level;
@@ -79,7 +160,8 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 		const cell = lvl.cell;
 		const span = big ? 60 : 34;
 		const px = Math.min(W, H) / span;
-		const p = world.player;
+		const p = getPlayer(world);
+		if (!p) return;
 		const pcx = p.x / cell;
 		const pcz = p.z / cell;
 		ctx.clearRect(0, 0, W, H);
@@ -109,7 +191,6 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			if (solid(x + 1, z)) seg(x + 1, z, x + 1, z + 1);
 		}
 		ctx.stroke();
-		// faint outline of the explored area in open spaces
 		ctx.strokeStyle = "rgba(217,188,140,0.28)";
 		ctx.beginPath();
 		const seen = (x, z) => lvl.inBounds(x, z) && ex[lvl.idx(x, z)] === 1;
@@ -121,7 +202,6 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			if (!seen(x + 1, z) && !solid(x + 1, z)) seg(x + 1, z, x + 1, z + 1);
 		}
 		ctx.stroke();
-		// pits / chasm edges
 		ctx.strokeStyle = "#9e3a2c";
 		ctx.beginPath();
 		for (let z = cz0 - r0; z <= cz0 + r0; z++) for (let x = cx0 - r0; x <= cx0 + r0; x++) {
@@ -132,7 +212,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			if (!lvl.isPit(x + 1, z) && !solid(x + 1, z)) seg(x + 1, z, x + 1, z + 1);
 		}
 		ctx.stroke();
-		// level exit doors, once seen: red while locked, green once the key is collected (or unlocked)
+		// exit doors: red while locked, green when key is held or unlocked
 		ctx.lineWidth = Math.max(4, px * .6);
 		for (const g of lvl.gates || []) {
 			if (!g.seen) continue;
@@ -146,7 +226,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			ctx.lineTo(gx + tx * half, gz + tz * half);
 			ctx.stroke();
 		}
-		// keys, once seen (until picked up): a small gold key
+		// keys
 		ctx.strokeStyle = "#ffd23a";
 		ctx.fillStyle = "#ffd23a";
 		ctx.lineWidth = 2;
@@ -169,9 +249,20 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			ctx.stroke();
 			ctx.restore();
 		}
+		// co-op partner dot on minimap
+		if (coop && world.coop) {
+			const other = playerIndex === 0 ? world.player2 : world.player;
+			if (other && other.alive) {
+				const ox = (other.x / cell - pcx) * px;
+				const oz = (other.z / cell - pcz) * px;
+				ctx.fillStyle = playerIndex === 0 ? "#5ad4ff" : "#ff6a4a";
+				ctx.beginPath();
+				ctx.arc(ox, oz, big ? 5.5 : 3.6, 0, Math.PI * 2);
+				ctx.fill();
+			}
+		}
 		ctx.restore();
-		// you: always in the middle, pointing up
-		ctx.fillStyle = "#ff6a4a";
+		ctx.fillStyle = playerIndex === 1 ? "#5ad4ff" : "#ff6a4a";
 		const ms = big ? 1.8 : 1;
 		ctx.beginPath();
 		ctx.moveTo(W / 2, H / 2 - 7 * ms);
@@ -181,10 +272,13 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 		ctx.closePath();
 		ctx.fill();
 	};
+
 	const syncStaticStats = (world) => {
 		drawMinimap(world);
 		const st = stateRef.current;
-		const p = world.player;
+		const p = getPlayer(world);
+		const h = getHarpoon(world);
+		if (!p || !h) return;
 		const hp = Math.max(0, Math.ceil(p.health));
 		if (hp !== st.lastHp) {
 			st.lastHp = hp;
@@ -202,7 +296,6 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 				ammoValRef.current.style.color = p.shells <= 3 ? "#e3483b" : "#f1d4a4";
 			}
 		}
-		const h = world.harpoon;
 		const cdMax = Math.max(.01, h.cooldownMax);
 		const cdRatio = h.cooldown > 0 ? Math.max(0, Math.min(1, 1 - h.cooldown / cdMax)) : 1;
 		const harpoonStatus = h.phase === "aiming" ? "AIMING" : h.phase !== "idle" ? "ACTIVE" : h.carry ? "LIMB LOADED" : h.cooldown > 0 ? `${h.cooldown.toFixed(1)}s` : "READY";
@@ -220,12 +313,12 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 				harpoonFillRef.current.style.boxShadow = h.phase === "aiming" ? "0 0 8px rgba(246, 195, 67, 0.7)" : "none";
 			}
 		}
-		if (p.kills !== st.lastKills || world.totalEnemies !== st.lastTotal) {
-			st.lastKills = p.kills;
+		const totalKills = world.coop ? world.player.kills + world.player2.kills : world.player.kills;
+		if (totalKills !== st.lastKills || world.totalEnemies !== st.lastTotal) {
+			st.lastKills = totalKills;
 			st.lastTotal = world.totalEnemies;
-			if (killsRef.current) killsRef.current.textContent = `${p.kills} / ${world.totalEnemies}`;
+			if (killsRef.current) killsRef.current.textContent = `${totalKills} / ${world.totalEnemies}`;
 		}
-		// this level's running tab: slain and still left
 		const lvl = world.levelIndex;
 		const lvlTotal = world.levelTotals?.[lvl] || 0;
 		const lvlKills = Math.min(lvlTotal, world.levelKills?.[lvl] || 0);
@@ -234,7 +327,6 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			st.lastLevelKills = lvlKey;
 			if (levelKillsRef.current) levelKillsRef.current.textContent = `${lvlKills} / ${lvlTotal}`;
 		}
-		// Satan's health bar, shown only while the boss fight is on
 		const boss = world.boss;
 		const bossOn = !!(boss && boss.alive && boss.state !== "dormant");
 		if (bossRef.current) bossRef.current.style.opacity = bossOn ? "1" : "0";
@@ -246,68 +338,66 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			if (chamberRef.current) chamberRef.current.textContent = chamberName;
 		}
 	};
+
+	const toggleBigMap = (force) => {
+		const st = stateRef.current;
+		st.bigMap = typeof force === "boolean" ? force : !st.bigMap;
+		const cv = mapRef.current;
+		if (!cv) return;
+		if (st.bigMap) Object.assign(cv.style, { top: "0", left: "0", right: "auto", width: "100%", height: "100%", background: "transparent", border: "none", filter: "drop-shadow(0 0 2px #000) drop-shadow(0 0 1px #000)", zIndex: "30" });
+		else Object.assign(cv.style, { top: "", left: "", right: "", width: "", height: "", background: "rgba(10,8,6,0.5)", border: "1px solid #49372a", filter: "", zIndex: "" });
+	};
+
 	(0, import_react.useImperativeHandle)(ref, () => ({
-		bindWorld(world) {
-			const bus = world.bus;
+		onWorldReset() {
 			const st = stateRef.current;
-			const unsubs = [
-				bus.on("world:reset", () => {
-					st.hurtT = 0;
-					st.pickT = 0;
-					st.msgT = 0;
-					st.hitT = 0;
-					st.lastHp = -1;
-					st.lastShells = -1;
-					st.lastHarpoonKey = "";
-					st.lastKills = -1;
-					st.lastLevelKills = "";
-					st.lastChamber = "";
-					st.lastHarpoonLock = false;
-					st.lastWingPct = -1;
-					st.lastWingState = "";
-					if (damageRef.current) damageRef.current.style.opacity = "0";
-					if (hurtDirRef.current) hurtDirRef.current.style.opacity = "0";
-					if (pickupRef.current) pickupRef.current.style.opacity = "0";
-					if (slowMoRef.current) slowMoRef.current.style.opacity = "0";
-					if (hitmarkerRef.current) hitmarkerRef.current.style.opacity = "0";
-				}),
-				bus.on("hud:message", ({ text, time }) => {
-					flashMessage(text, time);
-				}),
-				bus.on("player:hurt", ({ dmg, rel }) => {
-					st.hurtT = Math.min(1, st.hurtT + .35 + dmg * .025);
-					st.hurtRel = rel;
-				}),
-				bus.on("player:hitconfirm", ({ critical }) => {
-					st.hitT = critical ? .22 : .14;
-					st.hitCrit = !!critical;
-					if (hitmarkerRef.current) {
-						hitmarkerRef.current.style.color = critical ? "#ff3c28" : "#f2d6a6";
-						hitmarkerRef.current.style.opacity = "1";
-						hitmarkerRef.current.style.transform = critical ? "translate(-50%, -50%) scale(1.18)" : "translate(-50%, -50%) scale(1)";
-					}
-				}),
-				bus.on("pickup:take", (item) => {
-					st.pickT = .45;
-					if (pickupRef.current) {
-						const color = item.kind === "key" ? "rgba(244, 200, 85, 0.34)" : item.kind === "health" ? "rgba(185, 42, 34, 0.28)" : "rgba(218, 152, 72, 0.24)";
-						pickupRef.current.style.background = `radial-gradient(ellipse at center, transparent 52%, ${color} 100%)`;
-					}
-				})
-			];
-			return () => {
-				for (const off of unsubs) off();
-			};
+			st.hurtT = 0;
+			st.pickT = 0;
+			st.msgT = 0;
+			st.hitT = 0;
+			st.lastHp = -1;
+			st.lastShells = -1;
+			st.lastHarpoonKey = "";
+			st.lastKills = -1;
+			st.lastLevelKills = "";
+			st.lastChamber = "";
+			st.lastHarpoonLock = false;
+			st.lastWingPct = -1;
+			st.lastWingState = "";
+			if (damageRef.current) damageRef.current.style.opacity = "0";
+			if (fireRef.current) fireRef.current.style.opacity = "0";
+			if (hurtDirRef.current) hurtDirRef.current.style.opacity = "0";
+			if (pickupRef.current) pickupRef.current.style.opacity = "0";
+			if (slowMoRef.current) slowMoRef.current.style.opacity = "0";
+			if (hitmarkerRef.current) hitmarkerRef.current.style.opacity = "0";
 		},
-		/** Back button: switch the minimap between the small corner map and a see-through fullscreen map. */
-		toggleBigMap(force) {
+		onMessage(text, time) {
+			flashMessage(text, time);
+		},
+		onHurt(dmg, rel) {
 			const st = stateRef.current;
-			st.bigMap = typeof force === "boolean" ? force : !st.bigMap;
-			const cv = mapRef.current;
-			if (!cv) return;
-			if (st.bigMap) Object.assign(cv.style, { top: "0", left: "0", right: "auto", width: "100vw", height: "100vh", background: "transparent", border: "none", filter: "drop-shadow(0 0 2px #000) drop-shadow(0 0 1px #000)", zIndex: "30" });
-			else Object.assign(cv.style, { top: "", left: "", right: "", width: "", height: "", background: "rgba(10,8,6,0.5)", border: "1px solid #49372a", filter: "", zIndex: "" });
+			st.hurtT = Math.min(1, st.hurtT + .35 + dmg * .025);
+			st.hurtRel = rel;
 		},
+		onHitConfirm(critical) {
+			const st = stateRef.current;
+			st.hitT = critical ? .22 : .14;
+			st.hitCrit = !!critical;
+			if (hitmarkerRef.current) {
+				hitmarkerRef.current.style.color = critical ? "#ff3c28" : "#f2d6a6";
+				hitmarkerRef.current.style.opacity = "1";
+				hitmarkerRef.current.style.transform = critical ? "translate(-50%, -50%) scale(1.18)" : "translate(-50%, -50%) scale(1)";
+			}
+		},
+		onPickup(item) {
+			const st = stateRef.current;
+			st.pickT = .45;
+			if (pickupRef.current) {
+				const color = item.kind === "key" ? "rgba(244, 200, 85, 0.34)" : item.kind === "health" ? "rgba(185, 42, 34, 0.28)" : "rgba(218, 152, 72, 0.24)";
+				pickupRef.current.style.background = `radial-gradient(ellipse at center, transparent 52%, ${color} 100%)`;
+			}
+		},
+		toggleBigMap,
 		reset(world) {
 			const st = stateRef.current;
 			st.lastHp = -1;
@@ -316,26 +406,29 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			st.lastKills = -1;
 			st.lastLevelKills = "";
 			st.keyShown = null;
-			this.toggleBigMap(false);
+			toggleBigMap(false);
 			syncStaticStats(world);
 		},
-		flashMessage,
-		updateFrame(world, dt, _lastDevice, padConnected = false) {
+		updateFrame(world, dt, hasPad2 = false) {
 			const st = stateRef.current;
-			const p = world.player;
+			const p = getPlayer(world);
+			const h = getHarpoon(world);
+			if (!p || !h) return;
 			syncStaticStats(world);
-			// KEY ICON: shows at the bottom of the screen once this level's key is picked up (gone again in the next level)
 			if (keyIconRef.current) {
 				const has = !!p.hasKey && world.levelIndex !== 3;
 				if (has !== st.keyShown) {
 					st.keyShown = has;
 					const k = keyIconRef.current;
-					// Heaven's key is bright gold, hell's skull key is bone, the rest old gold
 					k.style.color = world.levelIndex === 5 ? "#e6dcc4" : world.levelIndex === 4 ? "#ffe38a" : "#e8b84e";
 					k.style.opacity = has ? "1" : "0";
 					k.style.transform = has ? "scale(1)" : "scale(.4)";
 				}
 			}
+			// Procedural burning fire HUD overlay when caught on fire from lava
+			const burnNorm = p.alive && p.burnT > 0 ? Math.min(1, p.burnT / 1.4) : 0;
+			drawFireOverlay(fireRef.current, burnNorm, world.time);
+
 			st.hurtT = Math.max(0, st.hurtT - dt * 1.45);
 			if (damageRef.current) damageRef.current.style.opacity = (st.hurtT * .72).toFixed(3);
 			if (hurtDirRef.current) {
@@ -363,11 +456,11 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 				}
 			}
 			if (crosshairRef.current) {
-				// the aiming cross always shows while playing (also with a controller connected)
-				const op = p.alive && !world.exec.active ? 1 : 0;
+				const execBlock = playerIndex === 0 && world.exec.active;
+				const op = p.alive && !execBlock ? 1 : 0;
 				crosshairRef.current.style.opacity = op.toFixed(3);
-				const harpoonLock = (world.harpoon.phase === "aiming" || world.harpoon.phase === "idle" && world.harpoon.cooldown <= 0) && world.harpoon.aimedUnaware;
-				const aimTighten = world.harpoon.phase === "aiming" ? 3 : harpoonLock ? 3 : 5;
+				const harpoonLock = (h.phase === "aiming" || h.phase === "idle" && h.cooldown <= 0) && h.aimedUnaware;
+				const aimTighten = h.phase === "aiming" ? 3 : harpoonLock ? 3 : 5;
 				const gap = Math.round(aimTighten + Math.min(14, p.kickPitch * 70));
 				if (crossTopRef.current) crossTopRef.current.style.transform = `translate(-50%, ${-gap - 7}px)`;
 				if (crossBotRef.current) crossBotRef.current.style.transform = `translate(-50%, ${gap}px)`;
@@ -402,26 +495,61 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 				if (wingLabelRef.current) wingLabelRef.current.textContent = wingState === "flying" ? "FLYING" : wingState === "exhausted" ? "RECHARGING" : "WINGS";
 				if (wingIconRef.current) wingIconRef.current.style.color = color;
 			}
+			if (respawnRef.current) {
+				const showRespawn = coop && !p.alive && world.state === "playing";
+				respawnRef.current.style.opacity = showRespawn ? "1" : "0";
+				if (showRespawn && respawnTextRef.current) {
+					respawnTextRef.current.textContent = `FALLEN · RESPAWNING IN ${Math.max(1, Math.ceil(p.respawnT || 0))}S`;
+				}
+			}
+			if (padHintRef.current) {
+				padHintRef.current.style.opacity = coop && !isOnline && playerIndex === 1 && !hasPad2 ? "1" : "0";
+			}
+			if (isOnline && partnerHpRef.current) {
+				const other = playerIndex === 0 ? world.player2 : world.player;
+				if (other) {
+					const oHp = Math.max(0, Math.ceil(other.health));
+					partnerHpRef.current.textContent = other.alive ? `${oHp} HP` : `DOWN (${Math.max(1, Math.ceil(other.respawnT || 0))}s)`;
+					partnerHpRef.current.style.color = !other.alive || oHp <= 30 ? "#e3483b" : "#9fe6a0";
+				}
+			}
 		}
 	}));
+
+	const numSizeClass = compact ? "text-2xl sm:text-3xl" : "text-4xl sm:text-5xl";
+	const padCorner = compact ? "bottom-3 left-4" : "bottom-5 left-6 sm:bottom-6 sm:left-8";
+	const padRightCorner = compact ? "bottom-3 right-4" : "bottom-5 right-6 sm:bottom-6 sm:right-8";
+	const topLeftCorner = compact ? "top-2.5 left-3" : "top-4 left-4 sm:top-5 sm:left-6";
+	const topRightCorner = compact ? "top-2.5 right-3" : "top-4 right-4 sm:top-5 sm:right-6";
+
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		className: `fixed inset-0 pointer-events-none select-none z-10 transition-opacity duration-200 ${visible ? "opacity-100" : "opacity-0"}`,
-		"aria-hidden": !visible,
+		ref: paneRef,
+		className: "absolute overflow-hidden pointer-events-none select-none",
+		style: containerStyle,
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				ref: damageRef,
-				className: "fixed inset-0 opacity-0",
+				className: "absolute inset-0 opacity-0",
 				style: { background: "radial-gradient(ellipse at center, transparent 42%, rgba(165, 16, 12, 0.85) 100%)" }
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("canvas", {
+				ref: fireRef,
+				width: 256,
+				height: 144,
+				className: "absolute inset-0 w-full h-full opacity-0",
+				style: { imageRendering: "auto" }
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				ref: lowHpRef,
-				className: "fixed inset-0 opacity-0",
+				className: "absolute inset-0 opacity-0",
 				style: { background: "radial-gradient(ellipse at center, transparent 58%, rgba(128, 10, 8, 0.72) 100%)" }
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				ref: hurtDirRef,
-				className: "fixed left-1/2 top-1/2 w-[56vmin] h-[56vmin] opacity-0",
+				className: "absolute left-1/2 top-1/2 opacity-0",
 				style: {
+					width: compact ? "38vmin" : "56vmin",
+					height: compact ? "38vmin" : "56vmin",
 					transform: "translate(-50%, -50%)",
 					background: "conic-gradient(from -26deg, rgba(215, 32, 22, 0.78) 0deg, rgba(215, 32, 22, 0.78) 52deg, transparent 74deg, transparent 360deg)",
 					WebkitMaskImage: "radial-gradient(circle, transparent 62%, #000 72%, transparent 82%)",
@@ -430,16 +558,16 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				ref: pickupRef,
-				className: "fixed inset-0 opacity-0"
+				className: "absolute inset-0 opacity-0"
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				ref: slowMoRef,
-				className: "fixed inset-0 opacity-0",
+				className: "absolute inset-0 opacity-0",
 				style: { background: "radial-gradient(ellipse at center, transparent 44%, rgba(12, 16, 28, 0.56) 76%, rgba(88, 16, 20, 0.72) 100%)" }
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				ref: crosshairRef,
-				className: "fixed left-1/2 top-1/2 w-0 h-0",
+				className: "absolute left-1/2 top-1/2 w-0 h-0",
 				style: { transform: "translate(-50%, -50%)" },
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
@@ -474,7 +602,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 				height: "30",
 				viewBox: "0 0 30 30",
 				fill: "none",
-				className: "fixed left-1/2 top-1/2 opacity-0 transition-transform duration-75",
+				className: "absolute left-1/2 top-1/2 opacity-0 transition-transform duration-75",
 				style: {
 					transform: "translate(-50%, -50%)",
 					color: "#f2d6a6"
@@ -487,10 +615,10 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 					strokeLinecap: "square"
 				})
 			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			(playerIndex === 0 || isOnline) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				ref: bossRef,
-				className: "fixed pointer-events-none",
-				style: { top: "44px", left: "50%", transform: "translateX(-50%)", width: "min(520px, 70vw)", opacity: 0, transition: "opacity .8s ease", textAlign: "center" },
+				className: "absolute pointer-events-none",
+				style: { top: compact ? "26px" : "44px", left: "50%", transform: "translateX(-50%)", width: compact ? "min(360px, 60%)" : "min(520px, 70vw)", opacity: 0, transition: "opacity .8s ease", textAlign: "center" },
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 					className: "font-display font-bold",
 					style: { color: "#e0482e", letterSpacing: ".4em", fontSize: "13px", textShadow: "0 2px 4px #000", marginBottom: "4px" },
@@ -504,22 +632,58 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 				})]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "fixed top-4 left-4 sm:top-5 sm:left-6 flex items-center gap-2",
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-1.5 h-4 bg-[#9e1e18]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-					ref: chamberRef,
-					className: "font-display text-xs sm:text-sm font-bold tracking-[0.2em] text-[#d9bc8c]",
-					style: { textShadow: "0 2px 4px rgba(0,0,0,0.95)" },
-					children: "CASTLE DRAWBRIDGE"
-				})]
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "fixed top-4 right-4 sm:top-5 sm:right-6 flex items-center gap-2.5",
+				className: `absolute ${topLeftCorner} flex flex-col items-start gap-1.5`,
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "px-2.5 py-1 bg-[#120d0b]/85 border border-[#49372a] text-xs font-mono tracking-[0.12em] text-[#d9bc8c] flex items-center gap-2",
+						className: "flex items-center gap-2",
+						children: [
+							coop && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-[0.16em] border",
+								style: playerIndex === 1
+									? { background: "rgba(14,24,38,0.88)", borderColor: "#488ab8", color: "#8ad9ff" }
+									: { background: "rgba(38,14,12,0.88)", borderColor: "#9e2b22", color: "#f6c78d" },
+								children: isOnline ? (playerIndex === 1 ? "P2 · GUEST" : "P1 · HOST") : (playerIndex === 1 ? "P2" : "P1")
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-1.5 h-3.5 bg-[#9e1e18]" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								ref: chamberRef,
+								className: `font-display ${compact ? "text-[11px]" : "text-xs sm:text-sm"} font-bold tracking-[0.2em] text-[#d9bc8c]`,
+								style: { textShadow: "0 2px 4px rgba(0,0,0,0.95)" },
+								children: "CASTLE DRAWBRIDGE"
+							})
+						]
+					}),
+					isOnline && onlineInfo?.roomCode && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center gap-2 px-2 py-0.5 bg-[#120d0b]/85 border border-[#49372a] font-mono text-[10px] tracking-[0.14em] text-[#cbb08b] uppercase",
+						style: { textShadow: "0 1px 2px #000" },
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "text-[#f2d6a6] font-bold",
+								children: ["ROOM ", onlineInfo.roomCode]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#5c4636]", children: "·" }),
+							onlineInfo.partnerConnected ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "flex items-center gap-1.5",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["ALLY (", onlineInfo.partnerDevice || "PC", ")"] }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { ref: partnerHpRef, className: "tabular-nums font-bold text-[#9fe6a0]", children: "100 HP" })
+								]
+							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[#d9a45b]",
+								children: "WAITING FOR PARTNER"
+							})
+						]
+					})
+				]
+			}),
+			(!coop || playerIndex === 0 || isOnline) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: `absolute ${topRightCorner} flex items-center gap-2`,
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "px-2 py-0.5 bg-[#120d0b]/85 border border-[#49372a] text-[11px] font-mono tracking-[0.12em] text-[#d9bc8c] flex items-center gap-1.5",
 						style: { textShadow: "0 1px 2px #000" },
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-							className: "text-[#8e735c] text-[10px]",
+							className: "text-[#8e735c] text-[9px]",
 							children: "SLAIN"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							ref: killsRef,
@@ -527,7 +691,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 							children: "0 / 29"
 						})]
 					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					!compact && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "px-2.5 py-1 bg-[#120d0b]/85 border border-[#49372a] text-xs font-mono tracking-[0.12em] text-[#d9bc8c] flex items-center gap-2",
 						style: { textShadow: "0 1px 2px #000" },
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
@@ -543,18 +707,32 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("canvas", {
 				ref: mapRef,
-				width: 176,
-				height: 176,
-				className: "fixed top-14 right-4 sm:right-6 pointer-events-none",
+				width: compact ? 128 : 176,
+				height: compact ? 128 : 176,
+				className: `absolute ${compact ? "top-10 right-3" : "top-14 right-4 sm:right-6"} pointer-events-none`,
 				style: { background: "rgba(10,8,6,0.5)", border: "1px solid #49372a" }
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				ref: msgRef,
-				className: "fixed left-1/2 top-[11%] -translate-x-1/2 max-w-[90vw] px-4 py-1.5 text-center font-display text-sm sm:text-base font-bold tracking-[0.12em] text-[#f3d9a8] opacity-0 transition-opacity duration-200",
+				className: `absolute left-1/2 top-[12%] -translate-x-1/2 max-w-[90%] px-3 py-1 text-center font-display ${compact ? "text-xs" : "text-sm sm:text-base"} font-bold tracking-[0.12em] text-[#f3d9a8] opacity-0 transition-opacity duration-200`,
 				style: { textShadow: "0 2px 6px rgba(0,0,0,0.98), 0 0 14px rgba(0,0,0,0.9)" }
 			}),
+			coop && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				ref: respawnRef,
+				className: "absolute inset-0 flex items-center justify-center bg-[#0d0404]/60 opacity-0 transition-opacity duration-200",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					ref: respawnTextRef,
+					className: "px-5 py-2.5 bg-[#140908]/92 border border-[#7c2a22] font-display text-sm sm:text-base font-bold tracking-[0.2em] text-[#f2c98a] uppercase",
+					children: "FALLEN · RESPAWNING IN 5S"
+				})
+			}),
+			coop && playerIndex === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				ref: padHintRef,
+				className: "absolute top-2.5 right-3 px-2 py-1 bg-[#140d0b]/90 border border-[#6e4b30] font-mono text-[10px] tracking-[0.14em] text-[#e8c68e] uppercase opacity-0 transition-opacity duration-200",
+				children: "CONNECT GAMEPAD FOR P2"
+			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "fixed bottom-5 left-6 sm:bottom-6 sm:left-8 flex flex-col items-start gap-2.5",
+				className: `absolute ${padCorner} flex flex-col items-start gap-2`,
 				style: { textShadow: "0 3px 10px rgba(0,0,0,0.98), 0 1px 0 #1b0907" },
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex flex-col items-start gap-1",
@@ -569,7 +747,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 							children: "READY"
 						})]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: "w-28 sm:w-32 h-[5px] bg-[#0e0908]/85 border border-[#4f3b2d] overflow-hidden shadow-[0_2px_6px_rgba(0,0,0,0.85)]",
+						className: `${compact ? "w-24" : "w-28 sm:w-32"} h-[5px] bg-[#0e0908]/85 border border-[#4f3b2d] overflow-hidden shadow-[0_2px_6px_rgba(0,0,0,0.85)]`,
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 							ref: harpoonFillRef,
 							className: "h-full bg-[#d8b473]",
@@ -583,23 +761,23 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 						children: "HEALTH"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 						ref: hpValRef,
-						className: "font-display text-4xl sm:text-5xl font-black tabular-nums leading-none text-[#f1d4a4]",
+						className: `font-display ${numSizeClass} font-black tabular-nums leading-none text-[#f1d4a4]`,
 						children: "100"
 					})]
 				})]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "fixed bottom-6 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5",
+				className: `absolute ${compact ? "bottom-3" : "bottom-6"} left-1/2 -translate-x-1/2 flex flex-col items-center gap-1`,
 				style: { textShadow: "0 2px 6px rgba(0,0,0,0.98)" },
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
 					ref: keyIconRef,
-					width: "52",
-					height: "22",
+					width: compact ? "40" : "52",
+					height: compact ? "18" : "22",
 					viewBox: "0 0 52 22",
 					fill: "none",
 					stroke: "currentColor",
 					"aria-hidden": "true",
-					style: { opacity: 0, transform: "scale(.4)", transition: "opacity .35s ease, transform .35s cubic-bezier(.3,1.6,.5,1)", filter: "drop-shadow(0 0 5px rgba(255,190,80,.55)) drop-shadow(0 2px 2px #000)", marginBottom: "4px" },
+					style: { opacity: 0, transform: "scale(.4)", transition: "opacity .35s ease, transform .35s cubic-bezier(.3,1.6,.5,1)", filter: "drop-shadow(0 0 5px rgba(255,190,80,.55)) drop-shadow(0 2px 2px #000)", marginBottom: "2px" },
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: "10", cy: "11", r: "6.5", strokeWidth: "3.2" }),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: "10", cy: "11", r: "2", fill: "currentColor", stroke: "none" }),
@@ -608,12 +786,12 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M22 9V13", strokeWidth: "2", opacity: ".6" })
 					]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "flex items-center gap-2 font-mono text-[10px] tracking-[0.22em] uppercase",
+					className: "flex items-center gap-1.5 font-mono text-[10px] tracking-[0.2em] uppercase",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("svg", {
 							ref: wingIconRef,
-							width: "16",
-							height: "11",
+							width: "14",
+							height: "10",
 							viewBox: "0 0 24 16",
 							fill: "currentColor",
 							className: "text-[#d8b473] transition-colors",
@@ -632,7 +810,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 						})
 					]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-					className: "w-36 sm:w-44 h-[6px] bg-[#0e0908]/85 border border-[#4f3b2d] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.85)]",
+					className: `${compact ? "w-28" : "w-36 sm:w-44"} h-[6px] bg-[#0e0908]/85 border border-[#4f3b2d] overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.85)]`,
 					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 						ref: wingFillRef,
 						className: "h-full bg-[#d8b473]",
@@ -641,16 +819,128 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 				})]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "fixed bottom-5 right-6 sm:bottom-6 sm:right-8 flex flex-col items-end",
+				className: `absolute ${padRightCorner} flex flex-col items-end`,
 				style: { textShadow: "0 3px 10px rgba(0,0,0,0.98), 0 1px 0 #1b0907" },
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 					className: "font-mono text-[10px] tracking-[0.24em] text-[#b49678] uppercase",
 					children: "AMMO"
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 					ref: ammoValRef,
-					className: "font-display text-4xl sm:text-5xl font-black tabular-nums leading-none text-[#f1d4a4]",
+					className: `font-display ${numSizeClass} font-black tabular-nums leading-none text-[#f1d4a4]`,
 					children: "16"
 				})]
+			})
+		]
+	});
+});
+PlayerHudPane.displayName = "PlayerHudPane";
+
+var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "horizontal", onlineRole = null, onlineInfo = null }, ref) => {
+	const p1Ref = (0, import_react.useRef)(null);
+	const p2Ref = (0, import_react.useRef)(null);
+	const onlineRoleRef = (0, import_react.useRef)(onlineRole);
+	onlineRoleRef.current = onlineRole;
+
+	const getLocalRef = (playerIndex) => {
+		const role = onlineRoleRef.current;
+		if (role === "guest") return playerIndex === 1 ? p1Ref.current : null;
+		if (role === "host") return playerIndex === 0 ? p1Ref.current : null;
+		return playerIndex === 1 ? p2Ref.current : p1Ref.current;
+	};
+
+	(0, import_react.useImperativeHandle)(ref, () => ({
+		bindWorld(world) {
+			const bus = world.bus;
+			const unsubs = [
+				bus.on("world:reset", () => {
+					p1Ref.current?.onWorldReset();
+					p2Ref.current?.onWorldReset();
+				}),
+				bus.on("hud:message", ({ text, time, playerIndex }) => {
+					if (playerIndex === 1 || playerIndex === 0) getLocalRef(playerIndex)?.onMessage(text, time);
+					else {
+						p1Ref.current?.onMessage(text, time);
+						p2Ref.current?.onMessage(text, time);
+					}
+				}),
+				bus.on("player:hurt", ({ dmg, rel, playerIndex }) => {
+					getLocalRef(playerIndex === 1 ? 1 : 0)?.onHurt(dmg, rel);
+				}),
+				bus.on("player:hitconfirm", ({ critical, playerIndex }) => {
+					getLocalRef(playerIndex === 1 ? 1 : 0)?.onHitConfirm(critical);
+				}),
+				bus.on("pickup:take", (item) => {
+					if (item.kind === "key") {
+						p1Ref.current?.onPickup(item);
+						p2Ref.current?.onPickup(item);
+					} else {
+						getLocalRef(item.playerIndex === 1 ? 1 : 0)?.onPickup(item);
+					}
+				})
+			];
+			return () => {
+				for (const off of unsubs) off();
+			};
+		},
+		toggleBigMap(force, playerIndex = 0) {
+			if (onlineRoleRef.current) p1Ref.current?.toggleBigMap(force);
+			else if (playerIndex === 1) p2Ref.current?.toggleBigMap(force);
+			else p1Ref.current?.toggleBigMap(force);
+		},
+		reset(world) {
+			p1Ref.current?.reset(world);
+			p2Ref.current?.reset(world);
+		},
+		flashMessage(text, duration = 3.5, playerIndex = null) {
+			if (playerIndex === 1 || playerIndex === 0) getLocalRef(playerIndex)?.onMessage(text, duration);
+			else {
+				p1Ref.current?.onMessage(text, duration);
+				p2Ref.current?.onMessage(text, duration);
+			}
+		},
+		updateFrame(world, dt, _lastDevice, _padConnected = false, pad2Connected = false) {
+			p1Ref.current?.updateFrame(world, dt, pad2Connected);
+			if (world.coop && !onlineRoleRef.current) p2Ref.current?.updateFrame(world, dt, pad2Connected);
+		}
+	}));
+
+	const isOnline = onlineRole === "host" || onlineRole === "guest";
+	const isSplit = coop && !isOnline;
+	const isVert = splitLayout === "vertical";
+	const p1Style = !isSplit
+		? { inset: 0 }
+		: isVert
+			? { top: 0, left: 0, width: "50%", height: "100%" }
+			: { top: 0, left: 0, width: "100%", height: "50%" };
+	const p2Style = isVert
+		? { top: 0, left: "50%", width: "50%", height: "100%" }
+		: { top: "50%", left: 0, width: "100%", height: "50%" };
+
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: `fixed inset-0 pointer-events-none select-none z-10 transition-opacity duration-200 ${visible ? "opacity-100" : "opacity-0"}`,
+		"aria-hidden": !visible,
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(PlayerHudPane, {
+				ref: p1Ref,
+				playerIndex: onlineRole === "guest" ? 1 : 0,
+				coop: coop || isOnline,
+				compact: isSplit,
+				isOnline,
+				onlineInfo,
+				containerStyle: p1Style
+			}),
+			isSplit && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PlayerHudPane, {
+				ref: p2Ref,
+				playerIndex: 1,
+				coop: true,
+				compact: true,
+				containerStyle: p2Style
+			}),
+			isSplit && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "fixed pointer-events-none z-20",
+				style: isVert
+					? { top: 0, bottom: 0, left: "50%", width: "2px", transform: "translateX(-1px)", background: "#3a261d", boxShadow: "0 0 6px rgba(0,0,0,0.9)" }
+					: { left: 0, right: 0, top: "50%", height: "2px", transform: "translateY(-1px)", background: "#3a261d", boxShadow: "0 0 6px rgba(0,0,0,0.9)" }
 			})
 		]
 	});
