@@ -232,7 +232,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 		const lvlKey = `${lvl}:${lvlKills}:${lvlTotal}`;
 		if (lvlKey !== st.lastLevelKills) {
 			st.lastLevelKills = lvlKey;
-			if (levelKillsRef.current) levelKillsRef.current.textContent = `${lvlKills} SLAIN · ${lvlTotal - lvlKills} LEFT`;
+			if (levelKillsRef.current) levelKillsRef.current.textContent = `${lvlKills} / ${lvlTotal}`;
 		}
 		// Satan's health bar, shown only while the boss fight is on
 		const boss = world.boss;
@@ -536,7 +536,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, muted, onToggleMute, onToggle
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							ref: levelKillsRef,
 							className: "tabular-nums font-bold text-[#f2d6a6]",
-							children: "0 SLAIN · 0 LEFT"
+							children: "0 / 0"
 						})]
 					})
 				]
