@@ -140,6 +140,10 @@ function defaultSettings() {
 		musicVolume: .75,
 		shadowsEnabled: !isMobileDevice(),
 		godMode: false,
+		infAmmo: false,
+		infHealth: false,
+		infFly: false,
+		infSlowMo: false,
 		renderRes: "auto",
 		brightness: .7,
 		antialias: false,
@@ -170,6 +174,10 @@ function sanitize(raw, base = defaultSettings()) {
 	if (typeof obj.musicVolume === "number" && Number.isFinite(obj.musicVolume)) out.musicVolume = clamp$1(Math.round(obj.musicVolume * 20) / 20, 0, 1);
 	if (typeof obj.shadowsEnabled === "boolean") out.shadowsEnabled = obj.shadowsEnabled;
 	if (typeof obj.godMode === "boolean") out.godMode = obj.godMode;
+	if (typeof obj.infAmmo === "boolean") out.infAmmo = obj.infAmmo;
+	if (typeof obj.infHealth === "boolean") out.infHealth = obj.infHealth;
+	if (typeof obj.infFly === "boolean") out.infFly = obj.infFly;
+	if (typeof obj.infSlowMo === "boolean") out.infSlowMo = obj.infSlowMo;
 	if (RES_OPTIONS.some((o) => o.id === obj.renderRes)) out.renderRes = obj.renderRes;
 	if (typeof obj.brightness === "number" && Number.isFinite(obj.brightness)) out.brightness = clamp$1(Math.round(obj.brightness * 20) / 20, .5, 2);
 	if (typeof obj.antialias === "boolean") out.antialias = obj.antialias;

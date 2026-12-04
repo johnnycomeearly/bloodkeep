@@ -8,12 +8,12 @@ var Shotgun = class {
 		this.bus = bus;
 		this.playerIndex = playerIndex;
 	}
-	update(dt, fireHeld, player) {
+	update(dt, fireHeld, player, infiniteAmmo = false) {
 		this.dryClick = Math.max(0, this.dryClick - dt);
 		if (this.phase === "ready") {
 			if (fireHeld && player.alive) {
-				if (player.shells > 0) {
-					player.shells--;
+				if (infiniteAmmo || player.shells > 0) {
+					if (!infiniteAmmo) player.shells--;
 					this.phase = "fire";
 					this.t = 0;
 					return true;

@@ -105,7 +105,7 @@ var Player = class {
 	get wingPct() {
 		return Math.max(0, Math.min(1, this.wingEnergy / WING_CFG.maxEnergy));
 	}
-	update(dt, input) {
+	update(dt, input, infiniteFly = false) {
 		if (!this.alive) {
 			this.wingFlying = false;
 			this.wingUnfurl = Math.max(0, this.wingUnfurl - dt * 4);
@@ -154,12 +154,21 @@ var Player = class {
 			this.vx *= damp;
 			this.vz *= damp;
 		}
+		if (infiniteFly) {
+			this.wingEnergy = WING_CFG.maxEnergy;
+			this.wingExhausted = false;
+		}
 		const wasFlying = this.wingFlying;
-		const canStartFlight = !this.wingExhausted && this.wingEnergy >= WING_CFG.minActivate;
-		const canSustainFlight = wasFlying && this.wingEnergy > 0;
+		const canStartFlight = infiniteFly || !this.wingExhausted && this.wingEnergy >= WING_CFG.minActivate;
+		const canSustainFlight = wasFlying && (infiniteFly || this.wingEnergy > 0);
 		if (input.fly && (canSustainFlight || canStartFlight)) {
 			this.wingFlying = true;
-			this.wingEnergy = Math.max(0, this.wingEnergy - WING_CFG.drainRate * dt);
+			if (infiniteFly) {
+				this.wingEnergy = WING_CFG.maxEnergy;
+				this.wingExhausted = false;
+			} else {
+				this.wingEnergy = Math.max(0, this.wingEnergy - WING_CFG.drainRate * dt);
+			}
 			this.wingRechargeWait = WING_CFG.rechargeDelay;
 			if (!wasFlying) {
 				this.wingBeatTimer = WING_CFG.flapPeriod * .85;
@@ -174,7 +183,7 @@ var Player = class {
 			}
 			this.wingFlapPhase += dt * Math.PI * 2 / WING_CFG.flapPeriod;
 			if (this.vy < WING_CFG.maxAscentVy) this.vy = Math.min(WING_CFG.maxAscentVy, this.vy + WING_CFG.liftAccel * dt);
-			if (this.wingEnergy <= 0) {
+			if (!infiniteFly && this.wingEnergy <= 0) {
 				this.wingEnergy = 0;
 				this.wingFlying = false;
 				this.wingExhausted = true;

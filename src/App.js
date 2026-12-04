@@ -42,6 +42,10 @@ function App() {
 	const [isFullscreen, setIsFullscreen] = (0, import_react.useState)(false);
 	const [shadowsEnabled, setShadowsEnabled] = (0, import_react.useState)(initialSettings.shadowsEnabled);
 	const [godMode, setGodMode] = (0, import_react.useState)(!!initialSettings.godMode);
+	const [infAmmo, setInfAmmo] = (0, import_react.useState)(!!initialSettings.infAmmo);
+	const [infHealth, setInfHealth] = (0, import_react.useState)(!!initialSettings.infHealth);
+	const [infFly, setInfFly] = (0, import_react.useState)(!!initialSettings.infFly);
+	const [infSlowMo, setInfSlowMo] = (0, import_react.useState)(!!initialSettings.infSlowMo);
 	const [renderRes, setRenderRes] = (0, import_react.useState)(initialSettings.renderRes || "auto");
 	const [brightness, setBrightness] = (0, import_react.useState)(initialSettings.brightness ?? .7);
 	const [antialias, setAntialias] = (0, import_react.useState)(!!initialSettings.antialias);
@@ -284,7 +288,7 @@ function App() {
 		eng.input.toggleFullscreen();
 		setIsFullscreen(eng.input.isFullscreen);
 	}, []);
-	// God mode (settings): unlimited health and ammo; remembered between visits
+	// Cheats (settings): remembered between visits
 	const handleToggleGodMode = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
 		if (!eng) return;
@@ -292,6 +296,38 @@ function App() {
 		eng.world.godMode = next;
 		saveSettings({ godMode: next });
 		setGodMode(next);
+	}, []);
+	const handleToggleInfAmmo = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const next = !eng.world.infAmmo;
+		eng.world.infAmmo = next;
+		saveSettings({ infAmmo: next });
+		setInfAmmo(next);
+	}, []);
+	const handleToggleInfHealth = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const next = !eng.world.infHealth;
+		eng.world.infHealth = next;
+		saveSettings({ infHealth: next });
+		setInfHealth(next);
+	}, []);
+	const handleToggleInfFly = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const next = !eng.world.infFly;
+		eng.world.infFly = next;
+		saveSettings({ infFly: next });
+		setInfFly(next);
+	}, []);
+	const handleToggleInfSlowMo = (0, import_react.useCallback)(() => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const next = !eng.world.infSlowMo;
+		eng.world.infSlowMo = next;
+		saveSettings({ infSlowMo: next });
+		setInfSlowMo(next);
 	}, []);
 	// Brightness (settings): 50% - 200% in 10% steps, default 70%; remembered between visits
 	const handleAdjustBrightness = (0, import_react.useCallback)((delta) => {
@@ -400,6 +436,10 @@ function App() {
 		const world = new GameWorld(seed);
 		world.fixedSeed = fixedSeed;
 		world.godMode = !!initialSettings.godMode;
+		world.infAmmo = !!initialSettings.infAmmo;
+		world.infHealth = !!initialSettings.infHealth;
+		world.infFly = !!initialSettings.infFly;
+		world.infSlowMo = !!initialSettings.infSlowMo;
 		loader.set(.42);
 		await nextFrame();
 		if (cancelled) return;
@@ -452,7 +492,15 @@ function App() {
 			audio.setMusicVolume(restored.musicVolume, false);
 			renderer.setShadowsEnabled(restored.shadowsEnabled, false);
 			world.godMode = !!restored.godMode;
+			world.infAmmo = !!restored.infAmmo;
+			world.infHealth = !!restored.infHealth;
+			world.infFly = !!restored.infFly;
+			world.infSlowMo = !!restored.infSlowMo;
 			setGodMode(world.godMode);
+			setInfAmmo(world.infAmmo);
+			setInfHealth(world.infHealth);
+			setInfFly(world.infFly);
+			setInfSlowMo(world.infSlowMo);
 			applyRes(restored.renderRes);
 			renderer.setBrightness(restored.brightness ?? .7);
 			renderer.setAntialias(restored.antialias);
@@ -932,6 +980,10 @@ function App() {
 				bindings,
 				isFullscreen,
 				godMode,
+				infAmmo,
+				infHealth,
+				infFly,
+				infSlowMo,
 				shadowsEnabled,
 				antialias,
 				brightnessPct: Math.round(brightness * 100),
@@ -956,6 +1008,10 @@ function App() {
 				onCapturingChange: handleCapturingChange,
 				onToggleFullscreen: handleToggleFullscreen,
 				onToggleGodMode: handleToggleGodMode,
+				onToggleInfAmmo: handleToggleInfAmmo,
+				onToggleInfHealth: handleToggleInfHealth,
+				onToggleInfFly: handleToggleInfFly,
+				onToggleInfSlowMo: handleToggleInfSlowMo,
 				onToggleShadows: handleToggleShadows,
 				onToggleAntialias: handleToggleAntialias,
 				onCycleRes: handleCycleRes,

@@ -80,6 +80,11 @@ var GameWorld = class {
 		this.slowMoEnemy = null;
 		this.slowMoHeld = false;
 		this.slowMoT = 0;
+		this.godMode = false;
+		this.infAmmo = false;
+		this.infHealth = false;
+		this.infFly = false;
+		this.infSlowMo = false;
 		this.seed = seed;
 		this.bus = new EventBus();
 		this.rng = new Rng(seed);
@@ -158,7 +163,7 @@ var GameWorld = class {
 				this.bus.emit("lava:burn", { x: ev.fromX, y: ly, z: ev.fromZ });
 				this.ignitePlayer(pl, 4.5, { x: pl.x, y: pl.y + .7, z: pl.z });
 			} else if (ev && ev.bloodY !== null && ev.bloodY !== undefined) this.particles.blood(ev.fromX, ev.bloodY + .1, ev.fromZ, 0, 3.2, 0, 26, 3.6, 1.6);
-			if (!this.godMode) pl.health = Math.max(1, pl.health - 12);
+			if (!(this.godMode || this.infHealth)) pl.health = Math.max(1, pl.health - 12);
 			this.bus.emit("player:hurt", {
 				dmg: 12,
 				rel: 0,
@@ -749,10 +754,11 @@ var GameWorld = class {
 		this.slowMoEnemy = null;
 		const execSlow = !!this.exec.active;
 		const anySlowMo = !!input.slowMo || (this.coop && !!inp2.slowMo);
-		// LT slow motion: works at any time, still limited to slowMoMaxSeconds per hold
-		if (anySlowMo) this.slowMoT = (this.slowMoT || 0) + dt;
+		const hasInfSlowMo = this.godMode || this.infSlowMo;
+		// LT slow motion: works at any time, limited to slowMoMaxSeconds per hold unless god mode or infinite slo-mo cheat is enabled
+		if (anySlowMo && !hasInfSlowMo) this.slowMoT = (this.slowMoT || 0) + dt;
 		else this.slowMoT = 0;
-		const buttonSlow = anySlowMo && this.slowMoT < HARPOON_CFG.slowMoMaxSeconds;
+		const buttonSlow = anySlowMo && (hasInfSlowMo || this.slowMoT < HARPOON_CFG.slowMoMaxSeconds);
 		const aimSlow = (!!this.harpoon.flingHold && !input.harpoonPad) || (this.coop && !!this.harpoon2.flingHold && !inp2.harpoonPad);
 		const anyAlive = this.players.some((p) => p.alive);
 		const wantSlowMo = anyAlive && this.state === "playing" && (execSlow || buttonSlow || aimSlow);
@@ -770,20 +776,23 @@ var GameWorld = class {
 		this.slowMoStrength = Math.max(0, Math.min(1, (1 - this.timeScale) / .72));
 		const simDt = dt * this.timeScale;
 		this.time += simDt;
-		if (this.godMode) {
+		const hasInfHealth = this.godMode || this.infHealth;
+		const hasInfAmmo = this.godMode || this.infAmmo;
+		const hasInfFly = this.godMode || this.infFly;
+		if (hasInfHealth || hasInfAmmo) {
 			for (const pl of this.players) {
 				if (!pl.alive) continue;
-				pl.health = PLAYER_CFG.maxHealth;
-				pl.shells = PLAYER_CFG.maxShells;
+				if (hasInfHealth) pl.health = PLAYER_CFG.maxHealth;
+				if (hasInfAmmo) pl.shells = PLAYER_CFG.maxShells;
 			}
 		}
 		const effectiveInput = this.state === "playing" && !this.exec.active && !this.cutscene ? input : EMPTY_INPUT;
 		const effectiveInput2 = this.state === "playing" && !this.exec.active && !this.cutscene ? inp2 : EMPTY_INPUT;
 		// during a story scene the scene moves the player itself
 		if (!this.cutscene) {
-			this.player.update(simDt, effectiveInput);
+			this.player.update(simDt, effectiveInput, hasInfFly);
 			if (this.coop) {
-				this.player2.update(simDt, effectiveInput2);
+				this.player2.update(simDt, effectiveInput2, hasInfFly);
 				// soft body separation between P1 and P2 so they never overlap inside each other
 				if (this.player.alive && this.player2.alive && Math.abs(this.player.y - this.player2.y) < 1.65) {
 					const dx = this.player2.x - this.player.x;
@@ -862,10 +871,10 @@ var GameWorld = class {
 		this._updateSword(simDt, !!input.sword);
 		if (this.coop) this._withPlayer(this.player2, () => this._updateSword(simDt, !!inp2.sword));
 		this.props.update(simDt);
-		if (this.state === "playing" && !this.exec.active && this.weapon.update(simDt, effectiveInput.fire, this.player)) this.fireShotgun();
+		if (this.state === "playing" && !this.exec.active && this.weapon.update(simDt, effectiveInput.fire, this.player, hasInfAmmo)) this.fireShotgun();
 		if (this.coop) {
 			this._withPlayer(this.player2, () => {
-				if (this.state === "playing" && !this.exec.active && this.weapon.update(simDt, effectiveInput2.fire, this.player)) this.fireShotgun();
+				if (this.state === "playing" && !this.exec.active && this.weapon.update(simDt, effectiveInput2.fire, this.player, hasInfAmmo)) this.fireShotgun();
 			});
 		}
 		this._updateHarpoon(simDt, dt);
@@ -3385,8 +3394,8 @@ var GameWorld = class {
 		const dz = player.z - sz;
 		const dist = Math.hypot(dx, dz) || 1;
 		const rel = angleDiff(player.yaw, yawToward(sx - player.x, sz - player.z));
-		// god mode: hits still shove and flash, but never cost health
-		if (!this.godMode) player.health -= dmg;
+		// god mode / infinite health: hits still shove and flash, but never cost health
+		if (!(this.godMode || this.infHealth)) player.health -= dmg;
 		player.vx += dx / dist * knock;
 		player.vz += dz / dist * knock;
 		player.kickPitch += .04 + dmg * .002;
