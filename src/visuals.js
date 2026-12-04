@@ -7108,6 +7108,44 @@ function buildGibMesh(body, dmg, light) {
 		g.add(chunk);
 		return g;
 	}
+	if (type === "player") {
+		const cloakM = new MeshStandardMaterial({ color: 0x0d0d12, roughness: .92, metalness: .04, side: 2 });
+		const darkM = new MeshStandardMaterial({ color: 0x08080b, roughness: .9, metalness: .08 });
+		const skinM = new MeshStandardMaterial({ color: 0x8b9099, roughness: .7, metalness: .04 });
+		const fleshM = new MeshStandardMaterial({ color: 0x7d0909, emissive: 0x240202, roughness: .22, metalness: .08 });
+		const boneM = new MeshStandardMaterial({ color: 0xd9cdb8, roughness: .52, metalness: .04 });
+		const yellowM = new MeshStandardMaterial({ color: 0xe6be26, roughness: .55, metalness: .12 });
+		const isLeg = body.part === "legL" || body.part === "legR";
+		if (isLeg) {
+			const thigh = new Mesh(new CylinderGeometry(.082, .068, .36, 8), darkM);
+			thigh.position.set(0, .12, 0);
+			const shin = new Mesh(new CylinderGeometry(.068, .06, .24, 8), darkM);
+			shin.position.set(0, -.14, 0);
+			const boot = new Mesh(new BoxGeometry(.12, .14, .24), darkM);
+			boot.position.set(0, -.3, -.04);
+			const welt = new Mesh(new BoxGeometry(.126, .016, .246), yellowM);
+			welt.position.set(0, -.355, -.04);
+			const stump = new Mesh(new SphereGeometry(.085, 7, 6), fleshM);
+			stump.position.set(0, .3, 0);
+			stump.scale.set(1, .65, 1);
+			const bone = new Mesh(new CylinderGeometry(.022, .026, .13, 6), boneM);
+			bone.position.set(0, .37, 0);
+			g.add(thigh, shin, boot, welt, stump, bone);
+		} else {
+			const sleeve = new Mesh(new CylinderGeometry(.078, .112, .4, 10, 1, true), cloakM);
+			sleeve.position.set(0, .02, 0);
+			const hand = new Mesh(new BoxGeometry(.075, .1, .05), skinM);
+			hand.position.set(0, -.22, 0);
+			const stump = new Mesh(new SphereGeometry(.082, 7, 6), fleshM);
+			stump.position.set(0, .22, 0);
+			stump.scale.set(1, .65, 1);
+			const bone = new Mesh(new CylinderGeometry(.018, .022, .11, 6), boneM);
+			bone.position.set(0, .28, 0);
+			g.add(sleeve, hand, stump, bone);
+		}
+		g.scale.setScalar(1.18);
+		return g;
+	}
 	const mats = {};
 	for (const slot of Object.keys(getPartGeometries(type, body.part))) {
 		const mat = createPartMaterial(type, slot, body.id * .31);
@@ -13290,8 +13328,17 @@ var Viewmodel = class {
 			rx += .06 * gunAim + .2 * harpoon.recoil;
 			gz += .07 * harpoon.recoil;
 		}
-		const swingingSword = !!(sword && sword.t >= 0 && !isTpExec && this.ex < .5 && player.alive);
-		if (swingingSword) {
+		const hasArmL = player.hasArmL !== false;
+		const hasArmR = player.hasArmR !== false;
+		const crawlAmt = player.crawlBlend || 0;
+		if (crawlAmt > .01) {
+			gy -= .025 * crawlAmt;
+			rz += Math.sin(bobP * 1.3) * .055 * bobA * crawlAmt;
+		}
+		const swingingSword = !!(hasArmL && sword && sword.t >= 0 && !isTpExec && this.ex < .5 && player.alive);
+		if (!hasArmL) {
+			this.leftPumpHand.visible = false;
+		} else if (swingingSword) {
 			const sp = Math.min(1, sword.t / Math.max(.01, sword.dur));
 			// Slightly steady/cant the shotgun one-handed while the front left hand moves off the pump to swing the sword
 			const oneHand = swordKeys(sp, [0, 0, .1, 1, .89, 1, 1, 0]);
@@ -13319,24 +13366,24 @@ var Viewmodel = class {
 			this.leftPumpHand.rotation.set(-.18, -.42, 2.72);
 		}
 		if (!gunExec) gy -= .55 * Math.max(this.ex, this.tpEx);
-		this.gun.visible = !isTpExec && (gunExec || this.ex < .98);
+		this.gun.visible = hasArmR && !isTpExec && (gunExec || this.ex < .98);
 		this.gun.position.set(gx, gy, gz);
 		this.gun.rotation.set(rx + sy * 2, ry - sx * 2, rz);
 		this.pump.position.z = pumpZ;
-		const isAiming = harpoon?.phase === "aiming";
+		const isAiming = hasArmR && harpoon?.phase === "aiming";
 		this.harpoonAim += ((isAiming ? 1 : 0) - this.harpoonAim) * Math.min(1, 14 * dt);
 		const aimEase = 1 - Math.pow(1 - this.harpoonAim, 2.4);
 		if (harpoon) {
 			const cdFrac = harpoon.cooldown / Math.max(.1, harpoon.cooldownMax);
 			const spearLoaded = harpoon.phase === "aiming" || harpoon.phase === "idle" && cdFrac < .3;
-			this.underSpear.visible = spearLoaded || !!harpoon.carry && harpoon.phase === "idle";
+			this.underSpear.visible = hasArmR && (spearLoaded || !!harpoon.carry && harpoon.phase === "idle");
 			if (spearLoaded && harpoon.phase === "idle" && harpoon.cooldown > 0) this.underSpear.position.z = cdFrac / .3 * .24;
 			else if (harpoon.phase === "aiming") this.underSpear.position.z = .045 * aimEase;
 			else this.underSpear.position.z = 0;
 			this.cableReel.rotation.x = -harpoon.reelSpin;
 		}
-		poseSword(this.swordIdle, sword, !isTpExec && this.ex < .5 && player.alive, sx, sy, time, bobP, bobA);
-		const holdingLimb = !!(harpoon && harpoon.carry && harpoon.phase === "idle" && !gunExec && !isTpExec);
+		poseSword(this.swordIdle, sword, hasArmL && !isTpExec && this.ex < .5 && player.alive, sx, sy, time, bobP, bobA);
+		const holdingLimb = !!(hasArmR && harpoon && harpoon.carry && harpoon.phase === "idle" && !gunExec && !isTpExec);
 		this._showCarry(holdingLimb ? harpoon.carry : null);
 		const uf = player.wingUnfurl;
 		const showWings = uf > .015 && player.alive && this.ex < .5 && !isTpExec;
@@ -13768,13 +13815,16 @@ var GreyViewmodel = class {
 		let kick = 0;
 		if (weapon.phase === "fire") kick = .06;
 		else if (weapon.phase === "pump") kick = .02;
+		const hasArmL = player.hasArmL !== false;
+		const hasArmR = player.hasArmR !== false;
+		this.gun.visible = hasArmR;
 		this.gun.position.set(this.restPos.x + Math.sin(player.bobPhase) * .012 * player.bobAmp + sx, this.restPos.y - Math.abs(Math.cos(player.bobPhase)) * .014 * player.bobAmp + sy - drop, this.restPos.z + kick);
 		this.gun.rotation.x = kick * 2;
 		this.pump.position.z = weapon.phase === "pump" ? -.12 + .06 * Math.sin(Math.min(1, weapon.t / .42) * Math.PI) : -.12;
 		const out = harpoon && harpoon.phase !== "idle" && harpoon.phase !== "aiming";
-		poseSword(this.swordIdle, sword, player.alive, sx, sy, time, player.bobPhase, player.bobAmp);
-		this.underSpear.visible = !out;
-		showCarryLimb(this, harpoon && harpoon.carry && harpoon.phase === "idle" ? harpoon.carry : null);
+		poseSword(this.swordIdle, sword, hasArmL && player.alive, sx, sy, time, player.bobPhase, player.bobAmp);
+		this.underSpear.visible = hasArmR && !out;
+		showCarryLimb(this, hasArmR && harpoon && harpoon.carry && harpoon.phase === "idle" ? harpoon.carry : null);
 	}
 };
 
@@ -14368,7 +14418,10 @@ var PlayerAvatarView = class {
 		const flashOuterMat = new MeshBasicMaterial({ color: 0xff8c1a, transparent: true, opacity: .9, blending: 2, side: 2, depthWrite: false, toneMapped: false });
 		const flashCoreMat = new MeshBasicMaterial({ color: 0xfff0b8, transparent: true, opacity: 1, blending: 2, side: 2, depthWrite: false, toneMapped: false });
 		this.slashArcMat = new MeshBasicMaterial({ color: 0xff1e18, transparent: true, opacity: 0, blending: 2, side: 2, depthWrite: false, toneMapped: false });
-		this.mats = [cloakMat, cloakDarkMat, cloakTrimMat, claspMat, voidMat, ...this.flameEyeOrbMats, ...this.flameEyePlumeMats, this.eyeGlowMat, dmLeather, dmSole, dmYellow, dmEyelet, graySkin, blackNail, wingBone, wingMembrane, gunMat, steelMat, darkIronMat, woodMat, leatherMat, bloodBladeMat, heartMat, flashOuterMat, flashCoreMat, this.slashArcMat];
+		this.cloakFlashMat = cloakMat;
+		this.stumpFleshMat = new MeshStandardMaterial({ color: 0x7c0808, emissive: 0x2c0202, roughness: .2, metalness: .08 });
+		this.stumpBoneMat = new MeshStandardMaterial({ color: 0xdccfb8, roughness: .52, metalness: .04 });
+		this.mats = [cloakMat, cloakDarkMat, cloakTrimMat, claspMat, voidMat, ...this.flameEyeOrbMats, ...this.flameEyePlumeMats, this.eyeGlowMat, dmLeather, dmSole, dmYellow, dmEyelet, graySkin, blackNail, wingBone, wingMembrane, gunMat, steelMat, darkIronMat, woodMat, leatherMat, bloodBladeMat, heartMat, flashOuterMat, flashCoreMat, this.slashArcMat, this.stumpFleshMat, this.stumpBoneMat];
 		const sharedMats = {
 			hoodie: cloakMat,
 			hoodieCuff: cloakDarkMat,
@@ -14658,8 +14711,35 @@ var PlayerAvatarView = class {
 		this.fireAura = new Mesh(new CylinderGeometry(.38, .48, 1.55, 8, 1, true), this.fireMat);
 		this.fireAura.position.y = .92;
 		this.fireAura.visible = false;
-		this.upper.add(torso, head, this.armR, this.armL, this.wingL, this.wingR);
-		this.body.add(this.legL, this.legR, this.fireAura);
+		// --- SEVERED LIMB DAMAGE STUMPS (revealed whenever armL / armR / legL / legR is dismembered) ---
+		const makeLimbStump = (scale = 1, rotZ = 0) => {
+			const sg = new Group();
+			const rawCap = new Mesh(new SphereGeometry(.088 * scale, 9, 7), this.stumpFleshMat);
+			rawCap.scale.set(1, .72, 1);
+			const tornRing = new Mesh(new CylinderGeometry(.095 * scale, .072 * scale, .09 * scale, 8), cloakDarkMat);
+			tornRing.position.y = .045 * scale;
+			const boneStub = new Mesh(new CylinderGeometry(.02 * scale, .026 * scale, .12 * scale, 6), this.stumpBoneMat);
+			boneStub.position.set(.008 * scale, -.065 * scale, 0);
+			boneStub.rotation.z = .12;
+			const clot1 = new Mesh(new SphereGeometry(.024 * scale, 6, 5), this.stumpFleshMat);
+			clot1.position.set(-.038 * scale, -.045 * scale, .025 * scale);
+			const clot2 = new Mesh(new SphereGeometry(.02 * scale, 6, 5), this.stumpFleshMat);
+			clot2.position.set(.034 * scale, -.052 * scale, -.022 * scale);
+			sg.add(tornRing, rawCap, boneStub, clot1, clot2);
+			sg.rotation.z = rotZ;
+			sg.visible = false;
+			return sg;
+		};
+		this.stumpArmL = makeLimbStump(.95, -.55);
+		this.stumpArmL.position.set(-.3, .44, -.02);
+		this.stumpArmR = makeLimbStump(.95, .55);
+		this.stumpArmR.position.set(.3, .45, -.02);
+		this.stumpLegL = makeLimbStump(1.08, 0);
+		this.stumpLegL.position.set(-.125, .74, 0);
+		this.stumpLegR = makeLimbStump(1.08, 0);
+		this.stumpLegR.position.set(.125, .74, 0);
+		this.upper.add(torso, head, this.armR, this.armL, this.stumpArmL, this.stumpArmR, this.wingL, this.wingR);
+		this.body.add(this.legL, this.legR, this.stumpLegL, this.stumpLegR, this.fireAura);
 		this.root.traverse((o) => {
 			if (o.isMesh && o.material?.isMeshStandardMaterial) {
 				o.castShadow = true;
@@ -14682,10 +14762,39 @@ var PlayerAvatarView = class {
 		this.root.rotation.y = player.yaw;
 		this.body.position.set(0, 0, 0);
 		this.body.rotation.set(0, 0, 0);
+		this.upper.position.set(0, .84, 0);
 		this.upper.rotation.set(0, 0, 0);
+		this.cloakSkirt.position.set(0, .86, 0);
+		this.cloakSkirt.scale.set(1, 1, 1);
+		this.stumpLegL.position.set(-.125, .74, 0);
+		this.stumpLegL.rotation.set(0, 0, 0);
+		this.stumpLegR.position.set(.125, .74, 0);
+		this.stumpLegR.rotation.set(0, 0, 0);
+
+		const hasArmL = player.hasArmL !== false;
+		const hasArmR = player.hasArmR !== false;
+		const hasLegL = player.hasLegL !== false;
+		const hasLegR = player.hasLegR !== false;
+		const missingLegs = (hasLegL ? 0 : 1) + (hasLegR ? 0 : 1);
+		const crawl = Math.max(0, Math.min(1, player.crawlBlend || 0));
+
+		this.armL.visible = hasArmL;
+		this.stumpArmL.visible = !hasArmL;
+		this.armR.visible = hasArmR;
+		this.stumpArmR.visible = !hasArmR;
+		this.legL.visible = hasLegL;
+		this.stumpLegL.visible = !hasLegL;
+		this.legR.visible = hasLegR;
+		this.stumpLegR.visible = !hasLegR;
+
+		if (this.cloakFlashMat) {
+			const hf = Math.max(0, Math.min(1, (player.hurtFlash || 0) / .24));
+			this.cloakFlashMat.emissive.setRGB(hf * .38, hf * .02, hf * .02);
+		}
+
 		const pitchR = Math.max(-.8, Math.min(.8, player.pitch * .75));
-		this.head.rotation.set(Math.max(-.65, Math.min(.65, player.pitch * .7)), 0, 0);
-		// Tactical two-handed shotgun hold: angle right arm inward so barrel points straight ahead and both hands firmly grip the shotgun
+		this.head.rotation.set(Math.max(-.65, Math.min(.65, player.pitch * .7)) + crawl * .68, 0, 0);
+		// Tactical two-handed shotgun hold when right arm is intact
 		this.armR.position.set(.27, .45, -.02);
 		let recoilPitch = 0;
 		let pumpSlide = 0;
@@ -14695,7 +14804,7 @@ var PlayerAvatarView = class {
 			const wp = weapon.progress || 0;
 			pumpSlide = wp < .35 ? wp / .35 * .09 : wp < .6 ? .09 : (1 - (wp - .6) / .4) * .09;
 		}
-		const armRPitch = pitchR + recoilPitch;
+		const armRPitch = pitchR + recoilPitch + crawl * .45;
 		this.armR.rotation.set(armRPitch, .24, 0);
 		this.rHand.position.set(-.01, -.19, -.14);
 		this.rSleeve.position.set(0, -.11, -.08);
@@ -14704,7 +14813,7 @@ var PlayerAvatarView = class {
 		this.gunGroup.position.set(0, .01, .06);
 		this.gunGroup.rotation.set(0, .06, 0);
 		this.gunForend.position.z = -.48 + pumpSlide;
-		this.gunGroup.visible = true;
+		this.gunGroup.visible = hasArmR;
 		this.execSword.visible = false;
 		this.execBloodBlade.visible = false;
 		this.execFlash.visible = false;
@@ -14715,17 +14824,38 @@ var PlayerAvatarView = class {
 		const swing = Math.sin(player.bobPhase) * .62 * stride;
 		this.legL.rotation.set(swing, 0, 0);
 		this.legR.rotation.set(-swing, 0, 0);
-		// Dramatic cloak billow trailing behind forward velocity & demonic wing flight
+		// Limp lean when missing 1 leg
+		if (missingLegs === 1 && player.alive) {
+			const limpSign = hasLegL ? -1 : 1;
+			const limpDip = Math.abs(Math.sin(player.bobPhase)) * stride;
+			this.body.rotation.z = limpSign * (.14 + limpDip * .12);
+			this.body.position.y = -.07 - limpDip * .06;
+		}
+		// Floor-level crawl pose when both legs are severed
 		const cloakBillow = player.wingFlying ? .26 + Math.sin(elapsed * 10) * .06 : stride * .16 + Math.sin(player.bobPhase * 2) * .03 * stride;
-		this.cloakSkirt.rotation.set(cloakBillow, 0, Math.sin(player.bobPhase) * .04 * stride);
-		this._animateFlameEyes(elapsed, 1);
+		if (crawl > .01) {
+			const heave = Math.sin(player.bobPhase * 1.4) * stride * crawl;
+			this.upper.position.y = .84 * (1 - crawl) + .24 * crawl + Math.abs(heave) * .04;
+			this.upper.rotation.x = -.76 * crawl;
+			this.upper.rotation.z = heave * .18;
+			this.cloakSkirt.position.y = .86 * (1 - crawl) + .22 * crawl;
+			this.cloakSkirt.rotation.set(cloakBillow * (1 - crawl) + 1.32 * crawl, 0, heave * .08);
+			this.cloakSkirt.scale.set(1 + crawl * .12, 1 - crawl * .36, 1);
+			this.stumpLegL.position.y = .74 * (1 - crawl) + .18 * crawl;
+			this.stumpLegR.position.y = .74 * (1 - crawl) + .18 * crawl;
+			this.stumpLegL.position.z = .22 * crawl;
+			this.stumpLegR.position.z = .22 * crawl;
+			this.stumpLegL.rotation.x = 1.35 * crawl;
+			this.stumpLegR.rotation.x = 1.35 * crawl;
+		} else {
+			this.cloakSkirt.rotation.set(cloakBillow, 0, Math.sin(player.bobPhase) * .04 * stride);
+		}
 		// Compute exact upper-space forend underside position (matching armR's XYZ Euler rotation + gunGroup)
 		const fzLocal = -.48 + pumpSlide;
 		const sinG = Math.sin(.06), cosG = Math.cos(.06);
 		const lx = fzLocal * sinG;
 		const ly = .01 - .21;
 		const lz = .06 + fzLocal * cosG;
-		// Apply armR rotation (XYZ order: Ry(0.24) then Rx(armRPitch))
 		const sinRY = Math.sin(.24), cosRY = Math.cos(.24);
 		const rx1 = lx * cosRY + lz * sinRY;
 		const ry1 = ly;
@@ -14742,18 +14872,23 @@ var PlayerAvatarView = class {
 		_avEuler.setFromQuaternion(_avQuat, "XYZ");
 		const holdRx = _avEuler.x, holdRy = _avEuler.y, holdRz = _avEuler.z;
 		const holdArmScale = Math.max(1, Math.min(1.24, forendDist / .4837));
-		if (sword && sword.t >= 0) {
+		if (!hasArmL) {
+			this.backSword.visible = false;
+			this.handSword.visible = false;
+		} else if (sword && sword.t >= 0) {
 			const p = Math.min(1, sword.t / Math.max(.01, sword.dur));
 			const drawn = p >= .12 && p <= .88;
 			this.backSword.visible = !drawn;
 			this.handSword.visible = drawn;
-			// Smoothly lift front left hand OFF the shotgun forend, reach over left shoulder to draw sword, slash across front, sheathe, and return to shotgun forend
+			const startRx = hasArmR ? holdRx : .22;
+			const startRy = hasArmR ? holdRy : 0;
+			const startRz = hasArmR ? holdRz : .08;
 			const offGun = swordKeys(p, [0, 0, .1, 1, .9, 1, 1, 0]);
-			this.armL.position.set(shLX - .07 * offGun, .44, shLZ + .04 * offGun);
-			this.armL.scale.setScalar(holdArmScale + (1 - holdArmScale) * offGun);
-			this.armL.rotation.x = swordKeys(p, [0, holdRx, .14, -2.45, .26, -1.75, .44, .75, .58, .35, .86, -2.4, 1, holdRx]);
-			this.armL.rotation.y = swordKeys(p, [0, holdRy, .14, -.35, .26, -.55, .44, .65, .58, .85, .86, -.3, 1, holdRy]);
-			this.armL.rotation.z = swordKeys(p, [0, holdRz, .14, .45, .26, .65, .44, -.35, .58, -.25, .86, .42, 1, holdRz]);
+			this.armL.position.set(hasArmR ? shLX - .07 * offGun : -.31, .44, hasArmR ? shLZ + .04 * offGun : -.02);
+			this.armL.scale.setScalar(hasArmR ? holdArmScale + (1 - holdArmScale) * offGun : 1);
+			this.armL.rotation.x = swordKeys(p, [0, startRx, .14, -2.45, .26, -1.75, .44, .75, .58, .35, .86, -2.4, 1, startRx]);
+			this.armL.rotation.y = swordKeys(p, [0, startRy, .14, -.35, .26, -.55, .44, .65, .58, .85, .86, -.3, 1, startRy]);
+			this.armL.rotation.z = swordKeys(p, [0, startRz, .14, .45, .26, .65, .44, -.35, .58, -.25, .86, .42, 1, startRz]);
 			this.lHand.rotation.set(
 				-.32 + (.45 + .32) * offGun,
 				.18 + (-.15 - .18) * offGun,
@@ -14762,23 +14897,39 @@ var PlayerAvatarView = class {
 		} else {
 			this.backSword.visible = !inExec;
 			this.handSword.visible = false;
-			// Both hands firmly on the shotgun (right hand on stock grip, left hand cupping front wooden forend)
-			this.armL.position.set(shLX, shLY, shLZ);
-			this.armL.scale.setScalar(holdArmScale);
-			this.armL.rotation.set(holdRx, holdRy, holdRz);
-			this.lHand.rotation.set(-.32, .18, 2.42);
+			if (hasArmR) {
+				// Both hands firmly on the shotgun (right hand on stock grip, left hand cupping front wooden forend)
+				this.armL.position.set(shLX, shLY, shLZ);
+				this.armL.scale.setScalar(holdArmScale);
+				this.armL.rotation.set(holdRx, holdRy, holdRz);
+				this.lHand.rotation.set(-.32, .18, 2.42);
+			} else {
+				// Right arm severed: left arm hangs ready at side or claws forward when crawling
+				this.armL.position.set(-.31, .44, -.02);
+				this.armL.scale.setScalar(1);
+				this.armL.rotation.set(.25 + crawl * .75 + Math.sin(player.bobPhase * (crawl > .3 ? 1.4 : 1)) * (.28 + crawl * .35) * stride, 0, .08);
+				this.lHand.rotation.set(.45, -.15, 1.45);
+			}
 		}
-		if (player.wingFlying) {
+		if (player.wingFlying && player.alive && crawl < .4) {
 			const flap = Math.sin(player.wingFlapPhase || elapsed * 14) * .54;
 			this.wingL.visible = this.wingR.visible = true;
 			this.wingL.rotation.set(-.14, .18 + flap, flap * .26);
 			this.wingR.rotation.set(-.14, -.18 - flap, -flap * .26);
 		} else {
-			// Ominous towering swept-back demonic wing silhouette framing the back sword and rising above the shoulders
-			const sway = Math.sin(elapsed * 1.9 + this.playerIndex) * .045;
+			const sway = Math.sin(elapsed * 1.9 + this.playerIndex) * .045 * (player.alive ? 1 : 0);
 			this.wingL.visible = this.wingR.visible = true;
 			this.wingL.rotation.set(.06, .88 + sway, -.1);
 			this.wingR.rotation.set(.06, -.88 - sway, .1);
+		}
+		// Corpse collapse on death (remains visible on the arena floor in Deathmatch)
+		if (!player.alive) {
+			const deadDrop = Math.min(1, (player.deathT || .4) * 2.4);
+			this.body.position.y = this.body.position.y * (1 - deadDrop) + .16 * deadDrop;
+			this.body.rotation.x = -Math.PI * .47 * deadDrop;
+			this._animateFlameEyes(elapsed, Math.max(.06, 1 - deadDrop * .94));
+		} else {
+			this._animateFlameEyes(elapsed, 1);
 		}
 		const burning = player.burnT > 0 && player.alive;
 		this.fireAura.visible = burning;
@@ -15142,9 +15293,14 @@ var GameRenderer = class {
 		this.shockwaves = new ShockwaveView();
 		this.pickups = new PickupView();
 		this.gibs = GREYBOX_MODE ? new GreyGibView(this.field) : new GibView(this.field);
-		this.harpoon = new HarpoonView();
-		this.harpoon2 = new HarpoonView();
-		this.avatars = [new PlayerAvatarView(0), new PlayerAvatarView(1)];
+		this.harpoons = [new HarpoonView(), new HarpoonView(), new HarpoonView(), new HarpoonView()];
+		this.harpoon = this.harpoons[0];
+		this.harpoon2 = this.harpoons[1];
+		this.avatars = [new PlayerAvatarView(0), new PlayerAvatarView(1), new PlayerAvatarView(2), new PlayerAvatarView(3)];
+		this.deathmatch = false;
+		this.viewPlayerIdx = 0;
+		this.spectateSlot = 0;
+		this.currentSpectateSlot = -1;
 		this.skybox = GREYBOX_MODE ? new GreySkybox() : new NightSkybox();
 		this.viewmodel = GREYBOX_MODE ? new GreyViewmodel() : new Viewmodel();
 		this.viewmodel2 = GREYBOX_MODE ? new GreyViewmodel() : new Viewmodel();
@@ -15152,7 +15308,13 @@ var GameRenderer = class {
 		this.customGroup = new Group();
 		this.customGroup.name = "custom_visuals";
 		this.customVisuals = /* @__PURE__ */ new Map();
-		this.scene.add(this.customGroup, this.skybox.mesh, this.lights.group, this.exterior.group, this.levelMesh, this.props.group, this.enemyGroup, this.gibs.group, this.harpoon.group, this.harpoon2.group, this.avatars[0].root, this.avatars[1].root, this.projectiles.group, this.propViews.group, this.shockwaves.group, this.pickups.group, this.decals.group, this.particles.group);
+		this.scene.add(
+			this.customGroup, this.skybox.mesh, this.lights.group, this.exterior.group, this.levelMesh,
+			this.props.group, this.enemyGroup, this.gibs.group,
+			this.harpoons[0].group, this.harpoons[1].group, this.harpoons[2].group, this.harpoons[3].group,
+			this.avatars[0].root, this.avatars[1].root, this.avatars[2].root, this.avatars[3].root,
+			this.projectiles.group, this.propViews.group, this.shockwaves.group, this.pickups.group, this.decals.group, this.particles.group
+		);
 		this._applyShadowFlags();
 		this._bind();
 		this.resize();
@@ -15160,10 +15322,22 @@ var GameRenderer = class {
 	}
 	setCoop(coop, splitLayout = this.splitLayout, opts = null) {
 		this.coop = !!coop;
+		this.deathmatch = !!(opts && opts.deathmatch);
 		this.splitLayout = splitLayout === "vertical" ? "vertical" : "horizontal";
-		this.splitScreen = opts && typeof opts.splitScreen === "boolean" ? opts.splitScreen : true;
-		this.viewPlayerIdx = opts && opts.viewPlayerIdx === 1 ? 1 : 0;
+		this.splitScreen = this.deathmatch ? false : (opts && typeof opts.splitScreen === "boolean" ? opts.splitScreen : true);
+		this.viewPlayerIdx = opts && typeof opts.viewPlayerIdx === "number" ? Math.max(0, Math.min(3, opts.viewPlayerIdx)) : 0;
+		this.spectateSlot = this.viewPlayerIdx;
+		this.currentSpectateSlot = -1;
 		this.resize();
+	}
+	cycleSpectate(dir = 1) {
+		const slots = this.world?.activeSlots || [0, 1];
+		const living = slots.filter((s) => this.world?.allPlayers?.[s]?.alive);
+		if (living.length === 0) return -1;
+		const curIdx = living.indexOf(this.spectateSlot);
+		const nextIdx = curIdx < 0 ? 0 : (curIdx + dir + living.length) % living.length;
+		this.spectateSlot = living[nextIdx];
+		return this.spectateSlot;
 	}
 	setShadowsEnabled(enabled, persist = true) {
 		const next = !!enabled;
@@ -15543,27 +15717,35 @@ var GameRenderer = class {
 			this.shake += heavy ? last ? .9 : .5 : kind === "decap" || kind === "throat_cleave" || last ? .45 : .2;
 			if (kind === "point_blank" && last) this.flashT = .16;
 		});
+		const addLocalShake = (playerIndex, amt, flash = 0) => {
+			if (this.deathmatch) {
+				if (playerIndex === this.viewPlayerIdx) {
+					this.shake += amt;
+					if (flash) this.flashT = Math.max(this.flashT, flash);
+				}
+				return;
+			}
+			if (playerIndex === 1) {
+				this.shake2 += amt;
+				if (flash) this.flashT2 = Math.max(this.flashT2, flash);
+			} else {
+				this.shake += amt;
+				if (flash) this.flashT = Math.max(this.flashT, flash);
+			}
+		};
 		on("weapon:fire", (e) => {
 			this.lights.flash(e.x, e.y, e.z, 1, .78, .45, 40, 11, .09);
-			if (e?.playerIndex === 1) {
-				this.flashT2 = .14;
-				this.shake2 += .035;
-			} else {
-				this.flashT = .14;
-				this.shake += .035;
-			}
+			addLocalShake(e?.playerIndex ?? 0, .035, .14);
 		});
 		on("projectile:impact", (e) => {
 			if (e.kind === "fireorb") this.lights.flash(e.x, e.y, e.z, 1, .45, .12, 30, 9, .35);
 		});
 		on("player:ignite", (ev) => {
 			if (ev) this.lights.flash(ev.x, ev.y, ev.z, 1, .45, .08, 48, 13, .45);
-			if (ev?.playerIndex === 1) this.shake2 += .22;
-			else this.shake += .22;
+			addLocalShake(ev?.playerIndex ?? 0, .22);
 		});
 		on("harpoon:fire", (ev) => {
-			if (ev?.playerIndex === 1) this.shake2 += .022;
-			else this.shake += .022;
+			addLocalShake(ev?.playerIndex ?? 0, .022);
 		});
 		on("harpoon:hook", ({ x, z }) => {
 			this._shakeFrom(x, z, .16);
@@ -15582,17 +15764,18 @@ var GameRenderer = class {
 		});
 		on("player:hurt", (ev) => {
 			const add = Math.min(.5, (ev?.dmg || 0) * .012);
-			if (ev?.playerIndex === 1) this.shake2 += add;
-			else this.shake += add;
+			addLocalShake(ev?.playerIndex ?? 0, add);
+		});
+		on("player:sever", (ev) => {
+			if (ev && typeof ev.x === "number") this.lights.flash(ev.x, ev.y || 1, ev.z || 0, 1, .12, .08, 36, 10, .24);
+			addLocalShake(ev?.playerIndex ?? 0, .42);
 		});
 		on("player:pitfall", (ev) => {
-			if (ev?.playerIndex === 1) this.shake2 += .35;
-			else this.shake += .35;
+			addLocalShake(ev?.playerIndex ?? 0, .35);
 		});
 		on("player:land", (ev) => {
 			const add = Math.min(.12, (ev?.speed || 0) * .008);
-			if (ev?.playerIndex === 1) this.shake2 += add;
-			else this.shake += add;
+			addLocalShake(ev?.playerIndex ?? 0, add);
 		});
 	}
 	/** Remove every visual that was created through createEntityVisual(). */
@@ -15754,8 +15937,8 @@ var GameRenderer = class {
 				cam.aspect = fullAspect;
 				cam.updateProjectionMatrix();
 			}
-			this.avatars[0].root.visible = false;
-			this.avatars[1].root.visible = false;
+			for (const av of this.avatars) av.root.visible = false;
+			for (const hp of this.harpoons) hp.group.visible = false;
 			const sway = Math.sin(elapsed * .19);
 			const drift = Math.sin(elapsed * .13);
 			// the castle (level 1) sits at its own offset inside the connected world
@@ -15797,9 +15980,25 @@ var GameRenderer = class {
 		const simDt = dt * world.timeScale;
 		this.simElapsed += simDt;
 		SHARED_UNIFORMS.uTime.value = this.simElapsed;
-		const isCoop = !!(this.coop && world.coop && world.player2);
+		const isDm = !!(this.deathmatch || world.deathmatch);
+		const isCoop = !isDm && !!(this.coop && world.coop && world.player2);
 		const isSplit = isCoop && this.splitScreen !== false;
-		const localIdx = isCoop && !isSplit && this.viewPlayerIdx === 1 ? 1 : 0;
+		const localIdx = isDm ? (world.localSlot ?? this.viewPlayerIdx ?? 0) : (isCoop && !isSplit && this.viewPlayerIdx === 1 ? 1 : 0);
+		let dmViewIdx = localIdx;
+		let isSpectating = false;
+		if (isDm) {
+			const myPl = world.allPlayers?.[localIdx];
+			if (myPl && !myPl.alive && world.state === "playing") {
+				const slots = world.activeSlots || [0, 1];
+				const living = slots.filter((s) => world.allPlayers?.[s]?.alive);
+				if (living.length > 0) {
+					if (!living.includes(this.spectateSlot)) this.spectateSlot = living[0];
+					dmViewIdx = this.spectateSlot;
+					isSpectating = true;
+				}
+			}
+		}
+		this.currentSpectateSlot = isSpectating ? dmViewIdx : -1;
 		const dayT = world.levelIndex === 4 ? 1 : 0;
 		this.dayBlend = (this.dayBlend ?? 0) + (dayT - (this.dayBlend ?? 0)) * Math.min(1, dt * 1.5);
 		this.skybox.uniforms && (this.skybox.uniforms.uDay.value = this.dayBlend);
@@ -15818,7 +16017,7 @@ var GameRenderer = class {
 			const deadDrop = pl.alive ? 0 : Math.min(1, pl.deathT * 1.5);
 			this[dipKey] *= Math.max(0, 1 - 7 * simDt);
 			targetCam.rotation.order = "YXZ";
-			targetCam.rotation.set(pl.pitch + pl.kickPitch - this[dipKey] - deadDrop * .25 + (Math.random() - .5) * s * .02, pl.yaw, pl.kickRoll + (pl.execRoll || 0) + Math.sin(pl.bobPhase) * .004 * pl.bobAmp + deadDrop * .55 + (Math.random() - .5) * s * .02);
+			targetCam.rotation.set(pl.pitch + pl.kickPitch - this[dipKey] - deadDrop * .25 + (Math.random() - .5) * s * .02, pl.yaw, pl.kickRoll + (pl.execRoll || 0) + (pl.limpRoll || 0) + Math.sin(pl.bobPhase) * .004 * pl.bobAmp + deadDrop * .55 + (Math.random() - .5) * s * .02);
 			const targetFov = BASE_FOV - world.slowMoStrength * 6.5;
 			if (Math.abs(targetCam.fov - targetFov) > .05) {
 				targetCam.fov += (targetFov - targetCam.fov) * Math.min(1, dt * 16);
@@ -15827,8 +16026,12 @@ var GameRenderer = class {
 				this.particles.setScale(vpH / (2 * Math.tan(targetCam.fov * Math.PI / 360)));
 			}
 		};
-		poseCam(cam, player, "shake", "dip");
-		if (isCoop) poseCam(this.camera2, world.player2, "shake2", "dip2");
+		if (isDm) {
+			poseCam(cam, world.allPlayers[dmViewIdx] || player, "shake", "dip");
+		} else {
+			poseCam(cam, player, "shake", "dip");
+			if (isCoop) poseCam(this.camera2, world.player2, "shake2", "dip2");
+		}
 		// Smooth, wall-collision-safe 3rd-person cinematic camera for all 10 redone assassinations (boot stomps stay 1st-person)
 		const tpExec = world.exec?.active?.isThirdPerson ? world.exec.active : null;
 		let tpBlend = 0;
@@ -15973,9 +16176,10 @@ var GameRenderer = class {
 			}
 		}
 		this.lightT -= dt;
+		const dmViewPl = isDm ? (world.allPlayers?.[dmViewIdx] || player) : player;
 		if (this.lightT <= 0) {
 			this.lightT = .12;
-			this.field.sample(player.x, player.y + 1.4, player.z, 0, 0, 0, this.playerLight);
+			this.field.sample(dmViewPl.x, dmViewPl.y + 1.4, dmViewPl.z, 0, 0, 0, this.playerLight);
 			if (isCoop) this.field.sample(world.player2.x, world.player2.y + 1.4, world.player2.z, 0, 0, 0, this.playerLight2);
 		}
 		const addBurnLight = (base, pl) => {
@@ -15983,13 +16187,13 @@ var GameRenderer = class {
 			const f = (.65 + .35 * Math.sin(this.simElapsed * 28 + pl.id)) * Math.min(1, pl.burnT / 1.2);
 			return [base[0] + f * .85, base[1] + f * .32, base[2] + f * .05];
 		};
-		const p1Light = addBurnLight(this.playerLight, player);
+		const p1Light = addBurnLight(this.playerLight, dmViewPl);
 		const p2Light = isCoop ? addBurnLight(this.playerLight2, world.player2) : this.playerLight2;
 		this.particles.setLight(p1Light[0] + flashStrength * .38, p1Light[1] + flashStrength * .26, p1Light[2] + flashStrength * .14);
 		this.decals.update(simDt);
 		const p2 = world.player2;
-		const cullRange = world.level.isOutdoorAt(player.x, player.z) || world.level.inTowerArea(player.x, player.z) || (isCoop && (world.level.isOutdoorAt(p2.x, p2.z) || world.level.inTowerArea(p2.x, p2.z))) ? 130 : 72;
-		this.props.update(this.simElapsed, player.x, player.z, isCoop ? 220 : cullRange);
+		const cullRange = world.level.isOutdoorAt(dmViewPl.x, dmViewPl.z) || world.level.inTowerArea(dmViewPl.x, dmViewPl.z) || (isCoop && (world.level.isOutdoorAt(p2.x, p2.z) || world.level.inTowerArea(p2.x, p2.z))) ? 130 : 72;
+		this.props.update(this.simElapsed, dmViewPl.x, dmViewPl.z, isCoop || isDm ? 220 : cullRange);
 		if (world.state === "won") this.props.open(simDt);
 		for (const [id, view] of this.views) {
 			if (view.e.removed) {
@@ -15997,40 +16201,69 @@ var GameRenderer = class {
 				this.views.delete(id);
 				continue;
 			}
-			let dist = Math.hypot(view.e.x - player.x, view.e.z - player.z);
+			let dist = Math.hypot(view.e.x - dmViewPl.x, view.e.z - dmViewPl.z);
 			if (isCoop) dist = Math.min(dist, Math.hypot(view.e.x - p2.x, view.e.z - p2.z));
 			const visible = dist < cullRange;
 			view.root.visible = visible;
 			if (visible) view.update(this.simElapsed, simDt);
 		}
 		this.gibs.update(world.gibs.bodies);
-		this.harpoon.update(world.harpoon, player, this.field);
-		if (isCoop) this.harpoon2.update(world.harpoon2, p2, this.field);
-		else this.harpoon2.group.visible = false;
+		if (isDm) {
+			const activeSet = new Set(world.activeSlots || [0]);
+			for (let s = 0; s < 4; s++) {
+				if (activeSet.has(s)) {
+					this.harpoons[s].update(world.allHarpoons[s], world.allPlayers[s], this.field);
+					this.avatars[s].update(world.allPlayers[s], world.allSwords[s], this.simElapsed, false, world.allWeapons[s]);
+				} else {
+					this.harpoons[s].group.visible = false;
+					this.avatars[s].root.visible = false;
+				}
+			}
+			this.viewmodel.setLight(p1Light);
+			this.viewmodel.update(
+				simDt,
+				world.allWeapons[dmViewIdx],
+				dmViewPl,
+				this.simElapsed,
+				isSpectating ? 0 : lookYaw,
+				isSpectating ? 0 : lookPitch,
+				{ active: null },
+				world.allHarpoons[dmViewIdx],
+				world.allSwords[dmViewIdx]
+			);
+		} else {
+			this.harpoons[0].update(world.harpoon, player, this.field);
+			if (isCoop) this.harpoons[1].update(world.harpoon2, p2, this.field);
+			else this.harpoons[1].group.visible = false;
+			this.harpoons[2].group.visible = false;
+			this.harpoons[3].group.visible = false;
+			this.avatars[2].root.visible = false;
+			this.avatars[3].root.visible = false;
+			this.viewmodel.setLight(p1Light);
+			this.viewmodel.update(simDt, world.weapon, player, this.simElapsed, lookYaw, lookPitch, world.exec, world.harpoon, world.sword);
+			if (tpExec) {
+				this.avatars[0].updateExec(player, tpExec, this.simElapsed);
+			} else if (isCoop) {
+				this.avatars[0].update(player, world.sword, this.simElapsed, !!world.exec?.active, world.weapon);
+			}
+			if (isCoop) {
+				this.viewmodel2.setLight(p2Light);
+				this.viewmodel2.update(simDt, world.weapon2, p2, this.simElapsed, lookYaw2, lookPitch2, { active: null }, world.harpoon2, world.sword2);
+				this.avatars[1].update(p2, world.sword2, this.simElapsed, false, world.weapon2);
+			} else {
+				this.avatars[0].root.visible = showP1ThirdPerson;
+				this.avatars[1].root.visible = false;
+			}
+		}
 		this.projectiles.update(world.projectiles.list);
 		this.shockwaves.update(world.projectiles.shockwaves);
-		this.pickups.update(this.simElapsed, player.x, player.z, isCoop ? 220 : cullRange);
+		this.pickups.update(this.simElapsed, dmViewPl.x, dmViewPl.z, isCoop || isDm ? 220 : cullRange);
 		this.particles.update();
-		this.viewmodel.setLight(p1Light);
-		this.viewmodel.update(simDt, world.weapon, player, this.simElapsed, lookYaw, lookPitch, world.exec, world.harpoon, world.sword);
-		if (tpExec) {
-			this.avatars[0].updateExec(player, tpExec, this.simElapsed);
-		} else if (isCoop) {
-			this.avatars[0].update(player, world.sword, this.simElapsed, !!world.exec?.active, world.weapon);
-		}
-		if (isCoop) {
-			this.viewmodel2.setLight(p2Light);
-			this.viewmodel2.update(simDt, world.weapon2, p2, this.simElapsed, lookYaw2, lookPitch2, { active: null }, world.harpoon2, world.sword2);
-			this.avatars[1].update(p2, world.sword2, this.simElapsed, false, world.weapon2);
-		} else {
-			this.avatars[0].root.visible = showP1ThirdPerson;
-			this.avatars[1].root.visible = false;
-		}
 		this.propViews.update(world.props.list, simDt, world.level);
-		const primaryCam = localIdx === 1 ? this.camera2 : cam;
-		const primaryVm = localIdx === 1 ? this.viewmodel2 : this.viewmodel;
-		const primaryPl = localIdx === 1 ? p2 : player;
-		const primaryFogKey = localIdx === 1 ? "fogBlend2" : "fogBlend";
+		const primaryCam = isDm ? cam : (localIdx === 1 ? this.camera2 : cam);
+		const primaryVm = isDm ? this.viewmodel : (localIdx === 1 ? this.viewmodel2 : this.viewmodel);
+		const primaryPl = isDm ? dmViewPl : (localIdx === 1 ? p2 : player);
+		const primaryFogKey = !isDm && localIdx === 1 ? "fogBlend2" : "fogBlend";
 		this.heaven?.update(this.simElapsed, primaryCam.position.y, primaryCam.position.x, primaryCam.position.z, world.level);
 		// inside a fog veil the whole view whites out (strongest in the middle of the passage)
 		{
@@ -16073,9 +16306,23 @@ var GameRenderer = class {
 					this._extraShadowSweep(false);
 				}
 			}
-			const hideVm = localIdx === 0 && showP1ThirdPerson;
-			this.avatars[0].root.visible = (isCoop && localIdx === 1 && player.alive) || hideVm;
-			this.avatars[1].root.visible = isCoop && localIdx === 0 && p2.alive;
+			let hideVm = false;
+			if (isDm) {
+				const activeSet = new Set(world.activeSlots || [0]);
+				for (let s = 0; s < 4; s++) {
+					if (!activeSet.has(s)) {
+						this.avatars[s].root.visible = false;
+						continue;
+					}
+					// Hide only the currently viewed living player's own 3P avatar; show everyone else (alive or corpse)
+					this.avatars[s].root.visible = s !== dmViewIdx || !dmViewPl.alive;
+				}
+				hideVm = !dmViewPl.alive;
+			} else {
+				hideVm = localIdx === 0 && showP1ThirdPerson;
+				this.avatars[0].root.visible = (isCoop && localIdx === 1 && player.alive) || hideVm;
+				this.avatars[1].root.visible = isCoop && localIdx === 0 && p2.alive;
+			}
 			this.renderer.clear();
 			this.renderer.render(this.scene, primaryCam);
 			if (!hideVm) {

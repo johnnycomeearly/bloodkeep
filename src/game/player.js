@@ -1,5 +1,14 @@
 import { PLAYER_CFG, WING_CFG } from "./constants.js";
 // src/game/player.ts
+function createFreshLimbs() {
+	return {
+		armL: { hp: 36, maxHp: 36, severed: false },
+		armR: { hp: 36, maxHp: 36, severed: false },
+		legL: { hp: 40, maxHp: 40, severed: false },
+		legR: { hp: 40, maxHp: 40, severed: false }
+	};
+}
+
 var Player = class {
 	constructor(level, physics, bus, id = 0) {
 		this.id = id;
@@ -21,9 +30,15 @@ var Player = class {
 		this.bobAmp = 0;
 		this.kickPitch = 0;
 		this.kickRoll = 0;
+		this.limpRoll = 0;
 		this.deathT = 0;
 		this.respawnT = 0;
 		this.kills = 0;
+		this.limbsSevered = 0;
+		this.eliminatedAt = 0;
+		this.hurtFlash = 0;
+		this.limbs = createFreshLimbs();
+		this.crawlBlend = 0;
 		this.wingEnergy = WING_CFG.maxEnergy;
 		this.wingFlying = false;
 		this.wingUnfurl = 0;
@@ -72,9 +87,15 @@ var Player = class {
 		this.bobAmp = 0;
 		this.kickPitch = 0;
 		this.kickRoll = 0;
+		this.limpRoll = 0;
 		this.deathT = 0;
 		this.respawnT = 0;
 		this.kills = 0;
+		this.limbsSevered = 0;
+		this.eliminatedAt = 0;
+		this.hurtFlash = 0;
+		this.limbs = createFreshLimbs();
+		this.crawlBlend = 0;
 		this.stepPhase = 0;
 		this.wingEnergy = WING_CFG.maxEnergy;
 		this.wingFlying = false;
@@ -99,13 +120,59 @@ var Player = class {
 		this.safeY = start.y;
 		this.safeZ = start.z;
 	}
+	get hasArmL() {
+		return !this.limbs.armL.severed;
+	}
+	get hasArmR() {
+		return !this.limbs.armR.severed;
+	}
+	get hasLegL() {
+		return !this.limbs.legL.severed;
+	}
+	get hasLegR() {
+		return !this.limbs.legR.severed;
+	}
+	get missingLegs() {
+		return (this.limbs.legL.severed ? 1 : 0) + (this.limbs.legR.severed ? 1 : 0);
+	}
+	get isCrawling() {
+		return this.limbs.legL.severed && this.limbs.legR.severed;
+	}
+	get canUseSword() {
+		return this.alive && !this.limbs.armL.severed;
+	}
+	get canUseShotgun() {
+		return this.alive && !this.limbs.armR.severed;
+	}
+	get limbMask() {
+		return (this.limbs.armL.severed ? 1 : 0)
+			| (this.limbs.armR.severed ? 2 : 0)
+			| (this.limbs.legL.severed ? 4 : 0)
+			| (this.limbs.legR.severed ? 8 : 0);
+	}
+	setLimbMask(mask) {
+		const m = mask | 0;
+		this.limbs.armL.severed = !!(m & 1);
+		this.limbs.armR.severed = !!(m & 2);
+		this.limbs.legL.severed = !!(m & 4);
+		this.limbs.legR.severed = !!(m & 8);
+		if (this.limbs.armL.severed) this.limbs.armL.hp = 0;
+		if (this.limbs.armR.severed) this.limbs.armR.hp = 0;
+		if (this.limbs.legL.severed) this.limbs.legL.hp = 0;
+		if (this.limbs.legR.severed) this.limbs.legR.hp = 0;
+	}
 	get eyeY() {
-		return this.y + PLAYER_CFG.eye - (this.alive ? 0 : Math.min(1.2, this.deathT * 2));
+		// Smoothly drop eye level from standing (1.86m) down to crawling (~0.62m) when both legs are removed
+		const baseEye = PLAYER_CFG.eye - 1.24 * this.crawlBlend;
+		if (this.alive) return this.y + baseEye;
+		return this.y + Math.max(.26, baseEye - Math.min(1.2, this.deathT * 2));
 	}
 	get wingPct() {
 		return Math.max(0, Math.min(1, this.wingEnergy / WING_CFG.maxEnergy));
 	}
 	update(dt, input, infiniteFly = false) {
+		this.hurtFlash = Math.max(0, this.hurtFlash - dt * 3.5);
+		this.crawlBlend += ((this.isCrawling ? 1 : 0) - this.crawlBlend) * Math.min(1, dt * 8);
 		if (!this.alive) {
 			this.wingFlying = false;
 			this.wingUnfurl = Math.max(0, this.wingUnfurl - dt * 4);
@@ -137,10 +204,14 @@ var Player = class {
 			wishX /= wishLen;
 			wishZ /= wishLen;
 		}
+		// Limb mobility penalties: 1 missing leg slows the player to 50%; both legs removed forces slow floor crawl (28%)
+		const missing = this.missingLegs;
+		const crawling = missing >= 2;
+		const legSpeedMult = crawling ? .28 : missing === 1 ? .5 : 1;
 		const flyMult = this.wingFlying ? WING_CFG.airSpeedMult : 1;
-		const accel = this.onGround ? PLAYER_CFG.accel : this.wingFlying ? WING_CFG.airAccel : PLAYER_CFG.airAccel;
-		const targetVx = wishX * PLAYER_CFG.speed * flyMult;
-		const targetVz = wishZ * PLAYER_CFG.speed * flyMult;
+		const accel = this.onGround ? PLAYER_CFG.accel * (crawling ? .65 : 1) : this.wingFlying ? WING_CFG.airAccel : PLAYER_CFG.airAccel;
+		const targetVx = wishX * PLAYER_CFG.speed * legSpeedMult * flyMult;
+		const targetVz = wishZ * PLAYER_CFG.speed * legSpeedMult * flyMult;
 		const dvx = targetVx - this.vx;
 		const dvz = targetVz - this.vz;
 		const dvLen = Math.hypot(dvx, dvz);
@@ -159,8 +230,9 @@ var Player = class {
 			this.wingExhausted = false;
 		}
 		const wasFlying = this.wingFlying;
-		const canStartFlight = infiniteFly || !this.wingExhausted && this.wingEnergy >= WING_CFG.minActivate;
-		const canSustainFlight = wasFlying && (infiniteFly || this.wingEnergy > 0);
+		// When both legs are severed the player MUST crawl on the floor (cannot launch into wing flight)
+		const canStartFlight = !crawling && (infiniteFly || !this.wingExhausted && this.wingEnergy >= WING_CFG.minActivate);
+		const canSustainFlight = !crawling && wasFlying && (infiniteFly || this.wingEnergy > 0);
 		if (input.fly && (canSustainFlight || canStartFlight)) {
 			this.wingFlying = true;
 			if (infiniteFly) {
@@ -223,11 +295,12 @@ var Player = class {
 		if (inBlood && this.burnT > 0) this.burnT = 0;
 		this.inBlood = inBlood;
 		this.inAcid = inAcid;
-		this._move(dt);
-		const floorHere = this.level.floorAtForY(this.x, this.z, this.y, PLAYER_CFG.stepHeight);
+		const stepH = crawling ? .22 : PLAYER_CFG.stepHeight;
+		this._move(dt, stepH);
+		const floorHere = this.level.floorAtForY(this.x, this.z, this.y, stepH);
 		const ceilHere = this.level.ceilAtForY(this.x, this.z, this.y);
 		const gravScale = this.wingFlying ? 0 : 1;
-		if (this.onGround && !this.wingFlying && floorHere <= this.y + PLAYER_CFG.stepHeight && floorHere >= this.y - .65) {
+		if (this.onGround && !this.wingFlying && floorHere <= this.y + stepH && floorHere >= this.y - .65) {
 			this.y = floorHere;
 			this.vy = 0;
 		} else {
@@ -245,7 +318,8 @@ var Player = class {
 		}
 		// outdoors the wings' height limit counts from the ground below (high sky-bridges are not "too high")
 		const outdoorCap = this.level.isOutdoorAt(this.x, this.z) ? this.level.floorAt(this.x, this.z) + WING_CFG.maxFlightHeight : ceilHere;
-		const headMax = Math.min(ceilHere, outdoorCap) - (PLAYER_CFG.eye + .18);
+		const headClearance = PLAYER_CFG.eye - 1.24 * this.crawlBlend + .18;
+		const headMax = Math.min(ceilHere, outdoorCap) - headClearance;
 		if (this.y > headMax) {
 			this.y = headMax;
 			if (this.vy > 0) this.vy = 0;
@@ -263,8 +337,9 @@ var Player = class {
 		// pits filled with blood or acid keep the player inside until they fly out; other pits (e.g. lava) teleport back
 		const bloodY = this.level.pitKillY ? this.level.pitKillY(this.x, this.z) : null;
 		// head under the blood or acid surface
-		this.bloodDrown = inBlood && this.y + PLAYER_CFG.eye < bloodPool.y - .05;
-		this.acidSubmerged = inAcid && this.y + PLAYER_CFG.eye < acidPool.y - .05;
+		const liveEye = this.eyeY;
+		this.bloodDrown = inBlood && liveEye < bloodPool.y - .05;
+		this.acidSubmerged = inAcid && liveEye < acidPool.y - .05;
 		if (!wadePool && this.level.isPitAt(this.x, this.z) && (bloodY !== null ? this.y <= bloodY - .3 : this.y <= floorHere + .45)) {
 			const fromX = this.x, fromZ = this.z;
 			this.x = this.safeX;
@@ -286,17 +361,26 @@ var Player = class {
 			});
 		}
 		const speed = Math.hypot(this.vx, this.vz);
-		const bobTarget = this.onGround ? Math.min(1, speed / PLAYER_CFG.speed) : 0;
+		const bobTarget = this.onGround ? Math.min(1, speed / Math.max(1.2, PLAYER_CFG.speed * legSpeedMult)) : 0;
 		this.bobAmp += (bobTarget - this.bobAmp) * Math.min(1, 10 * dt);
-		this.bobPhase += speed * dt * 1.55;
+		this.bobPhase += speed * dt * (crawling ? 2.6 : 1.55);
 		const prevStep = this.stepPhase;
 		this.stepPhase = this.bobPhase;
-		if (this.onGround && speed > 1 && Math.floor(this.bobPhase / Math.PI) !== Math.floor(prevStep / Math.PI)) this.bus.emit("player:step", { player: this, playerIndex: this.id });
+		if (this.onGround && speed > .6 && Math.floor(this.bobPhase / Math.PI) !== Math.floor(prevStep / Math.PI)) this.bus.emit("player:step", { player: this, playerIndex: this.id });
+		// Subtle camera roll while limping on one leg or hauling forward while crawling
+		let targetLimp = 0;
+		if (missing === 1) {
+			const side = this.limbs.legL.severed ? 1 : -1;
+			targetLimp = side * (.045 + .032 * Math.max(0, Math.sin(this.bobPhase)) * this.bobAmp);
+		} else if (crawling) {
+			targetLimp = Math.sin(this.bobPhase) * .055 * this.bobAmp;
+		}
+		this.limpRoll += (targetLimp - this.limpRoll) * Math.min(1, 9 * dt);
 		this.kickPitch *= Math.max(0, 1 - 9 * dt);
 		this.kickRoll *= Math.max(0, 1 - 8 * dt);
 	}
-	_move(dt) {
-		const next = this.physics.moveCircle(this.x, this.z, this.vx * dt, this.vz * dt, this.radius, this.y, PLAYER_CFG.stepHeight, false);
+	_move(dt, stepH = PLAYER_CFG.stepHeight) {
+		const next = this.physics.moveCircle(this.x, this.z, this.vx * dt, this.vz * dt, this.radius, this.y, stepH, false);
 		if (Math.abs(next.x - (this.x + this.vx * dt)) > 1e-4) this.vx *= .2;
 		if (Math.abs(next.z - (this.z + this.vz * dt)) > 1e-4) this.vz *= .2;
 		this.x = next.x;
