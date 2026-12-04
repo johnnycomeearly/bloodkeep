@@ -12675,7 +12675,7 @@ function buildHumanGrayHand(mats, opts = {}) {
 	// Human-like hand with gray skin, 4 articulated fingers + opposable thumb, pointy black nails, and optional black hoodie cuff/sleeve.
 	// Local space: palm centered near origin, fingers extend toward -Z (curling toward -Y), forearm extends toward +Z.
 	// side = 1 (right hand, thumb on -X), side = -1 (left hand, thumb on +X).
-	const { side = 1, pose = "open", withSleeve = true } = opts;
+	const { side = 1, pose = "open", withSleeve = true, clawScale = 1 } = opts;
 	const g = new Group();
 	const skin = mats.graySkin;
 	const nail = mats.blackNail;
@@ -12751,7 +12751,7 @@ function buildHumanGrayHand(mats, opts = {}) {
 		addSeg(k2, k3, f.r * .76, f.r * .62, skin);
 		// Pointy black nail extending smoothly past the fingertip
 		const nailDir = [sx * .5, -Math.sin(a2 + .22), -Math.cos(a2 + .22)];
-		addNail(k3, nailDir, f.r * .66, .021, g);
+		addNail(k3, nailDir, f.r * .66 * (1 + (clawScale - 1) * .28), .021 * clawScale, g);
 	}
 	// Opposable thumb on inner (-side) edge with pointy black nail
 	{
@@ -12764,7 +12764,7 @@ function buildHumanGrayHand(mats, opts = {}) {
 		g.add(tj);
 		addSeg(t1, t2, .0098, .008, skin);
 		const tDir = [t2[0] - t1[0], t2[1] - t1[1] - .005, t2[2] - t1[2]];
-		addNail(t2, tDir, .008, .022, g);
+		addNail(t2, tDir, .008 * (1 + (clawScale - 1) * .28), .022 * clawScale, g);
 	}
 	// Draped black cloak flared sleeve cuff + forearm sleeve
 	if (withSleeve && hoodie) {
@@ -13802,10 +13802,10 @@ function getRedEyeGlowTexture() {
 	c.height = 64;
 	const ctx = c.getContext("2d");
 	const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
-	g.addColorStop(0, "rgba(255, 110, 60, 1)");
-	g.addColorStop(.22, "rgba(255, 20, 12, 0.85)");
-	g.addColorStop(.52, "rgba(185, 4, 4, 0.32)");
-	g.addColorStop(1, "rgba(60, 0, 0, 0)");
+	g.addColorStop(0, "rgba(255, 130, 50, 1)");
+	g.addColorStop(.24, "rgba(255, 22, 10, 0.92)");
+	g.addColorStop(.55, "rgba(180, 4, 4, 0.36)");
+	g.addColorStop(1, "rgba(50, 0, 0, 0)");
 	ctx.fillStyle = g;
 	ctx.fillRect(0, 0, 64, 64);
 	const tex = new CanvasTexture(c);
@@ -13813,21 +13813,360 @@ function getRedEyeGlowTexture() {
 	_cachedEyeGlowTex = tex;
 	return tex;
 }
+var _cachedCloakTex = null;
+function getWeatheredCloakTexture() {
+	if (_cachedCloakTex) return _cachedCloakTex;
+	if (typeof document === "undefined") return null;
+	const c = document.createElement("canvas");
+	c.width = 128;
+	c.height = 128;
+	const ctx = c.getContext("2d");
+	ctx.fillStyle = "#b8b8c2";
+	ctx.fillRect(0, 0, 128, 128);
+	// Neutral-brightness woven gothic cloth grain + vertical shadow streaking (tinted dark by material color)
+	for (let y = 0; y < 128; y += 2) {
+		const shade = 148 + ((y * 17) % 44);
+		ctx.fillStyle = `rgb(${shade},${shade},${shade + 6})`;
+		ctx.fillRect(0, y, 128, 1);
+	}
+	for (let x = 0; x < 128; x += 2) {
+		const shade = 132 + ((x * 23) % 48);
+		ctx.fillStyle = `rgba(${shade},${shade},${shade + 6},0.5)`;
+		ctx.fillRect(x, 0, 1, 128);
+	}
+	// Weathered dark soot mottling
+	for (let i = 0; i < 42; i++) {
+		const px = (i * 47 + 19) % 128;
+		const py = (i * 83 + 11) % 128;
+		const r = 8 + (i % 16);
+		const gr = ctx.createRadialGradient(px, py, 1, px, py, r);
+		gr.addColorStop(0, i % 3 === 0 ? "rgba(235,230,245,0.28)" : "rgba(55,55,68,0.48)");
+		gr.addColorStop(1, "rgba(0,0,0,0)");
+		ctx.fillStyle = gr;
+		ctx.fillRect(px - r, py - r, r * 2, r * 2);
+	}
+	const tex = new CanvasTexture(c);
+	tex.colorSpace = SRGBColorSpace;
+	tex.wrapS = RepeatWrapping;
+	tex.wrapT = RepeatWrapping;
+	tex.repeat.set(3, 3);
+	_cachedCloakTex = tex;
+	return tex;
+}
+var _cachedWingMemTex = null;
+function getDemonWingMembraneTexture() {
+	if (_cachedWingMemTex) return _cachedWingMemTex;
+	if (typeof document === "undefined") return null;
+	const c = document.createElement("canvas");
+	c.width = 128;
+	c.height = 128;
+	const ctx = c.getContext("2d");
+	// Deep obsidian-black leathery membrane with faint sinister crimson vascular striations near the bones
+	const bg = ctx.createLinearGradient(0, 0, 128, 128);
+	bg.addColorStop(0, "#190c0e");
+	bg.addColorStop(.32, "#0d0b0f");
+	bg.addColorStop(.75, "#07070a");
+	bg.addColorStop(1, "#040406");
+	ctx.fillStyle = bg;
+	ctx.fillRect(0, 0, 128, 128);
+	// Leathery cross-grain creases
+	ctx.strokeStyle = "rgba(38, 34, 44, 0.25)";
+	ctx.lineWidth = 1;
+	for (let i = 0; i < 24; i++) {
+		ctx.beginPath();
+		ctx.moveTo(0, i * 6 + ((i * 7) % 4));
+		ctx.quadraticCurveTo(64, i * 6 + ((i * 13) % 11) - 5, 128, i * 5 + 10);
+		ctx.stroke();
+	}
+	// Subtle dark blood-red demonic veins radiating from the wing rib origin (u=0, v=0)
+	for (let v = 0; v < 9; v++) {
+		ctx.strokeStyle = v % 2 === 0 ? "rgba(95, 12, 16, 0.42)" : "rgba(62, 8, 12, 0.3)";
+		ctx.lineWidth = v < 4 ? 1.8 : 1.0;
+		ctx.beginPath();
+		ctx.moveTo(0, v * 5);
+		const mx = 42 + (v * 11) % 35;
+		const my = 18 + v * 11;
+		ctx.quadraticCurveTo(mx, my, 96 + (v * 9) % 28, 14 + v * 13);
+		ctx.stroke();
+	}
+	const tex = new CanvasTexture(c);
+	tex.colorSpace = SRGBColorSpace;
+	_cachedWingMemTex = tex;
+	return tex;
+}
+function createFlameEyeOrbMaterial(seed = 0) {
+	return new ShaderMaterial({
+		uniforms: {
+			uTime: { value: 0 },
+			uSeed: { value: seed }
+		},
+		toneMapped: false,
+		vertexShader: `
+			uniform float uTime;
+			uniform float uSeed;
+			varying vec3 vNormal;
+			varying vec3 vViewDir;
+			varying vec3 vLocal;
+			void main() {
+				vec3 p = position;
+				float pulse = sin(uTime * 12.0 + p.y * 95.0 + uSeed) * 0.045
+					+ cos(uTime * 19.0 + p.x * 110.0 - uSeed * 1.3) * 0.025;
+				p += normal * (pulse * length(position));
+				vLocal = position;
+				vNormal = normalize(normalMatrix * normal);
+				vec4 mv = modelViewMatrix * vec4(p, 1.0);
+				vViewDir = normalize(-mv.xyz);
+				gl_Position = projectionMatrix * mv;
+			}
+		`,
+		fragmentShader: `
+			uniform float uTime;
+			uniform float uSeed;
+			varying vec3 vNormal;
+			varying vec3 vViewDir;
+			varying vec3 vLocal;
+			float hash(vec2 p) {
+				return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+			}
+			float noise(vec2 p) {
+				vec2 i = floor(p);
+				vec2 f = fract(p);
+				vec2 u = f * f * (3.0 - 2.0 * f);
+				return mix(
+					mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+					mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+					u.y
+				);
+			}
+			float fbm(vec2 p) {
+				float v = 0.0;
+				float a = 0.52;
+				for (int i = 0; i < 4; i++) {
+					v += a * noise(p);
+					p = p * 2.05 + vec2(1.7, 3.1);
+					a *= 0.5;
+				}
+				return v;
+			}
+			void main() {
+				vec3 n = normalize(vNormal);
+				vec3 v = normalize(vViewDir);
+				float ndv = clamp(dot(n, v), 0.0, 1.0);
+				float rim = pow(1.0 - ndv, 1.85);
+				float ang = atan(vLocal.x, -vLocal.z);
+				vec2 q = vec2(ang * 2.2 + uSeed, vLocal.y * 42.0 - uTime * 7.2);
+				float n1 = fbm(q);
+				float n2 = fbm(q * 1.7 + vec2(n1 * 1.6, -uTime * 4.5));
+				float heat = clamp(n2 * 1.15 + ndv * 0.42 - 0.18, 0.0, 1.0);
+				vec3 deepRed = vec3(0.48, 0.0, 0.0);
+				vec3 crimson = vec3(1.0, 0.05, 0.01);
+				vec3 hotFlame = vec3(1.0, 0.36, 0.03);
+				vec3 emberCore = vec3(1.0, 0.78, 0.28);
+				vec3 col = mix(deepRed, crimson, smoothstep(0.08, 0.48, heat));
+				col = mix(col, hotFlame, smoothstep(0.52, 0.82, heat));
+				col = mix(col, emberCore, smoothstep(0.84, 1.0, heat) * ndv);
+				// Scorching round crimson fire rim
+				col += vec3(1.0, 0.12, 0.02) * rim * (0.65 + 0.55 * n1);
+				gl_FragColor = vec4(col, 1.0);
+			}
+		`
+	});
+}
+function createFlameEyePlumeMaterial(seed = 0) {
+	return new ShaderMaterial({
+		uniforms: {
+			uTime: { value: 0 },
+			uSeed: { value: seed }
+		},
+		transparent: true,
+		depthWrite: false,
+		blending: 2,
+		side: 2,
+		toneMapped: false,
+		vertexShader: `
+			varying vec2 vUv;
+			void main() {
+				vUv = uv;
+				gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+			}
+		`,
+		fragmentShader: `
+			uniform float uTime;
+			uniform float uSeed;
+			varying vec2 vUv;
+			float hash(vec2 p) {
+				return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+			}
+			float noise(vec2 p) {
+				vec2 i = floor(p);
+				vec2 f = fract(p);
+				vec2 u = f * f * (3.0 - 2.0 * f);
+				return mix(
+					mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+					mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+					u.y
+				);
+			}
+			float fbm(vec2 p) {
+				float v = 0.0;
+				float a = 0.54;
+				for (int i = 0; i < 4; i++) {
+					v += a * noise(p);
+					p = p * 2.1 + vec2(2.3, 1.7);
+					a *= 0.48;
+				}
+				return v;
+			}
+			void main() {
+				// Center the round orb at uv = (0.5, 0.36) so flame tongues lick upward above the sphere
+				vec2 p = vec2((vUv.x - 0.5) * 2.2, (vUv.y - 0.36) * 2.25);
+				float r = length(p);
+				float sway = sin(uTime * 8.5 + p.y * 4.5 + uSeed) * 0.14 * max(0.0, p.y + 0.15);
+				vec2 fp = vec2(p.x - sway, p.y);
+				float turb = fbm(vec2(fp.x * 3.4 + uSeed, fp.y * 3.0 - uTime * 6.8));
+				float turb2 = fbm(vec2(fp.x * 6.2 - uSeed, fp.y * 5.2 - uTime * 10.5));
+				// Round fiery flame ring clinging around the round eyeball
+				float orbGlow = exp(-r * r * 3.6) * (0.72 + 0.48 * turb);
+				// Licking flame tongues rising cleanly off the top of the round flame eye
+				float yRise = clamp((fp.y + 0.12) / 1.15, 0.0, 1.0);
+				float taper = mix(0.62, 0.04, pow(yRise, 0.85));
+				float tongueMask = smoothstep(taper, taper * 0.12, abs(fp.x) + (0.5 - turb) * 0.32)
+					* smoothstep(-0.22, 0.12, fp.y)
+					* (1.0 - smoothstep(0.45, 1.05, yRise));
+				float flames = tongueMask * smoothstep(0.32, 0.84, turb * 0.72 + turb2 * 0.48);
+				float intensity = clamp(orbGlow + flames * 1.15, 0.0, 1.25);
+				// Clean edge vignette so plane borders never show
+				float edge = smoothstep(0.0, 0.16, vUv.x) * smoothstep(1.0, 0.84, vUv.x)
+					* smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
+				float alpha = clamp(intensity * edge, 0.0, 1.0);
+				if (alpha < 0.015) discard;
+				vec3 col = mix(vec3(0.75, 0.0, 0.0), vec3(1.0, 0.07, 0.01), smoothstep(0.1, 0.55, intensity));
+				col = mix(col, vec3(1.0, 0.42, 0.05), smoothstep(0.65, 1.15, intensity));
+				gl_FragColor = vec4(col, alpha * 0.92);
+			}
+		`
+	});
+}
+function buildDemonicPlayerWing(mats, side, scale = 1) {
+	// Massive, intimidating demonic bat wing: towering arched wrist rising above the head, hooked dual obsidian talons,
+	// 5 long radiating bone spars with sharp projecting tip-spikes, and deeply scalloped 3D-cambered leathery membrane panels.
+	const root = new Group();
+	const s = side;
+	const boneMat = mats.wingBone;
+	const memMat = mats.wingMembrane;
+	const clawMat = mats.blackNail || mats.wingBone;
+	const addBone = (a, b, r0, r1) => {
+		const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+		const len = Math.hypot(dx, dy, dz);
+		if (len < 1e-4) return;
+		const m = new Mesh(new CylinderGeometry(r1, r0, len, 8), boneMat);
+		m.position.set((a[0] + b[0]) * .5, (a[1] + b[1]) * .5, (a[2] + b[2]) * .5);
+		m.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), new Vector3(dx / len, dy / len, dz / len));
+		root.add(m);
+	};
+	const addJoint = (p, r) => {
+		const j = new Mesh(new SphereGeometry(r, 8, 6), boneMat);
+		j.position.set(...p);
+		root.add(j);
+	};
+	const addSpike = (base, dir, r, len, mat = clawMat) => {
+		const v = new Vector3(dir[0], dir[1], dir[2]).normalize();
+		const sp = new Mesh(new ConeGeometry(r, len, 7), mat);
+		sp.position.set(base[0] + v.x * len * .46, base[1] + v.y * len * .46, base[2] + v.z * len * .46);
+		sp.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), v);
+		root.add(sp);
+	};
+	// Towering predatory demonic wing skeleton landmarks (~1.7x larger span & much taller apex)
+	const P0 = [0, 0, 0];
+	const Pelb = [s * .23, .04, .035];
+	const Pwr = [s * .50, .43, -.055];
+	const M1 = [s * .94, .52, -.145];
+	const T1 = [s * 1.40, .38, -.265];
+	const T2 = [s * 1.18, -.03, -.28];
+	const T3 = [s * .86, -.36, -.22];
+	const T4 = [s * .54, -.54, -.145];
+	const T5 = [s * .26, -.54, -.06];
+	const Pflank = [s * .02, -.44, .03];
+	// Heavy muscular wing arm + ridged elbow + towering wrist knuckle
+	addBone(P0, Pelb, .034, .028);
+	addJoint(Pelb, .032);
+	addBone(Pelb, Pwr, .028, .025);
+	addJoint(Pwr, .034);
+	// Elbow back-spur bone spike
+	addSpike(Pelb, [-s * .25, -.45, .85], .014, .095, boneMat);
+	// Wicked hooked dual obsidian scythe-claw curving up & forward from the towering wing wrist
+	const clawMid = [Pwr[0] + s * .035, Pwr[1] + .105, Pwr[2] - .038];
+	addBone(Pwr, clawMid, .022, .014);
+	addSpike(clawMid, [-s * .16, .68, -.72], .015, .145, clawMat);
+	// Secondary hooked dewclaw at wrist
+	addSpike([Pwr[0] - s * .02, Pwr[1] + .02, Pwr[2] - .02], [-s * .45, .35, -.82], .011, .085, clawMat);
+	// 5 sweeping radiating demonic finger spars with protruding bone/claw tip-spikes
+	addBone(Pwr, M1, .022, .016);
+	addJoint(M1, .018);
+	addBone(M1, T1, .016, .007);
+	addSpike(T1, [T1[0] - M1[0], T1[1] - M1[1], T1[2] - M1[2]], .0085, .105, clawMat);
+	for (const [tip, r0] of [[T2, .018], [T3, .016], [T4, .014], [T5, .012]]) {
+		addBone(Pwr, tip, r0, .0065);
+		addSpike(tip, [tip[0] - Pwr[0], tip[1] - Pwr[1], tip[2] - Pwr[2]], .0075, .085, clawMat);
+	}
+	// Multi-segment deeply scalloped catenary bat membrane with 3D billowing camber
+	const addScallopPanel = (apex, a, b, arch = .3, camber = .045) => {
+		const segs = 4;
+		const edge = [];
+		for (let i = 0; i <= segs; i++) {
+			const u = i / segs;
+			const archW = Math.sin(u * Math.PI) * arch;
+			const cambW = Math.sin(u * Math.PI) * camber;
+			const lx = a[0] + (b[0] - a[0]) * u;
+			const ly = a[1] + (b[1] - a[1]) * u;
+			const lz = a[2] + (b[2] - a[2]) * u;
+			edge.push([
+				lx + (apex[0] - lx) * archW,
+				ly + (apex[1] - ly) * archW,
+				lz + (apex[2] - lz) * archW + cambW
+			]);
+		}
+		const verts = [];
+		const uvs = [];
+		for (let i = 0; i < segs; i++) {
+			const e0 = edge[i];
+			const e1 = edge[i + 1];
+			verts.push(...apex, ...e0, ...e1);
+			uvs.push(0, 0, 1, i / segs, 1, (i + 1) / segs);
+		}
+		const geo = new BufferGeometry();
+		geo.setAttribute("position", new Float32BufferAttribute(verts, 3));
+		geo.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+		geo.computeVertexNormals();
+		root.add(new Mesh(geo, memMat));
+	};
+	// Leading outer bays + 4 deeply arched scalloped lower bays + sweeping flank web
+	addScallopPanel(Pwr, M1, T2, .06, .035);
+	addScallopPanel(M1, T1, T2, .28, .055);
+	addScallopPanel(Pwr, T2, T3, .34, .06);
+	addScallopPanel(Pwr, T3, T4, .36, .055);
+	addScallopPanel(Pwr, T4, T5, .36, .048);
+	addScallopPanel(Pelb, Pwr, T5, .06, .03);
+	addScallopPanel(P0, Pelb, T5, .09, .025);
+	addScallopPanel(P0, T5, Pflank, .32, .035);
+	if (scale !== 1) root.scale.setScalar(scale);
+	return root;
+}
 function buildDeepCowlGeo(inset = 0, startRing = 0) {
-	// Lofted gothic cloak hood extending far forward past the face to create a deep shadowed cavern
-	// Rings run from back pointed tail (t = 0, +Z) over crown to overhanging pointed brow/cheeks (t = 1, -Z)
+	// Menacing sculpted gothic reaper hood extending far past the face with a sharp V-pointed overhanging brow
+	// and sweeping back cowl tail, sealing the face inside a pitch-black shadow cavern
 	const rings = [
-		{ rx: .012, ry: .014, cy: .05, z: .30, brow: 0, chinBack: 0, droop: 0 },
-		{ rx: .088, ry: .10, cy: .062, z: .24, brow: 0, chinBack: 0, droop: 0 },
-		{ rx: .168, ry: .19, cy: .065, z: .15, brow: 0, chinBack: 0, droop: 0 },
-		{ rx: .215, ry: .235, cy: .052, z: .04, brow: .005, chinBack: .005, droop: 0 },
-		{ rx: .224, ry: .242, cy: .035, z: -.06, brow: .022, chinBack: .015, droop: .004 },
-		{ rx: .214, ry: .236, cy: .016, z: -.155, brow: .048, chinBack: .028, droop: .014 },
-		{ rx: .196, ry: .224, cy: -.004, z: -.228, brow: .068, chinBack: .038, droop: .026 },
-		{ rx: .180, ry: .212, cy: -.018, z: -.258, brow: .082, chinBack: .048, droop: .038 }
+		{ rx: .01, ry: .012, cy: .055, z: .36, brow: 0, chinBack: 0, droop: 0 },
+		{ rx: .086, ry: .102, cy: .066, z: .28, brow: 0, chinBack: 0, droop: 0 },
+		{ rx: .172, ry: .198, cy: .068, z: .17, brow: 0, chinBack: 0, droop: 0 },
+		{ rx: .222, ry: .244, cy: .054, z: .05, brow: .008, chinBack: .006, droop: 0 },
+		{ rx: .232, ry: .25, cy: .036, z: -.06, brow: .028, chinBack: .016, droop: .006 },
+		{ rx: .22, ry: .244, cy: .014, z: -.16, brow: .058, chinBack: .03, droop: .02 },
+		{ rx: .202, ry: .232, cy: -.008, z: -.236, brow: .082, chinBack: .042, droop: .036 },
+		{ rx: .186, ry: .218, cy: -.024, z: -.27, brow: .102, chinBack: .052, droop: .052 }
 	];
 	const R = rings.length;
-	const S = 24;
+	const S = 28;
 	const pos = [];
 	const uvs = [];
 	const idx = [];
@@ -13842,10 +14181,12 @@ function buildDeepCowlGeo(inset = 0, startRing = 0) {
 			const cs = Math.cos(th);
 			const topMask = Math.max(0, cs);
 			const botMask = Math.max(0, -cs);
-			const peak = Math.pow(topMask, 2.2) * .034 * t;
-			const fold = inset > 0 ? 0 : Math.sin(th * 5) * .0055 * t;
+			// Sharp gothic pointed grim-reaper beak at the top center brow
+			const peak = Math.pow(topMask, 3.2) * .058 * t;
+			const crownRidge = Math.pow(topMask, 4) * .03 * Math.sin(t * Math.PI);
+			const fold = inset > 0 ? 0 : (Math.sin(th * 6) * .0065 + Math.cos(th * 3) * .004) * t;
 			const x = (rx + fold) * sn;
-			const y = spec.cy + (ry + fold) * cs - spec.droop * Math.pow(topMask, 1.5);
+			const y = spec.cy + (ry + fold) * cs + crownRidge - spec.droop * Math.pow(topMask, 2.2);
 			const z = spec.z - spec.brow * topMask - peak + spec.chinBack * botMask + (inset > 0 ? .012 : 0);
 			pos.push(x, y, z);
 			uvs.push(s / S, t);
@@ -13870,24 +14211,23 @@ function buildDeepCowlGeo(inset = 0, startRing = 0) {
 	return geo;
 }
 function buildCloakSkirtGeo(inset = 0) {
-	// Full-length pleated black cloak robe from waist (y = 0.04) down to near-ground hem (y = -0.78)
-	// theta = 0 is +Z (back), theta = PI is -Z (front)
+	// Full-length deeply pleated black gothic reaper robe with dramatic tattered jagged hem points
 	const levels = [
-		{ y: .04, rx: .228, rz: .176, backSweep: 0 },
-		{ y: -.12, rx: .265, rz: .212, backSweep: .015 },
-		{ y: -.34, rx: .315, rz: .258, backSweep: .038 },
-		{ y: -.58, rx: .372, rz: .308, backSweep: .062 },
-		{ y: -.78, rx: .425, rz: .352, backSweep: .088 }
+		{ y: .04, rx: .232, rz: .18, backSweep: 0 },
+		{ y: -.12, rx: .272, rz: .218, backSweep: .02 },
+		{ y: -.34, rx: .328, rz: .268, backSweep: .052 },
+		{ y: -.58, rx: .39, rz: .324, backSweep: .088 },
+		{ y: -.79, rx: .452, rz: .376, backSweep: .128 }
 	];
 	const R = levels.length;
-	const S = 32;
+	const S = 36;
 	const pos = [];
 	const uvs = [];
 	const idx = [];
 	for (let r = 0; r < R; r++) {
 		const lv = levels[r];
 		const v = r / (R - 1);
-		const pleatAmp = Math.pow(v, .85) * (inset > 0 ? .012 : .026);
+		const pleatAmp = Math.pow(v, .82) * (inset > 0 ? .014 : .034);
 		const rxBase = lv.rx - inset;
 		const rzBase = lv.rz - inset;
 		for (let s = 0; s <= S; s++) {
@@ -13896,13 +14236,13 @@ function buildCloakSkirtGeo(inset = 0) {
 			const cs = Math.cos(th);
 			const backMask = Math.max(0, cs);
 			const frontCenter = Math.pow(Math.max(0, -cs), 5);
-			const pleat = (Math.sin(th * 7) * .68 + Math.cos(th * 11 + .6) * .32) * pleatAmp;
+			const pleat = (Math.sin(th * 8) * .62 + Math.cos(th * 13 + .6) * .38) * pleatAmp;
 			const x = (rxBase + pleat) * sn;
-			const z = (rzBase + pleat * .85) * cs + lv.backSweep * Math.pow(backMask, 1.4);
-			// Subtle gothic weathered hem contour + slight front center parting so boots step/kick cleanly
-			const hemWave = Math.pow(v, 2) * (Math.sin(th * 5 + .4) * .022 + Math.cos(th * 9) * .011);
-			const frontPart = Math.pow(v, 2.2) * frontCenter * .11;
-			const y = lv.y + hemWave + frontPart;
+			const z = (rzBase + pleat * .85) * cs + lv.backSweep * Math.pow(backMask, 1.35);
+			// Sharp tattered gothic points along the hem + front parting for boots
+			const tatter = Math.pow(v, 2.1) * (Math.sin(th * 7 + .4) * .042 + Math.cos(th * 11 - .3) * .026 - Math.abs(Math.sin(th * 4)) * .028);
+			const frontPart = Math.pow(v, 2.2) * frontCenter * .125;
+			const y = lv.y + tatter + frontPart;
 			pos.push(x, y, z);
 			uvs.push(s / S, v);
 		}
@@ -13925,15 +14265,15 @@ function buildCloakSkirtGeo(inset = 0) {
 	return geo;
 }
 function buildCloakMantleGeo() {
-	// Draped shoulder capelet / mantle over collar and shoulders, notched cleanly at the back spine for wings & back sword
+	// Broad, imposing predatory shoulder mantle with jagged gothic capelet points, notched at upper back for sword & massive wings
 	const levels = [
-		{ y: .33, rx: .185, rz: .165 },
-		{ y: .25, rx: .305, rz: .215 },
-		{ y: .13, rx: .365, rz: .235 },
-		{ y: .02, rx: .385, rz: .242 }
+		{ y: .35, rx: .19, rz: .17 },
+		{ y: .27, rx: .345, rz: .228 },
+		{ y: .13, rx: .415, rz: .248 },
+		{ y: -.02, rx: .43, rz: .255 }
 	];
 	const R = levels.length;
-	const S = 28;
+	const S = 32;
 	const pos = [];
 	const uvs = [];
 	const idx = [];
@@ -13944,13 +14284,16 @@ function buildCloakMantleGeo() {
 			const th = s / S * Math.PI * 2;
 			const sn = Math.sin(th);
 			const cs = Math.cos(th); // +1 = back (+Z), -1 = front (-Z)
-			const backCenter = Math.pow(Math.max(0, cs), 2.4);
-			const fold = Math.sin(th * 6) * .01 * v;
-			// Keep upper back close-fitting so the sword sits cleanly outside the cloak between the wings
-			const backTighten = 1 - backCenter * .22 * v;
+			const backCenter = Math.pow(Math.max(0, cs), 2.2);
+			const sideMask = Math.pow(Math.abs(sn), 2);
+			const fold = Math.sin(th * 8) * .014 * v;
+			// Keep upper back close-fitting so the sword and massive wing roots emerge cleanly
+			const backTighten = 1 - backCenter * .26 * v;
+			const shoulderPeak = sideMask * .038 * Math.sin(v * Math.PI * .75);
+			const jaggedHem = Math.pow(v, 1.8) * (Math.sin(th * 6) * .032 - Math.abs(Math.cos(th * 4)) * .026);
 			const x = (lv.rx + fold) * sn;
 			const z = (lv.rz + fold * .7) * cs * backTighten;
-			const y = lv.y + backCenter * .11 * v + Math.sin(th * 4) * .014 * v;
+			const y = lv.y + shoulderPeak + backCenter * .15 * v + jaggedHem;
 			pos.push(x, y, z);
 			uvs.push(s / S, v);
 		}
@@ -13984,7 +14327,7 @@ var PlayerAvatarView = class {
 		this.root = new Group();
 		this.root.visible = false;
 		// Body pivot for full-body lunges, crouches, winged vaults, and backflips during 3rd-person executions.
-		// Scaled 1.18x so the cloaked player matches humanoid enemy proportions (~2.12m hood top) and glowing red eyes
+		// Scaled 1.18x so the cloaked player matches humanoid enemy proportions (~2.12m hood top) and burning red flame eyes
 		// sit at 1.576 * 1.18 = 1.86m, aligning eye-to-eye with PLAYER_CFG.eye (1.86m) in co-op.
 		this.body = new Group();
 		this.body.scale.setScalar(1.18);
@@ -13993,37 +14336,39 @@ var PlayerAvatarView = class {
 		this.upper = new Group();
 		this.upper.position.y = .84;
 		this.body.add(this.upper);
-		// Signature player look: full-length black gothic cloak with deep overhanging hood concealing the face
-		// in pure darkness (only glowing red eyes visible), steel sword on the back between black bat wings,
-		// black Doc Martens boots beneath the cloak hem, and pale gray hands with pointy black nails.
-		const cloakMat = new MeshStandardMaterial({ color: 0x0e0e12, roughness: .94, metalness: .02, side: 2 });
-		const cloakDarkMat = new MeshStandardMaterial({ color: 0x070709, roughness: .97, metalness: .01, side: 2 });
-		const cloakTrimMat = new MeshStandardMaterial({ color: 0x17171d, roughness: .86, metalness: .05, side: 2 });
-		const claspMat = new MeshStandardMaterial({ color: 0x30333c, roughness: .38, metalness: .84 });
+		// Intimidating dark reaper look: tattered black gothic cloak with deep overhanging grim hood concealing the face
+		// in pure darkness (only round blazing red flame eyeballs visible), massive horned demonic bat wings towering behind
+		// the shoulders framing the steel sword on the back, blackened-iron gothic accents, black Doc Martens boots, and clawed gray hands.
+		const cloakTex = getWeatheredCloakTexture();
+		const wingMemTex = getDemonWingMembraneTexture();
+		const cloakMat = new MeshStandardMaterial({ color: 0x0d0d12, map: cloakTex || null, roughness: .93, metalness: .03, side: 2 });
+		const cloakDarkMat = new MeshStandardMaterial({ color: 0x060609, map: cloakTex || null, roughness: .97, metalness: .02, side: 2 });
+		const cloakTrimMat = new MeshStandardMaterial({ color: 0x16161d, map: cloakTex || null, roughness: .84, metalness: .06, side: 2 });
+		const claspMat = new MeshStandardMaterial({ color: 0x262830, roughness: .34, metalness: .88 });
 		const voidMat = new MeshBasicMaterial({ color: 0x000000, side: 2 });
-		const eyeMat = new MeshBasicMaterial({ color: 0xff160c, toneMapped: false });
-		const eyeCoreMat = new MeshBasicMaterial({ color: 0xff824c, toneMapped: false });
+		this.flameEyeOrbMats = [createFlameEyeOrbMaterial(playerIndex * 3.1 + .4), createFlameEyeOrbMaterial(playerIndex * 3.1 + 4.9)];
+		this.flameEyePlumeMats = [createFlameEyePlumeMaterial(playerIndex * 2.7 + 1.2), createFlameEyePlumeMaterial(playerIndex * 2.7 + 6.1)];
 		const eyeGlowTex = getRedEyeGlowTexture();
-		this.eyeGlowMat = new MeshBasicMaterial({ color: 0xff2214, map: eyeGlowTex || null, transparent: true, opacity: .82, blending: 2, depthWrite: false, side: 2, toneMapped: false });
+		this.eyeGlowMat = new MeshBasicMaterial({ color: 0xff1e0e, map: eyeGlowTex || null, transparent: true, opacity: .88, blending: 2, depthWrite: false, side: 2, toneMapped: false });
 		const dmLeather = new MeshStandardMaterial({ color: 0x161618, roughness: .28, metalness: .12 });
 		const dmSole = new MeshStandardMaterial({ color: 0x0a0a0c, roughness: .86, metalness: .04 });
 		const dmYellow = new MeshStandardMaterial({ color: 0xe6be26, roughness: .55, metalness: .12 });
 		const dmEyelet = new MeshStandardMaterial({ color: 0xbac0ca, roughness: .28, metalness: .88 });
-		const graySkin = new MeshStandardMaterial({ color: 0x90949c, roughness: .72, metalness: .04 });
-		const blackNail = new MeshStandardMaterial({ color: 0x08080a, roughness: .18, metalness: .22 });
-		const wingBone = new MeshStandardMaterial({ color: 0x19181d, roughness: .46, metalness: .12 });
-		const wingMembrane = new MeshStandardMaterial({ color: 0x0c0c10, roughness: .68, metalness: .06, side: 2 });
+		const graySkin = new MeshStandardMaterial({ color: 0x8b9099, roughness: .7, metalness: .04 });
+		const blackNail = new MeshStandardMaterial({ color: 0x060608, roughness: .14, metalness: .32 });
+		const wingBone = new MeshStandardMaterial({ color: 0x15141a, roughness: .4, metalness: .18 });
+		const wingMembrane = new MeshStandardMaterial({ color: wingMemTex ? 0xd8d8e0 : 0x0c0b10, map: wingMemTex || null, roughness: .64, metalness: .08, side: 2 });
 		const gunMat = new MeshStandardMaterial({ color: 0x26282e, roughness: .45, metalness: .72 });
 		const steelMat = new MeshStandardMaterial({ color: 0xd4dae6, emissive: 0x141822, roughness: .24, metalness: .88 });
-		const darkIronMat = new MeshStandardMaterial({ color: 0x2e3036, roughness: .54, metalness: .64 });
+		const darkIronMat = new MeshStandardMaterial({ color: 0x2a2c33, roughness: .48, metalness: .72 });
 		const woodMat = new MeshStandardMaterial({ color: 0x5c3620, roughness: .75, metalness: .05 });
-		const leatherMat = new MeshStandardMaterial({ color: 0x3b2416, roughness: .7, metalness: .08 });
+		const leatherMat = new MeshStandardMaterial({ color: 0x352014, roughness: .7, metalness: .08 });
 		const bloodBladeMat = new MeshStandardMaterial({ color: 0x720404, emissive: 0x260000, roughness: .18, metalness: .12, transparent: true, opacity: .92 });
 		const heartMat = new MeshStandardMaterial({ color: 0x8e0808, emissive: 0x380202, roughness: .24, metalness: .08 });
 		const flashOuterMat = new MeshBasicMaterial({ color: 0xff8c1a, transparent: true, opacity: .9, blending: 2, side: 2, depthWrite: false, toneMapped: false });
 		const flashCoreMat = new MeshBasicMaterial({ color: 0xfff0b8, transparent: true, opacity: 1, blending: 2, side: 2, depthWrite: false, toneMapped: false });
 		this.slashArcMat = new MeshBasicMaterial({ color: 0xff1e18, transparent: true, opacity: 0, blending: 2, side: 2, depthWrite: false, toneMapped: false });
-		this.mats = [cloakMat, cloakDarkMat, cloakTrimMat, claspMat, voidMat, eyeMat, eyeCoreMat, this.eyeGlowMat, dmLeather, dmSole, dmYellow, dmEyelet, graySkin, blackNail, wingBone, wingMembrane, gunMat, steelMat, darkIronMat, woodMat, leatherMat, bloodBladeMat, heartMat, flashOuterMat, flashCoreMat, this.slashArcMat];
+		this.mats = [cloakMat, cloakDarkMat, cloakTrimMat, claspMat, voidMat, ...this.flameEyeOrbMats, ...this.flameEyePlumeMats, this.eyeGlowMat, dmLeather, dmSole, dmYellow, dmEyelet, graySkin, blackNail, wingBone, wingMembrane, gunMat, steelMat, darkIronMat, woodMat, leatherMat, bloodBladeMat, heartMat, flashOuterMat, flashCoreMat, this.slashArcMat];
 		const sharedMats = {
 			hoodie: cloakMat,
 			hoodieCuff: cloakDarkMat,
@@ -14037,60 +14382,89 @@ var PlayerAvatarView = class {
 			wingBone,
 			wingMembrane
 		};
-		// --- TORSO: Full black gothic cloak robe, layered shoulder mantle, front lapels, and blackened-iron clasp ---
+		// --- TORSO: Full black gothic reaper cloak, broad jagged shoulder mantle, blackened-iron spines & skull-fang clasp ---
 		const torso = new Group();
 		torso.position.y = .24;
 		// Inner dark cloak robe body
-		const chest = new Mesh(new CylinderGeometry(.245, .225, .66, 16), cloakMat);
-		chest.scale.set(1.12, 1, .73);
+		const chest = new Mesh(new CylinderGeometry(.252, .225, .66, 16), cloakMat);
+		chest.scale.set(1.16, 1, .75);
 		torso.add(chest);
-		// Layered draped cloak shoulder mantle / capelet sweeping over the shoulders
+		// Broad jagged shoulder mantle sweeping dramatically over the shoulders
 		const mantle = new Mesh(buildCloakMantleGeo(), cloakMat);
 		torso.add(mantle);
+		// Subtle blackened-iron spiked gothic shoulder ridge trim along the outer mantle peaks
+		for (const sx of [-1, 1]) {
+			const ridge = new Mesh(new BoxGeometry(.028, .024, .18), darkIronMat);
+			ridge.position.set(sx * .345, .245, -.01);
+			ridge.rotation.set(.08, 0, -sx * .42);
+			torso.add(ridge);
+			for (let k = 0; k < 3; k++) {
+				const sp = new Mesh(new ConeGeometry(.014, .062 - k * .009, 5), darkIronMat);
+				sp.position.set(sx * (.36 + k * .018), .28 - k * .036, -.055 + k * .055);
+				sp.rotation.set(-.15 + k * .16, 0, -sx * (.58 + k * .18));
+				torso.add(sp);
+			}
+		}
 		// Overlapping dark front cloak lapel folds meeting at a heavy waist sash
 		for (const sx of [-1, 1]) {
-			const lapel = new Mesh(new BoxGeometry(.125, .58, .032), cloakTrimMat);
-			lapel.position.set(sx * .082, -.02, -.162);
-			lapel.rotation.set(.04, sx * .18, sx * .11);
+			const lapel = new Mesh(new BoxGeometry(.13, .58, .034), cloakTrimMat);
+			lapel.position.set(sx * .085, -.02, -.168);
+			lapel.rotation.set(.04, sx * .18, sx * .12);
 			torso.add(lapel);
 		}
-		// Draped cloak collar fold + blackened-iron throat clasp
-		const cloakCollar = new Mesh(new TorusGeometry(.165, .054, 8, 18), cloakMat);
+		// High dramatic draped gothic collar fold + ornate blackened-iron skull/fang throat clasp & iron chain
+		const cloakCollar = new Mesh(new TorusGeometry(.175, .058, 8, 20), cloakMat);
 		cloakCollar.rotation.x = Math.PI / 2;
-		cloakCollar.position.set(0, .33, -.015);
+		cloakCollar.position.set(0, .34, -.015);
 		torso.add(cloakCollar);
 		for (const sx of [-1, 1]) {
-			const medallion = new Mesh(new CylinderGeometry(.024, .024, .014, 10), claspMat);
+			const medallion = new Mesh(new CylinderGeometry(.028, .03, .016, 8), claspMat);
 			medallion.rotation.x = Math.PI / 2;
-			medallion.position.set(sx * .058, .285, -.182);
-			torso.add(medallion);
+			medallion.position.set(sx * .076, .285, -.19);
+			const medSpike = new Mesh(new ConeGeometry(.012, .042, 5), claspMat);
+			medSpike.position.set(sx * .076, .258, -.198);
+			medSpike.rotation.x = Math.PI;
+			torso.add(medallion, medSpike);
 		}
-		const claspBar = new Mesh(new BoxGeometry(.11, .016, .012), claspMat);
-		claspBar.position.set(0, .285, -.185);
-		torso.add(claspBar);
-		// Matte dark cloth waist sash cinching the cloak seamlessly into the flowing lower robe
-		const sash = new Mesh(new CylinderGeometry(.232, .236, .095, 16), cloakDarkMat);
-		sash.scale.set(1.12, 1, .76);
+		// Draped blackened-iron chain arc + central sinister iron skull-crest clasp
+		for (let i = -2; i <= 2; i++) {
+			const link = new Mesh(new TorusGeometry(.011, .0038, 5, 8), claspMat);
+			link.position.set(i * .026, .272 - (4 - i * i) * .0045, -.196);
+			link.rotation.y = i % 2 === 0 ? 0 : Math.PI / 2;
+			torso.add(link);
+		}
+		const skullCrest = new Mesh(new SphereGeometry(.024, 8, 7), claspMat);
+		skullCrest.scale.set(.85, 1.15, .65);
+		skullCrest.position.set(0, .256, -.202);
+		const skullJaw = new Mesh(new BoxGeometry(.022, .016, .018), claspMat);
+		skullJaw.position.set(0, .232, -.198);
+		torso.add(skullCrest, skullJaw);
+		// Heavy dark cloth waist sash + iron-buckled reaper belt cinching the cloak into the tattered lower robe
+		const sash = new Mesh(new CylinderGeometry(.238, .242, .105, 16), cloakDarkMat);
+		sash.scale.set(1.13, 1, .78);
 		sash.position.set(0, -.295, 0);
 		torso.add(sash);
-		// Symmetric crossed dark leather back harness holding the sword cleanly centered between the wings
+		const waistBuckle = new Mesh(new BoxGeometry(.078, .062, .026), claspMat);
+		waistBuckle.position.set(0, -.295, -.19);
+		torso.add(waistBuckle);
+		// Symmetric crossed dark leather back harness holding the sword cleanly centered between the massive wings
 		for (const sx of [-1, 1]) {
 			const strapWrap = new Group();
 			strapWrap.position.set(0, .02, .005);
 			strapWrap.rotation.z = sx * .48;
-			const strap = new Mesh(new TorusGeometry(.275, .013, 6, 20), leatherMat);
+			const strap = new Mesh(new TorusGeometry(.282, .014, 6, 20), leatherMat);
 			strap.rotation.y = Math.PI / 2;
-			strap.scale.set(.71, 1.3, 1);
+			strap.scale.set(.72, 1.3, 1);
 			strapWrap.add(strap);
 			torso.add(strapWrap);
 		}
-		// --- BACK SWORD: Centered dead-middle on the cloak back directly between the left and right bat wings ---
+		// --- BACK SWORD: Centered dead-middle on the cloak back directly between the left and right demonic bat wings ---
 		const backMount = new Group();
-		backMount.position.set(0, .31, .23);
+		backMount.position.set(0, .31, .235);
 		backMount.rotation.set(-.15, 0, 0);
 		this.backSword = makeSteelSword({ steel: steelMat, blade: steelMat, darkIron: darkIronMat, leather: leatherMat, black: cloakDarkMat });
 		this.backSword.rotation.set(-Math.PI / 2, 0, 0);
-		this.backSword.scale.setScalar(.96);
+		this.backSword.scale.setScalar(.98);
 		// Dark leather + iron spine scabbard clamp keeping the sword secured between the wings
 		const sheathLoop = new Mesh(new BoxGeometry(.088, .125, .048), leatherMat);
 		sheathLoop.position.set(0, -.14, -.01);
@@ -14099,46 +14473,53 @@ var PlayerAvatarView = class {
 		backMount.add(this.backSword, sheathLoop, sheathBuckle);
 		torso.add(backMount);
 		this.torso = torso;
-		// --- HEAD: Deep overhanging black cloak hood extending past the face, pure pitch-black shadow inside, glowing red eyes ---
+		// --- HEAD: Deep sharp-browed black reaper hood concealing the face in pitch-black darkness + round blazing red flame eyeballs ---
 		const head = new Group();
 		head.position.set(0, .72, -.01);
-		// Outer sculpted gothic cowl extending far past the face (-Z) with overhanging pointed brow
+		// Outer sculpted gothic reaper cowl extending far past the face (-Z) with menacing V-pointed brow
 		const hoodOuter = new Mesh(buildDeepCowlGeo(0, 0), cloakMat);
 		head.add(hoodOuter);
 		// Pure unlit pitch-black inner hood lining (0x000000) so the entire recessed cavern stays pure darkness under any lighting
 		const hoodInnerVoid = new Mesh(buildDeepCowlGeo(.014, 2), voidMat);
 		head.add(hoodInnerVoid);
 		// Recessed pitch-black shadow face core + shadow neck curtain sealing the entire opening in darkness
-		const faceVoid = new Mesh(new SphereGeometry(.155, 12, 10), voidMat);
+		const faceVoid = new Mesh(new SphereGeometry(.16, 12, 10), voidMat);
 		faceVoid.scale.set(.96, 1.12, .92);
 		faceVoid.position.set(0, -.005, -.015);
 		head.add(faceVoid);
-		const throatVoid = new Mesh(new CylinderGeometry(.13, .145, .18, 12), voidMat);
-		throatVoid.position.set(0, -.14, -.04);
+		const throatVoid = new Mesh(new CylinderGeometry(.134, .15, .19, 12), voidMat);
+		throatVoid.position.set(0, -.145, -.04);
 		head.add(throatVoid);
 		// Draped lower cowl cloth cheeks flowing down over the cloak collar
 		for (const sx of [-1, 1]) {
-			const cowlCheek = new Mesh(new CylinderGeometry(.062, .088, .25, 8), cloakMat);
-			cowlCheek.position.set(sx * .148, -.13, -.08);
+			const cowlCheek = new Mesh(new CylinderGeometry(.064, .092, .26, 8), cloakMat);
+			cowlCheek.position.set(sx * .152, -.135, -.085);
 			cowlCheek.rotation.set(.18, 0, -sx * .2);
 			head.add(cowlCheek);
 		}
-		// Two fiercely glowing red eyes recessed deep INSIDE the pitch-black overhanging hood cavern
+		// Two round blazing red-flame eyeballs suspended inside the pitch-black abyss of the overhanging hood
 		this.eyeHalos = [];
-		for (const sx of [-1, 1]) {
-			const halo = new Mesh(new PlaneGeometry(.115, .072), this.eyeGlowMat);
-			halo.position.set(sx * .056, .016, -.146);
-			halo.rotation.z = -sx * .22;
+		this.eyePlumes = [];
+		for (let ei = 0; ei < 2; ei++) {
+			const sx = ei === 0 ? -1 : 1;
+			const ex = sx * .058;
+			const ey = .016;
+			const ez = -.148;
+			// Soft round crimson aura glowing into the surrounding blackness
+			const halo = new Mesh(new PlaneGeometry(.145, .145), this.eyeGlowMat);
+			halo.position.set(ex, ey, ez + .006);
 			this.eyeHalos.push(halo);
-			const eye = new Mesh(new SphereGeometry(.023, 10, 8), eyeMat);
-			eye.scale.set(1.52, .52, .34);
-			eye.position.set(sx * .056, .016, -.15);
-			eye.rotation.z = -sx * .24;
-			const core = new Mesh(new SphereGeometry(.012, 8, 6), eyeCoreMat);
-			core.scale.set(1.32, .44, .34);
-			core.position.set(sx * .056, .016, -.156);
-			core.rotation.z = -sx * .24;
-			head.add(halo, eye, core);
+			// Round 3D blazing red-flame eyeball sphere (un-squished round fireball!)
+			const flameOrb = new Mesh(new SphereGeometry(.032, 16, 12), this.flameEyeOrbMats[ei]);
+			flameOrb.position.set(ex, ey, ez);
+			// Volumetric licking red flame plumes rising cleanly off the round eyeball
+			const plumeFront = new Mesh(new PlaneGeometry(.115, .148), this.flameEyePlumeMats[ei]);
+			plumeFront.position.set(ex, ey + .02, ez - .014);
+			const plumeAngle = new Mesh(new PlaneGeometry(.095, .135), this.flameEyePlumeMats[ei]);
+			plumeAngle.position.set(ex, ey + .018, ez - .004);
+			plumeAngle.rotation.y = sx * .58;
+			this.eyePlumes.push(plumeFront, plumeAngle);
+			head.add(halo, flameOrb, plumeFront, plumeAngle);
 		}
 		this.head = head;
 		// --- LOWER CLOAK SKIRT + SHADOW LEGS & DOC MARTENS BOOTS ---
@@ -14156,7 +14537,7 @@ var PlayerAvatarView = class {
 			thigh.position.set(0, -.2, 0);
 			const shin = new Mesh(new CylinderGeometry(.072, .064, .24, 8), cloakDarkMat);
 			shin.position.set(0, -.47, .005);
-			// Iconic black Doc Martens boot peeking beneath the flowing black cloak hem
+			// Iconic black Doc Martens boot peeking beneath the tattered black cloak hem
 			const boot = buildDocMartenBoot(sharedMats, { withJeansLeg: false });
 			boot.scale.setScalar(.62);
 			boot.position.set(0, -.666, -.03);
@@ -14165,16 +14546,16 @@ var PlayerAvatarView = class {
 		};
 		this.legL = makeLeg(-.125);
 		this.legR = makeLeg(.125);
-		// --- RIGHT ARM: Wide flared black cloak sleeve + gray human hand with pointy black nails holding pump shotgun OR execution sword ---
+		// --- RIGHT ARM: Wide flared black cloak sleeve + clawed gray hand holding pump shotgun OR execution sword ---
 		this.armR = new Group();
 		this.armR.position.set(.31, .45, -.02);
-		const rSleeve = new Mesh(new CylinderGeometry(.082, .118, .46, 12, 1, true), cloakMat);
+		const rSleeve = new Mesh(new CylinderGeometry(.086, .128, .46, 12, 1, true), cloakMat);
 		rSleeve.position.set(0, -.12, -.16);
 		rSleeve.rotation.x = 1.18;
-		const rSleeveVoid = new Mesh(new CircleGeometry(.112, 12), voidMat);
+		const rSleeveVoid = new Mesh(new CircleGeometry(.122, 12), voidMat);
 		rSleeveVoid.position.set(0, -.215, -.365);
 		rSleeveVoid.rotation.x = 1.18 - Math.PI / 2;
-		const rHand = buildHumanGrayHand(sharedMats, { side: 1, pose: "grip", withSleeve: false });
+		const rHand = buildHumanGrayHand(sharedMats, { side: 1, pose: "grip", withSleeve: false, clawScale: 1.65 });
 		rHand.position.set(0, -.22, -.42);
 		rHand.rotation.set(.18, .1, -1.35);
 		rHand.scale.setScalar(1.15);
@@ -14226,16 +14607,16 @@ var PlayerAvatarView = class {
 		this.execSword.add(this.execBloodBlade);
 		this.rHandPivot.add(this.execSword);
 		this.armR.add(rSleeve, rSleeveVoid, rHand, this.gunGroup, this.rHandPivot);
-		// --- LEFT ARM: Wide flared black cloak sleeve + gray human hand with pointy black nails ---
+		// --- LEFT ARM: Wide flared black cloak sleeve + clawed gray hand ---
 		this.armL = new Group();
 		this.armL.position.set(-.31, .44, -.02);
-		const lSleeve = new Mesh(new CylinderGeometry(.082, .118, .48, 12, 1, true), cloakMat);
+		const lSleeve = new Mesh(new CylinderGeometry(.086, .128, .48, 12, 1, true), cloakMat);
 		lSleeve.position.set(0, -.19, -.09);
 		lSleeve.rotation.x = .48;
-		const lSleeveVoid = new Mesh(new CircleGeometry(.112, 12), voidMat);
+		const lSleeveVoid = new Mesh(new CircleGeometry(.122, 12), voidMat);
 		lSleeveVoid.position.set(0, -.39, -.195);
 		lSleeveVoid.rotation.x = .48 - Math.PI / 2;
-		const lHand = buildHumanGrayHand(sharedMats, { side: -1, pose: "sword", withSleeve: false });
+		const lHand = buildHumanGrayHand(sharedMats, { side: -1, pose: "sword", withSleeve: false, clawScale: 1.65 });
 		lHand.position.set(0, -.42, -.24);
 		lHand.rotation.set(.45, -.15, 1.45);
 		lHand.scale.setScalar(1.15);
@@ -14263,11 +14644,11 @@ var PlayerAvatarView = class {
 		hAorta.rotation.z = -.25;
 		this.execHeart.add(hLobeL, hLobeR, hApex, hAorta);
 		this.armL.add(lSleeve, lSleeveVoid, lHand, this.handSword, this.execHeart);
-		// --- BACK WINGS: Articulated black bat-like wings spaced symmetrically on either side of the back sword ---
-		this.wingL = buildBlackBatWing(sharedMats, -1, 1.08);
-		this.wingL.position.set(-.165, .47, .165);
-		this.wingR = buildBlackBatWing(sharedMats, 1, 1.08);
-		this.wingR.position.set(.165, .47, .165);
+		// --- MASSIVE DEMONIC BACK WINGS: Towering horned bat wings framing the centered back sword ---
+		this.wingL = buildDemonicPlayerWing(sharedMats, -1, 1.14);
+		this.wingL.position.set(-.175, .5, .155);
+		this.wingR = buildDemonicPlayerWing(sharedMats, 1, 1.14);
+		this.wingR.position.set(.175, .5, .155);
 		// Glowing crimson slash ribbon for cinematic cleaves & rips
 		this.execSlashArc = new Mesh(new RingGeometry(.46, .96, 24, 1, -1.05, 2.1), this.slashArcMat);
 		this.execSlashArc.visible = false;
@@ -14285,6 +14666,16 @@ var PlayerAvatarView = class {
 				o.receiveShadow = true;
 			}
 		});
+	}
+	_animateFlameEyes(elapsed, intensity = 1) {
+		for (let i = 0; i < 2; i++) {
+			this.flameEyeOrbMats[i].uniforms.uTime.value = elapsed;
+			this.flameEyePlumeMats[i].uniforms.uTime.value = elapsed;
+		}
+		if (this.eyeGlowMat) {
+			const flick = .82 + .18 * Math.sin(elapsed * 9.5 + this.playerIndex) + .08 * Math.sin(elapsed * 23.0);
+			this.eyeGlowMat.opacity = Math.min(1, flick * intensity);
+		}
 	}
 	update(player, sword, elapsed, inExec = false, weapon = null) {
 		this.root.position.set(player.x, player.y, player.z);
@@ -14324,10 +14715,10 @@ var PlayerAvatarView = class {
 		const swing = Math.sin(player.bobPhase) * .62 * stride;
 		this.legL.rotation.set(swing, 0, 0);
 		this.legR.rotation.set(-swing, 0, 0);
-		// Subtle cloak billow trailing behind forward velocity & wing flight
-		const cloakBillow = player.wingFlying ? .22 + Math.sin(elapsed * 10) * .05 : stride * .14 + Math.sin(player.bobPhase * 2) * .025 * stride;
-		this.cloakSkirt.rotation.set(cloakBillow, 0, Math.sin(player.bobPhase) * .035 * stride);
-		if (this.eyeGlowMat) this.eyeGlowMat.opacity = .76 + .14 * Math.sin(elapsed * 3.6 + this.playerIndex);
+		// Dramatic cloak billow trailing behind forward velocity & demonic wing flight
+		const cloakBillow = player.wingFlying ? .26 + Math.sin(elapsed * 10) * .06 : stride * .16 + Math.sin(player.bobPhase * 2) * .03 * stride;
+		this.cloakSkirt.rotation.set(cloakBillow, 0, Math.sin(player.bobPhase) * .04 * stride);
+		this._animateFlameEyes(elapsed, 1);
 		// Compute exact upper-space forend underside position (matching armR's XYZ Euler rotation + gunGroup)
 		const fzLocal = -.48 + pumpSlide;
 		const sinG = Math.sin(.06), cosG = Math.cos(.06);
@@ -14378,15 +14769,16 @@ var PlayerAvatarView = class {
 			this.lHand.rotation.set(-.32, .18, 2.42);
 		}
 		if (player.wingFlying) {
-			const flap = Math.sin(player.wingFlapPhase || elapsed * 16) * .56;
+			const flap = Math.sin(player.wingFlapPhase || elapsed * 14) * .54;
 			this.wingL.visible = this.wingR.visible = true;
-			this.wingL.rotation.set(-.12, .22 + flap, flap * .25);
-			this.wingR.rotation.set(-.12, -.22 - flap, -flap * .25);
+			this.wingL.rotation.set(-.14, .18 + flap, flap * .26);
+			this.wingR.rotation.set(-.14, -.18 - flap, -flap * .26);
 		} else {
-			const sway = Math.sin(elapsed * 2.1 + this.playerIndex) * .04;
+			// Ominous towering swept-back demonic wing silhouette framing the back sword and rising above the shoulders
+			const sway = Math.sin(elapsed * 1.9 + this.playerIndex) * .045;
 			this.wingL.visible = this.wingR.visible = true;
-			this.wingL.rotation.set(.12, 1.06 + sway, -.18);
-			this.wingR.rotation.set(.12, -1.06 - sway, .18);
+			this.wingL.rotation.set(.06, .88 + sway, -.1);
+			this.wingR.rotation.set(.06, -.88 - sway, .1);
 		}
 		const burning = player.burnT > 0 && player.alive;
 		this.fireAura.visible = burning;
@@ -14643,12 +15035,12 @@ var PlayerAvatarView = class {
 		this.legL.rotation.set(llx, 0, llz);
 		this.legR.rotation.set(lrx, 0, lrz);
 		this.cloakSkirt.rotation.set(Math.max(-.12, Math.min(.32, -ux * .35 + (by > .15 ? .22 : 0))), uy * .38, -uz * .25);
-		if (this.eyeGlowMat) this.eyeGlowMat.opacity = .8 + .15 * Math.sin(elapsed * 6.5);
+		this._animateFlameEyes(elapsed, 1.15);
 		this.execSword.rotation.set(srx, sry, srz);
-		// Expressive black bat wings flaring dynamically on strikes and leaps
-		const wYaw = 1.04 * (1 - wingSpread) + .16 * wingSpread + wingFlap;
-		const wPitch = .12 * (1 - wingSpread) - .16 * wingSpread;
-		const wRoll = -.18 * (1 - wingSpread) + .28 * wingSpread + wingFlap * .3;
+		// Massive demonic bat wings flaring dramatically on strikes and leaps
+		const wYaw = .88 * (1 - wingSpread) + .12 * wingSpread + wingFlap;
+		const wPitch = .06 * (1 - wingSpread) - .18 * wingSpread;
+		const wRoll = -.10 * (1 - wingSpread) + .26 * wingSpread + wingFlap * .3;
 		this.wingL.visible = this.wingR.visible = true;
 		this.wingL.rotation.set(wPitch, wYaw, wRoll);
 		this.wingR.rotation.set(wPitch, -wYaw, -wRoll);
