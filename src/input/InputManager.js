@@ -249,17 +249,17 @@ var InputManager = class {
 		this.onSettingsChange?.();
 	}
 	setSensX(val) {
-		this.sensX = Math.max(.4, Math.min(2, Math.round(val * 20) / 20));
+		this.sensX = Math.max(.4, Math.min(2, Math.round(val * 100) / 100));
 		saveSettings({ sensX: this.sensX });
 		this.onSettingsChange?.();
 	}
 	setSensY(val) {
-		this.sensY = Math.max(.4, Math.min(2, Math.round(val * 20) / 20));
+		this.sensY = Math.max(.4, Math.min(2, Math.round(val * 100) / 100));
 		saveSettings({ sensY: this.sensY });
 		this.onSettingsChange?.();
 	}
 	setPadSensMult(val) {
-		this.padSensMult = Math.max(.4, Math.min(2.2, Math.round(val * 20) / 20));
+		this.padSensMult = Math.max(.4, Math.min(2.2, Math.round(val * 100) / 100));
 		saveSettings({ padSensMult: this.padSensMult });
 		this.onSettingsChange?.();
 	}

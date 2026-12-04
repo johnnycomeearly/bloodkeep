@@ -224,6 +224,13 @@ function App() {
 		setAudioVolume(nextVol);
 		setMuted(eng.audio.muted);
 	}, []);
+	const handleSetMusicVolume = (0, import_react.useCallback)((vol) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.audio.resume();
+		const nextVol = eng.audio.setMusicVolume(vol);
+		setMusicVolume(nextVol);
+	}, []);
 	const handleAdjustMusicVolume = (0, import_react.useCallback)((delta) => {
 		const eng = engineRef.current;
 		if (!eng) return;
@@ -239,11 +246,25 @@ function App() {
 		setInvertY(next);
 		if (modeRef.current === "playing") hudRef.current?.flashMessage(next ? "Y axis inverted" : "Y axis normal", 1.8);
 	}, []);
-	const handleAdjustSens = (0, import_react.useCallback)((factor) => {
+	const handleSetSens = (0, import_react.useCallback)((val) => {
 		const eng = engineRef.current;
 		if (!eng) return;
-		eng.input.setSensitivity(eng.input.sens * factor);
+		eng.input.setSensitivity(val);
 		setSens(eng.input.sens);
+	}, []);
+	const handleAdjustSens = (0, import_react.useCallback)((deltaPct) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const curPct = Math.round(eng.input.sens / .0021 * 100);
+		const nextPct = Math.max(25, Math.min(380, curPct + deltaPct));
+		eng.input.setSensitivity(nextPct / 100 * .0021);
+		setSens(eng.input.sens);
+	}, []);
+	const handleSetSensX = (0, import_react.useCallback)((val) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.input.setSensX(val);
+		setSensX(eng.input.sensX);
 	}, []);
 	const handleAdjustSensX = (0, import_react.useCallback)((delta) => {
 		const eng = engineRef.current;
@@ -251,11 +272,23 @@ function App() {
 		eng.input.setSensX(eng.input.sensX + delta);
 		setSensX(eng.input.sensX);
 	}, []);
+	const handleSetSensY = (0, import_react.useCallback)((val) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.input.setSensY(val);
+		setSensY(eng.input.sensY);
+	}, []);
 	const handleAdjustSensY = (0, import_react.useCallback)((delta) => {
 		const eng = engineRef.current;
 		if (!eng) return;
 		eng.input.setSensY(eng.input.sensY + delta);
 		setSensY(eng.input.sensY);
+	}, []);
+	const handleSetPadSens = (0, import_react.useCallback)((val) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.input.setPadSensMult(val);
+		setPadSensMult(eng.input.padSensMult);
 	}, []);
 	const handleAdjustPadSens = (0, import_react.useCallback)((delta) => {
 		const eng = engineRef.current;
@@ -329,11 +362,19 @@ function App() {
 		saveSettings({ infSlowMo: next });
 		setInfSlowMo(next);
 	}, []);
-	// Brightness (settings): 50% - 200% in 10% steps, default 70%; remembered between visits
+	// Brightness (settings): 50% - 200%, default 70%; remembered between visits
+	const handleSetBrightness = (0, import_react.useCallback)((val) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		const next = Math.max(.5, Math.min(2, Math.round(val * 100) / 100));
+		eng.renderer.setBrightness(next);
+		saveSettings({ brightness: next });
+		setBrightness(next);
+	}, []);
 	const handleAdjustBrightness = (0, import_react.useCallback)((delta) => {
 		const eng = engineRef.current;
 		if (!eng) return;
-		const next = Math.max(.5, Math.min(2, Math.round(((eng.renderer.brightness ?? .7) + delta) * 10) / 10));
+		const next = Math.max(.5, Math.min(2, Math.round(((eng.renderer.brightness ?? .7) + delta) * 100) / 100));
 		eng.renderer.setBrightness(next);
 		saveSettings({ brightness: next });
 		setBrightness(next);
@@ -997,11 +1038,16 @@ function App() {
 				onExit: exitToDesktop,
 				onSetAudioVolume: handleSetAudioVolume,
 				onAdjustAudioVolume: handleAdjustAudioVolume,
+				onSetMusicVolume: handleSetMusicVolume,
 				onAdjustMusicVolume: handleAdjustMusicVolume,
 				onToggleInvertY: handleToggleInvertY,
+				onSetSens: handleSetSens,
 				onAdjustSens: handleAdjustSens,
+				onSetSensX: handleSetSensX,
 				onAdjustSensX: handleAdjustSensX,
+				onSetSensY: handleSetSensY,
 				onAdjustSensY: handleAdjustSensY,
+				onSetPadSens: handleSetPadSens,
 				onAdjustPadSens: handleAdjustPadSens,
 				onSetBinding: handleSetBinding,
 				onResetBindings: handleResetBindings,
@@ -1015,6 +1061,7 @@ function App() {
 				onToggleShadows: handleToggleShadows,
 				onToggleAntialias: handleToggleAntialias,
 				onCycleRes: handleCycleRes,
+				onSetBrightness: handleSetBrightness,
 				onAdjustBrightness: handleAdjustBrightness,
 				onToggleSplitLayout: handleToggleSplitLayout,
 				onUiMove: handleUiMove,

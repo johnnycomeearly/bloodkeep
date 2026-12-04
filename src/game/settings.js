@@ -164,14 +164,14 @@ function sanitize(raw, base = defaultSettings()) {
 		bindings: { ...base.bindings }
 	};
 	if (typeof obj.sens === "number" && Number.isFinite(obj.sens)) out.sens = clamp$1(obj.sens, 5e-4, .008);
-	if (typeof obj.sensX === "number" && Number.isFinite(obj.sensX)) out.sensX = clamp$1(Math.round(obj.sensX * 20) / 20, .4, 2);
-	if (typeof obj.sensY === "number" && Number.isFinite(obj.sensY)) out.sensY = clamp$1(Math.round(obj.sensY * 20) / 20, .4, 2);
-	if (typeof obj.padSensMult === "number" && Number.isFinite(obj.padSensMult)) out.padSensMult = clamp$1(Math.round(obj.padSensMult * 20) / 20, .4, 2.2);
+	if (typeof obj.sensX === "number" && Number.isFinite(obj.sensX)) out.sensX = clamp$1(Math.round(obj.sensX * 100) / 100, .4, 2);
+	if (typeof obj.sensY === "number" && Number.isFinite(obj.sensY)) out.sensY = clamp$1(Math.round(obj.sensY * 100) / 100, .4, 2);
+	if (typeof obj.padSensMult === "number" && Number.isFinite(obj.padSensMult)) out.padSensMult = clamp$1(Math.round(obj.padSensMult * 100) / 100, .4, 2.2);
 	if (typeof obj.invertY === "boolean") out.invertY = obj.invertY;
 	if (typeof obj.muted === "boolean") out.muted = obj.muted;
 	if (typeof obj.audioVolume === "number" && Number.isFinite(obj.audioVolume)) out.audioVolume = clamp$1(Math.round(obj.audioVolume * 100) / 100, 0, 1);
 	else if (obj.muted === true) out.audioVolume = 0;
-	if (typeof obj.musicVolume === "number" && Number.isFinite(obj.musicVolume)) out.musicVolume = clamp$1(Math.round(obj.musicVolume * 20) / 20, 0, 1);
+	if (typeof obj.musicVolume === "number" && Number.isFinite(obj.musicVolume)) out.musicVolume = clamp$1(Math.round(obj.musicVolume * 100) / 100, 0, 1);
 	if (typeof obj.shadowsEnabled === "boolean") out.shadowsEnabled = obj.shadowsEnabled;
 	if (typeof obj.godMode === "boolean") out.godMode = obj.godMode;
 	if (typeof obj.infAmmo === "boolean") out.infAmmo = obj.infAmmo;
@@ -179,7 +179,7 @@ function sanitize(raw, base = defaultSettings()) {
 	if (typeof obj.infFly === "boolean") out.infFly = obj.infFly;
 	if (typeof obj.infSlowMo === "boolean") out.infSlowMo = obj.infSlowMo;
 	if (RES_OPTIONS.some((o) => o.id === obj.renderRes)) out.renderRes = obj.renderRes;
-	if (typeof obj.brightness === "number" && Number.isFinite(obj.brightness)) out.brightness = clamp$1(Math.round(obj.brightness * 20) / 20, .5, 2);
+	if (typeof obj.brightness === "number" && Number.isFinite(obj.brightness)) out.brightness = clamp$1(Math.round(obj.brightness * 100) / 100, .5, 2);
 	if (typeof obj.antialias === "boolean") out.antialias = obj.antialias;
 	if (obj.splitLayout === "horizontal" || obj.splitLayout === "vertical") out.splitLayout = obj.splitLayout;
 	if (obj.bindings && typeof obj.bindings === "object") {

@@ -220,7 +220,7 @@ var SoundEngine = class {
 		return clamped;
 	}
 	setMusicVolume(vol, persist = true) {
-		const clamped = Math.max(0, Math.min(1, Math.round(vol * 20) / 20));
+		const clamped = Math.max(0, Math.min(1, Math.round(vol * 100) / 100));
 		this.musicVolume = clamped;
 		this.music.setVolume(clamped);
 		if (persist) saveSettings({ musicVolume: clamped });

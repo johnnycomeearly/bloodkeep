@@ -18,7 +18,7 @@ var LEVEL_SELECT_LIST = [
 	{ id: 4, name: "Heaven", sub: "Level 4 · Golden Clouds" },
 	{ id: 5, name: "Hell", sub: "Level 5 · River of Fire" }
 ];
-var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onStart, onResume, onRestart, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onAdjustMusicVolume, onToggleInvertY, onAdjustSens, onAdjustSensX, onAdjustSensY, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onStart, onResume, onRestart, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
 	const isPc = !isMobileDevice();
 	const settingsScrollRef = (0, import_react.useRef)(null);
 	const [settingsOpen, setSettingsOpen] = (0, import_react.useState)(false);
@@ -250,10 +250,11 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onUiMove,
 		onUiSelect
 	};
-	const generalBackIdx = isPc ? 9 : 8;
+	const generalBackIdx = isPc ? 4 : 3;
 	const videoBackIdx = 6;
-	const controlsResetIdx = ACTION_ORDER.length + 1;
-	const controlsBackIdx = ACTION_ORDER.length + 2;
+	const controlsBindStart = 6;
+	const controlsResetIdx = controlsBindStart + ACTION_ORDER.length;
+	const controlsBackIdx = controlsResetIdx + 1;
 	const levelsBackIdx = LEVEL_SELECT_LIST.length + 1;
 	const cheatsBackIdx = 6;
 	const coopIdx = isPc ? 1 : -1;
@@ -280,14 +281,32 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						p.onUiMove?.();
 						return;
 					}
-					if (tab === "controls" && cur >= 1 && cur <= ACTION_ORDER.length) {
-						// controller / keyboard: cycle between Key/Mouse (0), Pad 1 (1), and Pad 2 (2 on PC)
-						const canPad = PAD_ACTIONS.includes(ACTION_ORDER[cur - 1]);
-						const maxCol = canPad ? isPc ? 2 : 1 : 0;
-						const want = Math.max(0, Math.min(maxCol, padColRef.current + (dir === "right" ? 1 : -1)));
-						if (want !== padColRef.current) {
-							setPadCol(want);
-							p.onUiMove?.();
+					if (tab === "controls") {
+						const stepDir = dir === "right" ? 1 : -1;
+						if (cur === 1) {
+							p.onAdjustSens(stepDir * 5);
+							p.onUiSelect?.();
+						} else if (cur === 2) {
+							p.onAdjustSensX(stepDir * .05);
+							p.onUiSelect?.();
+						} else if (cur === 3) {
+							p.onAdjustSensY(stepDir * .05);
+							p.onUiSelect?.();
+						} else if (cur === 4) {
+							p.onAdjustPadSens(stepDir * .05);
+							p.onUiSelect?.();
+						} else if (cur === 5) {
+							p.onToggleInvertY();
+							p.onUiSelect?.();
+						} else if (cur >= controlsBindStart && cur < controlsResetIdx) {
+							// controller / keyboard: cycle between Key/Mouse (0), Pad 1 (1), and Pad 2 (2 on PC)
+							const canPad = PAD_ACTIONS.includes(ACTION_ORDER[cur - controlsBindStart]);
+							const maxCol = canPad ? isPc ? 2 : 1 : 0;
+							const want = Math.max(0, Math.min(maxCol, padColRef.current + stepDir));
+							if (want !== padColRef.current) {
+								setPadCol(want);
+								p.onUiMove?.();
+							}
 						}
 					} else if (tab === "levels" && isPc && cur >= 1 && cur <= LEVEL_SELECT_LIST.length) {
 						const want = Math.max(0, Math.min(1, padColRef.current + (dir === "right" ? 1 : -1)));
@@ -295,31 +314,15 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							setPadCol(want);
 							p.onUiMove?.();
 						}
-					}
-					if (tab === "general") {
+					} else if (tab === "general") {
 						const stepDir = dir === "right" ? 1 : -1;
 						if (cur === 1) {
-							p.onAdjustSens(stepDir > 0 ? 1.15 : .85);
-							p.onUiSelect?.();
-						} else if (cur === 2) {
-							p.onAdjustSensX(stepDir * .1);
-							p.onUiSelect?.();
-						} else if (cur === 3) {
-							p.onAdjustSensY(stepDir * .1);
-							p.onUiSelect?.();
-						} else if (cur === 4) {
-							p.onAdjustPadSens(stepDir * .1);
-							p.onUiSelect?.();
-						} else if (cur === 5) {
-							p.onToggleInvertY();
-							p.onUiSelect?.();
-						} else if (cur === 6) {
 							p.onAdjustAudioVolume(stepDir * .05);
 							p.onUiSelect?.();
-						} else if (cur === 7) {
-							p.onAdjustMusicVolume(stepDir * .1);
+						} else if (cur === 2) {
+							p.onAdjustMusicVolume(stepDir * .05);
 							p.onUiSelect?.();
-						} else if (isPc && cur === 8) {
+						} else if (isPc && cur === 3) {
 							p.onToggleSplitLayout?.();
 							p.onUiSelect?.();
 						}
@@ -335,7 +338,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							p.onCycleRes(stepDir);
 							p.onUiSelect?.();
 						} else if (cur === 4) {
-							p.onAdjustBrightness(stepDir * .1);
+							p.onAdjustBrightness(stepDir * .05);
 							p.onUiSelect?.();
 						} else if (cur === 5) {
 							p.onToggleFullscreen();
@@ -363,7 +366,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				}
 				{
 					const nf = (cur + (dir === "down" ? 1 : -1) + (maxIdx + 1)) % (maxIdx + 1);
-					if (tab === "controls" && padColRef.current > 0 && !(nf >= 1 && nf <= ACTION_ORDER.length && PAD_ACTIONS.includes(ACTION_ORDER[nf - 1]))) setPadCol(0);
+					if (tab === "controls" && padColRef.current > 0 && !(nf >= controlsBindStart && nf < controlsResetIdx && PAD_ACTIONS.includes(ACTION_ORDER[nf - controlsBindStart]))) setPadCol(0);
 					setFocus(nf, true, true);
 				}
 				return;
@@ -408,14 +411,9 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					return;
 				}
 				if (tab === "general") {
-					if (cur === 1) p.onAdjustSens(1.15);
-					else if (cur === 2) p.onAdjustSensX(.1);
-					else if (cur === 3) p.onAdjustSensY(.1);
-					else if (cur === 4) p.onAdjustPadSens(.1);
-					else if (cur === 5) p.onToggleInvertY();
-					else if (cur === 6) p.onAdjustAudioVolume(.1);
-					else if (cur === 7) p.onAdjustMusicVolume(.1);
-					else if (isPc && cur === 8) p.onToggleSplitLayout?.();
+					if (cur === 1) p.onAdjustAudioVolume(.05);
+					else if (cur === 2) p.onAdjustMusicVolume(.05);
+					else if (isPc && cur === 3) p.onToggleSplitLayout?.();
 					else closeSettings();
 					return;
 				}
@@ -423,7 +421,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					if (cur === 1) p.onToggleShadows();
 					else if (cur === 2) p.onToggleAntialias();
 					else if (cur === 3) p.onCycleRes(1);
-					else if (cur === 4) p.onAdjustBrightness(.1);
+					else if (cur === 4) p.onAdjustBrightness(.05);
 					else if (cur === 5) p.onToggleFullscreen();
 					else closeSettings();
 					return;
@@ -448,14 +446,34 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					else closeSettings();
 					return;
 				}
-				if (cur >= 1 && cur <= ACTION_ORDER.length) {
-					const act = ACTION_ORDER[cur - 1];
+				if (cur === 1) {
+					p.onAdjustSens(5);
+					return;
+				}
+				if (cur === 2) {
+					p.onAdjustSensX(.05);
+					return;
+				}
+				if (cur === 3) {
+					p.onAdjustSensY(.05);
+					return;
+				}
+				if (cur === 4) {
+					p.onAdjustPadSens(.05);
+					return;
+				}
+				if (cur === 5) {
+					p.onToggleInvertY();
+					return;
+				}
+				if (cur >= controlsBindStart && cur < controlsResetIdx) {
+					const act = ACTION_ORDER[cur - controlsBindStart];
 					const canPad = PAD_ACTIONS.includes(act);
 					const col = padColRef.current;
 					beginCapture(col === 2 && isPc && canPad ? "pad2_" + act : col === 1 && canPad ? "pad_" + act : act);
 					return;
 				}
-				if (cur === ACTION_ORDER.length + 1) {
+				if (cur === controlsResetIdx) {
 					p.onResetBindings();
 					return;
 				}
@@ -510,6 +528,33 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		const rowCls = (idx, hasBorder = true) => `flex items-center justify-between py-2 px-3 transition-colors border ${focusIdx === idx ? "bg-[#261a14] border-[#e6b368]/80 text-[#f8e1b6]" : hasBorder ? "bg-transparent border-transparent border-b-[#251a14] text-[#cbb08b]" : "bg-transparent border-transparent text-[#cbb08b]"}`;
 		const stepBtnCls = (idx) => `cursor-pointer w-7 h-7 border font-bold transition-colors ${focusIdx === idx ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`;
 		const toggleBtnCls = (idx) => `cursor-pointer px-3 py-1 border tracking-[0.14em] transition-colors ${focusIdx === idx ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`;
+		const sliderCls = (idx) => `cursor-pointer w-28 sm:w-32 h-2 appearance-none bg-[#211713] border transition-colors [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-[#130d0b] [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-none [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-[#130d0b] ${focusIdx === idx ? "border-[#e6b368] [&::-webkit-slider-thumb]:bg-[#f8e1b6] [&::-moz-range-thumb]:bg-[#f8e1b6]" : "border-[#543e2f] [&::-webkit-slider-thumb]:bg-[#e6b368] [&::-moz-range-thumb]:bg-[#e6b368]"}`;
+		const renderSlider = (idx, ariaLabel, valuePct, min, max, onChangePct, displayText = `${valuePct}%`) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "flex items-center gap-2.5",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+					type: "range",
+					min,
+					max,
+					step: 1,
+					tabIndex: -1,
+					"aria-label": ariaLabel,
+					value: Math.max(min, Math.min(max, valuePct)),
+					onChange: (e) => {
+						onChangePct(Number(e.target.value));
+					},
+					onPointerUp: (e) => {
+						e.currentTarget.blur();
+						onUiSelect?.();
+					},
+					className: sliderCls(idx)
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+					className: "w-11 text-right tabular-nums",
+					children: displayText
+				})
+			]
+		});
 		const backIdx = settingsTab === "general" ? generalBackIdx : settingsTab === "video" ? videoBackIdx : settingsTab === "levels" ? levelsBackIdx : settingsTab === "cheats" ? cheatsBackIdx : controlsBackIdx;
 		return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 			className: "fixed inset-0 z-30 menu-scroll flex items-start sm:items-center justify-center bg-[#060403]/82 px-3 py-4 sm:px-4 sm:py-6 select-none",
@@ -604,274 +649,29 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: focusIdx === 1 ? "text-[#e6b368]" : "opacity-0",
 										children: "▸"
-									}), "MOUSE SENSITIVITY"]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											tabIndex: -1,
-											onMouseDown: preventNativeFocus,
-											onClick: () => {
-												onUiSelect?.();
-												onAdjustSens(.85);
-											},
-											className: stepBtnCls(1),
-											children: "-"
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-											className: "w-12 text-center tabular-nums",
-											children: [sensPct, "%"]
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											tabIndex: -1,
-											onMouseDown: preventNativeFocus,
-											onClick: () => {
-												onUiSelect?.();
-												onAdjustSens(1.15);
-											},
-											className: stepBtnCls(1),
-											children: "+"
-										})
-									]
-								})]
+									}), "MAIN VOLUME"]
+								}), renderSlider(1, "Main Volume", audioPct, 0, 100, (pct) => onSetAudioVolume(pct / 100))]
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								"data-menu-row": 2,
-								className: rowCls(2),
+								className: rowCls(2, isPc),
 								onMouseEnter: () => setFocus(2, true),
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 									className: "tracking-[0.12em] flex items-center gap-1.5",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: focusIdx === 2 ? "text-[#e6b368]" : "opacity-0",
 										children: "▸"
-									}), "HORIZONTAL X SENS"]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											tabIndex: -1,
-											onMouseDown: preventNativeFocus,
-											onClick: () => {
-												onUiSelect?.();
-												onAdjustSensX(-.1);
-											},
-											className: stepBtnCls(2),
-											children: "-"
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-											className: "w-12 text-center tabular-nums",
-											children: [sensXPct, "%"]
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											tabIndex: -1,
-											onMouseDown: preventNativeFocus,
-											onClick: () => {
-												onUiSelect?.();
-												onAdjustSensX(.1);
-											},
-											className: stepBtnCls(2),
-											children: "+"
-										})
-									]
-								})]
+									}), "MUSIC VOLUME"]
+								}), renderSlider(2, "Music Volume", musicPct, 0, 100, (pct) => onSetMusicVolume?.(pct / 100), musicPct === 0 ? "OFF" : `${musicPct}%`)]
 							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								"data-menu-row": 3,
-								className: rowCls(3),
+								className: rowCls(3, false),
 								onMouseEnter: () => setFocus(3, true),
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 									className: "tracking-[0.12em] flex items-center gap-1.5",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 										className: focusIdx === 3 ? "text-[#e6b368]" : "opacity-0",
-										children: "▸"
-									}), "VERTICAL Y SENS"]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											tabIndex: -1,
-											onMouseDown: preventNativeFocus,
-											onClick: () => {
-												onUiSelect?.();
-												onAdjustSensY(-.1);
-											},
-											className: stepBtnCls(3),
-											children: "-"
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-											className: "w-12 text-center tabular-nums",
-											children: [sensYPct, "%"]
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											tabIndex: -1,
-											onMouseDown: preventNativeFocus,
-											onClick: () => {
-												onUiSelect?.();
-												onAdjustSensY(.1);
-											},
-											className: stepBtnCls(3),
-											children: "+"
-										})
-									]
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-menu-row": 4,
-								className: rowCls(4),
-								onMouseEnter: () => setFocus(4, true),
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "tracking-[0.12em] flex items-center gap-1.5",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: focusIdx === 4 ? "text-[#e6b368]" : "opacity-0",
-										children: "▸"
-									}), "GAMEPAD SENSITIVITY"]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											tabIndex: -1,
-											onMouseDown: preventNativeFocus,
-											onClick: () => {
-												onUiSelect?.();
-												onAdjustPadSens(-.1);
-											},
-											className: stepBtnCls(4),
-											children: "-"
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-											className: "w-12 text-center tabular-nums",
-											children: [padPct, "%"]
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											tabIndex: -1,
-											onMouseDown: preventNativeFocus,
-											onClick: () => {
-												onUiSelect?.();
-												onAdjustPadSens(.1);
-											},
-											className: stepBtnCls(4),
-											children: "+"
-										})
-									]
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-menu-row": 5,
-								className: rowCls(5),
-								onMouseEnter: () => setFocus(5, true),
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "tracking-[0.12em] flex items-center gap-1.5",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: focusIdx === 5 ? "text-[#e6b368]" : "opacity-0",
-										children: "▸"
-									}), "INVERT Y AXIS"]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-									type: "button",
-									tabIndex: -1,
-									onMouseDown: preventNativeFocus,
-									onClick: () => {
-										onUiSelect?.();
-										onToggleInvertY();
-									},
-									className: toggleBtnCls(5),
-									children: invertY ? "ON" : "OFF"
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-menu-row": 6,
-								className: rowCls(6),
-								onMouseEnter: () => setFocus(6, true),
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "tracking-[0.12em] flex items-center gap-1.5",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: focusIdx === 6 ? "text-[#e6b368]" : "opacity-0",
-										children: "▸"
-									}), "AUDIO"]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2.5",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-											type: "range",
-											min: 0,
-											max: 100,
-											step: 1,
-											tabIndex: -1,
-											"aria-label": "Audio Volume",
-											value: audioPct,
-											onChange: (e) => {
-												onSetAudioVolume(Number(e.target.value) / 100);
-											},
-											onPointerUp: (e) => {
-												e.currentTarget.blur();
-												onUiSelect?.();
-											},
-											className: `cursor-pointer w-28 sm:w-32 h-2 appearance-none bg-[#211713] border transition-colors [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-[#130d0b] [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-none [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-[#130d0b] ${focusIdx === 6 ? "border-[#e6b368] [&::-webkit-slider-thumb]:bg-[#f8e1b6] [&::-moz-range-thumb]:bg-[#f8e1b6]" : "border-[#543e2f] [&::-webkit-slider-thumb]:bg-[#e6b368] [&::-moz-range-thumb]:bg-[#e6b368]"}`
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "w-11 text-right tabular-nums",
-											children: `${audioPct}%`
-										})
-									]
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-menu-row": 7,
-								className: rowCls(7, isPc),
-								onMouseEnter: () => setFocus(7, true),
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "tracking-[0.12em] flex items-center gap-1.5",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: focusIdx === 7 ? "text-[#e6b368]" : "opacity-0",
-										children: "▸"
-									}), "MUSIC VOLUME"]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											tabIndex: -1,
-											onMouseDown: preventNativeFocus,
-											onClick: () => {
-												onUiSelect?.();
-												onAdjustMusicVolume(-.1);
-											},
-											className: stepBtnCls(7),
-											children: "-"
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "w-12 text-center tabular-nums",
-											children: musicPct === 0 ? "OFF" : `${musicPct}%`
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											tabIndex: -1,
-											onMouseDown: preventNativeFocus,
-											onClick: () => {
-												onUiSelect?.();
-												onAdjustMusicVolume(.1);
-											},
-											className: stepBtnCls(7),
-											children: "+"
-										})
-									]
-								})]
-							}),
-							isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-menu-row": 8,
-								className: rowCls(8, false),
-								onMouseEnter: () => setFocus(8, true),
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "tracking-[0.12em] flex items-center gap-1.5",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: focusIdx === 8 ? "text-[#e6b368]" : "opacity-0",
 										children: "▸"
 									}), "SPLIT-SCREEN LAYOUT"]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
@@ -882,7 +682,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 										onUiSelect?.();
 										onToggleSplitLayout?.();
 									},
-									className: toggleBtnCls(8),
+									className: toggleBtnCls(3),
 									children: splitLayout === "vertical" ? "VERTICAL" : "HORIZONTAL"
 								})]
 							})
@@ -987,37 +787,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 										className: focusIdx === 4 ? "text-[#e6b368]" : "opacity-0",
 										children: "▸"
 									}), "BRIGHTNESS"]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											tabIndex: -1,
-											onMouseDown: preventNativeFocus,
-											onClick: () => {
-												onUiSelect?.();
-												onAdjustBrightness(-.1);
-											},
-											className: stepBtnCls(4),
-											children: "-"
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-											className: "w-12 text-center tabular-nums",
-											children: [brightnessPct, "%"]
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											tabIndex: -1,
-											onMouseDown: preventNativeFocus,
-											onClick: () => {
-												onUiSelect?.();
-												onAdjustBrightness(.1);
-											},
-											className: stepBtnCls(4),
-											children: "+"
-										})
-									]
-								})]
+								}), renderSlider(4, "Brightness", brightnessPct, 50, 200, (pct) => onSetBrightness?.(pct / 100))]
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								"data-menu-row": 5,
@@ -1045,23 +815,94 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					}) : settingsTab === "controls" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						ref: settingsScrollRef,
 						className: "min-h-0 flex-1 space-y-1 menu-scroll pr-1.5 font-mono text-xs",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center justify-between px-3 pb-1.5 border-b border-[#34251c] text-[10px] tracking-[0.16em] text-[#9b8068] uppercase",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Action" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "flex gap-1.5",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "min-w-[96px] text-center",
-									children: "Key / Mouse"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "min-w-[96px] text-center",
-									children: isPc ? "Pad 1" : "Pad"
-								}), isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "min-w-[96px] text-center text-[#d6a96a]",
-									children: "Pad 2"
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 1,
+								className: rowCls(1),
+								onMouseEnter: () => setFocus(1, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 1 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "MOUSE SENSITIVITY"]
+								}), renderSlider(1, "Mouse Sensitivity", sensPct, 25, 380, (pct) => onSetSens?.(pct / 100 * .0021))]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 2,
+								className: rowCls(2),
+								onMouseEnter: () => setFocus(2, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 2 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "HORIZONTAL X SENS"]
+								}), renderSlider(2, "Horizontal X Sensitivity", sensXPct, 40, 200, (pct) => onSetSensX?.(pct / 100))]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 3,
+								className: rowCls(3),
+								onMouseEnter: () => setFocus(3, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 3 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "VERTICAL Y SENS"]
+								}), renderSlider(3, "Vertical Y Sensitivity", sensYPct, 40, 200, (pct) => onSetSensY?.(pct / 100))]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 4,
+								className: rowCls(4),
+								onMouseEnter: () => setFocus(4, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 4 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "GAMEPAD SENSITIVITY"]
+								}), renderSlider(4, "Gamepad Sensitivity", padPct, 40, 220, (pct) => onSetPadSens?.(pct / 100))]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 5,
+								className: rowCls(5, false),
+								onMouseEnter: () => setFocus(5, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 5 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "INVERT Y AXIS"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									tabIndex: -1,
+									onMouseDown: preventNativeFocus,
+									onClick: () => {
+										onUiSelect?.();
+										onToggleInvertY();
+									},
+									className: toggleBtnCls(5),
+									children: invertY ? "ON" : "OFF"
 								})]
-							})]
-						}), ACTION_ORDER.map((action, idx) => {
-							const rowIndex = idx + 1;
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between px-3 pt-2.5 pb-1.5 border-t border-b border-[#34251c] text-[10px] tracking-[0.16em] text-[#9b8068] uppercase",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Action" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "flex gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "min-w-[96px] text-center",
+										children: "Key / Mouse"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "min-w-[96px] text-center",
+										children: isPc ? "Pad 1" : "Pad"
+									}), isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "min-w-[96px] text-center text-[#d6a96a]",
+										children: "Pad 2"
+									})]
+								})]
+							}), ACTION_ORDER.map((action, idx) => {
+								const rowIndex = controlsBindStart + idx;
 							const isCapturing = capturingAction === action;
 							const isCapPad1 = capturingAction === "pad_" + action;
 							const isCapPad2 = capturingAction === "pad2_" + action;
