@@ -250,17 +250,16 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onUiMove,
 		onUiSelect
 	};
-	const generalBackIdx = 8;
-	const videoBackIdx = isPc ? 7 : 6;
+	const generalBackIdx = isPc ? 9 : 8;
+	const videoBackIdx = 6;
 	const controlsResetIdx = ACTION_ORDER.length + 1;
 	const controlsBackIdx = ACTION_ORDER.length + 2;
 	const levelsBackIdx = LEVEL_SELECT_LIST.length + 1;
 	const cheatsBackIdx = 6;
 	const coopIdx = isPc ? 1 : -1;
-	const splitIdx = isPc ? 2 : -1;
-	const settingsIdx = isPc ? 3 : 1;
-	const exitIdx = isPc ? 4 : 2;
-	const titleCount = isPc ? 5 : 3;
+	const settingsIdx = isPc ? 2 : 1;
+	const exitIdx = isPc ? 3 : 2;
+	const titleCount = isPc ? 4 : 3;
 	(0, import_react.useImperativeHandle)(ref, () => ({
 		nav(dir) {
 			const p = propsRef.current;
@@ -320,6 +319,9 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						} else if (cur === 7) {
 							p.onAdjustMusicVolume(stepDir * .1);
 							p.onUiSelect?.();
+						} else if (isPc && cur === 8) {
+							p.onToggleSplitLayout?.();
+							p.onUiSelect?.();
 						}
 					} else if (tab === "video") {
 						const stepDir = dir === "right" ? 1 : -1;
@@ -337,9 +339,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							p.onUiSelect?.();
 						} else if (cur === 5) {
 							p.onToggleFullscreen();
-							p.onUiSelect?.();
-						} else if (isPc && cur === 6) {
-							p.onToggleSplitLayout?.();
 							p.onUiSelect?.();
 						}
 					} else if (tab === "cheats") {
@@ -416,6 +415,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					else if (cur === 5) p.onToggleInvertY();
 					else if (cur === 6) p.onAdjustAudioVolume(.1);
 					else if (cur === 7) p.onAdjustMusicVolume(.1);
+					else if (isPc && cur === 8) p.onToggleSplitLayout?.();
 					else closeSettings();
 					return;
 				}
@@ -425,7 +425,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					else if (cur === 3) p.onCycleRes(1);
 					else if (cur === 4) p.onAdjustBrightness(.1);
 					else if (cur === 5) p.onToggleFullscreen();
-					else if (isPc && cur === 6) p.onToggleSplitLayout?.();
 					else closeSettings();
 					return;
 				}
@@ -466,7 +465,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			if (p.mode === "title") {
 				if (cur === 0) p.onStart(undefined, false);
 				else if (isPc && cur === coopIdx) p.onStart(undefined, true);
-				else if (isPc && cur === splitIdx) p.onToggleSplitLayout?.();
 				else if (cur === settingsIdx) openSettings();
 				else if (cur === exitIdx) p.onExit();
 				return;
@@ -826,7 +824,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								"data-menu-row": 7,
-								className: rowCls(7, false),
+								className: rowCls(7, isPc),
 								onMouseEnter: () => setFocus(7, true),
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 									className: "tracking-[0.12em] flex items-center gap-1.5",
@@ -864,6 +862,28 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 											children: "+"
 										})
 									]
+								})]
+							}),
+							isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 8,
+								className: rowCls(8, false),
+								onMouseEnter: () => setFocus(8, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 8 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "SPLIT-SCREEN LAYOUT"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									tabIndex: -1,
+									onMouseDown: preventNativeFocus,
+									onClick: () => {
+										onUiSelect?.();
+										onToggleSplitLayout?.();
+									},
+									className: toggleBtnCls(8),
+									children: splitLayout === "vertical" ? "VERTICAL" : "HORIZONTAL"
 								})]
 							})
 						]
@@ -1001,7 +1021,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								"data-menu-row": 5,
-								className: rowCls(5, isPc),
+								className: rowCls(5, false),
 								onMouseEnter: () => setFocus(5, true),
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 									className: "tracking-[0.12em] flex items-center gap-1.5",
@@ -1020,29 +1040,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 									className: toggleBtnCls(5),
 									children: isFullscreen ? "ON" : "OFF"
 								})]
-							}),
-							isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-menu-row": 6,
-								className: rowCls(6, false),
-								onMouseEnter: () => setFocus(6, true),
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "tracking-[0.12em] flex items-center gap-1.5",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: focusIdx === 6 ? "text-[#e6b368]" : "opacity-0",
-										children: "▸"
-									}), "SPLIT-SCREEN LAYOUT"]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-									type: "button",
-									tabIndex: -1,
-									onMouseDown: preventNativeFocus,
-									onClick: () => {
-										onUiSelect?.();
-										onToggleSplitLayout?.();
-									},
-									className: toggleBtnCls(6),
-									children: splitLayout === "vertical" ? "VERTICAL" : "HORIZONTAL"
-								})]
-							}),
+							})
 						]
 					}) : settingsTab === "controls" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						ref: settingsScrollRef,
@@ -1370,20 +1368,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						className: "text-[#f3cb74] text-xs",
 						children: "▸"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Split-Screen Co-op" })]
-				}), isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-					type: "button",
-					tabIndex: -1,
-					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(splitIdx, true),
-					onClick: () => {
-						onUiSelect?.();
-						onToggleSplitLayout?.();
-					},
-					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs sm:text-sm px-6 py-3.5 active:translate-y-px border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === splitIdx ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
-					children: [focusIdx === splitIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-						className: "text-[#e6b368] text-xs",
-						children: "▸"
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: `Split: ${splitLayout === "vertical" ? "Vertical" : "Horizontal"}` })]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,
