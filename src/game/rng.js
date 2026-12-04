@@ -370,8 +370,9 @@ var Level = class {
 		return best;
 	}
 	/**
-	* What the player's feet are on, for footstep sounds: "stone" (castle/tower blocks), "wood", "forest" (forest floor),
-	* "cloud" or "hell". Walkways and solid props right under the feet count before the floor below.
+	* What the player's feet are on, for footstep sounds: "stone", "wood", "forest", "cloud", "hell",
+	* "carpet", "blood", "bloodStone", "gravel", "crypt", "gold", or "metal".
+	* Walkways and solid props right under the feet count before the floor below.
 	*/
 	footSurface(x, z, feetY) {
 		const near = (top) => top !== null && top <= feetY + .35 && top >= feetY - .45;
@@ -386,17 +387,31 @@ var Level = class {
 		for (const ob of this.obstacles) {
 			if (x < ob.x0 - .1 || x > ob.x1 + .1 || z < ob.z0 - .1 || z > ob.z1 + .1 || !near(ob.maxY) || ob.maxY <= best) continue;
 			best = ob.maxY;
-			theme = ob.kind === "crate" || ob.kind === "rack" ? "wood" : ob.theme;
+			theme = ob.kind === "crate" || ob.kind === "rack" ? "wood" : ob.kind === "barrel" ? "metal" : ob.theme;
 		}
 		const r = this.regionAt(x, z);
 		if (theme === null) {
-			if (r && r.id.endsWith("drawbridge") && near(this.floorAt(x, z))) return "wood";
+			const pool = this.bloodPoolAt(x, z);
+			if (pool && feetY <= pool.y + .5) return "blood";
+			const floorY = this.floorAt(x, z);
+			if (r && r.id.endsWith("drawbridge") && near(floorY)) return "wood";
+			if (r && r.carpet && near(r.floor ?? 0)) {
+				const cx = (r.x + r.w * .5) * this.cell;
+				const z0 = (r.z + .5) * this.cell;
+				const z1 = (r.z + r.h - .5) * this.cell;
+				if (Math.abs(x - cx) <= r.carpet * .5 && z >= z0 && z <= z1) return "carpet";
+			}
 			theme = this.themeAt(Math.floor(x / this.cell), Math.floor(z / this.cell));
 		}
 		if (theme === "wood") return "wood";
+		if (theme === "metal" || theme === "iron") return "metal";
 		if (theme === "cloud") return "cloud";
+		if (theme === "gold") return "gold";
 		if (theme === "hell" || theme === "rock" || r && r.level === 5) return "hell";
 		if (theme === "forest") return "forest";
+		if (theme === "courtyard") return "gravel";
+		if (theme === "crypt") return "crypt";
+		if (theme === "blood") return "bloodStone";
 		return "stone";
 	}
 	/** God's throne room and the porch leading into it (Heaven): no enemy may go in (Johnny). */

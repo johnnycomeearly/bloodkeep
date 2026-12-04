@@ -8501,14 +8501,17 @@ function swordKeys(t, a) {
 	}
 	return a[a.length - 1];
 }
-/** Places the left-hand sword: idle bob, or one swing (windup, slash across the view, recover). */
-function poseSword(sw, sword, show, swayX, swayY, time) {
+/** Places the left-hand sword: idle bob + walking stride sway, or one swing (windup, slash across the view, recover). */
+function poseSword(sw, sword, show, swayX, swayY, time, bobP = 0, bobA = 0) {
 	sw.visible = show;
 	if (!show) return;
 	const t = sword && sword.t >= 0 ? Math.min(1, sword.t / sword.dur) : -1;
 	if (t < 0) {
-		sw.position.set(-.3 - swayX * .9, -.33 + swayY * .9 + Math.sin(time * 1.7) * .004, -.5);
-		sw.rotation.set(.5, .35, .45);
+		const walkX = -Math.sin(bobP) * .016 * bobA;
+		const walkY = -Math.abs(Math.cos(bobP + .25)) * .018 * bobA;
+		const walkZ = Math.cos(bobP) * .014 * bobA;
+		sw.position.set(-.3 - swayX * .9 + walkX, -.33 + swayY * .9 + Math.sin(time * 1.7) * .004 + walkY, -.5 + walkZ);
+		sw.rotation.set(.5 + Math.cos(bobP) * .055 * bobA, .35 - Math.sin(bobP) * .035 * bobA, .45 + Math.sin(bobP) * .065 * bobA);
 		return;
 	}
 	sw.position.set(swordKeys(t, [0, -.3, .2, -.46, .6, .28, 1, -.3]), swordKeys(t, [0, -.33, .2, -.14, .6, -.36, 1, -.33]), swordKeys(t, [0, -.5, .2, -.42, .6, -.58, 1, -.5]));
@@ -13270,7 +13273,7 @@ var Viewmodel = class {
 			else this.underSpear.position.z = 0;
 			this.cableReel.rotation.x = -harpoon.reelSpin;
 		}
-		poseSword(this.swordIdle, sword, this.ex < .5 && player.alive, sx, sy, time);
+		poseSword(this.swordIdle, sword, this.ex < .5 && player.alive, sx, sy, time, bobP, bobA);
 		const holdingLimb = !!(harpoon && harpoon.carry && harpoon.phase === "idle" && !gunExec);
 		this._showCarry(holdingLimb ? harpoon.carry : null);
 		const uf = player.wingUnfurl;
@@ -13707,7 +13710,7 @@ var GreyViewmodel = class {
 		this.gun.rotation.x = kick * 2;
 		this.pump.position.z = weapon.phase === "pump" ? -.12 + .06 * Math.sin(Math.min(1, weapon.t / .42) * Math.PI) : -.12;
 		const out = harpoon && harpoon.phase !== "idle" && harpoon.phase !== "aiming";
-		poseSword(this.swordIdle, sword, player.alive, sx, sy, time);
+		poseSword(this.swordIdle, sword, player.alive, sx, sy, time, player.bobPhase, player.bobAmp);
 		this.underSpear.visible = !out;
 		showCarryLimb(this, harpoon && harpoon.carry && harpoon.phase === "idle" ? harpoon.carry : null);
 	}
