@@ -1,7 +1,7 @@
 import * as import_react from "react";
 import * as import_jsx_runtime from "react/jsx-runtime";
 import { MOUSE } from "three";
-import { ACTION_LABELS, ACTION_ORDER, PAD_ACTIONS, formatBindLabel } from "../game/settings.js";
+import { ACTION_LABELS, ACTION_ORDER, PAD_ACTIONS, formatBindLabel, isMobileDevice } from "../game/settings.js";
 import { TitleLogo } from "./TitleLogo.js";
 // src/components/GameScreens.tsx
 function formatTime(sec) {
@@ -11,7 +11,8 @@ function formatTime(sec) {
 	return `${m}:${String(s).padStart(2, "0")}`;
 }
 var SETTINGS_TABS = ["general", "video", "controls"];
-var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, shadowsEnabled, antialias, renderResLabel, brightnessPct, summary, onStart, onResume, onRestart, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onAdjustMusicVolume, onToggleInvertY, onAdjustSens, onAdjustSensX, onAdjustSensY, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleShadows, onToggleAntialias, onCycleRes, onAdjustBrightness, onUiMove, onUiSelect }, ref) {
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onStart, onResume, onRestart, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onAdjustMusicVolume, onToggleInvertY, onAdjustSens, onAdjustSensX, onAdjustSensY, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleShadows, onToggleAntialias, onCycleRes, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
+	const isPc = !isMobileDevice();
 	const settingsScrollRef = (0, import_react.useRef)(null);
 	const [settingsOpen, setSettingsOpen] = (0, import_react.useState)(false);
 	const [settingsTab, setSettingsTab] = (0, import_react.useState)("general");
@@ -21,8 +22,8 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	settingsOpenRef.current = settingsOpen;
 	const settingsTabRef = (0, import_react.useRef)(settingsTab);
 	settingsTabRef.current = settingsTab;
-	const [padCol, setPadColState] = (0, import_react.useState)(false);
-	const padColRef = (0, import_react.useRef)(false);
+	const [padCol, setPadColState] = (0, import_react.useState)(0);
+	const padColRef = (0, import_react.useRef)(0);
 	const setPadCol = (v) => {
 		padColRef.current = v;
 		setPadColState(v);
@@ -61,8 +62,8 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		setCapturingAction(null);
 		capturingRef.current = null;
 		onCapturingChange(false);
-		padColRef.current = false;
-		setPadColState(false);
+		padColRef.current = 0;
+		setPadColState(0);
 		setSettingsOpen(false);
 		settingsOpenRef.current = false;
 		focusRef.current = 0;
@@ -103,13 +104,18 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	]);
 	(0, import_react.useEffect)(() => {
 		if (!capturingAction) return;
-		const isPadCapture = capturingAction.startsWith("pad_");
+		const isPad1 = capturingAction.startsWith("pad_");
+		const isPad2 = capturingAction.startsWith("pad2_");
+		const isPadCapture = isPad1 || isPad2;
 		let padTimer = 0;
 		let padCancel = 0;
 		if (isPadCapture) {
 			padCancel = window.setTimeout(() => endCapture(), 8000);
 			const held0 = /* @__PURE__ */ new Set();
-			const readPad = () => (navigator.getGamepads ? Array.from(navigator.getGamepads()).find((p) => p && p.connected) : null) || null;
+			const readPad = () => {
+				const all = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter((p) => p && p.connected && p.buttons.length >= 6) : [];
+				return isPad2 ? all[1] || all[0] || null : all[0] || null;
+			};
 			const p0 = readPad();
 			if (p0) p0.buttons.forEach((b, i) => {
 				if (b.pressed) held0.add(i);
@@ -198,6 +204,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onToggleAntialias,
 		onCycleRes,
 		onAdjustBrightness,
+		onToggleSplitLayout,
 		onUiMove,
 		onUiSelect
 	});
@@ -224,13 +231,20 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onToggleAntialias,
 		onCycleRes,
 		onAdjustBrightness,
+		onToggleSplitLayout,
 		onUiMove,
 		onUiSelect
 	};
 	const generalBackIdx = 9;
-	const videoBackIdx = 6;
+	const videoBackIdx = isPc ? 7 : 6;
 	const controlsResetIdx = ACTION_ORDER.length + 1;
 	const controlsBackIdx = ACTION_ORDER.length + 2;
+	const coopIdx = isPc ? 1 : -1;
+	const splitIdx = isPc ? 2 : -1;
+	const settingsIdx = isPc ? 3 : 1;
+	const testBaseIdx = isPc ? 4 : 2;
+	const exitIdx = isPc ? 9 : 7;
+	const titleCount = isPc ? 10 : 8;
 	(0, import_react.useImperativeHandle)(ref, () => ({
 		nav(dir) {
 			const p = propsRef.current;
@@ -246,15 +260,16 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						const nextTab = SETTINGS_TABS[(SETTINGS_TABS.indexOf(tab) + (dir === "right" ? 1 : -1) + SETTINGS_TABS.length) % SETTINGS_TABS.length];
 						setSettingsTab(nextTab);
 						settingsTabRef.current = nextTab;
-						padColRef.current = false;
-						setPadColState(false);
+						padColRef.current = 0;
+						setPadColState(0);
 						p.onUiMove?.();
 						return;
 					}
 					if (tab === "controls" && cur >= 1 && cur <= ACTION_ORDER.length) {
-						// controller / keyboard: switch between the key column and the gamepad column
+						// controller / keyboard: cycle between Key/Mouse (0), Pad 1 (1), and Pad 2 (2 on PC)
 						const canPad = PAD_ACTIONS.includes(ACTION_ORDER[cur - 1]);
-						const want = dir === "right" && canPad;
+						const maxCol = canPad ? isPc ? 2 : 1 : 0;
+						const want = Math.max(0, Math.min(maxCol, padColRef.current + (dir === "right" ? 1 : -1)));
 						if (want !== padColRef.current) {
 							setPadCol(want);
 							p.onUiMove?.();
@@ -304,20 +319,23 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						} else if (cur === 5) {
 							p.onToggleFullscreen();
 							p.onUiSelect?.();
+						} else if (isPc && cur === 6) {
+							p.onToggleSplitLayout?.();
+							p.onUiSelect?.();
 						}
 					}
 					return;
 				}
 				{
 					const nf = (cur + (dir === "down" ? 1 : -1) + (maxIdx + 1)) % (maxIdx + 1);
-					if (tab === "controls" && padColRef.current && !(nf >= 1 && nf <= ACTION_ORDER.length && PAD_ACTIONS.includes(ACTION_ORDER[nf - 1]))) setPadCol(false);
+					if (tab === "controls" && padColRef.current > 0 && !(nf >= 1 && nf <= ACTION_ORDER.length && PAD_ACTIONS.includes(ACTION_ORDER[nf - 1]))) setPadCol(0);
 					setFocus(nf, true, true);
 				}
 				return;
 			}
 			if (p.mode === "title") {
 				const step = dir === "left" || dir === "up" ? -1 : 1;
-				setFocus((cur + step + 8) % 8, true, true);
+				setFocus((cur + step + titleCount) % titleCount, true, true);
 				return;
 			}
 			if (p.mode === "paused") {
@@ -371,12 +389,15 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					else if (cur === 3) p.onCycleRes(1);
 					else if (cur === 4) p.onAdjustBrightness(.1);
 					else if (cur === 5) p.onToggleFullscreen();
+					else if (isPc && cur === 6) p.onToggleSplitLayout?.();
 					else closeSettings();
 					return;
 				}
 				if (cur >= 1 && cur <= ACTION_ORDER.length) {
 					const act = ACTION_ORDER[cur - 1];
-					beginCapture(padColRef.current && PAD_ACTIONS.includes(act) ? "pad_" + act : act);
+					const canPad = PAD_ACTIONS.includes(act);
+					const col = padColRef.current;
+					beginCapture(col === 2 && isPc && canPad ? "pad2_" + act : col === 1 && canPad ? "pad_" + act : act);
 					return;
 				}
 				if (cur === ACTION_ORDER.length + 1) {
@@ -387,14 +408,12 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				return;
 			}
 			if (p.mode === "title") {
-				if (cur === 0) p.onStart();
-				else if (cur === 2) p.onStart(1);
-				else if (cur === 3) p.onStart(2);
-				else if (cur === 4) p.onStart(3);
-				else if (cur === 5) p.onStart(4);
-				else if (cur === 6) p.onStart(5);
-				else if (cur === 7) p.onExit();
-				else openSettings();
+				if (cur === 0) p.onStart(undefined, false);
+				else if (isPc && cur === coopIdx) p.onStart(undefined, true);
+				else if (isPc && cur === splitIdx) p.onToggleSplitLayout?.();
+				else if (cur === settingsIdx) openSettings();
+				else if (cur >= testBaseIdx && cur < testBaseIdx + 5) p.onStart(cur - testBaseIdx + 1, false);
+				else if (cur === exitIdx) p.onExit();
 				return;
 			}
 			if (p.mode === "paused") {
@@ -442,7 +461,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 			className: "fixed inset-0 z-30 menu-scroll flex items-start sm:items-center justify-center bg-[#060403]/82 px-3 py-4 sm:px-4 sm:py-6 select-none",
 			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "my-auto w-full max-w-lg max-h-[calc(100dvh-2rem)] sm:max-h-[90dvh] flex flex-col bg-[#130d0b] border-2 border-[#594232] shadow-[0_20px_54px_rgba(0,0,0,0.95)] p-5 sm:p-6",
+				className: `my-auto w-full ${settingsTab === "controls" && isPc ? "max-w-2xl" : "max-w-lg"} max-h-[calc(100dvh-2rem)] sm:max-h-[90dvh] flex flex-col bg-[#130d0b] border-2 border-[#594232] shadow-[0_20px_54px_rgba(0,0,0,0.95)] p-5 sm:p-6`,
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "shrink-0 flex items-center justify-between border-b border-[#34251c] pb-3 mb-4",
@@ -922,7 +941,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								"data-menu-row": 5,
-								className: rowCls(5, false),
+								className: rowCls(5, isPc),
 								onMouseEnter: () => setFocus(5, true),
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 									className: "tracking-[0.12em] flex items-center gap-1.5",
@@ -942,13 +961,53 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 									children: isFullscreen ? "ON" : "OFF"
 								})]
 							}),
+							isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								"data-menu-row": 6,
+								className: rowCls(6, false),
+								onMouseEnter: () => setFocus(6, true),
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "tracking-[0.12em] flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: focusIdx === 6 ? "text-[#e6b368]" : "opacity-0",
+										children: "▸"
+									}), "SPLIT-SCREEN LAYOUT"]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									tabIndex: -1,
+									onMouseDown: preventNativeFocus,
+									onClick: () => {
+										onUiSelect?.();
+										onToggleSplitLayout?.();
+									},
+									className: toggleBtnCls(6),
+									children: splitLayout === "vertical" ? "VERTICAL" : "HORIZONTAL"
+								})]
+							}),
 						]
 					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						ref: settingsScrollRef,
 						className: "min-h-0 flex-1 space-y-1 menu-scroll pr-1.5 font-mono text-xs",
-						children: [ACTION_ORDER.map((action, idx) => {
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between px-3 pb-1.5 border-b border-[#34251c] text-[10px] tracking-[0.16em] text-[#9b8068] uppercase",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Action" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "flex gap-1.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "min-w-[96px] text-center",
+									children: "Key / Mouse"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "min-w-[96px] text-center",
+									children: isPc ? "Pad 1" : "Pad"
+								}), isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "min-w-[96px] text-center text-[#d6a96a]",
+									children: "Pad 2"
+								})]
+							})]
+						}), ACTION_ORDER.map((action, idx) => {
 							const rowIndex = idx + 1;
 							const isCapturing = capturingAction === action;
+							const isCapPad1 = capturingAction === "pad_" + action;
+							const isCapPad2 = capturingAction === "pad2_" + action;
+							const hasPad = PAD_ACTIONS.includes(action);
 							return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 								"data-menu-row": rowIndex,
 								className: rowCls(rowIndex, idx < ACTION_ORDER.length - 1),
@@ -967,21 +1026,34 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 										onMouseDown: preventNativeFocus,
 										onClick: () => {
 											onUiSelect?.();
+											setPadCol(0);
 											beginCapture(action);
 										},
-										className: `cursor-pointer min-w-[96px] px-3 py-1 border tracking-[0.14em] text-center transition-colors ${isCapturing ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : focusIdx === rowIndex && !padCol ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`,
+										className: `cursor-pointer min-w-[96px] px-2.5 py-1 border tracking-[0.12em] text-center transition-colors ${isCapturing ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : focusIdx === rowIndex && padCol === 0 ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`,
 										children: isCapturing ? "PRESS KEY..." : formatBindLabel(bindings[action])
-									}), PAD_ACTIONS.includes(action) ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									}), hasPad ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 										type: "button",
 										tabIndex: -1,
 										onMouseDown: preventNativeFocus,
 										onClick: () => {
 											onUiSelect?.();
+											setPadCol(1);
 											beginCapture("pad_" + action);
 										},
-										className: `cursor-pointer min-w-[96px] px-3 py-1 border tracking-[0.14em] text-center transition-colors ${capturingAction === "pad_" + action ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : focusIdx === rowIndex && padCol ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#1b1613] hover:bg-[#32231c] border-[#543e2f] text-[#c9b08a]"}`,
-										children: capturingAction === "pad_" + action ? "PRESS PAD..." : formatBindLabel(bindings["pad_" + action] || "")
-									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "min-w-[96px]" })]
+										className: `cursor-pointer min-w-[96px] px-2.5 py-1 border tracking-[0.12em] text-center transition-colors ${isCapPad1 ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : focusIdx === rowIndex && padCol === 1 ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#1b1613] hover:bg-[#32231c] border-[#543e2f] text-[#c9b08a]"}`,
+										children: isCapPad1 ? "PRESS P1..." : formatBindLabel(bindings["pad_" + action] || "")
+									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "min-w-[96px]" }), isPc && (hasPad ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										tabIndex: -1,
+										onMouseDown: preventNativeFocus,
+										onClick: () => {
+											onUiSelect?.();
+											setPadCol(2);
+											beginCapture("pad2_" + action);
+										},
+										className: `cursor-pointer min-w-[96px] px-2.5 py-1 border tracking-[0.12em] text-center transition-colors ${isCapPad2 ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : focusIdx === rowIndex && padCol === 2 ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#18171c] hover:bg-[#2b2732] border-[#4b4252] text-[#d6c29d]"}`,
+										children: isCapPad2 ? "PRESS P2..." : formatBindLabel(bindings["pad2_" + action] || "")
+									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "min-w-[96px]" }))]
 								})]
 							}, action);
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -1019,7 +1091,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Back" })]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 							className: "mt-3 font-mono text-[10px] tracking-[0.12em] text-[#8d745d] text-center uppercase",
-							children: capturingAction ? capturingAction.startsWith("pad_") ? "Press a gamepad button · Esc or wait 8s to cancel" : "Press any key or mouse button · Esc to cancel" : "Arrows / WASD Navigate · Left/Right Adjust · Enter Select · Esc Back"
+							children: capturingAction ? capturingAction.startsWith("pad2_") ? "Press a button on Controller 2 · Esc or wait 8s to cancel" : capturingAction.startsWith("pad_") ? "Press a gamepad button · Esc or wait 8s to cancel" : "Press any key or mouse button · Esc to cancel" : "Arrows / WASD Navigate · Left/Right Adjust · Enter Select · Esc Back"
 						})]
 					})
 				]
@@ -1032,7 +1104,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 			className: "my-auto flex flex-col items-center",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TitleLogo, {}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "mt-10 flex flex-col sm:flex-row items-center gap-3.5",
+				className: "mt-10 flex flex-wrap items-center justify-center gap-3.5",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,
@@ -1041,82 +1113,112 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					onMouseEnter: () => setFocus(0, true),
 					onClick: () => {
 						onUiSelect?.();
-						onStart();
+						onStart(undefined, false);
 					},
 					className: `cursor-pointer font-display font-bold tracking-[0.24em] uppercase text-sm sm:text-base px-10 py-3.5 active:translate-y-px text-[#f8e1b6] border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === 0 ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#c68f56]"}`,
 					children: [focusIdx === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 						className: "text-[#f3cb74] text-xs",
 						children: "▸"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Enter Keep" })]
+				}), isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					tabIndex: -1,
+					onMouseDown: preventNativeFocus,
+					onMouseEnter: () => setFocus(coopIdx, true),
+					onClick: () => {
+						onUiSelect?.();
+						onStart(undefined, true);
+					},
+					className: `cursor-pointer font-display font-bold tracking-[0.2em] uppercase text-sm sm:text-base px-8 py-3.5 active:translate-y-px text-[#f8e1b6] border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === coopIdx ? "bg-[#8a2e14] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#5a1e10]/95 hover:bg-[#7b2914] border-[#c68f56]"}`,
+					children: [focusIdx === coopIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-[#f3cb74] text-xs",
+						children: "▸"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Split-Screen Co-op" })]
+				}), isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					tabIndex: -1,
+					onMouseDown: preventNativeFocus,
+					onMouseEnter: () => setFocus(splitIdx, true),
+					onClick: () => {
+						onUiSelect?.();
+						onToggleSplitLayout?.();
+					},
+					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs sm:text-sm px-6 py-3.5 active:translate-y-px border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === splitIdx ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
+					children: [focusIdx === splitIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-[#e6b368] text-xs",
+						children: "▸"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: `Split: ${splitLayout === "vertical" ? "Vertical" : "Horizontal"}` })]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,
 					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(1, true),
+					onMouseEnter: () => setFocus(settingsIdx, true),
 					onClick: () => {
 						onUiSelect?.();
 						openSettings();
 					},
-					className: `cursor-pointer font-display font-bold tracking-[0.22em] uppercase text-sm sm:text-base px-8 py-3.5 active:translate-y-px border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === 1 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
-					children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+					className: `cursor-pointer font-display font-bold tracking-[0.22em] uppercase text-sm sm:text-base px-8 py-3.5 active:translate-y-px border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === settingsIdx ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
+					children: [focusIdx === settingsIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 						className: "text-[#e6b368] text-xs",
 						children: "▸"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Settings" })]
-			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+				})]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "mt-4 flex flex-wrap items-center justify-center gap-2.5",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 					type: "button",
 					tabIndex: -1,
 					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(2, true),
+					onMouseEnter: () => setFocus(testBaseIdx, true),
 					onClick: () => {
 						onUiSelect?.();
-						onStart(1);
+						onStart(1, false);
 					},
-					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === 2 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
+					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === testBaseIdx ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
 					children: "Test: Castle"
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 					type: "button",
 					tabIndex: -1,
 					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(3, true),
+					onMouseEnter: () => setFocus(testBaseIdx + 1, true),
 					onClick: () => {
 						onUiSelect?.();
-						onStart(2);
+						onStart(2, false);
 					},
-					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === 3 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
+					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === testBaseIdx + 1 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
 					children: "Test: Forest"
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 					type: "button",
 					tabIndex: -1,
 					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(4, true),
+					onMouseEnter: () => setFocus(testBaseIdx + 2, true),
 					onClick: () => {
 						onUiSelect?.();
-						onStart(3);
+						onStart(3, false);
 					},
-					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === 4 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
+					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === testBaseIdx + 2 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
 					children: "Test: Tower"
-				})
-, /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 					type: "button",
 					tabIndex: -1,
 					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(5, true),
+					onMouseEnter: () => setFocus(testBaseIdx + 3, true),
 					onClick: () => {
 						onUiSelect?.();
-						onStart(4);
+						onStart(4, false);
 					},
-					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === 5 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
+					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === testBaseIdx + 3 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
 					children: "Test: Heaven"
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 					type: "button",
 					tabIndex: -1,
 					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(6, true),
+					onMouseEnter: () => setFocus(testBaseIdx + 4, true),
 					onClick: () => {
 						onUiSelect?.();
-						onStart(5);
+						onStart(5, false);
 					},
-					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === 6 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
+					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 ${focusIdx === testBaseIdx + 4 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
 					children: "Test: Hell"
 				})]
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -1125,13 +1227,13 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					type: "button",
 					tabIndex: -1,
 					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(7, true),
+					onMouseEnter: () => setFocus(exitIdx, true),
 					onClick: () => {
 						onUiSelect?.();
 						onExit();
 					},
-					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 flex items-center gap-2 ${focusIdx === 7 ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
-					children: [focusIdx === 7 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-5 py-2.5 border-2 flex items-center gap-2 ${focusIdx === exitIdx ? "bg-[#2a1d17] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#d6ba91] border-[#594232]"}`,
+					children: [focusIdx === exitIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 						className: "text-[#e6b368] text-xs",
 						children: "▸"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Exit to Desktop" })]

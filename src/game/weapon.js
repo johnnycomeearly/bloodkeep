@@ -1,11 +1,12 @@
 import { SHOTGUN_CFG } from "./constants.js";
 // src/game/weapon.ts
 var Shotgun = class {
-	constructor(bus) {
+	constructor(bus, playerIndex = 0) {
 		this.phase = "ready";
 		this.t = 0;
 		this.dryClick = 0;
 		this.bus = bus;
+		this.playerIndex = playerIndex;
 	}
 	update(dt, fireHeld, player) {
 		this.dryClick = Math.max(0, this.dryClick - dt);
@@ -19,7 +20,7 @@ var Shotgun = class {
 				}
 				if (this.dryClick <= 0) {
 					this.dryClick = .4;
-					this.bus.emit("weapon:dry");
+					this.bus.emit("weapon:dry", { playerIndex: this.playerIndex });
 				}
 			}
 		} else if (this.phase === "fire") {
@@ -27,7 +28,7 @@ var Shotgun = class {
 			if (this.t >= SHOTGUN_CFG.fireTime) {
 				this.phase = "pump";
 				this.t = 0;
-				this.bus.emit("weapon:pump");
+				this.bus.emit("weapon:pump", { playerIndex: this.playerIndex });
 			}
 		} else if (this.phase === "pump") {
 			this.t += dt;

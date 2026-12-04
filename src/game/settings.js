@@ -28,7 +28,8 @@ var PAD_ACTIONS = [
 	"slowMo"
 ];
 var PAD_KEYS = PAD_ACTIONS.map((a) => "pad_" + a);
-var ALL_BIND_KEYS = [...ACTION_ORDER, ...PAD_KEYS];
+var PAD2_KEYS = PAD_ACTIONS.map((a) => "pad2_" + a);
+var ALL_BIND_KEYS = [...ACTION_ORDER, ...PAD_KEYS, ...PAD2_KEYS];
 var ACTION_LABELS = {
 	forward: "Move Forward",
 	backward: "Move Backward",
@@ -66,7 +67,16 @@ var DEFAULT_BINDINGS = {
 	pad_disengage: "Pad1",
 	pad_map: "Pad8",
 	pad_pause: "Pad9",
-	pad_slowMo: "Pad6"
+	pad_slowMo: "Pad6",
+	pad2_fire: "Pad7",
+	pad2_harpoon: "Pad5",
+	pad2_fly: "Pad4",
+	pad2_execute: "Pad11",
+	pad2_sword: "Pad2",
+	pad2_disengage: "Pad1",
+	pad2_map: "Pad8",
+	pad2_pause: "Pad9",
+	pad2_slowMo: "Pad6"
 };
 function padIndexOf(code) {
 	const n = typeof code === "string" && code.startsWith("Pad") ? Number(code.slice(3)) : -1;
@@ -133,6 +143,7 @@ function defaultSettings() {
 		renderRes: "auto",
 		brightness: .7,
 		antialias: false,
+		splitLayout: "horizontal",
 		bindings: { ...DEFAULT_BINDINGS },
 		bindingsVersion: 2
 	};
@@ -162,6 +173,7 @@ function sanitize(raw, base = defaultSettings()) {
 	if (RES_OPTIONS.some((o) => o.id === obj.renderRes)) out.renderRes = obj.renderRes;
 	if (typeof obj.brightness === "number" && Number.isFinite(obj.brightness)) out.brightness = clamp$1(Math.round(obj.brightness * 20) / 20, .5, 2);
 	if (typeof obj.antialias === "boolean") out.antialias = obj.antialias;
+	if (obj.splitLayout === "horizontal" || obj.splitLayout === "vertical") out.splitLayout = obj.splitLayout;
 	if (obj.bindings && typeof obj.bindings === "object") {
 		const rawB = obj.bindings;
 		for (const action of ALL_BIND_KEYS) {
@@ -433,4 +445,4 @@ function saveSettings(partial) {
 	};
 }
 
-export { ACTION_ORDER, PAD_ACTIONS, PAD_KEYS, ALL_BIND_KEYS, ACTION_LABELS, DEFAULT_BINDINGS, padIndexOf, PAD_NAMES, formatBindLabel, STORAGE_KEY, WINDOW_NAME_PREFIX, COOKIE_NAME, IDB_NAME, IDB_STORE, IDB_KEY, isMobileDevice, defaultSettings, clamp$1, sanitize, readLegacyLocalStorage, readCookie, writeCookie, readWindowName, writeWindowName, openSettingsDb, readIndexedDb, writeIndexedDb, cachedSettings, loadedFromSyncStore, loadSettingsSync, hydrateSettingsFromIndexedDb, saveSettings, RES_OPTIONS };
+export { ACTION_ORDER, PAD_ACTIONS, PAD_KEYS, PAD2_KEYS, ALL_BIND_KEYS, ACTION_LABELS, DEFAULT_BINDINGS, padIndexOf, PAD_NAMES, formatBindLabel, STORAGE_KEY, WINDOW_NAME_PREFIX, COOKIE_NAME, IDB_NAME, IDB_STORE, IDB_KEY, isMobileDevice, defaultSettings, clamp$1, sanitize, readLegacyLocalStorage, readCookie, writeCookie, readWindowName, writeWindowName, openSettingsDb, readIndexedDb, writeIndexedDb, cachedSettings, loadedFromSyncStore, loadSettingsSync, hydrateSettingsFromIndexedDb, saveSettings, RES_OPTIONS };

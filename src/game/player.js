@@ -1,7 +1,8 @@
 import { PLAYER_CFG, WING_CFG } from "./constants.js";
 // src/game/player.ts
 var Player = class {
-	constructor(level, physics, bus) {
+	constructor(level, physics, bus, id = 0) {
+		this.id = id;
 		this.x = 0;
 		this.z = 0;
 		this.y = 0;
@@ -21,6 +22,7 @@ var Player = class {
 		this.kickPitch = 0;
 		this.kickRoll = 0;
 		this.deathT = 0;
+		this.respawnT = 0;
 		this.kills = 0;
 		this.wingEnergy = WING_CFG.maxEnergy;
 		this.wingFlying = false;
@@ -32,6 +34,16 @@ var Player = class {
 		this.stepPhase = 0;
 		this.wingRechargeWait = 0;
 		this.wingBeatTimer = 0;
+		this.burnT = 0;
+		this.burnMax = 0;
+		this.burnDmgT = 0;
+		this.burnFxT = 0;
+		this.screamCd = 0;
+		this.inBlood = false;
+		this.inAcid = false;
+		this.bloodDrown = false;
+		this.acidSubmerged = false;
+		this.aimFriction = 1;
 		this.safeX = 0;
 		this.safeY = 0;
 		this.safeZ = 0;
@@ -61,6 +73,7 @@ var Player = class {
 		this.kickPitch = 0;
 		this.kickRoll = 0;
 		this.deathT = 0;
+		this.respawnT = 0;
 		this.kills = 0;
 		this.stepPhase = 0;
 		this.wingEnergy = WING_CFG.maxEnergy;
@@ -72,6 +85,16 @@ var Player = class {
 		this.bloodyFootSide = -1;
 		this.wingRechargeWait = 0;
 		this.wingBeatTimer = 0;
+		this.burnT = 0;
+		this.burnMax = 0;
+		this.burnDmgT = 0;
+		this.burnFxT = 0;
+		this.screamCd = 0;
+		this.inBlood = false;
+		this.inAcid = false;
+		this.bloodDrown = false;
+		this.acidSubmerged = false;
+		this.aimFriction = 1;
 		this.safeX = start.x;
 		this.safeY = start.y;
 		this.safeZ = start.z;
@@ -86,6 +109,7 @@ var Player = class {
 		if (!this.alive) {
 			this.wingFlying = false;
 			this.wingUnfurl = Math.max(0, this.wingUnfurl - dt * 4);
+			this.burnT = Math.max(0, this.burnT - dt * 2.5);
 			this.deathT += dt;
 			this.vx *= .9;
 			this.vz *= .9;
@@ -140,12 +164,12 @@ var Player = class {
 			if (!wasFlying) {
 				this.wingBeatTimer = WING_CFG.flapPeriod * .85;
 				this.wingFlapPhase = .25;
-				this.bus.emit("player:wingStart");
+				this.bus.emit("player:wingStart", { player: this, playerIndex: this.id });
 			} else {
 				this.wingBeatTimer -= dt;
 				if (this.wingBeatTimer <= 0) {
 					this.wingBeatTimer += WING_CFG.flapPeriod;
-					this.bus.emit("player:wingFlap");
+					this.bus.emit("player:wingFlap", { player: this, playerIndex: this.id });
 				}
 			}
 			this.wingFlapPhase += dt * Math.PI * 2 / WING_CFG.flapPeriod;
@@ -154,12 +178,12 @@ var Player = class {
 				this.wingEnergy = 0;
 				this.wingFlying = false;
 				this.wingExhausted = true;
-				this.bus.emit("player:wingEmpty");
-				this.bus.emit("player:wingStop");
+				this.bus.emit("player:wingEmpty", { player: this, playerIndex: this.id });
+				this.bus.emit("player:wingStop", { player: this, playerIndex: this.id });
 			}
 		} else {
 			this.wingFlying = false;
-			if (wasFlying) this.bus.emit("player:wingStop");
+			if (wasFlying) this.bus.emit("player:wingStop", { player: this, playerIndex: this.id });
 			if (this.wingRechargeWait > 0) this.wingRechargeWait = Math.max(0, this.wingRechargeWait - dt);
 			else if (this.wingEnergy < WING_CFG.maxEnergy) {
 				const rate = this.onGround ? WING_CFG.rechargeGround : WING_CFG.rechargeAir;
@@ -185,8 +209,9 @@ var Player = class {
 			this.vz *= drag;
 			if (this.wingFlying) this.vy = Math.min(this.vy, inAcid ? 3.8 : 3.2); // wings pull you out of thick liquid
 		}
-		if (inBlood && !this.inBlood) this.bus.emit("player:bloodEnter", { x: this.x, y: bloodPool.y, z: this.z, speed: -this.vy });
-		if (inAcid && !this.inAcid) this.bus.emit("player:acidEnter", { x: this.x, y: acidPool.y, z: this.z, speed: -this.vy });
+		if (inBlood && !this.inBlood) this.bus.emit("player:bloodEnter", { player: this, playerIndex: this.id, x: this.x, y: bloodPool.y, z: this.z, speed: -this.vy });
+		if (inAcid && !this.inAcid) this.bus.emit("player:acidEnter", { player: this, playerIndex: this.id, x: this.x, y: acidPool.y, z: this.z, speed: -this.vy });
+		if (inBlood && this.burnT > 0) this.burnT = 0;
 		this.inBlood = inBlood;
 		this.inAcid = inAcid;
 		this._move(dt);
@@ -203,7 +228,7 @@ var Player = class {
 			if (inLiquid && !this.wingFlying) this.vy = Math.max(this.vy, -.55);
 			this.y += this.vy * dt;
 			if (this.y <= floorHere) {
-				if (this.vy < -4.5) this.bus.emit("player:land", { speed: -this.vy });
+				if (this.vy < -4.5) this.bus.emit("player:land", { player: this, playerIndex: this.id, speed: -this.vy });
 				this.y = floorHere;
 				this.vy = 0;
 				this.onGround = true;
@@ -221,6 +246,11 @@ var Player = class {
 			this.safeY = this.y;
 			this.safeZ = this.z;
 		}
+		// dipping feet into molten lava immediately ignites the player (even if they fly back up before hitting pit bottom)
+		const lavaSurf = this.level.lavaSurfaceAt ? this.level.lavaSurfaceAt(this.x, this.z) : null;
+		if (lavaSurf !== null && this.y <= lavaSurf + .08) {
+			this.bus.emit("player:lavaTouch", { player: this, playerIndex: this.id, x: this.x, y: lavaSurf, z: this.z });
+		}
 		// pits filled with blood or acid keep the player inside until they fly out; other pits (e.g. lava) teleport back
 		const bloodY = this.level.pitKillY ? this.level.pitKillY(this.x, this.z) : null;
 		// head under the blood or acid surface
@@ -236,6 +266,8 @@ var Player = class {
 			this.vz = 0;
 			this.onGround = true;
 			this.bus.emit("player:pitfall", {
+				player: this,
+				playerIndex: this.id,
 				x: this.x,
 				y: this.y,
 				z: this.z,
@@ -250,7 +282,7 @@ var Player = class {
 		this.bobPhase += speed * dt * 1.55;
 		const prevStep = this.stepPhase;
 		this.stepPhase = this.bobPhase;
-		if (this.onGround && speed > 1 && Math.floor(this.bobPhase / Math.PI) !== Math.floor(prevStep / Math.PI)) this.bus.emit("player:step");
+		if (this.onGround && speed > 1 && Math.floor(this.bobPhase / Math.PI) !== Math.floor(prevStep / Math.PI)) this.bus.emit("player:step", { player: this, playerIndex: this.id });
 		this.kickPitch *= Math.max(0, 1 - 9 * dt);
 		this.kickRoll *= Math.max(0, 1 - 8 * dt);
 	}

@@ -39,6 +39,7 @@ var ProjectileSim = class {
 			speed,
 			dmg,
 			hitPlayer: false,
+			hitPlayers: new Set(),
 			owner,
 			color
 		};
@@ -49,27 +50,46 @@ var ProjectileSim = class {
 	update(dt) {
 		const world = this.world;
 		const level = world.level;
-		const player = world.player;
+		const players = world.players || [world.player];
 		for (let i = this.list.length - 1; i >= 0; i--) {
 			const p = this.list[i];
 			p.life -= dt;
 			if (p.gravity) p.vy -= p.gravity * dt;
-			if (p.kind === "fireorb" && player.alive && p.life > 2.2) {
-				const tx = player.x - p.x;
-				const ty = player.y + 1.15 - p.y;
-				const tz = player.z - p.z;
-				const tLen = Math.hypot(tx, ty, tz) || 1;
-				const curSpd = Math.hypot(p.vx, p.vy, p.vz) || 1;
-				const pull = 1.65 * dt;
-				p.vx += (tx / tLen * curSpd - p.vx) * pull;
-				p.vy += (ty / tLen * curSpd - p.vy) * pull;
-				p.vz += (tz / tLen * curSpd - p.vz) * pull;
+			if (p.kind === "fireorb" && p.life > 2.2) {
+				let target = null;
+				let bestD = Infinity;
+				for (let k = 0; k < players.length; k++) {
+					const pl = players[k];
+					if (!pl.alive) continue;
+					const d = Math.hypot(pl.x - p.x, pl.z - p.z);
+					if (d < bestD) { bestD = d; target = pl; }
+				}
+				if (target) {
+					const tx = target.x - p.x;
+					const ty = target.y + 1.15 - p.y;
+					const tz = target.z - p.z;
+					const tLen = Math.hypot(tx, ty, tz) || 1;
+					const curSpd = Math.hypot(p.vx, p.vy, p.vz) || 1;
+					const pull = 1.65 * dt;
+					p.vx += (tx / tLen * curSpd - p.vx) * pull;
+					p.vy += (ty / tLen * curSpd - p.vy) * pull;
+					p.vz += (tz / tLen * curSpd - p.vz) * pull;
+				}
 			}
 			const nx = p.x + p.vx * dt;
 			const ny = p.y + p.vy * dt;
 			const nz = p.z + p.vz * dt;
 			let hit = null;
-			if (player.alive && Math.hypot(nx - player.x, nz - player.z) < (p.kind === "fireorb" ? .68 : .56) && ny > player.y && ny < player.y + 1.85) hit = "player";
+			let hitPlayer = null;
+			const hitR = p.kind === "fireorb" ? .68 : .56;
+			for (let k = 0; k < players.length; k++) {
+				const pl = players[k];
+				if (pl.alive && Math.hypot(nx - pl.x, nz - pl.z) < hitR && ny > pl.y && ny < pl.y + 1.85) {
+					hit = "player";
+					hitPlayer = pl;
+					break;
+				}
+			}
 			if (!hit) {
 				const dx = nx - p.x;
 				const dz = nz - p.z;
@@ -123,7 +143,7 @@ var ProjectileSim = class {
 			}
 			if (hit || p.life <= 0) {
 				if (hit === "player") {
-					world.hurtPlayer(p.dmg, p.x - p.vx * .1, p.z - p.vz * .1, p.kind === "crate" || p.kind === "barrel" ? 6 : 3.2, p.owner, "projectile");
+					world.hurtPlayer(p.dmg, p.x - p.vx * .1, p.z - p.vz * .1, p.kind === "crate" || p.kind === "barrel" ? 6 : 3.2, p.owner, "projectile", hitPlayer);
 					if (p.kind === "crate" || p.kind === "barrel") world.bus.emit("crate:smash", { x: p.x, y: p.y, z: p.z });
 				}
 				else if (hit) world.bus.emit("projectile:impact", {
@@ -147,12 +167,15 @@ var ProjectileSim = class {
 			const sw = this.shockwaves[i];
 			const prevR = sw.radius;
 			sw.radius += sw.speed * dt;
-			if (!sw.hitPlayer && player.alive) {
-				const dist = Math.hypot(player.x - sw.x, player.z - sw.z);
-				const heightAboveWave = player.y - sw.y;
+			for (let k = 0; k < players.length; k++) {
+				const pl = players[k];
+				if (!pl.alive || sw.hitPlayers.has(pl)) continue;
+				const dist = Math.hypot(pl.x - sw.x, pl.z - sw.z);
+				const heightAboveWave = pl.y - sw.y;
 				if (dist >= prevR - .55 && dist <= sw.radius + .55 && heightAboveWave > -1.2 && heightAboveWave < .72) {
+					sw.hitPlayers.add(pl);
 					sw.hitPlayer = true;
-					world.hurtPlayer(sw.dmg, sw.x, sw.z, 7.5, sw.owner, "shockwave");
+					world.hurtPlayer(sw.dmg, sw.x, sw.z, 7.5, sw.owner, "shockwave", pl);
 				}
 			}
 			if (world.props) {

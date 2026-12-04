@@ -45,6 +45,8 @@ function App() {
 	const [renderRes, setRenderRes] = (0, import_react.useState)(initialSettings.renderRes || "auto");
 	const [brightness, setBrightness] = (0, import_react.useState)(initialSettings.brightness ?? .7);
 	const [antialias, setAntialias] = (0, import_react.useState)(!!initialSettings.antialias);
+	const [coop, setCoop] = (0, import_react.useState)(false);
+	const [splitLayout, setSplitLayout] = (0, import_react.useState)(initialSettings.splitLayout === "vertical" ? "vertical" : "horizontal");
 	const [summary, setSummary] = (0, import_react.useState)({
 		kills: 0,
 		total: 29,
@@ -53,6 +55,8 @@ function App() {
 		chamber: "Castle Drawbridge"
 	});
 	const modeRef = (0, import_react.useRef)("title");
+	const coopRef = (0, import_react.useRef)(false);
+	const splitLayoutRef = (0, import_react.useRef)(initialSettings.splitLayout === "vertical" ? "vertical" : "horizontal");
 	const engineRef = (0, import_react.useRef)(null);
 	const endTimerRef = (0, import_react.useRef)(null);
 	const autoFsDoneRef = (0, import_react.useRef)(false);
@@ -83,20 +87,26 @@ function App() {
 	const captureSummary = (0, import_react.useCallback)((world) => {
 		const region = world.level.regionAt(world.player.x, world.player.z);
 		setSummary({
-			kills: world.player.kills,
+			kills: world.player.kills + (world.coop ? world.player2.kills : 0),
 			total: world.totalEnemies,
 			time: world.time,
-			health: world.player.health,
+			health: world.coop ? Math.max(world.player.health, world.player2.health) : world.player.health,
 			chamber: region?.name || "Castle Drawbridge"
 		});
 	}, []);
-	const beginGame = (0, import_react.useCallback)((lvl) => {
+	const beginGame = (0, import_react.useCallback)((lvl, wantCoop) => {
 		const eng = engineRef.current;
 		if (!eng || modeRef.current === "loading") return;
 		if (endTimerRef.current !== null) {
 			window.clearTimeout(endTimerRef.current);
 			endTimerRef.current = null;
 		}
+		const nextCoop = typeof wantCoop === "boolean" ? wantCoop : coopRef.current;
+		coopRef.current = nextCoop;
+		setCoop(nextCoop);
+		eng.input.coopMode = nextCoop;
+		eng.world.setCoop(nextCoop);
+		eng.renderer.setCoop(nextCoop, splitLayoutRef.current);
 		setShowEndModal(false);
 		eng.audio.resume();
 		eng.input.capturingBinding = false;
@@ -159,6 +169,11 @@ function App() {
 			endTimerRef.current = null;
 		}
 		setShowEndModal(false);
+		coopRef.current = false;
+		setCoop(false);
+		eng.input.coopMode = false;
+		eng.world.setCoop(false);
+		eng.renderer.setCoop(false, splitLayoutRef.current);
 		eng.input.clearInputs();
 		eng.input.releaseLock();
 		applyMode("loading");
@@ -313,6 +328,13 @@ function App() {
 		saveSettings({ renderRes: next.id });
 		setRenderRes(next.id);
 	}, []);
+	const handleToggleSplitLayout = (0, import_react.useCallback)(() => {
+		const next = splitLayoutRef.current === "vertical" ? "horizontal" : "vertical";
+		splitLayoutRef.current = next;
+		saveSettings({ splitLayout: next });
+		setSplitLayout(next);
+		engineRef.current?.renderer.setCoop(coopRef.current, next);
+	}, []);
 	const handleUiMove = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
 		if (!eng) return;
@@ -397,6 +419,7 @@ function App() {
 		renderer.setBrightness(initialSettings.brightness ?? .7);
 		renderer.setAntialias(initialSettings.antialias);
 		renderer.setShadowsEnabled(initialSettings.shadowsEnabled, false);
+		renderer.setCoop(false, splitLayoutRef.current);
 		const audio = new SoundEngine(world);
 		const input = new InputManager(canvas);
 		const unbindRumble = bindRumble(world, input);
@@ -434,6 +457,11 @@ function App() {
 			renderer.setBrightness(restored.brightness ?? .7);
 			renderer.setAntialias(restored.antialias);
 			setBrightness(renderer.brightness);
+			if (restored.splitLayout === "vertical" || restored.splitLayout === "horizontal") {
+				splitLayoutRef.current = restored.splitLayout;
+				setSplitLayout(restored.splitLayout);
+				renderer.setCoop(coopRef.current, restored.splitLayout);
+			}
 			syncReactFromEngine();
 		});
 		const onEnd = (next) => {
@@ -577,8 +605,23 @@ function App() {
 				const dt = Math.min(FIXED_DT, rem);
 				rem -= dt;
 				input.padFriction = world.aimFriction ?? 1;
+				input.pad2Friction = world.player2?.aimFriction ?? 1;
 				const polled = input.poll(dt);
 				if (modeRef.current === "playing") {
+					const p2In = world.coop && polled.p2 ? {
+						moveX: polled.p2.moveX,
+						moveZ: polled.p2.moveZ,
+						lookYaw: polled.p2.lookYaw,
+						lookPitch: polled.p2.lookPitch,
+						fly: polled.p2.fly,
+						disengage: polled.p2.edges.disengage,
+						fire: polled.p2.fire,
+						harpoon: polled.p2.harpoon,
+						harpoonPad: polled.p2.harpoonPad,
+						slowMo: polled.p2.slowMo,
+						execute: polled.p2.edges.execute,
+						sword: polled.p2.edges.sword
+					} : null;
 					world.update(dt, {
 						moveX: polled.moveX,
 						moveZ: polled.moveZ,
@@ -592,12 +635,12 @@ function App() {
 						slowMo: polled.slowMo,
 						execute: polled.edges.execute,
 						sword: polled.edges.sword
-					});
-					hudRef.current?.updateFrame(world, dt, input.lastDevice, input.hasPad());
+					}, p2In);
+					hudRef.current?.updateFrame(world, dt, input.lastDevice, input.hasPad(), !!polled.p2?.pad);
 				}
 				elapsed += dt;
 			}
-			renderer.render(FIXED_DT, elapsed, 0, 0, modeRef.current === "title");
+			renderer.render(FIXED_DT, elapsed, 0, 0, modeRef.current === "title", 0, 0);
 		};
 		const onPs1Key = (ev) => {
 			if (ev.code !== PS1_TOGGLE_KEY || ev.repeat || input.capturingBinding) return;
@@ -659,10 +702,12 @@ function App() {
 			lastTime = now;
 			elapsed += rawDt;
 			input.padFriction = world.aimFriction ?? 1;
+			input.pad2Friction = world.player2?.aimFriction ?? 1;
 			const polled = input.poll(rawDt);
 			if (!input.capturingBinding) {
 				if (polled.edges.invert) handleToggleInvertY();
-				if (polled.edges.map && modeRef.current === "playing") hudRef.current?.toggleBigMap();
+				if (polled.edges.map && modeRef.current === "playing") hudRef.current?.toggleBigMap(undefined, 0);
+				if (world.coop && polled.p2?.edges?.map && modeRef.current === "playing") hudRef.current?.toggleBigMap(undefined, 1);
 			}
 			const curMode = modeRef.current;
 			if (curMode === "loading") {
@@ -706,9 +751,9 @@ function App() {
 				scheduleNext();
 				return;
 			}
-			if (curMode === "playing" && polled.edges.pause) {
+			if (curMode === "playing" && (polled.edges.pause || world.coop && polled.p2?.edges?.pause)) {
 				pauseGame();
-				renderer.render(0, elapsed, 0, 0, false);
+				renderer.render(0, elapsed, 0, 0, false, 0, 0);
 				scheduleNext();
 				return;
 			}
@@ -736,7 +781,26 @@ function App() {
 			let execEdge = polled.edges.execute;
 			let swordEdge = polled.edges.sword;
 			let disengageEdge = polled.edges.disengage;
+			let lookYaw2 = polled.p2?.lookYaw || 0;
+			let lookPitch2 = polled.p2?.lookPitch || 0;
+			let execEdge2 = !!polled.p2?.edges?.execute;
+			let swordEdge2 = !!polled.p2?.edges?.sword;
+			let disengageEdge2 = !!polled.p2?.edges?.disengage;
 			while (acc >= FIXED_DT && steps < 6) {
+				const p2In = world.coop && polled.p2 ? {
+					moveX: polled.p2.moveX,
+					moveZ: polled.p2.moveZ,
+					lookYaw: lookYaw2,
+					lookPitch: lookPitch2,
+					fly: polled.p2.fly,
+					disengage: disengageEdge2,
+					fire: polled.p2.fire,
+					harpoon: polled.p2.harpoon,
+					harpoonPad: polled.p2.harpoonPad,
+					slowMo: polled.p2.slowMo,
+					execute: execEdge2,
+					sword: swordEdge2
+				} : null;
 				world.update(FIXED_DT, {
 					moveX: polled.moveX,
 					moveZ: polled.moveZ,
@@ -750,23 +814,28 @@ function App() {
 					slowMo: polled.slowMo,
 					execute: execEdge,
 					sword: swordEdge
-				});
+				}, p2In);
 				lookYaw = 0;
 				lookPitch = 0;
 				execEdge = false;
 				swordEdge = false;
 				disengageEdge = false;
+				lookYaw2 = 0;
+				lookPitch2 = 0;
+				execEdge2 = false;
+				swordEdge2 = false;
+				disengageEdge2 = false;
 				acc -= FIXED_DT;
 				steps++;
 			}
 			if (steps === 6) acc = 0;
 			audio.update(rawDt, curMode);
 			const padNow = input.hasPad();
-			hudRef.current?.updateFrame(world, rawDt, input.lastDevice, padNow);
+			hudRef.current?.updateFrame(world, rawDt, input.lastDevice, padNow, !!polled.p2?.pad);
 			// no mouse pointer over the game while a controller is plugged in
 			const cur = padNow ? "none" : "";
 			if (canvas.style.cursor !== cur) canvas.style.cursor = cur;
-			renderer.render(rawDt, elapsed, polled.lookYaw, polled.lookPitch, false);
+			renderer.render(rawDt, elapsed, polled.lookYaw, polled.lookPitch, false, polled.p2?.lookYaw || 0, polled.p2?.lookPitch || 0);
 			scheduleNext();
 		};
 		// get every shader + texture of the first world ready before showing anything
@@ -844,6 +913,8 @@ function App() {
 				ref: hudRef,
 				visible: mode !== "title",
 				muted,
+				coop,
+				splitLayout,
 				onToggleMute: handleToggleMute,
 				onTogglePause: () => mode === "paused" ? resumeGame() : pauseGame()
 			}),
@@ -865,10 +936,11 @@ function App() {
 				antialias,
 				brightnessPct: Math.round(brightness * 100),
 				renderResLabel: (RES_OPTIONS.find((o) => o.id === renderRes) || RES_OPTIONS[0]).label,
+				splitLayout,
 				summary,
 				onStart: beginGame,
 				onResume: resumeGame,
-				onRestart: beginGame,
+				onRestart: () => beginGame(undefined, coopRef.current),
 				onReturnTitle: returnToTitle,
 				onExit: exitToDesktop,
 				onSetAudioVolume: handleSetAudioVolume,
@@ -888,6 +960,7 @@ function App() {
 				onToggleAntialias: handleToggleAntialias,
 				onCycleRes: handleCycleRes,
 				onAdjustBrightness: handleAdjustBrightness,
+				onToggleSplitLayout: handleToggleSplitLayout,
 				onUiMove: handleUiMove,
 				onUiSelect: handleUiSelect
 			})

@@ -20,7 +20,7 @@ var FOOTSTEP_SURFACES = {
 };
 // injury and attack sounds (player and enemies): heard over the fight music
 var COMBAT_SFX_EVENTS = new Set([
-	"player:hurt", "player:die", "weapon:fire", "sword:swing", "sword:hit", "sword:block", "harpoon:fire", "harpoon:hook", "harpoon:fling",
+	"player:hurt", "player:die", "player:ignite", "player:scream", "weapon:fire", "sword:swing", "sword:hit", "sword:block", "harpoon:fire", "harpoon:hook", "harpoon:fling",
 	"enemy:pain", "enemy:attack", "enemy:lunge", "enemy:roar", "enemy:charge", "enemy:crash", "enemy:whiff", "enemy:die", "enemy:sever",
 	"enemy:cast", "enemy:howl", "enemy:spit", "enemy:pound", "enemy:screech", "enemy:splat", "enemy:gib", "enemy:armorBreak",
 	"exec:start", "exec:hit", "pellet:flesh", "projectile:spawn", "projectile:impact", "shockwave:spawn"
@@ -622,6 +622,54 @@ var SoundEngine = class {
 	_stopFireLoops() {
 		if (this.fireVoices) for (const [id, v] of this.fireVoices) this._endFireLoop(id, v);
 		if (this.torchVoices) for (const [t, v] of this.torchVoices) this._endTorchLoop(t, v);
+		this._endPlayerBurnLoop();
+	}
+	/** Continuous crackling fire sound around the player while burning from lava. */
+	_playerBurnLoop() {
+		const ctx = this.ctx;
+		if (!ctx || !this.dry) return;
+		const players = this.world.players || [this.world.player];
+		let maxBurn = 0;
+		for (const pl of players) if (pl && pl.alive && pl.burnT > maxBurn) maxBurn = pl.burnT;
+		if (maxBurn > .05) {
+			if (!this.playerBurnVoice) {
+				const src = ctx.createBufferSource();
+				src.buffer = this._crackleBuffer();
+				src.loop = true;
+				src.playbackRate.value = 1.12;
+				const bp = ctx.createBiquadFilter();
+				bp.type = "bandpass";
+				bp.frequency.value = 1150;
+				bp.Q.value = .65;
+				const gain = ctx.createGain();
+				gain.gain.value = 0;
+				src.connect(bp);
+				bp.connect(gain);
+				gain.connect(this.dry);
+				src.start(ctx.currentTime, Math.random() * 1.8);
+				this.playerBurnVoice = { src, bp, gain };
+			}
+			const intensity = Math.min(1, maxBurn / 1.3);
+			this.playerBurnVoice.gain.gain.setTargetAtTime(.46 * intensity, ctx.currentTime, .08);
+		} else if (this.playerBurnVoice) {
+			this._endPlayerBurnLoop();
+		}
+	}
+	_endPlayerBurnLoop() {
+		const v = this.playerBurnVoice;
+		if (!v) return;
+		this.playerBurnVoice = null;
+		const t = this.ctx ? this.ctx.currentTime : 0;
+		try {
+			v.gain.gain.cancelScheduledValues(t);
+			v.gain.gain.setTargetAtTime(0, t, .06);
+			v.src.stop(t + .32);
+		} catch {}
+		v.src.onended = () => {
+			for (const n of [v.src, v.bp, v.gain]) try {
+				n.disconnect();
+			} catch {}
+		};
 	}
 	/** Faint crackle from the two nearest torches / braziers within a few metres. */
 	_torchLoops(dt) {
@@ -716,6 +764,7 @@ var SoundEngine = class {
 		}
 		this._fireLoops();
 		this._torchLoops(dt);
+		this._playerBurnLoop();
 		const p = this.world.player;
 		const ctx = this.ctx;
 		const listener = ctx.listener;
@@ -1251,8 +1300,25 @@ var SoundEngine = class {
 				attack: .02
 			});
 		});
-		on("player:hurt", ({ dmg }) => {
+		on("player:ignite", ({ x, y, z, fresh }) => {
+			if (!this._ok("playerIgnite", .25)) return;
+			const o = this._out(null, .26, .96);
+			this._play(o, "fire_cast", { vol: .95, rate: .82 });
+			this._crackleBurst(o, .95, 1.15);
+			this._noise(o, { dur: .65, ftype: "bandpass", f0: 2600, f1: 700, q: 1.4, vol: .44, attack: .01 });
+			this._tone(o, { type: "sawtooth", f0: 135, f1: 48, dur: .35, vol: .2, attack: .01, shape: true });
+		});
+		on("player:scream", ({ playerIndex }) => {
+			this.playerScream(playerIndex);
+		});
+		on("player:hurt", ({ dmg, kind }) => {
 			if (!this._ok("hurt", .08)) return;
+			if (kind === "fire") {
+				const o = this._out(null, .16, .74);
+				this._crackleBurst(o, .55, .32);
+				this._noise(o, { dur: .24, ftype: "bandpass", f0: 2200, f1: 950, q: 1.8, vol: .24, attack: .01 });
+				return;
+			}
 			const o = this._out(null, .18, .86);
 			const intensity = Math.min(1, .55 + dmg * .02);
 			this._play(o, "flesh_hit1", {
@@ -1938,6 +2004,85 @@ var SoundEngine = class {
 			vol: dmg >= 15 ? .95 : .85,
 			jitter: .04
 		});
+	}
+	/** Agonized burning scream when falling into lava: layers real male yell recordings with a strained formant-filtered vocal cry. */
+	playerScream(playerIndex = 0) {
+		if (!this._ok("pscream_" + (playerIndex || 0), 1.4)) return;
+		const ctx = this.ctx;
+		if (!ctx) return;
+		const o = this._out(null, .32, 1.0);
+		if (!o) return;
+		const hardPool = ["pgrunt_hard1", "pgrunt_hard2", "pgrunt_hard3", "pgrunt_hard4"].filter((k) => this.samples.has(k));
+		const pitchShift = playerIndex === 1 ? 1.07 : 1;
+		if (hardPool.length) {
+			const k1 = hardPool[Math.floor(Math.random() * hardPool.length)];
+			const rest = hardPool.filter((k) => k !== k1);
+			const k2 = rest.length ? rest[Math.floor(Math.random() * rest.length)] : k1;
+			this._play(o, k1, { vol: 1.0, rate: (1.16 + Math.random() * .08) * pitchShift });
+			this._play(o, k2, { vol: .82, rate: (1.02 + Math.random() * .08) * pitchShift, delay: .26 });
+		}
+		// Formant-filtered strained vocal scream (glottal sawtooth + throat rasp through "AH" vowel formants)
+		const t0 = ctx.currentTime + SCHEDULE_LOOKAHEAD;
+		const dur = 1.25;
+		const osc = ctx.createOscillator();
+		osc.type = "sawtooth";
+		const fBase = (340 + Math.random() * 45) * pitchShift;
+		osc.frequency.setValueAtTime(fBase * .88, t0);
+		osc.frequency.exponentialRampToValueAtTime(fBase * 1.38, t0 + .14);
+		osc.frequency.exponentialRampToValueAtTime(fBase * 1.18, t0 + .68);
+		osc.frequency.exponentialRampToValueAtTime(fBase * .68, t0 + dur);
+		const vib = ctx.createOscillator();
+		vib.frequency.value = 15 + Math.random() * 4;
+		const vibG = ctx.createGain();
+		vibG.gain.value = 18;
+		vib.connect(vibG);
+		vibG.connect(osc.frequency);
+		const env = ctx.createGain();
+		env.gain.setValueAtTime(.0001, t0);
+		env.gain.linearRampToValueAtTime(.34, t0 + .055);
+		env.gain.setValueAtTime(.3, t0 + .45);
+		env.gain.exponentialRampToValueAtTime(.0008, t0 + dur);
+		const formants = [
+			{ f: 780 * pitchShift, q: 4.5, g: 1.0 },
+			{ f: 1380 * pitchShift, q: 5.5, g: .72 },
+			{ f: 2650 * pitchShift, q: 6.5, g: .42 }
+		];
+		const nodes = [osc, vib, vibG, env];
+		for (const fm of formants) {
+			const bp = ctx.createBiquadFilter();
+			bp.type = "bandpass";
+			bp.frequency.setValueAtTime(fm.f * 1.08, t0);
+			bp.frequency.exponentialRampToValueAtTime(fm.f * .9, t0 + dur);
+			bp.Q.value = fm.q;
+			const fg = ctx.createGain();
+			fg.gain.value = fm.g;
+			osc.connect(bp);
+			bp.connect(fg);
+			fg.connect(env);
+			nodes.push(bp, fg);
+		}
+		if (this.shaper) {
+			env.connect(this.shaper);
+			const sg = ctx.createGain();
+			sg.gain.value = .62;
+			this.shaper.connect(sg);
+			sg.connect(o.input);
+			nodes.push(sg);
+		} else {
+			env.connect(o.input);
+		}
+		// Breathy vocal scream rasp
+		this._noise(o, { dur: .95, ftype: "bandpass", f0: 2100 * pitchShift, f1: 1200 * pitchShift, q: 2.2, vol: .16, attack: .04 });
+		osc.start(t0);
+		vib.start(t0);
+		osc.stop(t0 + dur + .04);
+		vib.stop(t0 + dur + .04);
+		osc.onended = () => {
+			for (const n of nodes) try {
+				n.disconnect();
+			} catch {}
+		};
+		this._extendBus(o, t0 + dur + .08);
 	}
 	/** An enemy's own growl/grunt as it attacks (mood "attack") or its cry when hurt (mood "pain"): a random real recording. */
 	vocal(enemy, mood, kind = "") {
