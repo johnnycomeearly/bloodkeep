@@ -9,9 +9,9 @@ export const GREYBOX_MODE = false;
 // 0 = no fog at all (only the lights set the mood), 1 = the normal fog, 0.5 = half as thick.
 export const FOG_AMOUNT = 0;
 
-// Real-time shadows (TEST): walls, pillars, enemies and walkways block torch/brazier/moon light and cast moving shadows.
-// The build script turns this on only for bloodkeep-shadows.html; the normal build keeps it off.
-export const REALTIME_SHADOWS = false;
+// Real-time shadows: walls, pillars, enemies, props and walkways block torch/brazier/moon light and cast moving shadows.
+// Enabled by default on PC (off by default on mobile) and toggleable in Video Settings.
+export const REALTIME_SHADOWS = true;
 // More-shadows TEST (only bloodkeep-shadows-more.html): on top of the above, bones, chains, spikes, cage rails,
 // Heaven's temples and God, the outer forest, pickups, thrown props and an invisible stand-in for the player cast shadows too.
 export const SHADOW_EXTRA = false;

@@ -116,6 +116,13 @@ var GameWorld = class {
 			// a splash where you fall into a castle blood pool
 			this.particles.blood(ev.x, ev.y + .1, ev.z, 0, 2 + Math.min(4, ev.speed * .4), 0, 18, 3, 1.4);
 		});
+		this.bus.on("player:acidEnter", (ev) => {
+			// a caustic green splash where you fall into the Black Ravine acid
+			this.particles.acid(ev.x, ev.y + .12, ev.z, 0, 2.1 + Math.min(4, (ev.speed || 0) * .35), 0, 22, 3.2, 1.5);
+			this.particles.acidMist(ev.x, ev.y + .2, ev.z, 0, 1.3, 0, 10, 1.2, 1.1);
+			this.bus.emit("acid:sizzle", { x: ev.x, y: ev.y, z: ev.z });
+			this._acidDmgT = .3;
+		});
 		this.bus.on("player:pitfall", (ev) => {
 			if (!this.player.alive || this.state !== "playing") return;
 			// a splash where you went into the blood
@@ -468,15 +475,14 @@ var GameWorld = class {
 		const rawHeld = !!input.harpoon;
 		const harpoonHeld = canAimHarpoon && rawHeld;
 		const harpoonPressed = harpoonHeld && !this._hpPrevHeld;
-		const harpoonReleased = canAimHarpoon && !rawHeld && !!this._hpPrevHeld;
 		this._hpPrevHeld = harpoonHeld;
 		const hp = this.harpoon;
 		if (!harpoonHeld) hp.reeling = false;
+		hp.aimHold = false;
 		if (canAimHarpoon) {
 			if (harpoonPressed) {
 				if (hp.phase === "idle") {
-					hp.aimHold = true;
-					hp.aimT = 0;
+					this.fireHarpoon();
 				} else if (hp.phase === "pulling") {
 					// Fully reeled in? Press and HOLD to slow time and aim; letting go shoots the enemy out. Otherwise keep reeling.
 					if (this._reeledIn()) hp.flingHold = true;
@@ -490,28 +496,20 @@ var GameWorld = class {
 					this._flingReeled();
 				}
 			}
-			if (harpoonReleased && hp.aimHold) {
-				hp.aimHold = false;
-				if (hp.phase === "idle") this.fireHarpoon();
-			}
 			if (input.disengage) {
 				if (hp.phase === "pulling") this._releaseTether();
 				else if (hp.phase === "flying") hp.phase = "retracting";
 			}
 		} else {
-			hp.aimHold = false;
 			hp.flingHold = false;
 		}
-		if (hp.phase !== "idle" || !rawHeld) hp.aimHold = false;
 		this.slowMoEnemy = null;
 		const execSlow = !!this.exec.active;
-		if (hp.aimHold) hp.aimT = (hp.aimT || 0) + dt;
 		// LT slow motion: works at any time, still limited to slowMoMaxSeconds per hold
 		if (input.slowMo) this.slowMoT = (this.slowMoT || 0) + dt;
 		else this.slowMoT = 0;
 		const buttonSlow = !!input.slowMo && this.slowMoT < HARPOON_CFG.slowMoMaxSeconds;
-		// mouse/keyboard keeps the old harpoon-aim slow motion; the controller's RB no longer slows time
-		const aimSlow = (!!hp.aimHold && !input.harpoonPad && hp.aimT < HARPOON_CFG.slowMoMaxSeconds) || (!!hp.flingHold && !input.harpoonPad);
+		const aimSlow = !!hp.flingHold && !input.harpoonPad;
 		const wantSlowMo = this.player.alive && this.state === "playing" && (execSlow || buttonSlow || aimSlow);
 		const targetScale = execSlow ? HARPOON_CFG.slowMoExecScale : HARPOON_CFG.slowMoAimScale;
 		if (wantSlowMo && !this.slowMoHeld) this.bus.emit("world:slowmo", {
@@ -544,6 +542,20 @@ var GameWorld = class {
 				this.particles.blood(this.player.x, this.player.y + PLAYER_CFG.eye + .3, this.player.z, 0, 1.5, 0, 4, 1.5, .8);
 			}
 		} else this._drownT = 0;
+		// forest Black Ravine acid: burns continuously while inside (harder when submerged) until you fly out
+		if (this.player.inAcid && this.player.alive) {
+			this._acidDmgT = (this._acidDmgT || 0) + simDt;
+			if (this._acidDmgT >= .45) {
+				this._acidDmgT = 0;
+				const dmg = this.player.acidSubmerged ? 12 : 8;
+				this.hurtPlayer(dmg, this.player.x, this.player.z, 0, null, "acid");
+				const ap = this.level.acidPoolAt ? this.level.acidPoolAt(this.player.x, this.player.z) : null;
+				const sy = ap ? ap.y : this.player.y + .6;
+				this.particles.acid(this.player.x, sy + .12, this.player.z, 0, 1.8, 0, 8, 2.2, 1.1);
+				this.particles.acidMist(this.player.x, sy + .22, this.player.z, 0, 1.2, 0, 4, 1, .8);
+				this.bus.emit("acid:sizzle", { x: this.player.x, y: sy, z: this.player.z });
+			}
+		} else this._acidDmgT = 0;
 		for (let i = 0; i < this.bloodPools.length; i++) {
 			const pool = this.bloodPools[i];
 			if (pool.age < pool.dur) {
@@ -630,6 +642,7 @@ var GameWorld = class {
 		this.gibs.update(simDt);
 		this._updateStalactites(simDt);
 		this._updateLavaBurns(simDt);
+		this._updateAcidMelts(simDt);
 		this._updateSpikeImpales(simDt);
 		this._updateSkewers(simDt);
 		this._bleedStaked(simDt);
@@ -761,7 +774,9 @@ var GameWorld = class {
 				lx: sk.c[0] + nlx * sk.h[0],
 				ly: sk.c[1],
 				lz: sk.c[2] + nlz * sk.h[2],
-				t: dist
+				t: dist,
+				kind: "slash",
+				angle: (s.side || 1) * .55
 			};
 			this.bus.emit("sword:hit", { x: c.x, y: c.y, z: c.z });
 			this._hitEnemy(enemy, hit, { x: fx, y: 0, z: fz }, 48);
@@ -785,7 +800,7 @@ var GameWorld = class {
 			if (!this.physics.hasLOS(player.x, player.eyeY, player.z, b.cx, b.cy, b.cz)) continue;
 			s.hit.add(pr);
 			this.bus.emit("sword:hit", { x: b.cx, y: b.cy, z: b.cz });
-			this.props.breakProp(pr, { x: fx, y: .25, z: fz });
+			this.props.breakProp(pr, { x: fx, y: .25, z: fz }, true);
 		}
 	}
 	_swordBlock() {
@@ -1125,7 +1140,7 @@ var GameWorld = class {
 				const propHit = this.props.raycast(h.x, h.y, h.z, h.dx, h.dy, h.dz, bestHit ? bestHit.t : maxT, .18);
 				if (propHit) {
 					if (h.thrown) {
-						this.props.breakProp(propHit.prop, { x: h.dx, y: h.dy, z: h.dz });
+						this.props.breakProp(propHit.prop, { x: h.dx, y: h.dy, z: h.dz }, true);
 					} else if (!h.carry && !h.reelProp) {
 						this._grabProp(propHit.prop, propHit);
 						return;
@@ -1632,6 +1647,18 @@ var GameWorld = class {
 		this.slowMoEnemy = null;
 		h.phase = "retracting";
 	}
+	/** Award shotgun shells when the player breaks a crate or barrel by any method. */
+	awardPropAmmo() {
+		if (!this.player || !this.player.alive) return;
+		const gain = Math.min(PLAYER_CFG.maxShells - this.player.shells, 3);
+		if (gain > 0) {
+			this.player.shells += gain;
+			this.bus.emit("ammo:gain", { amount: gain });
+			this.bus.emit("hud:message", { text: `Shotgun shells +${gain}`, time: 2.2 });
+		} else {
+			this.bus.emit("hud:message", { text: "Shotgun shells full", time: 1.6 });
+		}
+	}
 	/** A harpooned crate or barrel reached the player: smash it open and award shotgun shells. */
 	_collectReeledProp() {
 		const h = this.harpoon;
@@ -1643,15 +1670,7 @@ var GameWorld = class {
 		prop.x = this.player.x + fwd.x * .9;
 		prop.y = this.player.eyeY - .45;
 		prop.z = this.player.z + fwd.z * .9;
-		this.props.breakProp(prop, { x: -fwd.x * .4, y: .45, z: -fwd.z * .4 });
-		const gain = Math.min(PLAYER_CFG.maxShells - this.player.shells, 3);
-		if (gain > 0) {
-			this.player.shells += gain;
-			this.bus.emit("ammo:gain", { amount: gain });
-			this.bus.emit("hud:message", { text: `Shotgun shells +${gain}`, time: 2.2 });
-		} else {
-			this.bus.emit("hud:message", { text: "Shotgun shells full", time: 1.6 });
-		}
+		this.props.breakProp(prop, { x: -fwd.x * .4, y: .45, z: -fwd.z * .4 }, true);
 	}
 	/** Slamming / dropping an enemy with the harpoon heals the player a little (less than an assassination). */
 	_harpoonImpactHeal() {
@@ -1708,6 +1727,11 @@ var GameWorld = class {
 			else if (out.kind === "sever") this.severPart(enemy, out.part, dir);
 			else if (out.kind === "die") this.killEnemy(enemy, out.cause, dir);
 			else if (out.kind === "gib") this.gibEnemy(enemy, dir);
+		}
+		if (enemy.wounds.length < 24 && !enemy.parts[hit.part].severed) {
+			const wound = { part: hit.part, lx: hit.lx, ly: hit.ly, lz: hit.lz, size: .075, kind: "puncture" };
+			enemy.wounds.push(wound);
+			this.bus.emit("enemy:wound", { enemy, wound });
 		}
 		enemy.alert = true;
 		enemy.flinch = .35;
@@ -2121,7 +2145,7 @@ var GameWorld = class {
 				const dist = propHit.t;
 				const falloff = dist <= cfg.nearDist ? 0 : dist >= cfg.farDist ? 1 : (dist - cfg.nearDist) / (cfg.farDist - cfg.nearDist);
 				const dmg = cfg.dmgNear + (cfg.dmgFar - cfg.dmgNear) * falloff;
-				const broke = this.props.damage(propHit.prop, dmg, { x: dx, y: dy, z: dz }, propHit);
+				const broke = this.props.damage(propHit.prop, dmg, { x: dx, y: dy, z: dz }, propHit, true);
 				if (!broke && rng.float() < .5) this.particles.sparks(propHit.px, propHit.py, propHit.pz, propHit.nx, propHit.ny, propHit.nz, 2);
 			} else if (bestHit && bestEnemy) {
 				hitAnyFlesh = true;
@@ -2198,13 +2222,15 @@ var GameWorld = class {
 			this.particles.blood(hit.px, hit.py, hit.pz, hit.nx * .65 - dir.x * .25, hit.ny * .6 + .32, hit.nz * .65 - dir.z * .25, 3 + Math.floor(dmg / 2.5), 4.5, 1.8);
 			this.particles.bloodMist(hit.px, hit.py, hit.pz, hit.nx * .4 - dir.x * .35, .28, hit.nz * .4 - dir.z * .35, 2, 2.2, 1.2);
 			if (dmg >= 6) this.particles.bloodClots(hit.px, hit.py, hit.pz, dir.x * .6 + hit.nx * .3, .55, dir.z * .6 + hit.nz * .3, 2, 4.2, 1.7);
-			if (enemy.wounds.length < 18) {
+			if (enemy.wounds.length < 24) {
 				const wound = {
 					part: hit.part,
 					lx: hit.lx,
 					ly: hit.ly,
 					lz: hit.lz,
-					size: .035 + dmg * .004
+					size: .035 + dmg * .004,
+					kind: hit.kind || "blast",
+					angle: hit.angle
 				};
 				enemy.wounds.push(wound);
 				this.bus.emit("enemy:wound", {
@@ -2526,7 +2552,25 @@ var GameWorld = class {
 		enemy.pitch += (targetPitch - enemy.pitch) * Math.min(1, 7.5 * dt);
 	}
 	_updateStumps(enemy, dt) {
-		if (!enemy.stumps.length || enemy.gibbed) return;
+		if (enemy.gibbed || enemy.removed) return;
+		// Heavily wounded living enemies continuously drip blood trails onto the floor as they move
+		if (enemy.alive) {
+			const torsoRatio = enemy.parts.torso.hp / Math.max(1, enemy.parts.torso.max);
+			const hurtWing = enemy.wingLost && (enemy.wingLost.L || enemy.wingLost.R);
+			if (torsoRatio < .55 || hurtWing) {
+				enemy._bleedT = (enemy._bleedT ?? .25) - dt;
+				if (enemy._bleedT <= 0) {
+					const sev = Math.max(hurtWing ? .5 : 0, (.55 - torsoRatio) / .55);
+					enemy._bleedT = .42 - .22 * sev + this.rng.range(0, .2);
+					const c = partWorldCenter(enemy, "torso");
+					this.particles.blood(c.x + (this.rng.float() - .5) * .28, c.y - .15, c.z + (this.rng.float() - .5) * .28, 0, -.3, 0, 1, 1.3, 1.1);
+					if (enemy.speedNow > .4 && (enemy.leapY || 0) < .4 && this.rng.float() < .45) {
+						this.bus.emit("blood:splat", { x: enemy.x + (this.rng.float() - .5) * .35, y: enemy.y, z: enemy.z + (this.rng.float() - .5) * .35, size: .32 + sev * .24 });
+					}
+				}
+			}
+		}
+		if (!enemy.stumps.length) return;
 		for (let i = enemy.stumps.length - 1; i >= 0; i--) {
 			const stump = enemy.stumps[i];
 			stump.t -= dt;
@@ -2837,6 +2881,88 @@ var GameWorld = class {
 			}
 			if (e.lavaT > .5 && Math.floor((e.lavaT - dt) / .45) !== Math.floor(e.lavaT / .45)) this.bus.emit("lava:burn", { x: e.x, y: surf, z: e.z });
 			if (e.y < surf - 2.4 * scale - .4) e.removed = true;
+		}
+	}
+	/** Forest Black Ravine acid: any enemy (alive or dead) that falls into the green acid sizzles, dies, and melts
+	* down into floating bones (skull, ribcage, and limb bones) bobbing on the acid surface. */
+	_updateAcidMelts(dt) {
+		const L = this.level;
+		if (!L.acidPoolAt) return;
+		for (const e of this.enemies) {
+			if (e.removed || e.pinned) continue;
+			const pool = e.acidSurf !== undefined ? { y: e.acidSurf } : L.isPitAt(e.x, e.z) ? L.acidPoolAt(e.x, e.z) : null;
+			if (!pool) continue;
+			const surf = pool.y;
+			const feet = e.y + (e.leapY || 0);
+			if (e.acidT === undefined) {
+				if (feet > surf + .15) continue;
+				e.acidT = 0;
+				e.acidSurf = surf;
+				e.flung = false;
+				e.harpooned = false;
+				if (this.harpoon.target === e) this.releaseHarpoon();
+				if (e.alive) this.killEnemy(e, "acid", { x: 0, y: 0, z: 0 });
+				this.particles.acid(e.x, surf + .22, e.z, 0, 2.2, 0, 24, 3.2, 1.6);
+				this.particles.acidMist(e.x, surf + .3, e.z, 0, 1.4, 0, 10, 1.2, 1.1);
+				this.bus.emit("acid:sizzle", { x: e.x, y: surf, z: e.z });
+				this.bus.emit("enemy:pain", { enemy: e, x: e.x, y: surf + 1, z: e.z });
+			}
+			e.acidT += dt;
+			const scale = ENEMY_SCALE[e.type]?.scale || 1;
+			e.leapY = 0;
+			e.leapVy = 0;
+			e.vx *= Math.max(0, 1 - 4 * dt);
+			e.vz *= Math.max(0, 1 - 4 * dt);
+			e.y = surf - e.acidT * .72 * Math.max(.8, scale * .65);
+			e.acidFx = (e.acidFx || 0) - dt;
+			if (e.acidFx <= 0) {
+				e.acidFx = .07;
+				const h = Math.max(.18, 1.6 * scale * Math.max(0, 1 - e.acidT / 1.35));
+				const rx = (this.rng.float() - .5) * e.radius * 2, rz = (this.rng.float() - .5) * e.radius * 2;
+				this.particles.acid(e.x + rx, surf + .14 + this.rng.float() * h * .6, e.z + rz, 0, 1.3, 0, 3, 1.9, .9);
+				this.particles.acidMist(e.x + rx, surf + .2 + this.rng.float() * h * .7, e.z + rz, 0, 1.2, 0, 2, .9, .65);
+			}
+			if (e.acidT > .45 && Math.floor((e.acidT - dt) / .45) !== Math.floor(e.acidT / .45)) this.bus.emit("acid:sizzle", { x: e.x, y: surf, z: e.z });
+			if (e.acidT >= 1.35) {
+				// flesh has completely dissolved: leave a cluster of floating bleached bones on the acid surface
+				const boneParts = [];
+				if (!e.parts.head?.severed) boneParts.push({ part: "skull", r: .16 });
+				if (!e.parts.torso?.severed) boneParts.push({ part: "ribcage", r: .24 });
+				for (const limb of ["armL", "armR", "legL", "legR"]) {
+					if (e.parts[limb] && !e.parts[limb].severed) boneParts.push({ part: "bone", r: .14 });
+				}
+				while (boneParts.length < 2) boneParts.push({ part: "bone", r: .14 });
+				const boneSize = Math.max(.75, Math.min(1.45, scale));
+				for (let bi = 0; bi < boneParts.length; bi++) {
+					const bp = boneParts[bi];
+					const ang = bi / boneParts.length * Math.PI * 2 + this.rng.range(-.35, .35);
+					const dist = bp.part === "ribcage" ? this.rng.range(0, .18) : this.rng.range(.22, .65) * boneSize;
+					let bx = e.x + Math.cos(ang) * dist;
+					let bz = e.z + Math.sin(ang) * dist;
+					if (!L.isPitAt(bx, bz) || !L.acidPoolAt(bx, bz)) {
+						bx = e.x;
+						bz = e.z;
+					}
+					this.gibs.spawn({
+						kind: "bone",
+						part: bp.part,
+						type: e.type,
+						size: boneSize,
+						x: bx,
+						y: surf + .02,
+						z: bz,
+						vx: 0,
+						vy: 0,
+						vz: 0,
+						radius: bp.r * boneSize,
+						floating: true,
+						floatY: surf + .02
+					});
+				}
+				this.particles.acidMist(e.x, surf + .22, e.z, 0, 1.3, 0, 8, 1.1, .9);
+				this.bus.emit("acid:sizzle", { x: e.x, y: surf, z: e.z });
+				e.removed = true;
+			}
 		}
 	}
 	/** Bodies with a fallen stalactite through them keep bleeding. */

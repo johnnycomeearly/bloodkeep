@@ -72,6 +72,7 @@ var SoundEngine = class {
 		this.ctx = null;
 		this.enabled = true;
 		this.muted = false;
+		this.audioVolume = 1;
 		this.musicVolume = .75;
 		this.master = null;
 		this.dry = null;
@@ -100,18 +101,32 @@ var SoundEngine = class {
 		this.world = world;
 		const saved = loadSettingsSync();
 		this.muted = saved.muted;
+		this.audioVolume = saved.audioVolume ?? 1;
 		this.musicVolume = saved.musicVolume;
 		this.music = new MusicDirector(world, this.musicVolume);
 		this._bind();
 	}
 	setMuted(muted, persist = true) {
 		this.muted = muted;
-		if (persist) saveSettings({ muted });
+		if (!muted && this.audioVolume <= 0) this.audioVolume = 1;
+		if (persist) saveSettings({ muted, audioVolume: this.audioVolume });
 		if (this.master && this.ctx) {
 			const now = this.ctx.currentTime;
 			this.master.gain.cancelScheduledValues(now);
-			this.master.gain.setTargetAtTime(muted ? 0 : .78, now, .025);
+			this.master.gain.setTargetAtTime(muted ? 0 : .78 * this.audioVolume, now, .025);
 		}
+	}
+	setAudioVolume(vol, persist = true) {
+		const clamped = Math.max(0, Math.min(1, Math.round(vol * 100) / 100));
+		this.audioVolume = clamped;
+		this.muted = clamped <= 0;
+		if (persist) saveSettings({ audioVolume: clamped, muted: this.muted });
+		if (this.master && this.ctx) {
+			const now = this.ctx.currentTime;
+			this.master.gain.cancelScheduledValues(now);
+			this.master.gain.setTargetAtTime(this.muted ? 0 : .78 * clamped, now, .025);
+		}
+		return clamped;
 	}
 	setMusicVolume(vol, persist = true) {
 		const clamped = Math.max(0, Math.min(1, Math.round(vol * 20) / 20));
@@ -158,7 +173,7 @@ var SoundEngine = class {
 			ctx.listener.upZ.setValueAtTime(0, ctx.currentTime);
 		}
 		const master = this.master = ctx.createGain();
-		master.gain.value = this.muted ? 0 : .78;
+		master.gain.value = this.muted ? 0 : .78 * this.audioVolume;
 		const comp = ctx.createDynamicsCompressor();
 		comp.threshold.value = -16;
 		comp.knee.value = 18;
@@ -1134,6 +1149,19 @@ var SoundEngine = class {
 				rate: .78,
 				delay: .12
 			});
+		});
+		on("player:acidEnter", ({ x, y, z, speed }) => {
+			const o = this._out({ x, y, z }, .22, .92);
+			const s = Math.min(1.25, .6 + (speed || 0) * .06);
+			this._noise(o, { dur: .34, ftype: "bandpass", f0: 950, f1: 320, q: 1.1, vol: .42 * s, attack: .006 });
+			this._noise(o, { dur: .52, ftype: "bandpass", f0: 3600, f1: 1500, q: 1.8, vol: .36 * s, attack: .015 });
+			this._tone(o, { type: "sine", f0: 190, f1: 85, dur: .18, vol: .18 * s });
+		});
+		on("acid:sizzle", ({ x, y, z }) => {
+			if (!this._ok("acidSizzle", .16)) return;
+			const o = this._out({ x, y, z }, .18, .76);
+			this._noise(o, { dur: .32, ftype: "bandpass", f0: 3400, f1: 1450, q: 2.1, vol: .32, attack: .01 });
+			this._noise(o, { dur: .2, ftype: "bandpass", f0: 1200, f1: 580, q: 3.2, vol: .16, attack: .015, delay: .04 });
 		});
 		on("player:land", ({ speed }) => {
 			if (!this._ok("land", .09)) return;

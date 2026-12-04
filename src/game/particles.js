@@ -62,6 +62,20 @@ var ParticleSim = class {
 		const rng = this.rng;
 		for (let i = 0; i < count; i++) this.spawn(2, x, y, z, nx * 3 + rng.range(-2, 2), ny * 3 + rng.range(0, 2), nz * 3 + rng.range(-2, 2), rng.range(.2, .5), .07);
 	}
+	acid(x, y, z, dx, dy, dz, count, speed = 2.8, spread = 1.4) {
+		const rng = this.rng;
+		for (let i = 0; i < count; i++) {
+			const s = speed * rng.range(.45, 1.25);
+			this.spawn(5, x + rng.range(-.06, .06), y + rng.range(-.04, .06), z + rng.range(-.06, .06), dx * s + rng.range(-spread, spread), dy * s + rng.range(.2, spread * 1.15), dz * s + rng.range(-spread, spread), rng.range(.45, 1.1), rng.range(.07, .15));
+		}
+	}
+	acidMist(x, y, z, dx, dy, dz, count, speed = 1.1, spread = .85) {
+		const rng = this.rng;
+		for (let i = 0; i < count; i++) {
+			const s = speed * rng.range(.4, 1.1);
+			this.spawn(6, x + rng.range(-.14, .14), y + rng.range(0, .14), z + rng.range(-.14, .14), dx * s + rng.range(-spread, spread), dy * s + rng.range(.35, 1.25), dz * s + rng.range(-spread, spread), rng.range(.55, 1.25), rng.range(.2, .42));
+		}
+	}
 	update(dt) {
 		const level = this.level;
 		const rng = this.rng;
@@ -74,7 +88,13 @@ var ParticleSim = class {
 				if (k === 0) this.vy[i] -= 14.5 * dt;
 				else if (k === 4) this.vy[i] -= 18 * dt;
 				else if (k === 2) this.vy[i] -= 9 * dt;
-				else if (k === 3) {
+				else if (k === 5) this.vy[i] -= 13.5 * dt;
+				else if (k === 6) {
+					const damp = Math.max(0, 1 - 2.2 * dt);
+					this.vx[i] *= damp;
+					this.vy[i] = this.vy[i] * damp + 1.15 * dt;
+					this.vz[i] *= damp;
+				} else if (k === 3) {
 					const damp = Math.max(0, 1 - 4.2 * dt);
 					this.vx[i] *= damp;
 					this.vy[i] = this.vy[i] * damp - 1.2 * dt;

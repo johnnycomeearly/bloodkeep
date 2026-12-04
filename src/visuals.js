@@ -1,8 +1,10 @@
-import { ShaderChunk, Shape, ExtrudeGeometry, InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
+import { ShaderChunk, Shape, ExtrudeGeometry, InstancedBufferGeometry, Box3, BoxGeometry, OrthographicCamera, FramebufferTexture, WebGLRenderTarget, LatheGeometry, IcosahedronGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, Color, ColorManagement, ConeGeometry, CylinderGeometry, DataTexture, DirectionalLight, DodecahedronGeometry, Euler, Float32BufferAttribute, FogExp2, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, HemisphereLight, NearestFilter, NearestMipmapLinearFilter, Object3D, PerspectiveCamera, PlaneGeometry, PointLight, Points, PointsMaterial, Quaternion, RGBAFormat, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, ShaderLib, ShaderMaterial, SphereGeometry, SpotLight, Sprite, SpriteMaterial, TorusGeometry, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
 import { FOG_AMOUNT, GREYBOX_MODE, PS1_STYLE, PS1_SETTINGS, REALTIME_SHADOWS, SHADOW_EXTRA } from "./config.js";
-// MOBILE (user-agent detect): keep the renderer cheap. The normal build already has shadows and MSAA off;
-// this also forces them off in the shadow test builds and caps the drawing-buffer pixel ratio.
-var IS_MOBILE = typeof navigator !== "undefined" && /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Windows Phone/i.test(navigator.userAgent || "");
+// MOBILE (user-agent detect): keep the renderer cheap by default (shadows off by default on mobile, cap pixel ratio).
+var IS_MOBILE = typeof navigator !== "undefined" && (
+	/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Windows Phone/i.test(navigator.userAgent || "") ||
+	(navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1)
+);
 var MOBILE_MAX_PIXEL_RATIO = 1.5;
 var SHADOWS_ON = REALTIME_SHADOWS && !IS_MOBILE;
 // FAR FADE (Johnny: "graphic and lighting cutoff"): fog is off, so from high up (title camera, tower tops) you could
@@ -29,7 +31,7 @@ import { ENEMY_MESHES, ENEMY_MESH_Q } from "./enemyMeshes.js";
 import { BLOOD_TEXTURES } from "./bloodTextures.js";
 
 // ===== skybox =====
-var MOON_DIR = new Vector3(-.34, .52, -.78).normalize();
+var SKY_MOON_DIR = new Vector3(-.34, .52, -.78).normalize();
 /**
  * Night sky drawn per screen pixel on the graphics card (no stretched picture, so it stays sharp):
  * deep blue gradient with a faint glow at the horizon, pinpoint stars of many brightnesses and colours
@@ -169,7 +171,7 @@ var NightSkybox = class {
 		const geo = new SphereGeometry(680, 48, 32);
 		this.uniforms = {
 			uTime: SHARED_UNIFORMS.uTime,
-			uMoonDir: { value: MOON_DIR.clone() },
+			uMoonDir: { value: SKY_MOON_DIR.clone() },
 			uDay: { value: 0 },
 			uSunDir: { value: new Vector3(.12, .98, .16).normalize() }
 		};
@@ -219,23 +221,30 @@ function torchFlicker(time, seed) {
 var VertexLitMaterial = class extends MeshStandardMaterial {
 	constructor(params = {}) {
 		const { roughness, metalness, envMapIntensity, roughnessMap, metalnessMap, bumpMap, bumpScale, normalMap, normalScale, envMap, shadowSide, flatShading, ...rest } = params;
-		super({ ...rest, roughness: .9, metalness: 0 });
+		super({ ...rest, ...(shadowSide !== void 0 ? { shadowSide } : {}), roughness: .9, metalness: 0 });
 	}
 };
 var POINT_POOL = 16;
-var SPOT_POOL = 10;
+var SPOT_POOL = 14;
 var TORCH_RANGE = 36;
-// REAL-TIME SHADOWS (test build only): the nearest braziers/lanterns (first SHADOW_POINTS point lights),
-// the nearest wall torches/moon windows/grates (first SHADOW_SPOTS spot lights) and the outdoor moon cast shadows.
-var SHADOW_POINTS = 2;
-var SHADOW_SPOTS = 3;
-function setupShadow(l, size, far) {
+// REAL-TIME SHADOWS: the nearest braziers/lanterns (first SHADOW_POINTS point lights),
+// the nearest wall torches/moon windows/grates (first SHADOW_SPOTS spot lights) and the outdoor moon/sun cast shadows.
+var SHADOW_POINTS = 4;
+var SHADOW_SPOTS = 6;
+var MOON_SHADOW_SIZE = 2048;
+var MOON_SHADOW_HALF = 72;
+// Fixed world-space moon/sun direction (aligned with SKY_MOON_DIR azimuth, lower elevation for longer static shadows)
+var MOON_DIR = new Vector3(-5.2, 20, -11.9).normalize();
+var MOON_RIGHT = new Vector3().crossVectors(new Vector3(0, 1, 0), MOON_DIR).normalize();
+var MOON_UP = new Vector3().crossVectors(MOON_DIR, MOON_RIGHT).normalize();
+function setupShadow(l, size, far, near = .5) {
 	l.castShadow = true;
 	l.shadow.mapSize.set(size, size);
-	l.shadow.camera.near = .15;
+	l.shadow.camera.near = near;
 	l.shadow.camera.far = far; // used while the light has no cut-off distance (distance 0)
-	l.shadow.bias = -.0025;
-	l.shadow.normalBias = .045;
+	l.shadow.camera.updateProjectionMatrix?.();
+	l.shadow.bias = -.0003;
+	l.shadow.normalBias = .025;
 }
 var LightRig = class {
 	constructor() {
@@ -259,24 +268,63 @@ var LightRig = class {
 		// subtle sky/ground fill: cool from above, warm from below, so no corner is ever pure black (Quake-style gloom)
 		this.hemi = new HemisphereLight(new Color(.26, .29, .4), new Color(.16, .11, .08), 1);
 		this.group.add(this.hemi);
-		// moonlight: a wide spotlight high above the player while outdoors
-		this.moon = new SpotLight(new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]), 0, 90, .9, .7, 0);
+		// moonlight / sunlight: parallel directional rays so outdoor shadows never rotate or slide as the player moves
+		this.moon = new DirectionalLight(new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]), 0);
 		this.moon.target = new Object3D();
 		this.group.add(this.lantern, this.moon, this.moon.target);
-		if (SHADOWS_ON) {
-			// shadow reach: only things this close to the light block it (further out its light is weak anyway);
-			// a lamp's shadow redraws everything inside this reach 6 times, so it was the biggest cost at 40 m
-			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 256, 16);
-			for (let i = 0; i < SHADOW_SPOTS; i++) setupShadow(this.spots[i], 512, 22);
-			setupShadow(this.moon, 1024, 120);
-			this.moon.shadow.focus = .7; // moon shadows cover the nearest ~22 m round the player (sharper too)
-			this.moon.shadow.bias = -.0015;
-			this.moon.shadow.normalBias = .08;
-		}
+		this.shadowsEnabled = false;
+		this._shadowsConfigured = false;
+		this.setShadowsEnabled(SHADOWS_ON);
 		this.flashes = [];
 		this.outdoor = 0;
 		this.active = [];
 		this.grates = [];
+	}
+	setShadowsEnabled(enabled) {
+		const on = !!enabled;
+		this.shadowsEnabled = on;
+		if (on && !this._shadowsConfigured) {
+			this._shadowsConfigured = true;
+			// shadow reach: cover adjacent rooms and further chunks for braziers, torches, grates, and outdoor moon/sun
+			for (let i = 0; i < SHADOW_POINTS; i++) setupShadow(this.points[i], 512, 28);
+			for (let i = 0; i < SHADOW_SPOTS; i++) setupShadow(this.spots[i], 512, 36);
+			this.moon.castShadow = true;
+			this.moon.shadow.mapSize.set(MOON_SHADOW_SIZE, MOON_SHADOW_SIZE);
+			const mc = this.moon.shadow.camera;
+			mc.left = -MOON_SHADOW_HALF;
+			mc.right = MOON_SHADOW_HALF;
+			mc.top = MOON_SHADOW_HALF;
+			mc.bottom = -MOON_SHADOW_HALF;
+			mc.near = 1;
+			mc.far = 240;
+			mc.updateProjectionMatrix();
+			this.moon.shadow.bias = -.0002;
+			this.moon.shadow.normalBias = .035;
+		}
+		for (let i = 0; i < SHADOW_POINTS; i++) {
+			const l = this.points[i];
+			l.castShadow = on;
+			if (on) {
+				l.userData.shDark = true;
+				l.shadow.autoUpdate = false;
+				l.shadow.needsUpdate = true;
+			}
+		}
+		for (let i = 0; i < SHADOW_SPOTS; i++) {
+			const l = this.spots[i];
+			l.castShadow = on;
+			if (on) {
+				l.userData.shDark = true;
+				l.shadow.autoUpdate = false;
+				l.shadow.needsUpdate = true;
+			}
+		}
+		this.moon.castShadow = on;
+		if (on) {
+			this.moon.userData.shDark = true;
+			this.moon.shadow.autoUpdate = false;
+			this.moon.shadow.needsUpdate = true;
+		}
 	}
 	/** A short burst of light (gunshot, impact, spike eruption). */
 	flash(x, y, z, r, g, b, intensity, range, dur) {
@@ -303,12 +351,12 @@ var LightRig = class {
 		// ---- level torches: braziers are point lights, wall torches are spotlights ----
 		const braz = [];
 		const wall = [];
-		// lights in front of the player count as "closer", so the room you are looking into is lit before you walk up
+		// keep nearby shadow-casting lights stable when looking around (mild forward bias only)
 		const fx = -Math.sin(player.yaw ?? 0), fz = -Math.cos(player.yaw ?? 0);
-		const view = (x, z, d) => d * ((x - px) * fx + (z - pz) * fz > -2 ? 1 : 1.7);
+		const view = (x, z, d) => d * ((x - px) * fx + (z - pz) * fz > -2 ? 1 : 1.15);
 		for (const t of level.torches) {
 			const d0 = Math.hypot(t.x - px, t.z - pz) + (t.lantern ? Math.abs(t.y - py) * .6 : 0);
-			if (d0 > 95) continue;
+			if (d0 > 120) continue;
 			(t.brazier || t.lantern ? braz : wall).push({ t, d: view(t.x, t.z, d0) });
 		}
 		if (level.towers && level.towers.length) {
@@ -319,13 +367,13 @@ var LightRig = class {
 			// windows count as close when they are near in height too
 			for (const t of this._moon) {
 				const d = Math.hypot(t.x - px, t.z - pz) * .5 + Math.abs(t.y - py) * 1.4;
-				if (d < 40) wall.push({ t, d });
+				if (d < 70) wall.push({ t, d });
 			}
 		}
-		// ceiling grates: cool moonlight falling straight down (they share the spotlight pool with torches)
+		// ceiling grates: cool moonlight falling straight down (prioritized so moonlit rooms ahead look lit before entering)
 		for (const g of this.grates) {
 			const d = Math.hypot(g.x - px, g.z - pz) + Math.abs(g.y - py) * .5;
-			if (d < 34) wall.push({ t: g, d: d * .55 });
+			if (d < 64) wall.push({ t: g, d: view(g.x, g.z, d) * .42 });
 		}
 		braz.sort((a, b) => a.d - b.d);
 		wall.sort((a, b) => a.d - b.d);
@@ -374,7 +422,7 @@ var LightRig = class {
 				l.target.position.set(t.x + t.tx, t.y - 6, t.z + t.tz);
 				l.angle = .42;
 				l.penumbra = .7;
-				l.distance = 15;
+				l.distance = t.dist ?? 15;
 				l.color.setRGB(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]);
 				l.intensity = g;
 				this.active.push({ x: t.x, y: t.y - 2, z: t.z, r: COOL_MOON[0], g: COOL_MOON[1], b: COOL_MOON[2], i: g * .35, range: 12 });
@@ -405,24 +453,53 @@ var LightRig = class {
 		this.lantern.decay = 1;
 		this.hemi.intensity = 1.7 + 1.5 * (this.day || 0);
 		this.active.push({ x: px, y: py + .15, z: pz, r: 1, g: .82, b: .62, i: 24, range: 26 });
+		if (this._level !== level) this._moonBlend = undefined;
+		this._level = level;
 		const out = level.isOutdoorAt(px, pz) ? 1 : 0;
 		this.outdoor += (out - this.outdoor) * Math.min(1, dt * 3);
+		// With real-time shadows enabled, ceilings & walls physically block the directional moonlight so outdoor
+		// moonlit courtyards/terraces stay fully lit even while the player is indoors looking toward them.
+		let moonVis = this.outdoor;
+		if (this.shadowsEnabled && level && level.regions) {
+			let nearOutdoor = out === 1;
+			if (!nearOutdoor) {
+				const cs = level.cell;
+				for (const r of level.regions) {
+					if (!r.outdoor) continue;
+					const dx = Math.max(r.x * cs - px, 0, px - (r.x + r.w) * cs);
+					const dz = Math.max(r.z * cs - pz, 0, pz - (r.z + r.h) * cs);
+					if (dx * dx + dz * dz < 90 * 90) {
+						nearOutdoor = true;
+						break;
+					}
+				}
+			}
+			this._moonBlend = (this._moonBlend ?? (nearOutdoor ? 1 : 0)) + ((nearOutdoor ? 1 : 0) - (this._moonBlend ?? (nearOutdoor ? 1 : 0))) * Math.min(1, dt * 6);
+			moonVis = Math.max(this.outdoor, this._moonBlend);
+		} else this._moonBlend = this.outdoor;
 		const day = this.day || 0;
-		this.moon.position.set(px + 6 + day * 4, py + 30 + day * 50, pz + 4 + day * 6);
-		this.moon.target.position.set(px, py - 2, pz);
-		this.moon.angle = .9 + day * .35;
-		this.moon.distance = 90 + day * 160;
+		// Snap the directional shadow frustum to exact world-space texels so static shadows never shift or shimmer
+		const texel = MOON_SHADOW_HALF * 2 / MOON_SHADOW_SIZE;
+		const u = Math.round((px * MOON_RIGHT.x + py * MOON_RIGHT.y + pz * MOON_RIGHT.z) / texel) * texel;
+		const v = Math.round((px * MOON_UP.x + py * MOON_UP.y + pz * MOON_UP.z) / texel) * texel;
+		const w = Math.round((px * MOON_DIR.x + py * MOON_DIR.y + pz * MOON_DIR.z) / 4) * 4;
+		const tx = MOON_RIGHT.x * u + MOON_UP.x * v + MOON_DIR.x * w;
+		const ty = MOON_RIGHT.y * u + MOON_UP.y * v + MOON_DIR.y * w;
+		const tz = MOON_RIGHT.z * u + MOON_UP.z * v + MOON_DIR.z * w;
+		const moonDist = 90;
+		this.moon.target.position.set(tx, ty, tz);
+		this.moon.position.set(tx + MOON_DIR.x * moonDist, ty + MOON_DIR.y * moonDist, tz + MOON_DIR.z * moonDist);
+		this.moon.target.updateMatrixWorld();
 		// by day: a blazing warm-white sun overhead lighting everything
 		this.moon.color.setRGB(COOL_MOON[0] + (1 - COOL_MOON[0]) * day, COOL_MOON[1] + (.96 - COOL_MOON[1]) * day, 1 - .12 * day);
-		this.moon.intensity = (3.2 + day * 3.2) * this.outdoor;
-		if (SHADOWS_ON) this._scheduleShadows();
+		this.moon.intensity = (2.8 + day * 3) * moonVis;
+		if (this.shadowsEnabled) this._scheduleShadows();
 	}
 	/**
 	 * Shadow builds: redrawing shadow maps is the expensive part (a lamp's shadow = 6 drawings of the room).
 	 * - a light that is dark (moon indoors, unused pool light) keeps its old shadow and draws nothing;
-	 * - a light that has jumped to another torch redraws at once;
-	 * - otherwise each shadow light redraws every other frame, taking turns, so each frame does about half the work.
-	 * Walls never move, so a shadow that is one frame old only shows on moving enemies (30 times a second).
+	 * - a light that has jumped to another torch (or moon frustum stepped a texel) redraws at once;
+	 * - otherwise each shadow light takes turns redrawing across 3 frames, keeping performance smooth.
 	 */
 	_scheduleShadows() {
 		const f = this._shadowFrame = (this._shadowFrame || 0) + 1;
@@ -440,7 +517,7 @@ var LightRig = class {
 			}
 			const tgt = l.target ? l.target.position : l.position;
 			const jumped = !alwaysMoves && (u.shPos.distanceToSquared(l.position) > 1e-4 || u.shTgt.distanceToSquared(tgt) > 1e-4);
-			if (u.shDark || jumped || (f + k) % 2 === 0) {
+			if (alwaysMoves || u.shDark || jumped || (f + k) % 2 === 0) {
 				sh.needsUpdate = true;
 				u.shPos.copy(l.position);
 				u.shTgt.copy(tgt);
@@ -468,7 +545,8 @@ var LightRig = class {
 			g += s.g * k;
 			b += s.b * k;
 		}
-		const m = this.moon.intensity / Math.PI;
+		const sampleOut = this._level && this._level.isOutdoorAt ? (this._level.isOutdoorAt(x, z) ? 1 : 0) : this.outdoor;
+		const m = this.moon.intensity * sampleOut / Math.PI;
 		const mc = this.moon.color;
 		const hs = this.hemi.color, hg = this.hemi.groundColor, hk = this.hemi.intensity / Math.PI;
 		out[0] = Math.min(1.6, r + mc.r * m + (hs.r + hg.r) * .5 * hk);
@@ -1837,18 +1915,41 @@ float bkBayer4(vec2 p) { return (bkM2(p) * 4.0 + bkM2(floor(p * 0.5))) / 16.0; }
       ` : ""}
       ${useDamage ? `
       if (uDmg > 0.001) {
-        float g = texture2D(uGoreMap, vMapUv * 1.6 + vec2(uSeed, uSeed * 0.7)).r;
-        float thr = 1.0 - uDmg * 1.1;
-        float gm = smoothstep(thr, thr + 0.1, g);
-        vec3 goreCol = mix(vec3(0.32, 0.018, 0.018), vec3(0.09, 0.004, 0.004), smoothstep(0.72, 1.0, g));
-        float wet = step(0.91, texture2D(uGoreMap, vMapUv * 3.1 + 0.37).r) * gm;
-        diffuseColor.rgb = mix(diffuseColor.rgb, goreCol, gm * 0.93) + wet * vec3(0.14, 0.015, 0.015);
-        bkWetMask = gm;
+        vec2 gUv = vMapUv * 1.55 + vec2(uSeed, uSeed * 0.73);
+        float g0 = texture2D(uGoreMap, gUv).r;
+        float g1 = texture2D(uGoreMap, vMapUv * 3.4 + vec2(uSeed * 1.9, 0.37)).r;
+        // Gravity-aligned vertical blood streaks running downward from wounds
+        float dripN = texture2D(uGoreMap, vec2(vMapUv.x * 4.4 + uSeed * 2.3, vMapUv.y * 0.42 + uSeed)).r;
+        float dripMask = smoothstep(1.0 - uDmg * 0.95, 1.0 - uDmg * 0.45, dripN) * smoothstep(0.08, 0.55, uDmg);
+        // Layer 1: Dark bruised contusion halo around torn flesh
+        float thr = 1.0 - uDmg * 1.08;
+        float bruise = smoothstep(thr - 0.16, thr + 0.02, g0) * smoothstep(0.04, 0.3, uDmg);
+        vec3 bruiseCol = diffuseColor.rgb * vec3(0.55, 0.32, 0.38) + vec3(0.04, 0.004, 0.01);
+        diffuseColor.rgb = mix(diffuseColor.rgb, bruiseCol, bruise * 0.62);
+        // Layer 2: Ragged torn skin edge revealing fibrous striated muscle tissue
+        float tear = smoothstep(thr - 0.02, thr + 0.07, g0 + (g1 - 0.5) * 0.14);
+        float fiber = texture2D(uGoreMap, vec2(vMapUv.x * 5.2 + uSeed, vMapUv.y * 1.8)).r;
+        vec3 muscleCol = mix(vec3(0.28, 0.014, 0.014), vec3(0.11, 0.005, 0.005), smoothstep(0.32, 0.82, fiber));
+        // Dark lacerated lip right along the torn skin border
+        float lip = smoothstep(thr - 0.03, thr + 0.01, g0) * (1.0 - smoothstep(thr + 0.02, thr + 0.08, g0));
+        muscleCol = mix(muscleCol, vec3(0.05, 0.002, 0.003), lip * 0.75);
+        // Layer 3: Deep visceral cavity + exposed blood-stained ivory bone striations on heavy damage
+        float coreMask = smoothstep(thr + 0.16, thr + 0.34, g0) * smoothstep(0.42, 0.85, uDmg);
+        float boneGrain = smoothstep(0.68, 0.86, g1) * smoothstep(0.55, 0.88, fiber);
+        vec3 cavityCol = mix(vec3(0.038, 0.002, 0.002), vec3(0.46, 0.36, 0.28), boneGrain * 0.82);
+        vec3 goreCol = mix(muscleCol, cavityCol, coreMask * 0.88);
+        // Apply torn flesh + dripping arterial trails + glossy wet highlights
+        float bloodAmt = max(tear * 0.95, dripMask * 0.68);
+        vec3 dripCol = mix(vec3(0.16, 0.004, 0.005), vec3(0.06, 0.001, 0.002), g1);
+        vec3 finalGore = mix(dripCol, goreCol, tear);
+        float wetGlint = step(0.87, g1) * max(tear, dripMask * 0.5);
+        diffuseColor.rgb = mix(diffuseColor.rgb, finalGore, bloodAmt) + wetGlint * vec3(0.16, 0.018, 0.018);
+        bkWetMask = clamp(max(tear, dripMask * 0.75), 0.0, 1.0);
       }
       ` : ""}
       `);
 		if (useDamage) frag = frag.replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.22, bkWetMask * 0.85);
+        roughnessFactor = mix(roughnessFactor, 0.14, bkWetMask * 0.9);
         `);
 		frag = frag.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
       if (uEmissive > 0.001) {
@@ -2137,6 +2238,47 @@ void main() {
 }`;
 function makeBloodLiquidMat(light) {
 	return new ShaderMaterial({ uniforms: { uTime: SHARED_UNIFORMS.uTime, uWaveAmp: { value: .03 }, uWaveSpeed: { value: .4 }, uLight: { value: new Color(light[0], light[1], light[2]) } }, vertexShader: LAVA_VERT, fragmentShader: BLOOD_LIQUID_FRAG, fog: false });
+}
+// forest Black Ravine: churning, glowing, bubbling toxic green acid
+const ACID_LIQUID_FRAG = LIQUID_WAVES + `
+uniform vec3 uLight;
+varying vec3 vW;
+float ah(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float an(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(ah(i), ah(i + vec2(1, 0)), f.x), mix(ah(i + vec2(0, 1)), ah(i + vec2(1, 1)), f.x), f.y); }
+float afbm(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { v += a * an(p); p *= 2.03; a *= 0.5; } return v; }
+void main() {
+  vec2 w = floor(vW.xz * 12.0) / 12.0;
+  float t = uTime;
+  vec2 p = w * 0.24;
+  vec2 q = vec2(afbm(p + vec2(0.0, t * 0.06)), afbm(p + vec2(4.1, 2.7) - t * 0.05));
+  float swirl = afbm(p * 1.6 + 2.2 * q + vec2(t * 0.03, -t * 0.04));
+  float froth = smoothstep(0.58, 0.78, afbm(w * 0.85 + 1.5 * q - vec2(t * 0.08, t * 0.05)));
+  // caustic bubble rings pulsing across the surface
+  vec2 cell = floor(w * 0.7);
+  vec2 f = fract(w * 0.7) - 0.5;
+  float phase = fract(t * 0.42 + ah(cell));
+  float ring = smoothstep(0.07, 0.0, abs(length(f) - phase * 0.42)) * (1.0 - phase) * 0.75;
+  vec3 deep = vec3(0.025, 0.16, 0.02);
+  vec3 mid = vec3(0.14, 0.64, 0.06);
+  vec3 bright = vec3(0.58, 1.22, 0.2);
+  vec3 col = mix(deep, mid, smoothstep(0.28, 0.66, swirl));
+  col = mix(col, bright, clamp(froth * 0.78 + ring * 0.7, 0.0, 1.0));
+  col *= 0.88 + 0.12 * sin(t * 1.9 + swirl * 8.0);
+  vec3 wv = liquidWave(w);
+  vec3 N = normalize(vec3(-wv.y, 1.0, -wv.z));
+  vec3 V = normalize(cameraPosition - vW);
+  float crest = wv.x / max(uWaveAmp, 1e-4);
+  col *= 0.86 + 0.2 * crest;
+  float fres = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+  vec3 R = reflect(-V, N);
+  float spec = pow(max(dot(R, normalize(vec3(0.25, 1.0, 0.3))), 0.0), 22.0);
+  col += vec3(0.55, 1.35, 0.25) * (spec * 0.75 + fres * 0.42);
+  col *= (0.78 + uLight * 0.35);
+  gl_FragColor = vec4(col, 1.0);
+}`;
+function makeAcidLiquidMat(light) {
+	return new ShaderMaterial({ uniforms: { uTime: SHARED_UNIFORMS.uTime, uWaveAmp: { value: .048 }, uWaveSpeed: { value: .68 }, uLight: { value: new Color(light[0], light[1], light[2]) } }, vertexShader: LAVA_VERT, fragmentShader: ACID_LIQUID_FRAG, fog: false });
 }
 
 // ===== hell: rock stalactites hanging from the lumpy ceiling (they can crack, fall and shatter) =====
@@ -2862,6 +3004,12 @@ function buildCeilingGrates(level) {
 		seed ^= seed >>> 13;
 		return (seed >>> 0) / 4294967296;
 	};
+	const clearOfCatwalks = (x, z, pad) => {
+		for (const cw of level.catwalks || []) {
+			if (x >= cw.x0 - pad && x <= cw.x1 + pad && z >= cw.z0 - pad && z <= cw.z1 + pad) return false;
+		}
+		return true;
+	};
 	const byRegion = new Map();
 	for (let cz = 1; cz < level.size - 1; cz++) for (let cx = 1; cx < level.size - 1; cx++) {
 		if (level.isSolid(cx, cz)) continue;
@@ -2873,6 +3021,8 @@ function buildCeilingGrates(level) {
 		if (level.inTowerArea && level.inTowerArea(x, z)) continue;
 		const fy = level.floorY[i], cy = level.ceil[i];
 		if (!(cy - fy >= 3.4 && cy - fy < 14)) continue;
+		// keep clear of raised platforms, walkways and sloped ramps so ceiling light shafts never pass through them
+		if (!clearOfCatwalks(x, z, 3.2)) continue;
 		// keep clear of torches so the cool beam reads on its own
 		if (level.torches.some((t) => Math.hypot(t.x - x, t.z - z) < 3)) continue;
 		const rid = level.regionOf[i] || "?";
@@ -2884,9 +3034,32 @@ function buildCeilingGrates(level) {
 			const c = cells[Math.floor(rand() * cells.length)];
 			if (grates.some((g) => Math.hypot(g.x - c.x, g.z - c.z) < cs * 2)) continue;
 			const tx = (rand() - .5) * 1.2, tz = (rand() - .5) * 1.2;
-			grates.push({ x: c.x, y: c.cy - .08, z: c.z, tx, tz, grate: true, color: COOL_MOON, intensity: 1 });
-			const len = c.cy - c.fy + .2;
-			shafts.addShaft(c.x, c.cy - .05, c.z, len, .95, 1.6, Math.atan2(tz, 6), -Math.atan2(tx, 6), 34);
+			// clamp the beam if any raised platform or solid obstacle lies beneath its tilted path
+			const fullDrop = Math.max(.1, c.cy - c.fy);
+			let stopY = c.fy;
+			for (let s = 1; s <= 10; s++) {
+				const f = s / 10;
+				const sx = c.x + (tx / 6) * (f * fullDrop);
+				const sz = c.z + (tz / 6) * (f * fullDrop);
+				const rad = .95 + (1.6 - .95) * f;
+				for (const cw of level.catwalks || []) {
+					if (sx < cw.x0 - rad || sx > cw.x1 + rad || sz < cw.z0 - rad || sz > cw.z1 + rad) continue;
+					const cxCl = Math.max(cw.x0, Math.min(cw.x1, sx));
+					const czCl = Math.max(cw.z0, Math.min(cw.z1, sz));
+					const top = level.catwalkTopAt(cw, cxCl, czCl, .05);
+					if (top !== null && top < c.cy - .2 && top > stopY) stopY = top;
+				}
+				for (const ob of level.obstacles || []) {
+					if (sx < ob.x0 - rad || sx > ob.x1 + rad || sz < ob.z0 - rad || sz > ob.z1 + rad) continue;
+					if (ob.maxY < c.cy - .2 && ob.maxY > stopY) stopY = ob.maxY;
+				}
+			}
+			const drop = Math.max(.5, c.cy - stopY);
+			const len = drop + (stopY === c.fy ? .2 : .05);
+			const rBot = .95 + (1.6 - .95) * Math.min(1, drop / fullDrop);
+			const dist = Math.min(15, Math.max(3, drop + (stopY === c.fy ? 3 : .8)));
+			grates.push({ x: c.x, y: c.cy - .08, z: c.z, tx, tz, dist, grate: true, color: COOL_MOON, intensity: 1 });
+			shafts.addShaft(c.x, c.cy - .05, c.z, len, .95, rBot, -Math.atan2(tz, 6), Math.atan2(tx, 6), 34);
 		}
 	}
 	shafts.finish();
@@ -5262,7 +5435,8 @@ function createPartMaterial(type, slot, seed) {
 		rim: 0,
 		roughness: isMetal ? .28 : slot === "bone" ? .52 : slot === "wood" ? .72 : .74,
 		metalness: isMetal ? .86 : .05,
-		bumpScale: isMetal ? .028 : isEye ? 0 : .024
+		bumpScale: isMetal ? .028 : isEye ? 0 : .024,
+		shadowSide: isEye ? void 0 : 2
 	});
 	return mat;
 }
@@ -5345,6 +5519,20 @@ var getBoneMat = () => boneMatSingleton ||= createRetroMaterial({
 	metalness: .05,
 	full: .14
 });
+var acidBoneMatSingleton = null;
+var skullDarkMatSingleton = null;
+var getAcidBoneMat = () => acidBoneMatSingleton ||= createRetroMaterial({
+	map: getTextures().bone,
+	tint: [1.05, 1.12, .96],
+	roughness: .42,
+	metalness: .05,
+	full: .3
+});
+var getSkullDarkMat = () => skullDarkMatSingleton ||= createRetroMaterial({
+	map: getTextures().iron,
+	tint: [.08, .14, .06],
+	roughness: .9
+});
 /** Torn-off end of a separated body part (Blender gore "stump", flattened). flip: the cut faces down (heads). */
 function buildSeverCap(w, d, flip = false) {
 	const g = buildGoreModel("stump");
@@ -5367,10 +5555,13 @@ var EnemyView = class {
 		this.g = {};
 		this.mats = {};
 		this.armorGroups = {};
+		this.armorMats = {};
 		this.stumps = {};
+		this.wingStumps = {};
 		this.hinges = {};
 		this.segs = {};
 		this.woundMeshes = [];
+		this.woundRecords = [];
 		this.sever = {};
 		this.lightT = Math.random() * .3;
 		this.light = [
@@ -5415,13 +5606,11 @@ var EnemyView = class {
 			if (type === "knight") {
 				const armorGeos = getKnightArmorGeometries(part);
 				const armorMats = {};
+				this.armorMats[part] = [];
 				for (const slot of Object.keys(armorGeos)) {
-					if (!slotMats[slot]) {
-						const mat = createPartMaterial(type, slot, seed + .07);
-						slotMats[slot] = mat;
-						this.mats[part].push(mat);
-					}
-					armorMats[slot] = slotMats[slot];
+					const mat = createPartMaterial(type, slot, seed + .07);
+					armorMats[slot] = mat;
+					this.armorMats[part].push(mat);
 				}
 				const armorBuilt = buildHingedPart(getPartSegments(type, part, true), armorMats);
 				const armorGrp = armorBuilt.group;
@@ -5478,6 +5667,8 @@ var EnemyView = class {
 			const headSlots = Object.keys(getPartGeometries(type, "head"));
 			const neckMat = this.mats.head[Math.max(0, headSlots.indexOf("skin"))];
 			const neck = new Mesh(new CylinderGeometry(nr * .85, nr, .34, 10), neckMat);
+			neck.castShadow = true;
+			neck.receiveShadow = true;
 			neck.position.set(hj[0], hj[1] - HIP_JOINT[1] + .02 + (type === "fiend" ? .1 : 0), hj[2] + (type === "fiend" ? -.06 : 0));
 			this.g.torso.add(neck);
 			this.neck = neck;
@@ -5486,11 +5677,40 @@ var EnemyView = class {
 		const ribs = new Group();
 		const tc = this.sk.torso.rc;
 		const th = this.sk.torso.rh;
-		// Blender gore "ribcage": torn-open chest with ribs, heart, lungs and spilling guts (shown below half health)
+		// Snap the exposed chest rupture / ribcage flush to this enemy species' actual sculpted front chest surface
+		let chestZ = -th[2] + .02;
+		let chestY = .04;
+		let chestW = th[0];
+		const tSeg = this.segs.torso;
+		if (tSeg && tSeg.main) {
+			const cGeo = tSeg.main.skin || tSeg.main.cloth || tSeg.main.bone;
+			const pos = cGeo && cGeo.getAttribute("position");
+			if (pos) {
+				let sumZ = 0, sumY = 0, minX = 1e9, maxX = -1e9, cnt = 0;
+				for (let i = 0; i < pos.count; i++) {
+					const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+					if (vz < -.02 && Math.abs(vx) < th[0] * .75 && vy > -th[1] * .45 && vy < th[1] * .55) {
+						sumZ += vz;
+						sumY += vy;
+						if (vx < minX) minX = vx;
+						if (vx > maxX) maxX = vx;
+						cnt++;
+					}
+				}
+				if (cnt >= 6) {
+					chestZ = sumZ / cnt + .018;
+					chestY = sumY / cnt;
+					chestW = Math.max(th[0] * .65, Math.min(th[0] * 1.15, (maxX - minX) * .52));
+				}
+			}
+		}
+		// Blender gore "ribcage": torn-open chest with ribs, heart, lungs and spilling guts (opens progressively under 60% torso HP)
 		const chest = buildGoreModel("ribcage");
-		chest.scale.set(th[0] * 1.25, th[1] * 1.0, th[2] * 1.1);
-		chest.position.set(0, .06, -th[2] + .03);
+		this._ribBaseScale = [chestW * 1.18, th[1] * .96, th[2] * 1.02];
+		chest.scale.set(this._ribBaseScale[0], this._ribBaseScale[1], this._ribBaseScale[2]);
+		chest.position.set(0, chestY, chestZ);
 		ribs.add(chest);
+		this._ribChest = chest;
 		ribs.position.set(tc[0] - HIP_JOINT[0], tc[1] - HIP_JOINT[1], tc[2] - HIP_JOINT[2]);
 		ribs.visible = false;
 		this.g.torso.add(ribs);
@@ -5629,9 +5849,47 @@ var EnemyView = class {
 		if (out.lengthSq() < 1e-6) out.set(0, 0, -1);
 		out.normalize();
 		// Seat the crater slightly into the surface so its torn lip hugs the body with no gap.
-		px -= out.x * .006;
-		py -= out.y * .006;
-		pz -= out.z * .006;
+		px -= out.x * .007;
+		py -= out.y * .007;
+		pz -= out.z * .007;
+		const kind = wound.kind || "blast";
+		const maxSize = part === "torso" ? .13 : part === "head" ? .085 : .095;
+		const s = Math.min(wound.size || .06, maxSize) * 1.75;
+		// Merge nearby hits on the same part into an increasingly deep, shredded cavity with exposed organ/bone detail
+		const mergeR = part === "torso" ? .105 : .075;
+		let existing = null;
+		for (const rec of this.woundRecords) {
+			if (rec.part !== part || rec.onLower !== onLower) continue;
+			if (Math.hypot(rec.px - px, rec.py - py, rec.pz - pz) < mergeR) {
+				existing = rec;
+				break;
+			}
+		}
+		if (existing) {
+			existing.depth = Math.min(4, existing.depth + 1);
+			const grow = 1 + (existing.depth - 1) * .22;
+			if (existing.kind === "slash") existing.torn.scale.set(existing.s * 2.35 * grow, existing.s * .68 * grow, existing.s * 1.2 * grow);
+			else existing.torn.scale.set(existing.s * 1.5 * grow, existing.s * 1.5 * grow, existing.s * 1.25 * grow);
+			// Deep hit #2: add wet dark inner muscle/organ core inside the wound cavity
+			if (existing.depth === 2 && !existing.hasCore) {
+				existing.hasCore = true;
+				const core = new Mesh(getGoreDodec(), getOrganMat());
+				core.scale.set(existing.s * .52, existing.s * .45, existing.s * .28);
+				core.position.set(0, 0, .003);
+				core.castShadow = true;
+				existing.grp.add(core);
+			}
+			// Deep hit #3+: exposed fractured bone splinter jutting slightly from the torn meat
+			if (existing.depth >= 3 && !existing.hasBone) {
+				existing.hasBone = true;
+				const shard = new Mesh(new CylinderGeometry(.005, .013, existing.s * .95, 5), getBoneMat());
+				shard.rotation.set(.95, 0, (px * 11 + py * 7) % 3);
+				shard.position.set(0, 0, existing.s * .14);
+				shard.castShadow = true;
+				existing.grp.add(shard);
+			}
+			return;
+		}
 		const grp = new Group();
 		let parent = this.g[part];
 		if (onLower && hinge && seg && seg.pivot) {
@@ -5640,20 +5898,60 @@ var EnemyView = class {
 		} else {
 			grp.position.set(px + rc[0] - j[0], py + rc[1] - j[1], pz + rc[2] - j[2]);
 		}
-		// Blender gore "wound": torn lip round a crater, oriented flush to the mesh surface.
-		const maxSize = part === "torso" ? .12 : part === "head" ? .085 : .09;
-		const s = Math.min(wound.size || .06, maxSize) * 1.75;
+		// Weapon-specific 3D gore: sword slashes carve elongated diagonal gashes; blasts/punctures carve ragged craters
 		const torn = buildGoreModel("wound");
-		torn.scale.set(s * 1.5, s * 1.5, s * 1.2);
-		torn.rotation.z = (px * 19 + py * 13 + pz * 11) % (Math.PI * 2);
+		if (kind === "slash") {
+			torn.scale.set(s * 2.35, s * .62, s * 1.12);
+			torn.rotation.z = wound.angle ?? ((px * 13 + py * 9) % 1.2 - .6);
+			// Add a dark razor-cut trough along the center of a sword gash
+			const gash = new Mesh(new BoxGeometry(s * 1.55, s * .14, s * .18), getWoundMat());
+			gash.rotation.z = torn.rotation.z;
+			gash.position.z = .004;
+			grp.add(gash);
+		} else if (kind === "puncture") {
+			torn.scale.set(s * 1.35, s * 1.35, s * 1.45);
+			torn.rotation.z = (px * 19 + py * 13 + pz * 11) % (Math.PI * 2);
+			const hole = new Mesh(new CylinderGeometry(s * .28, s * .18, s * .25, 6), getWoundMat());
+			hole.rotation.x = Math.PI / 2;
+			hole.position.z = .003;
+			grp.add(hole);
+		} else {
+			torn.scale.set(s * 1.5, s * 1.5, s * 1.2);
+			torn.rotation.z = (px * 19 + py * 13 + pz * 11) % (Math.PI * 2);
+		}
 		grp.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), out);
 		grp.add(torn);
 		parent.add(grp);
 		this.woundMeshes.push(grp);
+		this.woundRecords.push({ part, onLower, px, py, pz, grp, torn, s, kind, depth: 1, hasCore: false, hasBone: false });
 	}
 	breakArmor(part) {
 		const grp = this.armorGroups[part];
 		if (grp) grp.visible = false;
+	}
+	severWing(side) {
+		if (!this.wings) return;
+		const idx = side === "L" ? 0 : 1;
+		this.wings[idx].visible = false;
+		if (this.wingStumps[side]) return;
+		const sgn = side === "L" ? -1 : 1;
+		const bulk = ENEMY_SCALE[this.e.type].bulk;
+		const tc0 = this.sk.torso.rc, tj0 = this.sk.torso.j;
+		const stump = new Group();
+		stump.position.set(tc0[0] - tj0[0] + sgn * .42 * bulk, tc0[1] - tj0[1] + .4, tc0[2] - tj0[2] + .22 * bulk);
+		const torn = buildGoreModel("stump");
+		torn.rotation.x = Math.PI / 2;
+		torn.rotation.z = -sgn * .45;
+		torn.scale.setScalar(.28 * bulk);
+		stump.add(torn);
+		const bone = new Mesh(new CylinderGeometry(.016 * bulk, .03 * bulk, .24 * bulk, 6), getBoneMat());
+		bone.rotation.z = -sgn * 1.05;
+		bone.rotation.x = .35;
+		bone.position.set(sgn * .09 * bulk, .04, .06 * bulk);
+		bone.castShadow = true;
+		stump.add(bone);
+		this.g.torso.add(stump);
+		this.wingStumps[side] = stump;
 	}
 	severPart(part) {
 		if (this.sever[part]) return;
@@ -5663,22 +5961,41 @@ var EnemyView = class {
 		const bulk = ENEMY_SCALE[this.e.type].bulk;
 		const stump = new Group();
 		const torn = buildGoreModel("stump");
+		// Jagged fractured bone stub + dark marrow core protruding realistically out of the torn stump
+		const addBoneStub = (rTop, rBot, len, px, py, pz, rx, ry, rz) => {
+			const b = new Mesh(new CylinderGeometry(rTop, rBot, len, 6), getBoneMat());
+			b.position.set(px, py, pz);
+			b.rotation.set(rx, ry, rz);
+			b.castShadow = true;
+			b.receiveShadow = true;
+			stump.add(b);
+			const tip = new Mesh(new CylinderGeometry(rTop * .62, rTop * .62, .012, 6), getWoundMat());
+			tip.position.set(0, len * .5, 0);
+			b.add(tip);
+		};
 		if (part.startsWith("arm")) {
 			const side = Math.sign(j[0]);
 			torn.rotation.z = -side * Math.PI / 2;
 			torn.scale.setScalar(.3 * bulk);
 			torn.position.set(side * .33 * bulk, 0, 0);
+			addBoneStub(.026 * bulk, .036 * bulk, .15 * bulk, side * .37 * bulk, -.01, 0, 0, 0, -side * (Math.PI / 2 + .18));
 			stump.position.set(0, j[1] - HIP_JOINT[1] - .1, 0);
 			this.g.torso.add(stump);
 		} else if (part === "head") {
 			torn.scale.setScalar(.3 * bulk);
 			torn.position.set(0, .1, 0);
+			// Severed neck spine vertebra stub + dark trachea opening
+			addBoneStub(.032 * bulk, .042 * bulk, .13 * bulk, 0, .15, .02 * bulk, -.12, 0, 0);
+			const trachea = new Mesh(new CylinderGeometry(.024 * bulk, .024 * bulk, .05, 7), getWoundMat());
+			trachea.position.set(0, .12, -.035 * bulk);
+			stump.add(trachea);
 			stump.position.set(0, j[1] - HIP_JOINT[1] + .02, 0);
 			this.g.torso.add(stump);
 		} else {
 			torn.rotation.x = Math.PI;
 			torn.scale.setScalar(.42 * bulk);
 			torn.position.set(0, -.24, 0);
+			addBoneStub(.038 * bulk, .048 * bulk, .18 * bulk, 0, -.3, 0, Math.PI + .1, 0, (j[0] < 0 ? -.12 : .12));
 			stump.position.set(j[0], j[1], j[2]);
 			this.inner.add(stump);
 		}
@@ -5687,17 +6004,32 @@ var EnemyView = class {
 	}
 	refresh() {
 		const e = this.e;
+		const hurt = e.hurtFlash > 0 ? Math.min(1, e.hurtFlash / .15) : 0;
 		for (const part of PART_NAMES) {
 			const pState = e.parts[part];
 			const dmg = Math.max(0, Math.min(1, 1 - pState.hp / pState.max));
-			const hurt = e.hurtFlash > 0 ? Math.min(1, e.hurtFlash / .15) : 0;
 			for (const m of this.mats[part]) {
 				m.retroUniforms.uDmg.value = dmg;
 				m.retroUniforms.uHurt.value = hurt;
 			}
+			// Battle-scar knight armor plates as their armor durability wears down
+			if (this.armorMats[part] && pState.armorMax > 0) {
+				const aDmg = Math.max(0, Math.min(1, (1 - pState.armor / pState.armorMax) * .72));
+				for (const m of this.armorMats[part]) {
+					m.retroUniforms.uDmg.value = aDmg;
+					m.retroUniforms.uHurt.value = hurt * .6;
+				}
+			}
 		}
 		const torso = e.parts.torso;
-		this.ribs.visible = !this.sever.torso && torso.hp / torso.max < .5;
+		const ratio = torso.hp / Math.max(1, torso.max);
+		const showRibs = !this.sever.torso && ratio < .6;
+		this.ribs.visible = showRibs;
+		if (showRibs && this._ribChest && this._ribBaseScale) {
+			const open = smooth01((.6 - ratio) / .45);
+			const sc = .58 + .48 * open;
+			this._ribChest.scale.set(this._ribBaseScale[0] * sc, this._ribBaseScale[1] * (.65 + .38 * open), this._ribBaseScale[2] * (.7 + .35 * open));
+		}
 	}
 	update(time, dt) {
 		this.lastDt = dt;
@@ -5713,18 +6045,29 @@ var EnemyView = class {
 				m.retroUniforms.uHurt.value = Math.max(0, glow);
 			}
 		}
+		// melting in green acid: glowing sickly lime as flesh dissolves into the surface
+		if (e.acidT !== undefined) {
+			const pulse = .5 + .5 * Math.sin(time * 18 + e.id);
+			const melt = Math.min(1, e.acidT / 1.35);
+			const sc = ENEMY_SCALE[e.type].scale * Math.max(.42, 1 - melt * .45);
+			this.root.scale.set(sc, sc * Math.max(.35, 1 - melt * .55), sc);
+			for (const part of PART_NAMES) for (const m of this.mats[part]) {
+				m.retroUniforms.uDmg.value = Math.min(1, .35 + melt * .65);
+				m.retroUniforms.uLight.value.setRGB(.22 + .18 * pulse, 1.4 + .55 * pulse, .18);
+			}
+		}
 		const leapY = e.leapY || 0;
 		const baseScale = ENEMY_SCALE[e.type].scale;
 		this.root.position.set(e.x, e.y + leapY, e.z);
 		this.root.rotation.y = e.yaw;
 		this.pivot.position.y = groundedPivotY(e.pitch);
 		this.pivot.rotation.x = e.pitch;
-		this.contactShadow.visible = e.alive && Math.abs(e.pitch) < .85;
+		this.contactShadow.visible = e.alive && Math.abs(e.pitch) < .85 && !(this.field && this.field.lights && this.field.lights.shadowsEnabled);
 		this.contactShadow.position.y = -leapY / baseScale + .012;
 		const shadowFade = Math.max(.35, 1 - leapY * .12);
 		this.contactShadow.scale.setScalar(ENEMY_SCALE[e.type].bulk * 1.15 * shadowFade);
 		this.lightT -= dt;
-		if (this.lightT <= 0) {
+		if (this.lightT <= 0 && e.acidT === undefined) {
 			this.lightT = .2;
 			this.field.sample(e.x, e.y + 1.2 + leapY * .5, e.z, 0, 0, 0, this.light);
 			for (const part of PART_NAMES) for (const m of this.mats[part]) m.retroUniforms.uLight.value.setRGB(this.light[0], this.light[1], this.light[2]);
@@ -6233,6 +6576,47 @@ var EnemyView = class {
 			const flinch = Math.min(1, e.flinch / .2);
 			torsoX += .35 * flinch;
 			headX += .45 * flinch;
+			// Injured body language: wounded torso hunches, crippled arms droop, damaged legs limp visibly
+			const torsoRatio = e.parts.torso.hp / Math.max(1, e.parts.torso.max);
+			if (torsoRatio < .48 && !e.exec) {
+				const hunch = (.48 - torsoRatio) / .48;
+				torsoX += .18 * hunch;
+				if (this.ribs.visible && this._ribChest) {
+					const throb = 1 + .045 * Math.sin(time * 8.5 + e.id);
+					this._ribChest.scale.z *= throb;
+				}
+			}
+			if (hasArmL && !e.attackKind && !e.flung) {
+				const ar = e.parts.armL.hp / Math.max(1, e.parts.armL.max);
+				if (ar < .55) {
+					const w = (.55 - ar) / .55;
+					armLX *= 1 - .45 * w;
+					armLZ -= .14 * w;
+				}
+			}
+			if (hasArmR && !e.attackKind && !e.flung) {
+				const ar = e.parts.armR.hp / Math.max(1, e.parts.armR.max);
+				if (ar < .55) {
+					const w = (.55 - ar) / .55;
+					armRX *= 1 - .45 * w;
+					armRZ += .14 * w;
+				}
+			}
+			if (legs === 2 && walkAmt > .15 && !e.flung) {
+				const lR = e.parts.legL.hp / Math.max(1, e.parts.legL.max);
+				const rR = e.parts.legR.hp / Math.max(1, e.parts.legR.max);
+				if (lR < .55 && lR < rR) {
+					const w = (.55 - lR) / .55 * walkAmt;
+					const step = Math.max(0, Math.sin(phase));
+					bobY -= .085 * w * step;
+					torsoZ -= .14 * w * step;
+				} else if (rR < .55 && rR < lR) {
+					const w = (.55 - rR) / .55 * walkAmt;
+					const step = Math.max(0, -Math.sin(phase));
+					bobY -= .085 * w * step;
+					torsoZ += .14 * w * step;
+				}
+			}
 			if (e.flung) {
 				innerRoll += e.flungRoll || 0;
 				const flail = Math.sin(time * 28 + e.id);
@@ -6289,8 +6673,9 @@ var EnemyView = class {
 			this._ragUpdate(dt);
 		}
 	}
-	// Ragdoll: 9 verlet points make the skeleton (shoulders, hips, head top, hands, feet). Distance sticks keep
-	// the bones together; each body part is then aimed along its bone.
+	// Ragdoll: 10 verlet points make the skeleton (shoulders, hips, head top, hands, feet, plus a 3D back/spine anchor
+	// so the torso stays volumetric and can never fold inside out). Mass-weighted distance + anatomical angle limits
+	// and damped floor/wall/ceiling collisions keep corpses weighty and prevent flipping or spinning.
 	_ragStart(scale) {
 		const g = this.g;
 		const e = this.e;
@@ -6298,22 +6683,63 @@ var EnemyView = class {
 		const V = (grp, x, y, z) => grp.localToWorld(new Vector3(x, y, z));
 		const pts = [
 			V(g.armL, 0, 0, 0), V(g.armR, 0, 0, 0), V(g.legL, 0, 0, 0), V(g.legR, 0, 0, 0),
-			V(g.head, 0, .34, 0), V(g.armL, 0, -.64, 0), V(g.armR, 0, -.64, 0), V(g.legL, 0, -.74, 0), V(g.legR, 0, -.74, 0)
+			V(g.head, 0, .34, 0), V(g.armL, 0, -.64, 0), V(g.armR, 0, -.64, 0), V(g.legL, 0, -.74, 0), V(g.legR, 0, -.74, 0),
+			V(g.torso, 0, 0, .32)
 		];
+		// Mass distribution: heavy torso/core, medium head, lighter limb tips so snagging feet never whip the body
+		const invMass = [.55, .55, .55, .55, .85, 1.15, 1.15, 1.15, 1.15, .55];
+		const rads = [.13, .13, .13, .13, .14, .07, .07, .07, .07, .12].map((r) => r * Math.max(.75, Math.min(1.5, scale)));
 		const h = 1 / 60;
-		const vx = (e.vx || 0) * .8 + (Math.random() - .5) * 1.5;
-		const vz = (e.vz || 0) * .8 + (Math.random() - .5) * 1.5;
-		this.rp = pts.map((p, i) => ({
-			x: p.x, y: p.y, z: p.z,
-			px: p.x - vx * h * (i === 4 ? 1.6 : 1),
-			py: p.y - 2.2 * h,
-			pz: p.z - vz * h * (i === 4 ? 1.6 : 1)
-		}));
-		const pairs = [[0, 1], [2, 3], [0, 2], [1, 3], [0, 3], [1, 2], [4, 0], [4, 1], [0, 5], [1, 6], [2, 7], [3, 8]];
-		this.rc = pairs.map(([a, b]) => ({
-			a, b,
-			len: Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y, pts[a].z - pts[b].z)
-		}));
+		// Clamp initial knockback velocity so flung/blasted enemies tumble cleanly without exploding into spins
+		let vx = (e.vx || 0) * .72 + (Math.random() - .5) * .9;
+		let vz = (e.vz || 0) * .72 + (Math.random() - .5) * .9;
+		const spd = Math.hypot(vx, vz);
+		const maxSpd = 9.5;
+		if (spd > maxSpd) {
+			vx = vx / spd * maxSpd;
+			vz = vz / spd * maxSpd;
+		}
+		const vy = Math.max(-6, Math.min(1.8, (e.leapVy || 0) * .45 + .25));
+		// Gentle top-heavy tip impulse so standing kills topple naturally instead of popping upward
+		const tipScale = spd < 1.2 ? 1.15 : 1.05;
+		const tipAng = e.yaw + (Math.random() - .5) * .8;
+		const tipX = spd < 1.2 ? Math.sin(tipAng) * 1.1 : 0;
+		const tipZ = spd < 1.2 ? Math.cos(tipAng) * 1.1 : 0;
+		this.rp = pts.map((p, i) => {
+			const isUpper = i === 0 || i === 1 || i === 4 || i === 5 || i === 6 || i === 9;
+			const pvx = vx * (i === 4 ? 1.18 : isUpper ? tipScale : .85) + (isUpper ? tipX : 0);
+			const pvz = vz * (i === 4 ? 1.18 : isUpper ? tipScale : .85) + (isUpper ? tipZ : 0);
+			const pvy = vy * (isUpper ? 1 : .7);
+			return {
+				x: p.x, y: p.y, z: p.z,
+				px: p.x - pvx * h,
+				py: p.y - pvy * h,
+				pz: p.z - pvz * h,
+				w: invMass[i],
+				r: rads[i]
+			};
+		});
+		const distOf = (a, b) => Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y, pts[a].z - pts[b].z);
+		// Rigid bones + volumetric 3D torso pyramid (0,1,2,3,9) so torso never inverts
+		const exactPairs = [
+			[0, 1], [2, 3], [0, 2], [1, 3], [0, 3], [1, 2],
+			[9, 0], [9, 1], [9, 2], [9, 3],
+			[4, 0], [4, 1],
+			[0, 5], [1, 6], [2, 7], [3, 8]
+		];
+		this.rc = exactPairs.map(([a, b]) => ({ a, b, len: Math.max(.04, distOf(a, b)), mode: 0 }));
+		// Anatomical min/max limits prevent head folding through chest, limbs folding backward over torso, or extreme splits
+		const addMin = (a, b, frac) => this.rc.push({ a, b, len: Math.max(.08, distOf(a, b) * frac), mode: 1 });
+		const addMax = (a, b, frac) => this.rc.push({ a, b, len: Math.max(.12, distOf(a, b) * frac), mode: 2 });
+		addMin(4, 2, .78); // head stays above hips (cannot snap backward through spine)
+		addMin(4, 3, .78);
+		addMin(4, 9, .72); // head cannot fold through back/chest
+		addMax(4, 9, 1.32);
+		addMin(7, 0, .62); // legs cannot fold backward up past shoulders
+		addMin(8, 1, .62);
+		addMax(7, 8, 2.2); // legs don't splay into unnatural 180-degree splits
+		addMin(5, 1, .52); // arms don't tangle straight through opposite shoulder
+		addMin(6, 0, .52);
 		this.rag = new Group();
 		this.rag.scale.setScalar(scale);
 		this.root.parent.add(this.rag);
@@ -6322,13 +6748,28 @@ var EnemyView = class {
 		this.ragT = 0;
 		this.ragAcc = 0;
 		this.ragScale = scale;
+		this.ragAsleep = false;
+		this._ragScratch = {
+			M: new Matrix4(),
+			Xa: new Vector3(),
+			Ya: new Vector3(),
+			Za: new Vector3(),
+			sm: new Vector3(),
+			hm: new Vector3(),
+			tm: new Vector3(),
+			torsoX: new Vector3(),
+			torsoZ: new Vector3(),
+			up: new Vector3(),
+			pos: new Vector3(),
+			prevX: {}
+		};
 	}
 	/** Where a skewered / spiked body's shoulders are fastened right now (null if free). */
 	_ragPin() {
 		const e = this.e, st = e.pinned;
 		if (st && st.attach === e && (st.state === 7 || st.state === 8)) {
 			const back = (e.radius || .4) + .35;
-			return { x: st.px - st.dx * back, y: st.py - st.dy * back + .15, z: st.pz - st.dz * back };
+			return { x: st.px - st.dx * back, y: st.py - st.dy * back + .15, z: st.pz - st.dz * back, moving: st.state === 7 };
 		}
 		// castle pit spike: run through the middle of the body, which drapes limp over it
 		if (e.impaledOn) return { x: e.impaledOn.tx, y: e.impaledOn.ty - .05, z: e.impaledOn.tz, drape: true };
@@ -6338,117 +6779,258 @@ var EnemyView = class {
 		const w = this.world;
 		this.rag.visible = !this.e.removed;
 		const pin = this._ragPin();
-		// sinking in lava: the whole ragdoll goes down with the body
-		if (this.e.lavaT !== undefined) {
+		const inLiquid = this.e.lavaT !== undefined || this.e.acidT !== undefined;
+		// sinking in lava or green acid: the whole ragdoll goes down with the body
+		if (inLiquid) {
+			this.ragAsleep = false;
 			const dy = this.e.y - (this._ragLavaY ?? this.e.y);
 			this._ragLavaY = this.e.y;
 			if (dy) for (const p of this.rp) { p.y += dy; p.py += dy; }
 		}
-		if (this.ragT < 7 || (pin && this.ragT < 30)) {
+		if (pin && pin.moving) this.ragAsleep = false;
+		const activeWindow = this.ragT < 6 || (pin && this.ragT < 25) || inLiquid;
+		if (!this.ragAsleep && activeWindow) {
 			this.ragT += dt;
 			this.ragAcc = Math.min(this.ragAcc + dt, .05);
 			const h = 1 / 60;
 			const P = this.rp;
+			const maxStep = .26;
+			const solveCollisions = (finalPass) => {
+				for (const p of P) {
+					const dx = p.x - p.px;
+					const dz = p.z - p.pz;
+					const r = w.physics.moveCircle(p.px, p.pz, dx, dz, Math.max(.1, p.r), p.y - p.r, .28, false);
+					const hitWall = Math.hypot(r.x - p.x, r.z - p.z) > 1e-4;
+					p.x = r.x;
+					p.z = r.z;
+					if (hitWall) {
+						// Absorb wall impact so hitting walls never injects spin
+						p.px = p.x - (p.x - p.px) * .3;
+						p.pz = p.z - (p.z - p.pz) * .3;
+					}
+					// Use small stepHeight (.35m) so limbs near raised ledges never teleport upward onto balconies
+					const fy = w.level.floorAtForY(p.x, p.z, p.y, .35) + p.r;
+					if (p.y < fy) {
+						const vy = p.y - p.py;
+						p.y = fy;
+						// Heavy flesh thud: damp vertical rebound and apply strong ground friction
+						p.py = vy < -.07 && finalPass ? fy + Math.max(-.02, vy * .06) : fy;
+						const hSpd = Math.hypot(p.x - p.px, p.z - p.pz);
+						const fric = hSpd < .012 ? .35 : .68;
+						p.px = p.x - (p.x - p.px) * fric;
+						p.pz = p.z - (p.z - p.pz) * fric;
+					}
+					const cy = w.level.ceilAtForY(p.x, p.z, p.y) - p.r - .05;
+					if (p.y > cy && cy > fy) {
+						p.y = cy;
+						if (p.py < cy) p.py = cy;
+					}
+				}
+			};
 			while (this.ragAcc >= h) {
 				this.ragAcc -= h;
 				for (const p of P) {
 					const ox = p.x, oy = p.y, oz = p.z;
-					p.x += (p.x - p.px) * .995;
-					p.y += (p.y - p.py) * .995 - 24 * h * h;
-					p.z += (p.z - p.pz) * .995;
+					let vx = (p.x - p.px) * .984;
+					let vy = (p.y - p.py) * .984 - 22 * h * h;
+					let vz = (p.z - p.pz) * .984;
+					const m = Math.hypot(vx, vy, vz);
+					if (m > maxStep) {
+						const k = maxStep / m;
+						vx *= k; vy *= k; vz *= k;
+					}
+					p.x += vx;
+					p.y += vy;
+					p.z += vz;
 					p.px = ox; p.py = oy; p.pz = oz;
 				}
-				for (let it = 0; it < 4; it++) for (const c of this.rc) {
-					const A = P[c.a], B = P[c.b];
-					const dx = B.x - A.x, dy = B.y - A.y, dz = B.z - A.z;
-					const d = Math.hypot(dx, dy, dz) || 1e-4;
-					const k = (d - c.len) / d * .5;
-					A.x += dx * k; A.y += dy * k; A.z += dz * k;
-					B.x -= dx * k; B.y -= dy * k; B.z -= dz * k;
-				}
-				if (pin && pin.drape) {
-					// the spike goes through the belly: keep the middle of the torso (shoulders + hips) on the tip
-					let mx = 0, my = 0, mz = 0;
-					for (const i of [0, 1, 2, 3]) { mx += P[i].x / 4; my += P[i].y / 4; mz += P[i].z / 4; }
-					const dx = pin.x - mx, dy = pin.y - my, dz = pin.z - mz;
-					for (const i of [0, 1, 2, 3]) {
-						const q = P[i];
-						q.x += dx; q.y += dy; q.z += dz;
-						q.px += dx * .5; q.py += dy * .5; q.pz += dz * .5;
+				for (let it = 0; it < 6; it++) {
+					for (const c of this.rc) {
+						const A = P[c.a], B = P[c.b];
+						const dx = B.x - A.x, dy = B.y - A.y, dz = B.z - A.z;
+						const d = Math.hypot(dx, dy, dz) || 1e-4;
+						if (c.mode === 1 && d >= c.len) continue;
+						if (c.mode === 2 && d <= c.len) continue;
+						const wSum = A.w + B.w;
+						const diff = (d - c.len) / d * (c.mode === 0 ? 1 : .45);
+						const kA = diff * (A.w / wSum);
+						const kB = diff * (B.w / wSum);
+						A.x += dx * kA; A.y += dy * kA; A.z += dz * kA;
+						B.x -= dx * kB; B.y -= dy * kB; B.z -= dz * kB;
 					}
-				} else if (pin) {
-					// run through and carried / pinned: the shoulders stay on the spike, the rest hangs off them
-					for (const i of [0, 1]) {
-						const q = P[i], o = P[1 - i];
+					if (pin && pin.drape) {
+						// spike through the belly: keep torso pyramid draped over the tip
+						let mx = 0, my = 0, mz = 0;
+						for (const i of [0, 1, 2, 3]) { mx += P[i].x / 4; my += P[i].y / 4; mz += P[i].z / 4; }
+						const dx = pin.x - mx, dy = pin.y - my, dz = pin.z - mz;
+						for (const i of [0, 1, 2, 3, 9]) {
+							const q = P[i];
+							q.x += dx; q.y += dy; q.z += dz;
+							q.px += dx * .7; q.py += dy * .7; q.pz += dz * .7;
+						}
+					} else if (pin) {
+						// skewered on stalactite: shoulders stay on the spike, rest hangs limp
+						const q = P[0], o = P[1];
 						const mx = (q.x + o.x) / 2, my = (q.y + o.y) / 2, mz = (q.z + o.z) / 2;
 						const dx = pin.x - mx, dy = pin.y - my, dz = pin.z - mz;
 						q.x += dx; q.y += dy; q.z += dz;
-						q.px += dx * .5; q.py += dy * .5; q.pz += dz * .5;
-						if (i === 1) break;
+						q.px += dx * .7; q.py += dy * .7; q.pz += dz * .7;
 						o.x += dx; o.y += dy; o.z += dz;
-						o.px += dx * .5; o.py += dy * .5; o.pz += dz * .5;
-						break;
+						o.px += dx * .7; o.py += dy * .7; o.pz += dz * .7;
 					}
+					if (!inLiquid && (it === 2 || it === 5)) solveCollisions(it === 5);
 				}
-				if (this.e.lavaT !== undefined) {
-					// burning in lava: it lies on a "floor" that sinks with the body, sluggish in the molten rock
+				if (inLiquid) {
 					const fy = this.e.y + .07;
 					for (const p of P) {
 						p.x = p.px + (p.x - p.px) * .5;
 						p.z = p.pz + (p.z - p.pz) * .5;
 						if (p.y < fy) { p.y = fy; p.py = fy; }
 					}
-					continue;
-				}
-				for (const p of P) {
-					const r = w.physics.moveCircle(p.px, p.pz, p.x - p.px, p.z - p.pz, .12, p.y - .3, .3, false);
-					p.x = r.x; p.z = r.z;
-					const fy = w.level.floorAtForY(p.x, p.z, p.y, 2.5) + .07;
-					if (p.y < fy) {
-						const vy = Math.min(0, p.y - p.py);
-						p.y = fy;
-						p.py = fy + vy * .25;
-						p.px = p.x - (p.x - p.px) * .82;
-						p.pz = p.z - (p.z - p.pz) * .82;
+				} else if (this.ragT > .55 && (!pin || !pin.moving)) {
+					let maxVel = 0;
+					for (const p of P) {
+						const v = Math.hypot(p.x - p.px, p.y - p.py, p.z - p.pz);
+						if (v > maxVel) maxVel = v;
+					}
+					if (maxVel < .0025) {
+						this.ragAsleep = true;
+						break;
 					}
 				}
 			}
 		}
 		const P = this.rp, g = this.g, s = this.ragScale;
-		const sL = P[0], sR = P[1], hL = P[2], hR = P[3];
-		const mid = (a, b) => new Vector3((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
-		const sm = mid(sL, sR), hm = mid(hL, hR);
-		const torsoX = new Vector3(sR.x - sL.x, sR.y - sL.y, sR.z - sL.z);
-		const M = new Matrix4(), Xa = new Vector3(), Ya = new Vector3(), Za = new Vector3();
-		const aim = (grp, up, pos) => {
-			Ya.copy(up).normalize();
-			Xa.copy(torsoX).addScaledVector(Ya, -torsoX.dot(Ya));
-			if (Xa.lengthSq() < 1e-6) Xa.set(1, 0, 0).addScaledVector(Ya, -Ya.x);
+		const sc = this._ragScratch;
+		const { M, Xa, Ya, Za, sm, hm, tm, torsoX, torsoZ, up, pos, prevX } = sc;
+		const sL = P[0], sR = P[1], hL = P[2], hR = P[3], bk = P[9];
+		sm.set((sL.x + sR.x) * .5, (sL.y + sR.y) * .5, (sL.z + sR.z) * .5);
+		hm.set((hL.x + hR.x) * .5, (hL.y + hR.y) * .5, (hL.z + hR.z) * .5);
+		tm.set((sm.x + hm.x) * .5, (sm.y + hm.y) * .5, (sm.z + hm.z) * .5);
+		torsoX.set(sR.x - sL.x, sR.y - sL.y, sR.z - sL.z);
+		torsoZ.set(bk.x - tm.x, bk.y - tm.y, bk.z - tm.z);
+		// Continuous limb basis: uses torsoX (falling back to torsoZ / previous right axis when nearly parallel)
+		// so limbs never flip 180 degrees around their bone axis when splayed sideways.
+		const aim = (key, grp, ux, uy, uz, px, py, pz) => {
+			Ya.set(ux, uy, uz);
+			if (Ya.lengthSq() < 1e-8) Ya.set(0, 1, 0);
+			else Ya.normalize();
+			let ref = torsoX;
+			Xa.copy(ref).addScaledVector(Ya, -ref.dot(Ya));
+			if (Xa.lengthSq() < .04) {
+				const pv = prevX[key];
+				if (pv) {
+					Xa.copy(pv).addScaledVector(Ya, -pv.dot(Ya));
+				}
+				if (Xa.lengthSq() < .04) {
+					Xa.crossVectors(Ya, torsoZ);
+					if (Xa.lengthSq() < 1e-4) Xa.set(1, 0, 0).addScaledVector(Ya, -Ya.x);
+				}
+			}
 			Xa.normalize();
-			Za.crossVectors(Xa, Ya);
+			const pv = prevX[key];
+			if (pv && pv.dot(Xa) < 0 && key !== "torso") Xa.negate();
+			if (!pv) prevX[key] = Xa.clone();
+			else pv.copy(Xa);
+			Za.crossVectors(Xa, Ya).normalize();
+			Xa.crossVectors(Ya, Za).normalize();
 			M.makeBasis(Xa, Ya, Za);
 			grp.quaternion.setFromRotationMatrix(M);
-			grp.position.copy(pos).multiplyScalar(1 / s);
+			grp.position.set(px / s, py / s, pz / s);
 		};
-		const d = (a, b) => new Vector3(a.x - b.x, a.y - b.y, a.z - b.z);
-		const torsoUp = d(sm, hm);
-		aim(g.torso, torsoUp, hm.clone().addScaledVector(torsoUp, .59));
-		const headUp = d(P[4], sm);
-		aim(g.head, headUp, sm.clone().addScaledVector(headUp.clone().normalize(), .08 * s));
-		aim(g.armL, d(sL, P[5]), new Vector3(sL.x, sL.y, sL.z));
-		aim(g.armR, d(sR, P[6]), new Vector3(sR.x, sR.y, sR.z));
-		aim(g.legL, d(hL, P[7]), new Vector3(hL.x, hL.y, hL.z));
-		aim(g.legR, d(hR, P[8]), new Vector3(hR.x, hR.y, hR.z));
+		// Torso: align Ya with spine (hm->sm) and lock +Z to volumetric back anchor P[9] so torso cannot flip front-to-back
+		up.subVectors(sm, hm);
+		if (up.lengthSq() < 1e-8) up.set(0, 1, 0);
+		Ya.copy(up).normalize();
+		Za.copy(torsoZ).addScaledVector(Ya, -torsoZ.dot(Ya));
+		if (Za.lengthSq() < 1e-5) Za.crossVectors(torsoX, Ya);
+		if (Za.lengthSq() < 1e-5) Za.set(0, 0, 1);
+		Za.normalize();
+		Xa.crossVectors(Ya, Za).normalize();
+		if (Xa.dot(torsoX) < 0) {
+			Xa.negate();
+			Za.negate();
+		}
+		M.makeBasis(Xa, Ya, Za);
+		g.torso.quaternion.setFromRotationMatrix(M);
+		pos.copy(hm).addScaledVector(up, .59);
+		g.torso.position.set(pos.x / s, pos.y / s, pos.z / s);
+		prevX.torso = prevX.torso ? prevX.torso.copy(Xa) : Xa.clone();
+		torsoX.copy(Xa);
+		torsoZ.copy(Za);
+		const headUpX = P[4].x - sm.x, headUpY = P[4].y - sm.y, headUpZ = P[4].z - sm.z;
+		const headLen = Math.hypot(headUpX, headUpY, headUpZ) || 1;
+		aim("head", g.head, headUpX, headUpY, headUpZ, sm.x + headUpX / headLen * .08 * s, sm.y + headUpY / headLen * .08 * s, sm.z + headUpZ / headLen * .08 * s);
+		aim("armL", g.armL, sL.x - P[5].x, sL.y - P[5].y, sL.z - P[5].z, sL.x, sL.y, sL.z);
+		aim("armR", g.armR, sR.x - P[6].x, sR.y - P[6].y, sR.z - P[6].z, sR.x, sR.y, sR.z);
+		aim("legL", g.legL, hL.x - P[7].x, hL.y - P[7].y, hL.z - P[7].z, hL.x, hL.y, hL.z);
+		aim("legR", g.legR, hR.x - P[8].x, hR.y - P[8].y, hR.z - P[8].z, hR.x, hR.y, hR.z);
 	}
 	dispose() {
 		this.rag?.removeFromParent();
 		this.root.removeFromParent();
-		for (const part of PART_NAMES) for (const m of this.mats[part]) m.dispose();
+		for (const part of PART_NAMES) {
+			for (const m of this.mats[part]) m.dispose();
+			for (const m of this.armorMats[part] || []) m.dispose();
+		}
 	}
 };
 function buildGibMesh(body, dmg, light) {
 	const type = body.type;
 	const g = new Group();
+	if (body.kind === "bone") {
+		const boneMat = body.floating ? getAcidBoneMat() : getBoneMat();
+		const s = body.size || 1;
+		if (body.part === "skull") {
+			const darkMat = getSkullDarkMat();
+			const cranium = new Mesh(new SphereGeometry(.13, 9, 7), boneMat);
+			cranium.scale.set(.92, 1.02, 1.1);
+			cranium.position.set(0, .05, 0);
+			g.add(cranium);
+			const jaw = new Mesh(new BoxGeometry(.13, .08, .12), boneMat);
+			jaw.position.set(0, -.03, .06);
+			g.add(jaw);
+			for (const sx of [-1, 1]) {
+				const eye = new Mesh(new SphereGeometry(.032, 6, 5), darkMat);
+				eye.position.set(sx * .048, .055, .105);
+				g.add(eye);
+			}
+			const nose = new Mesh(new ConeGeometry(.018, .035, 4), darkMat);
+			nose.position.set(0, .015, .125);
+			g.add(nose);
+		} else if (body.part === "ribcage") {
+			const spine = new Mesh(new CylinderGeometry(.034, .038, .44, 6), boneMat);
+			spine.rotation.x = Math.PI / 2;
+			spine.position.set(0, -.02, 0);
+			g.add(spine);
+			for (let i = 0; i < 4; i++) {
+				const z = -.15 + i * .1;
+				const r = .17 - Math.abs(i - 1.5) * .018;
+				const rib = new Mesh(new TorusGeometry(r, .018, 5, 10, Math.PI * 1.25), boneMat);
+				rib.rotation.set(0, 0, -Math.PI * .125);
+				rib.position.set(0, .02, z);
+				g.add(rib);
+			}
+			const sternum = new Mesh(new BoxGeometry(.06, .024, .26), boneMat);
+			sternum.position.set(0, .14, -.01);
+			g.add(sternum);
+		} else {
+			// femur / humerus limb bone with knobs at both ends
+			const len = .42;
+			const shaft = new Mesh(new CylinderGeometry(.026, .03, len, 6), boneMat);
+			shaft.rotation.z = Math.PI / 2;
+			g.add(shaft);
+			for (const ex of [-len * .5, len * .5]) {
+				for (const ez of [-.024, .024]) {
+					const knob = new Mesh(new SphereGeometry(.038, 6, 5), boneMat);
+					knob.position.set(ex, 0, ez);
+					g.add(knob);
+				}
+			}
+		}
+		g.scale.setScalar(s);
+		return g;
+	}
 	if (body.kind === "armor") {
 		if (body.part === "chunk") {
 			const mat = createPartMaterial("knight", "metal", body.id * .37);
@@ -6595,7 +7177,9 @@ var ParticleView = class {
 			this._make(new Color(.56, .52, .47), 1, .5, .85, 0),
 			this._make(new Color(1, .72, .28), 2, 1.2, .35, 0),
 			this._make(new Color(.46, .025, .025), 1, .55, 1, 0),
-			this._make(new Color(.32, .012, .014), 1, .6, 0, .72)
+			this._make(new Color(.32, .012, .014), 1, .6, 0, .72),
+			this._make(new Color(.38, 1.15, .16), 1, 1.1, .12, .35),
+			this._make(new Color(.28, .92, .16), 1, 1.0, 1, 0)
 		];
 		// drops (kind 0) and clots (kind 4) are drawn as stretched Blender droplets
 		this.streaks = { 0: this._makeStreak("drop", .045), 4: this._makeStreak("clot", .03) };
@@ -6714,6 +7298,12 @@ var ParticleView = class {
 			} else if (kIdx === 4) {
 				size = sim.size[i] * (.85 + .25 * ratio);
 				alpha = Math.min(.98, ratio * 3.5);
+			} else if (kIdx === 5) {
+				size = sim.size[i] * (.9 + .25 * ratio);
+				alpha = Math.min(.96, ratio * 3);
+			} else if (kIdx === 6) {
+				size = sim.size[i] * (1 + (1 - ratio) * 2.5);
+				alpha = .48 * Math.sin(Math.min(1, ratio) * Math.PI);
 			}
 			bucket.geo.attributes.aSize.array[n] = size;
 			bucket.geo.attributes.aAlpha.array[n] = alpha;
@@ -7072,26 +7662,27 @@ function buildPropMesh(kind) {
 		band: new VertexLitMaterial({ color: 3029290 })
 	};
 	const g = new Group();
+	const addPart = (m) => {
+		m.castShadow = true;
+		m.receiveShadow = true;
+		g.add(m);
+		return m;
+	};
 	if (kind === "barrel") {
-		const body = new Mesh(new CylinderGeometry(.3, .27, .85, 12), PROP_MATS.wood);
-		g.add(body);
+		addPart(new Mesh(new CylinderGeometry(.3, .27, .85, 12), PROP_MATS.wood));
 		for (const y of [-.28, .28]) {
-			const band = new Mesh(new CylinderGeometry(.315, .315, .06, 12), PROP_MATS.band);
+			const band = addPart(new Mesh(new CylinderGeometry(.315, .315, .06, 12), PROP_MATS.band));
 			band.position.y = y;
-			g.add(band);
 		}
 		return g;
 	}
-	g.add(new Mesh(new BoxGeometry(.6, .6, .6), PROP_MATS.wood));
+	addPart(new Mesh(new BoxGeometry(.6, .6, .6), PROP_MATS.wood));
 	for (const y of [-.24, .24]) {
-		const slat = new Mesh(new BoxGeometry(.64, .08, .64), PROP_MATS.plank);
+		const slat = addPart(new Mesh(new BoxGeometry(.64, .08, .64), PROP_MATS.plank));
 		slat.position.y = y;
-		g.add(slat);
 	}
-	const brace = new Mesh(new BoxGeometry(.04, .62, .62), PROP_MATS.band);
-	g.add(brace);
-	const brace2 = new Mesh(new BoxGeometry(.62, .62, .04), PROP_MATS.band);
-	g.add(brace2);
+	addPart(new Mesh(new BoxGeometry(.04, .62, .62), PROP_MATS.band));
+	addPart(new Mesh(new BoxGeometry(.62, .62, .04), PROP_MATS.band));
 	return g;
 }
 /** Loose crates / barrels lying around (and the one an enemy is holding over its head or being harpooned). */
@@ -7751,6 +8342,7 @@ var GibView = class {
 	add(body) {
 		this.field.sample(body.x, .6, body.z, 0, 0, 0, this.light);
 		const mesh = buildGibMesh(body, .55, this.light);
+		mesh.userData.baseScale = mesh.scale.x || 1;
 		this.group.add(mesh);
 		this.meshes.set(body.id, mesh);
 	}
@@ -7767,6 +8359,16 @@ var GibView = class {
 			if (g) {
 				g.position.set(b.x, b.y, b.z);
 				g.rotation.set(b.rx, b.ry, b.rz);
+				if (b.acidT !== undefined) {
+					const melt = Math.min(1, b.acidT / .75);
+					const base = g.userData.baseScale ?? 1;
+					g.scale.setScalar(base * Math.max(.35, 1 - melt * .65));
+					g.traverse((o) => {
+						if (o.material && o.material.retroUniforms && o.material.retroUniforms.uLight) {
+							o.material.retroUniforms.uLight.value.setRGB(.25, 1.55, .2);
+						}
+					});
+				}
 			}
 		}
 	}
@@ -9833,23 +10435,25 @@ function buildLevelMesh(level, field) {
 					}
 				}
 			}
-			// lava cells: no square pit walls (the round rock rim replaces them)
-			if (lavaCell) continue;
+			// lava cells: skip square pit walls below shore (the round rock rim replaces them),
+			// but still draw step-up walls where a higher floor, terrace, or ramp borders the lava pit
+			const baseA = lavaCell ? (level._lavaShoreY ? level._lavaShoreY[i] : 0) : curA;
+			const baseB = lavaCell ? (level._lavaShoreY ? level._lavaShoreY[i] : 0) : curB;
 			const [nbrB, nbrA] = cellEdgeHeights(level, nxCell, nzCell, -dx, -dz);
-			const topA = Math.max(curA, nbrA);
-			const topB = Math.max(curB, nbrB);
-			if (nbrA > curA + .04 || nbrB > curB + .04) {
+			const topA = Math.max(baseA, nbrA);
+			const topB = Math.max(baseB, nbrB);
+			if (nbrA > baseA + .04 || nbrB > baseB + .04) {
 				const ex0 = sx;
 				const ez0 = sz;
-				const ex1 = sx + ux * 3;
-				const ez1 = sz + uz * 3;
+				const ex1 = sx + ux * LIT_SUBDIV;
+				const ez1 = sz + uz * LIT_SUBDIV;
 				emitArbitraryQuad("wall_" + level.theme[ni], [
 					ex0,
-					curA,
+					baseA,
 					ez0
 				], [
 					ex1,
-					curB,
+					baseB,
 					ez1
 				], [
 					ex1,
@@ -9890,6 +10494,7 @@ function buildLevelMesh(level, field) {
 		geo.computeBoundingSphere();
 		const tex = atlas[key];
 		const isWall = key.startsWith("wall_");
+		const isCeil = key.startsWith("ceil_");
 		const isFloor = key.startsWith("floor_");
 		const isIron = key === "iron";
 		const isWood = key === "wood";
@@ -9900,7 +10505,8 @@ function buildLevelMesh(level, field) {
 				emissive: /^floor_(hell|rock)$/.test(key) ? .45 : 0,
 				roughness: isIron ? .42 : isWood ? .76 : isFloor ? .78 : isWall ? .86 : .9,
 				metalness: isIron ? .72 : isWood ? .06 : isFloor ? .08 : .04,
-				bumpScale: isWall ? .045 : isFloor || isWood ? .035 : .025
+				bumpScale: isWall ? .045 : isFloor || isWood ? .035 : .025,
+				shadowSide: isWall || isCeil ? 2 : void 0
 			});
 			levelMats.set(key, lmat);
 		}
@@ -11330,15 +11936,16 @@ var PropsView = class {
 				(this.lavaRects ||= []).push({ x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1, y: b.y + 1.6 - .3 });
 				continue;
 			}
-			// liquid blood: finer grid so the slow waves roll smoothly
+			// liquid blood or forest acid: finer grid so the rolling waves animate smoothly
 			geo.dispose();
 			const liquidGeo = new PlaneGeometry(w, d, Math.max(2, Math.ceil(w / .45)), Math.max(2, Math.ceil(d / .45)));
 			const s0 = this.field.sample((b.x0 + b.x1) / 2, b.y + 1, (b.z0 + b.z1) / 2, 0, 0, 0);
-			const pool = new Mesh(liquidGeo, makeBloodLiquidMat(s0));
+			const pool = new Mesh(liquidGeo, b.acid ? makeAcidLiquidMat(s0) : makeBloodLiquidMat(s0));
 			pool.rotation.x = -Math.PI / 2;
 			pool.position.set((b.x0 + b.x1) / 2, b.y, (b.z0 + b.z1) / 2);
 			pool.receiveShadow = true;
 			this.group.add(pool);
+			if (b.acid) (this.acidRects ||= []).push({ x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1, y: b.y });
 		}
 		const up = new Vector3(0, 1, 0), dir = new Vector3();
 		const impaledAt = new Set(L.impaled.map((k) => `${k.x.toFixed(2)},${k.z.toFixed(2)}`));
@@ -11689,9 +12296,72 @@ var PropsView = class {
 		this.drops.count = nd;
 		this.drops.instanceMatrix.needsUpdate = true;
 	}
+	/** Forest Black Ravine bubbling green acid: toxic bubbles swell, wobble, and burst into glowing acid droplets. */
+	_acidFX(time, px, pz) {
+		if (!this.acidRects || !this.acidRects.length) return;
+		const dt = Math.min(.05, Math.max(0, time - (this._acidT ?? time)));
+		this._acidT = time;
+		if (!this.acidBubbles) {
+			const NB = 64, ND = 240;
+			const bubMat = new MeshBasicMaterial({ color: new Color(.48, 1.45, .18) });
+			this.acidBubbles = new InstancedMesh(new SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), bubMat, NB);
+			this.acidDrops = new InstancedMesh(new SphereGeometry(1, 5, 4), new MeshBasicMaterial({ color: new Color(.55, 1.6, .22) }), ND);
+			for (const m of [this.acidBubbles, this.acidDrops]) { m.frustumCulled = false; m.count = 0; this.group.add(m); }
+			this.acidBubList = [];
+			this.acidDropList = [];
+			this._dummy ||= new Object3D();
+		}
+		const near = this.acidRects.filter((r) => Math.hypot((r.x0 + r.x1) / 2 - px, (r.z0 + r.z1) / 2 - pz) < 75);
+		if (near.length) for (let k = 0; k < 4; k++) if (Math.random() < dt * 11 && this.acidBubList.length < 64) {
+			const r = near[Math.floor(Math.random() * near.length)];
+			const bx = r.x0 + .45 + Math.random() * (r.x1 - r.x0 - .9);
+			const bz = r.z0 + .45 + Math.random() * (r.z1 - r.z0 - .9);
+			// only in open acid pit cells (never on top of stepping-stone platforms or walls)
+			if (!this.level.isPitAt(bx, bz) || !this.level.isPitAt(bx + .5, bz) || !this.level.isPitAt(bx - .5, bz) || !this.level.isPitAt(bx, bz + .5) || !this.level.isPitAt(bx, bz - .5)) continue;
+			this.acidBubList.push({ x: bx, z: bz, y: r.y, t: 0, dur: .55 + Math.random() * 1.15, R: .18 + Math.random() * .42 });
+		}
+		const d = this._dummy;
+		let nb = 0;
+		for (let i = this.acidBubList.length - 1; i >= 0; i--) {
+			const b = this.acidBubList[i];
+			b.t += dt;
+			const k = b.t / b.dur;
+			if (k >= 1) {
+				const n = 4 + Math.floor(b.R * 12);
+				for (let j = 0; j < n && this.acidDropList.length < 240; j++) {
+					const a = Math.random() * Math.PI * 2, sp = .9 + Math.random() * 2.6 * (.5 + b.R);
+					this.acidDropList.push({ x: b.x, y: b.y + b.R * .3, z: b.z, vx: Math.cos(a) * sp * .45, vy: 1.8 + Math.random() * 3.1 * (.4 + b.R), vz: Math.sin(a) * sp * .45, s: .045 + Math.random() * .075 * (.5 + b.R), floor: b.y });
+				}
+				this.acidBubList.splice(i, 1);
+				continue;
+			}
+			const grow = Math.sin(Math.min(1, k * 1.15) * Math.PI * .5);
+			d.position.set(b.x, b.y - .02, b.z);
+			d.rotation.set(0, 0, 0);
+			d.scale.set(b.R * grow, b.R * grow * (.72 + .28 * Math.sin(time * 12 + i)), b.R * grow);
+			d.updateMatrix();
+			this.acidBubbles.setMatrixAt(nb++, d.matrix);
+		}
+		this.acidBubbles.count = nb;
+		this.acidBubbles.instanceMatrix.needsUpdate = true;
+		let nd = 0;
+		for (let i = this.acidDropList.length - 1; i >= 0; i--) {
+			const p = this.acidDropList[i];
+			p.vy -= 13.5 * dt;
+			p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+			if (p.y < p.floor) { this.acidDropList.splice(i, 1); continue; }
+			d.position.set(p.x, p.y, p.z);
+			d.scale.setScalar(p.s);
+			d.updateMatrix();
+			this.acidDrops.setMatrixAt(nd++, d.matrix);
+		}
+		this.acidDrops.count = nd;
+		this.acidDrops.instanceMatrix.needsUpdate = true;
+	}
 	update(time, px, pz, range) {
 		if (this.lavaTex) this.lavaTex.offset.set(time * .012, time * .007);
 		this._lavaFX(time, px, pz);
+		this._acidFX(time, px, pz);
 		for (const f of this.flames) {
 			const near = Math.hypot(f.flame.position.x - px, f.flame.position.z - pz) < range;
 			f.flame.visible = near;
@@ -12525,12 +13195,16 @@ var GreyEnemyView = class {
 			const padX = part.startsWith("arm") ? .05 : .04;
 			const padY = part === "head" ? .03 : .06;
 			const mesh = new Mesh(new BoxGeometry(box.h[0] * 2 + padX * 2, box.h[1] * 2 + padY, box.h[2] * 2 + .04), mat);
+			mesh.castShadow = true;
+			mesh.receiveShadow = true;
 			mesh.position.set(box.c[0], box.c[1], box.c[2]);
 			this.inner.add(mesh);
 			this.parts[part] = mesh;
 		}
 		// A small "nose" so you can see which way the enemy is facing.
 		const nose = new Mesh(new BoxGeometry(.1, .1, .22), new VertexLitMaterial({ color: 16777215 }));
+		nose.castShadow = true;
+		nose.receiveShadow = true;
 		nose.position.set(0, sk.head.c[1], sk.head.h[2] + .08);
 		this.inner.add(nose);
 		this.mats.push(nose.material);
@@ -12616,7 +13290,7 @@ var GreyParticleView = class {
 	constructor(sim) {
 		this.group = new Group();
 		this.sim = sim;
-		const colors = [9109512, 10066329, 16757248, 6684672, 4456448];
+		const colors = [9109512, 10066329, 16757248, 6684672, 4456448, 4517410, 2271768];
 		this.kinds = colors.map((c) => {
 			const geo = new BufferGeometry();
 			geo.setAttribute("position", new BufferAttribute(new Float32Array(MAX_PARTICLES * 3), 3));
@@ -12878,7 +13552,7 @@ var GameRenderer = class {
 		this.ps1On = false;
 		this.ps1FogCol = new Color(PS1_SETTINGS.FogColor);
 		this.setPs1(PS1_STYLE, false);
-		this.shadowsEnabled = false;
+		this.shadowsEnabled = SHADOWS_ON;
 		this.renderer.outputColorSpace = SRGBColorSpace;
 		this.renderer.toneMapping = GREYBOX_MODE ? 0 : 4;
 		this.brightness = .7;
@@ -12927,8 +13601,28 @@ var GameRenderer = class {
 		if (!this.isSoftwareGl) this.renderer.compile(this.scene, this.camera);
 	}
 	setShadowsEnabled(enabled, persist = true) {
-		this.shadowsEnabled = SHADOWS_ON;
-		this.renderer.shadowMap.enabled = SHADOWS_ON;
+		const next = !!enabled;
+		const changed = this.shadowsEnabled !== next || this.renderer.shadowMap.enabled !== next;
+		this.shadowsEnabled = next;
+		this.renderer.shadowMap.enabled = next;
+		this.renderer.shadowMap.needsUpdate = next;
+		this.lights.setShadowsEnabled(next);
+		if (next) this._applyShadowFlags();
+		if (this.playerShadow) this.playerShadow.visible = next && SHADOW_EXTRA && this.world.player.health > 0;
+		if (changed) {
+			const seen = /* @__PURE__ */ new Set();
+			const touch = (m) => {
+				if (!m || seen.has(m)) return;
+				seen.add(m);
+				if (m.isMeshStandardMaterial) m.needsUpdate = true;
+			};
+			this.scene.traverse((o) => {
+				if (!o.material) return;
+				if (Array.isArray(o.material)) o.material.forEach(touch);
+				else touch(o.material);
+			});
+		}
+		return this.shadowsEnabled;
 	}
 	/**
 	 * LOADING SCREEN: make every shader program and texture the current world needs ready on the graphics card,
@@ -12939,7 +13633,7 @@ var GameRenderer = class {
 	async prewarm(onProgress = () => {}) {
 		const r = this.renderer;
 		const cam = this.camera;
-		if (SHADOW_EXTRA && SHADOWS_ON) this._extraShadowSweep(true);
+		if (SHADOW_EXTRA && this.shadowsEnabled) this._extraShadowSweep(true);
 		// things that only appear during play (gore, gibs, thrown props, fireballs...): a hidden sample of each
 		const kit = this._warmKit();
 		if (kit) this.scene.add(kit);
@@ -13079,9 +13773,8 @@ var GameRenderer = class {
 		} catch (err) {}
 		this._warmIds = [];
 	}
-	/** Shadow build only: which level pieces block light (cast) and which show shadows on them (receive). */
+	/** Which level pieces block light (cast) and which show shadows on them (receive). Always tagged so shadows toggle cleanly at runtime. */
 	_applyShadowFlags() {
-		if (!SHADOWS_ON) return;
 		const lit = (o) => o.isMesh && o.material && o.material.isMeshStandardMaterial;
 		// walls, floors, ceilings, towers, bridges, cage bars: block light and catch shadows
 		this.levelMesh.traverse((o) => {
@@ -13095,10 +13788,19 @@ var GameRenderer = class {
 		this.decals.group.traverse((o) => {
 			if (lit(o)) o.receiveShadow = true;
 		});
+		if (this.propViews) this.propViews.group.traverse((o) => {
+			if (lit(o)) o.castShadow = o.receiveShadow = true;
+		});
 		if (this.stalactites) this.stalactites.group.traverse((o) => {
 			if (lit(o)) o.castShadow = o.receiveShadow = true;
 		});
-		if (SHADOW_EXTRA && SHADOWS_ON) this._extraShadowSweep(true);
+		if (this.heaven) this.heaven.group.traverse((o) => {
+			if (lit(o) && !o.material.transparent && !o.userData.noCast) o.castShadow = o.receiveShadow = true;
+		});
+		if (this.enemyGroup) this.enemyGroup.traverse((o) => {
+			if (lit(o) && !o.material.transparent) o.castShadow = o.receiveShadow = true;
+		});
+		if (SHADOW_EXTRA && this.shadowsEnabled) this._extraShadowSweep(true);
 	}
 	/** SHADOW_EXTRA build: everything solid in these groups blocks light (temples, God, outer forest, pickups, thrown props, harpoon, stalactites...). */
 	_extraShadowSweep(all) {
@@ -13141,7 +13843,7 @@ var GameRenderer = class {
 		g.rotation.y = player.yaw ?? 0;
 	}
 	toggleShadows() {
-		return false;
+		return this.setShadowsEnabled(!this.shadowsEnabled);
 	}
 	/** Dispose and rebuild everything that is generated from the level layout. */
 	_rebuildLevel() {
@@ -13160,7 +13862,6 @@ var GameRenderer = class {
 		this.decals = GREYBOX_MODE ? new GreyDecalView() : new DecalView(this.field, world.level);
 		this.gibs.field = this.field;
 		this.scene.add(this.exterior.group, this.levelMesh, this.props.group, this.decals.group);
-		this._applyShadowFlags();
 		// ceiling grates: cool-blue beams + dust; their spotlights join the existing light pool
 		if (this.grates) {
 			this.scene.remove(this.grates.group);
@@ -13185,7 +13886,7 @@ var GameRenderer = class {
 			this.stalactites = new StalactiteView();
 			this.scene.add(this.stalactites.group);
 		}
-		if (SHADOW_EXTRA && SHADOWS_ON) this._extraShadowSweep(true);
+		this._applyShadowFlags();
 	}
 	_bind() {
 		const bus = this.world.bus;
@@ -13194,6 +13895,7 @@ var GameRenderer = class {
 		};
 		on("level:loaded", () => this._rebuildLevel());
 		on("lava:burn", ({ x, y, z }) => this.lights.flash(x, y + 1, z, 1, .45, .08, 50, 14, .5));
+		on("acid:sizzle", ({ x, y, z }) => this.lights.flash(x, y + .9, z, .22, 1, .16, 42, 13, .4));
 		on("cutscene:fire", ({ x, y, z }) => this.lights.flash(x + (Math.random() - .5) * 6, y + 1.5, z + (Math.random() - .5) * 6, 1, .25, .05, 60, 18, .35));
 		on("prop:spawn", (p) => this.propViews.add(p));
 		on("prop:remove", (id) => this.propViews.remove(id));
@@ -13223,7 +13925,8 @@ var GameRenderer = class {
 		on("enemy:wound", ({ enemy, wound }) => this.views.get(enemy.id)?.addWound(wound));
 		on("enemy:wingLost", ({ enemy, side }) => {
 			const v = this.views.get(enemy.id);
-			if (v && v.wings) v.wings[side === "L" ? 0 : 1].visible = false;
+			if (v && v.severWing) v.severWing(side);
+			else if (v && v.wings) v.wings[side === "L" ? 0 : 1].visible = false;
 		});
 		on("enemy:armorBreak", ({ enemy, part, x, z }) => {
 			this.views.get(enemy.id)?.breakArmor(part);
@@ -13231,7 +13934,7 @@ var GameRenderer = class {
 		});
 		on("enemy:sever", ({ enemy, part }) => this.views.get(enemy.id)?.severPart(part));
 		on("enemy:die", ({ enemy }) => {
-			if (!enemy.gibbed) {
+			if (!enemy.gibbed && enemy.acidT === undefined && enemy.lavaT === undefined) {
 				this.decals.pool(enemy.x, enemy.z, enemy.type === "fiend" || enemy.type === "juggernaut" ? 2.5 : 1.9, enemy.y);
 				for (let i = 0; i < 3; i++) this.decals.floor(enemy.x + (Math.random() - .5) * 1.1, enemy.z + (Math.random() - .5) * 1.1, .9 + Math.random() * .7, enemy.y);
 			}
@@ -13492,7 +14195,7 @@ var GameRenderer = class {
 		const rightZ = -Math.sin(player.yaw);
 		const flashStrength = this.flashT / .14 * 3.4;
 		this.lights.update(this.simElapsed, simDt, player, world.level, world.projectiles.list);
-		if (SHADOW_EXTRA && SHADOWS_ON) {
+		if (SHADOW_EXTRA && this.shadowsEnabled) {
 			this._updatePlayerShadow(player);
 			this._shadowSweepT = (this._shadowSweepT ?? 0) - dt;
 			if (this._shadowSweepT <= 0) {
@@ -13507,7 +14210,7 @@ var GameRenderer = class {
 		}
 		this.particles.setLight(this.playerLight[0] + flashStrength * .38, this.playerLight[1] + flashStrength * .26, this.playerLight[2] + flashStrength * .14);
 		this.decals.update(simDt);
-		const cullRange = world.level.isOutdoorAt(player.x, player.z) || world.level.inTowerArea(player.x, player.z) ? 95 : 46;
+		const cullRange = world.level.isOutdoorAt(player.x, player.z) || world.level.inTowerArea(player.x, player.z) ? 130 : 72;
 		this.props.update(this.simElapsed, player.x, player.z, cullRange);
 		if (world.state === "won") this.props.open(simDt);
 		for (const [id, view] of this.views) {
@@ -13558,10 +14261,13 @@ var GameRenderer = class {
 		this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
 		// story scenes: red tint and fade to black over everything
 		const cs = world.cutscene;
-		// camera under a castle blood pool's surface: everything goes deep red
+		// camera under a castle blood pool or forest acid pool: tint the view accordingly
 		const bp = world.level.bloodPoolAt && world.level.bloodPoolAt(cam.position.x, cam.position.z);
-		const underBlood = !!bp && world.level.isPitAt(cam.position.x, cam.position.z) && cam.position.y < bp.y + .02;
-		if (cs || underBlood || this._fadeQuad && this._fadeQuad.material.opacity > 0) {
+		const ap = world.level.acidPoolAt && world.level.acidPoolAt(cam.position.x, cam.position.z);
+		const camInPit = world.level.isPitAt(cam.position.x, cam.position.z);
+		const underBlood = !!bp && camInPit && cam.position.y < bp.y + .02;
+		const underAcid = !!ap && camInPit && cam.position.y < ap.y + .02;
+		if (cs || underBlood || underAcid || this._fadeQuad && this._fadeQuad.material.opacity > 0) {
 			if (!this._fadeQuad) {
 				this._fadeScene = new Scene();
 				this._fadeCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -13569,7 +14275,10 @@ var GameRenderer = class {
 				this._fadeScene.add(this._fadeQuad);
 			}
 			const red = cs ? cs.red : 0, fade = cs ? cs.fade : 0;
-			if (underBlood && !cs) {
+			if (underAcid && !cs) {
+				this._fadeQuad.material.color.setRGB(.05, .36, .04);
+				this._fadeQuad.material.opacity = .84;
+			} else if (underBlood && !cs) {
 				this._fadeQuad.material.color.setRGB(.22, .005, .005);
 				this._fadeQuad.material.opacity = .9;
 			} else {

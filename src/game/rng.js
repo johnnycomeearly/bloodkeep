@@ -750,6 +750,20 @@ var Level = class {
 		if (this.index === 1) this._bloodPits(new Rng((this.seed ^ 0x5bd1e995) >>> 0 || 7));
 		// hell: lava pits (no spikes or skeletons; burns like the blood pits drown)
 		if (this.index === 5) for (const r of this.regions) if (r.lava) this.bloodPits.push({ x0: r.x * this.cell, z0: r.z * this.cell, x1: (r.x + r.w) * this.cell, z1: (r.z + r.h) * this.cell, y: (r.floor ?? 0) - 1.6, region: r.id, lava: true });
+		// forest: the Black Ravine is filled with bubbling green acid (melts enemies/parts to bones, hurts player)
+		if (this.index === 2) {
+			const cs = this.cell;
+			for (const r of this.regions) {
+				if (!r.pit) continue;
+				const y = (r.floor ?? 0) - 1.6;
+				this.bloodPits.push({ x0: r.x * cs, z0: r.z * cs, x1: (r.x + r.w) * cs, z1: (r.z + r.h) * cs, y, region: r.id, acid: true });
+				for (let gz = r.z + 1.5; gz < r.z + r.h - .5; gz += 3.5) {
+					for (let gx = r.x + 1.5; gx < r.x + r.w - .5; gx += 3.5) {
+						this.torches.push({ x: gx * cs, y: y + 2.2, z: gz * cs, nx: 0, nz: 0, color: [.22, 1, .16], intensity: 2.6, lantern: true, glow: true, baseY: y + .2 });
+					}
+				}
+			}
+		}
 	}
 	/**
 	* Castle only: every pit is filled with blood (1.6 m below the rim) with iron spikes poking out of it,
@@ -788,12 +802,17 @@ var Level = class {
 			this.impaled.push({ x: sp.x, z: sp.z, y: sp.y0 + sp.h - .35, yaw: rng.range(0, Math.PI * 2), slump: rng.range(-.3, .3), seed: rng.int(1, 9999) });
 		}
 	}
-	/** Height where falling into a blood pit counts as falling in (null if this is not a blood pit). */
-	/** The castle blood pool (not lava) at (x, z), or null. */
+	/** The castle blood pool (not lava or acid) at (x, z), or null. */
 	bloodPoolAt(x, z) {
-		for (const b of this.bloodPits) if (!b.lava && x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return b;
+		for (const b of this.bloodPits) if (!b.lava && !b.acid && x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return b;
 		return null;
 	}
+	/** The forest acid pool at (x, z), or null. */
+	acidPoolAt(x, z) {
+		for (const b of this.bloodPits) if (b.acid && x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return b;
+		return null;
+	}
+	/** Height where falling into a blood/lava/acid pit counts as falling in (null if none). */
 	pitKillY(x, z) {
 		for (const b of this.bloodPits) if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return b.y;
 		return null;

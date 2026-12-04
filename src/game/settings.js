@@ -112,6 +112,12 @@ var RES_OPTIONS = [
 	{ id: "1080", label: "1080P", h: 1080 },
 	{ id: "native", label: "NATIVE" }
 ];
+function isMobileDevice() {
+	if (typeof navigator === "undefined") return false;
+	if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Windows Phone/i.test(navigator.userAgent || "")) return true;
+	if (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1) return true;
+	return false;
+}
 function defaultSettings() {
 	return {
 		sens: .0021,
@@ -120,8 +126,9 @@ function defaultSettings() {
 		padSensMult: 1,
 		invertY: false,
 		muted: false,
+		audioVolume: 1,
 		musicVolume: .75,
-		shadowsEnabled: true,
+		shadowsEnabled: !isMobileDevice(),
 		godMode: false,
 		renderRes: "auto",
 		brightness: .7,
@@ -147,6 +154,8 @@ function sanitize(raw, base = defaultSettings()) {
 	if (typeof obj.padSensMult === "number" && Number.isFinite(obj.padSensMult)) out.padSensMult = clamp$1(Math.round(obj.padSensMult * 20) / 20, .4, 2.2);
 	if (typeof obj.invertY === "boolean") out.invertY = obj.invertY;
 	if (typeof obj.muted === "boolean") out.muted = obj.muted;
+	if (typeof obj.audioVolume === "number" && Number.isFinite(obj.audioVolume)) out.audioVolume = clamp$1(Math.round(obj.audioVolume * 100) / 100, 0, 1);
+	else if (obj.muted === true) out.audioVolume = 0;
 	if (typeof obj.musicVolume === "number" && Number.isFinite(obj.musicVolume)) out.musicVolume = clamp$1(Math.round(obj.musicVolume * 20) / 20, 0, 1);
 	if (typeof obj.shadowsEnabled === "boolean") out.shadowsEnabled = obj.shadowsEnabled;
 	if (typeof obj.godMode === "boolean") out.godMode = obj.godMode;
@@ -207,6 +216,13 @@ function readLegacyLocalStorage(base) {
 		const muted = localStorage.getItem("bloodkeep.muted");
 		if (muted === "0" || muted === "1") {
 			out.muted = muted === "1";
+			if (out.muted) out.audioVolume = 0;
+			found = true;
+		}
+		const audioVol = Number(localStorage.getItem("bloodkeep.audioVolume"));
+		if (Number.isFinite(audioVol) && audioVol >= 0 && audioVol <= 1) {
+			out.audioVolume = clamp$1(Math.round(audioVol * 100) / 100, 0, 1);
+			out.muted = out.audioVolume <= 0;
 			found = true;
 		}
 		const shadows = localStorage.getItem("bloodkeep.shadows");
@@ -403,6 +419,7 @@ function saveSettings(partial) {
 		localStorage.setItem("bloodkeep.padSensMult", String(next.padSensMult));
 		localStorage.setItem("bloodkeep.invertY", next.invertY ? "1" : "0");
 		localStorage.setItem("bloodkeep.muted", next.muted ? "1" : "0");
+		localStorage.setItem("bloodkeep.audioVolume", String(next.audioVolume));
 		localStorage.setItem("bloodkeep.musicVolume", String(next.musicVolume));
 		localStorage.setItem("bloodkeep.shadows", next.shadowsEnabled ? "1" : "0");
 		localStorage.setItem("bloodkeep.bindings", JSON.stringify(next.bindings));
@@ -416,4 +433,4 @@ function saveSettings(partial) {
 	};
 }
 
-export { ACTION_ORDER, PAD_ACTIONS, PAD_KEYS, ALL_BIND_KEYS, ACTION_LABELS, DEFAULT_BINDINGS, padIndexOf, PAD_NAMES, formatBindLabel, STORAGE_KEY, WINDOW_NAME_PREFIX, COOKIE_NAME, IDB_NAME, IDB_STORE, IDB_KEY, defaultSettings, clamp$1, sanitize, readLegacyLocalStorage, readCookie, writeCookie, readWindowName, writeWindowName, openSettingsDb, readIndexedDb, writeIndexedDb, cachedSettings, loadedFromSyncStore, loadSettingsSync, hydrateSettingsFromIndexedDb, saveSettings, RES_OPTIONS };
+export { ACTION_ORDER, PAD_ACTIONS, PAD_KEYS, ALL_BIND_KEYS, ACTION_LABELS, DEFAULT_BINDINGS, padIndexOf, PAD_NAMES, formatBindLabel, STORAGE_KEY, WINDOW_NAME_PREFIX, COOKIE_NAME, IDB_NAME, IDB_STORE, IDB_KEY, isMobileDevice, defaultSettings, clamp$1, sanitize, readLegacyLocalStorage, readCookie, writeCookie, readWindowName, writeWindowName, openSettingsDb, readIndexedDb, writeIndexedDb, cachedSettings, loadedFromSyncStore, loadSettingsSync, hydrateSettingsFromIndexedDb, saveSettings, RES_OPTIONS };

@@ -171,17 +171,24 @@ var Player = class {
 		const unfurlRate = this.wingFlying ? 7.5 : 5.5;
 		this.wingUnfurl += (unfurlTarget - this.wingUnfurl) * Math.min(1, unfurlRate * dt);
 		if (this.wingUnfurl < .002 && !this.wingFlying) this.wingUnfurl = 0;
-		// castle blood pools: thick liquid. You wade slowly, sink, and only the wings get you out.
-		const pool = this.level.bloodPoolAt ? this.level.bloodPoolAt(this.x, this.z) : null;
-		const inBlood = !!pool && this.level.isPitAt(this.x, this.z) && this.y < pool.y + .05;
-		if (inBlood) {
+		// castle blood pools & forest acid pools: thick liquid. You wade slowly, sink, and must fly out with wings.
+		const bloodPool = this.level.bloodPoolAt ? this.level.bloodPoolAt(this.x, this.z) : null;
+		const acidPool = this.level.acidPoolAt ? this.level.acidPoolAt(this.x, this.z) : null;
+		const wadePool = bloodPool || acidPool;
+		const inPitNow = this.level.isPitAt(this.x, this.z);
+		const inBlood = !!bloodPool && inPitNow && this.y < bloodPool.y + .05;
+		const inAcid = !!acidPool && inPitNow && this.y < acidPool.y + .05;
+		const inLiquid = inBlood || inAcid;
+		if (inLiquid) {
 			const drag = Math.max(0, 1 - 5.5 * dt);
 			this.vx *= drag;
 			this.vz *= drag;
-			if (this.wingFlying) this.vy = Math.min(this.vy, 3.2); // wings struggle to pull you out of the blood
+			if (this.wingFlying) this.vy = Math.min(this.vy, inAcid ? 3.8 : 3.2); // wings pull you out of thick liquid
 		}
-		if (inBlood && !this.inBlood) this.bus.emit("player:bloodEnter", { x: this.x, y: pool.y, z: this.z, speed: -this.vy });
+		if (inBlood && !this.inBlood) this.bus.emit("player:bloodEnter", { x: this.x, y: bloodPool.y, z: this.z, speed: -this.vy });
+		if (inAcid && !this.inAcid) this.bus.emit("player:acidEnter", { x: this.x, y: acidPool.y, z: this.z, speed: -this.vy });
 		this.inBlood = inBlood;
+		this.inAcid = inAcid;
 		this._move(dt);
 		const floorHere = this.level.floorAtForY(this.x, this.z, this.y, PLAYER_CFG.stepHeight);
 		const ceilHere = this.level.ceilAtForY(this.x, this.z, this.y);
@@ -192,8 +199,8 @@ var Player = class {
 		} else {
 			this.onGround = false;
 			this.vy -= 24 * gravScale * dt;
-			// sinking through blood: slow, heavy
-			if (inBlood && !this.wingFlying) this.vy = Math.max(this.vy, -.55);
+			// sinking through blood/acid: slow, heavy
+			if (inLiquid && !this.wingFlying) this.vy = Math.max(this.vy, -.55);
 			this.y += this.vy * dt;
 			if (this.y <= floorHere) {
 				if (this.vy < -4.5) this.bus.emit("player:land", { speed: -this.vy });
@@ -214,11 +221,12 @@ var Player = class {
 			this.safeY = this.y;
 			this.safeZ = this.z;
 		}
-		// castle pits are full of blood: you're "in" once you sink into it
+		// pits filled with blood or acid keep the player inside until they fly out; other pits (e.g. lava) teleport back
 		const bloodY = this.level.pitKillY ? this.level.pitKillY(this.x, this.z) : null;
-		// head under the blood: you choke (the world turns this into damage) until you fly back up
-		this.bloodDrown = inBlood && this.y + PLAYER_CFG.eye < pool.y - .05;
-		if (!pool && this.level.isPitAt(this.x, this.z) && (bloodY !== null ? this.y <= bloodY - .3 : this.y <= floorHere + .45)) {
+		// head under the blood or acid surface
+		this.bloodDrown = inBlood && this.y + PLAYER_CFG.eye < bloodPool.y - .05;
+		this.acidSubmerged = inAcid && this.y + PLAYER_CFG.eye < acidPool.y - .05;
+		if (!wadePool && this.level.isPitAt(this.x, this.z) && (bloodY !== null ? this.y <= bloodY - .3 : this.y <= floorHere + .45)) {
 			const fromX = this.x, fromZ = this.z;
 			this.x = this.safeX;
 			this.y = this.safeY + .1;
