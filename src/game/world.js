@@ -104,8 +104,8 @@ var GameWorld = class {
 		this.props = new PropSim(this);
 		this.explored = new Uint8Array(this.level.size * this.level.size);
 		this.aimFriction = 1;
-		this.sword = { t: -1, dur: .46, cool: 0, hit: new Set() };
-		this.sword2 = { t: -1, dur: .46, cool: 0, hit: new Set() };
+		this.sword = { t: -1, dur: .54, cool: 0, hit: new Set() };
+		this.sword2 = { t: -1, dur: .54, cool: 0, hit: new Set() };
 		this._hpPrevHeld = false;
 		this._hpPrevHeld2 = false;
 		this._p1 = this.player;
@@ -1036,8 +1036,8 @@ var GameWorld = class {
 		if (s.t < 0) return;
 		s.t += dt;
 		const p = s.t / s.dur;
-		if (p >= .2 && p <= .75) this._swordStrike();
-		if (p >= .05 && p <= .85) this._swordBlock();
+		if (p >= .22 && p <= .62) this._swordStrike();
+		if (p >= .12 && p <= .78) this._swordBlock();
 		if (s.t >= s.dur) {
 			s.t = -1;
 			s.cool = .1;
@@ -1747,7 +1747,6 @@ var GameWorld = class {
 			target.stagger = HARPOON_CFG.stunDur;
 			target.parriedT = HARPOON_CFG.stunDur;
 			target.stunned = true;
-			target.yaw = yawToward(target.x - player.x, target.z - player.z);
 			const center = partWorldCenter(target, target.parts[h.targetPart].severed ? "torso" : h.targetPart);
 			h.x = center.x;
 			h.y = center.y;

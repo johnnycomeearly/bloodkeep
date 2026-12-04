@@ -33,22 +33,18 @@ function camKeys(base, hits, dip, roll, push) {
 	return k.sort((a, b) => a[0] - b[0]).concat([[1, 0, 0, 0]]);
 }
 var EXEC_CAM = {
-	stab: camKeys([[.12, .02, 0, .02]], [.18, .34, .5, .66, .82], -.045, .03, .06),
-	gut_impale: camKeys([[.12, .02, 0, .02], [.92, .03, 0, -.02]], [.2, .42, .64, .86], -.04, .025, .07),
-	decap: [[0, 0, 0, 0], [.4, .04, -.06, -.02], [.5, .05, -.08, -.03], [.56, -.02, .13, .06], [.7, -.04, .08, .03], [1, 0, 0, 0]],
-	spine_rip: [[0, 0, 0, 0], [.22, .02, 0, .02], [.28, -.08, .02, .1], [.6, -.06, -.02, .08], [.68, .1, .04, -.04], [.8, .12, .02, -.06], [1, 0, 0, 0]],
-	throat_cleave: [[0, 0, 0, 0], [.24, -.02, -.05, .06], [.4, .02, 0, 0], [.52, .04, -.04, -.02], [.58, -.03, .1, .05], [.75, -.02, .06, .02], [1, 0, 0, 0]],
-	point_blank: [[0, 0, 0, 0], [.24, -.01, 0, .07], [.6, 0, 0, .02], [.62, 0, 0, .02], [.67, .1, -.04, -.08], [.85, .02, 0, 0], [1, 0, 0, 0]],
+	stab: camKeys([[.12, .02, 0, .02]], [.36, .62, .8], -.045, .03, .06),
+	gut_impale: camKeys([[.12, .02, 0, .02], [.92, .03, 0, -.02]], [.28, .54, .78], -.04, .025, .07),
+	decap: [[0, 0, 0, 0], [.36, .04, -.06, -.02], [.46, .05, -.08, -.03], [.52, -.02, .13, .06], [.7, -.04, .08, .03], [1, 0, 0, 0]],
+	spine_rip: [[0, 0, 0, 0], [.22, .02, 0, .02], [.34, -.08, .02, .1], [.58, -.06, -.02, .08], [.68, .1, .04, -.04], [.8, .12, .02, -.06], [1, 0, 0, 0]],
+	throat_cleave: [[0, 0, 0, 0], [.26, -.02, -.05, .06], [.4, .02, 0, 0], [.5, .04, -.04, -.02], [.58, -.03, .1, .05], [.75, -.02, .06, .02], [1, 0, 0, 0]],
+	point_blank: [[0, 0, 0, 0], [.26, -.01, 0, .07], [.6, 0, 0, .02], [.62, 0, 0, .02], [.67, .1, -.04, -.08], [.85, .02, 0, 0], [1, 0, 0, 0]],
 	stomp: [[0, 0, 0, 0], [.25, .07, 0, 0], [.34, -.08, .03, .05], [.6, .07, -.02, 0], [.72, -.1, -.04, .06], [.85, -.05, .02, .03], [1, 0, 0, 0]],
 	curbstomp: [[0, 0, 0, 0], [.35, .08, 0, -.02], [.46, -.12, .04, .07], [.6, -.06, -.03, .04], [.75, -.06, .03, .04], [1, 0, 0, 0]],
-	// HEART RIP: thrust, twist, the hand goes in; lean back as the heart comes out
-	g_heart: camKeys([[.6, .02, 0, .03], [.9, .07, 0, -.06]], [.22, .5, .82], -.05, .03, .07),
-	// HELM BREAKER: two hammering blows on the helm, rise up, then plunge straight down through the visor
-	g_helm: camKeys([[.62, .08, 0, -.03]], [.2, .4, .78], -.08, .045, .06),
-	// JAW BREAKER: looking up into its face while the blade goes up under the chin
-	g_jaw: camKeys([[.15, .05, 0, .02], [.85, .1, 0, -.03]], [.3, .5, .8], .05, .03, .06),
-	// DEVIL'S END: three stabs into the eye, wrench the horn down, drive the blade through the skull
-	g_devil: camKeys([[.66, .05, 0, -.03]], [.2, .36, .52, .84], -.06, .04, .08)
+	g_heart: camKeys([[.6, .02, 0, .03], [.9, .07, 0, -.06]], [.26, .52, .78], -.05, .03, .07),
+	g_helm: camKeys([[.62, .08, 0, -.03]], [.22, .42, .78], -.08, .045, .06),
+	g_jaw: camKeys([[.15, .05, 0, .02], [.85, .1, 0, -.03]], [.3, .54, .78], .05, .03, .06),
+	g_devil: camKeys([[.66, .05, 0, -.03]], [.24, .38, .52, .82], -.06, .04, .08)
 };
 function camSpline(keys, p) {
 	const n = keys.length;
@@ -116,11 +112,15 @@ var ExecutionSystem = class {
 			const legless = countLegs(enemy) === 0;
 			let context = null;
 			if (legless) context = "stomp";
-			else if (isHarpooned) context = "backstab";
 			else {
 				const ef = forwardXZ(enemy.yaw);
-				if ((-dx * ef[0] - dz * ef[1]) / dist < -.18) context = "backstab";
-				else {
+				const facingPlayer = (-dx * ef[0] - dz * ef[1]) / dist;
+				if (isHarpooned) {
+					// Harpooned enemies stay in whatever orientation they were standing: facing away -> backstab, facing player -> front
+					context = facingPlayer < 0 ? "backstab" : "front";
+				} else if (facingPlayer < -.18) {
+					context = "backstab";
+				} else {
 					const torso = enemy.parts.torso;
 					const lowHp = torso.hp <= torso.max * .42;
 					if (!!enemy.stunned || (enemy.parriedT ?? 0) > 0 || enemy.stagger > .1 || lowHp) context = "front";
@@ -148,8 +148,8 @@ var ExecutionSystem = class {
 		const isCrawler = kind === "stomp" || kind === "curbstomp";
 		const isBackstab = kind === "stab" || kind === "decap" || kind === "spine_rip";
 		const giant = isGiantKind(kind);
-		// giants: stand about 1.15 m in front of the slumped head (it sticks out well past the body)
-		const standD = giant ? slumpedHead(enemy).fwd + 1.15 : enemy.radius + (isCrawler ? .92 : .96);
+		// Close-quarters stand distance so hands grip the enemy and sword blades visibly penetrate straight through the torso
+		const standD = giant ? slumpedHead(enemy).fwd + .95 : enemy.radius + (isCrawler ? .92 : kind === "point_blank" ? .78 : .68);
 		const wasHarpooned = !!enemy.harpooned || (enemy.harpoonedT ?? 0) > 0;
 		if (wasHarpooned) {
 			enemy.harpooned = false;
@@ -210,6 +210,7 @@ var ExecutionSystem = class {
 		this.active = {
 			enemy,
 			kind,
+			isThirdPerson: !isCrawler,
 			t: 0,
 			dur: cfg.dur,
 			hits: cfg.hits,
@@ -224,7 +225,9 @@ var ExecutionSystem = class {
 			targetPitch,
 			eStartX: enemy.x,
 			eStartZ: enemy.z,
-			eStartYaw: enemy.yaw
+			eStartYaw: enemy.yaw,
+			standD: Math.hypot(enemy.x - tx, enemy.z - tz),
+			enemyScale: ENEMY_SCALE[enemy.type]?.scale || 1
 		};
 		player.vx = 0;
 		player.vz = 0;
@@ -289,6 +292,13 @@ var ExecutionSystem = class {
 		const hitPos = partWorldCenter(enemy, enemy.parts[targetPart].severed ? "torso" : targetPart);
 		world.particles.blood(hitPos.x, hitPos.y, hitPos.z, -pf[0] * .4, .7, -pf[1] * .4, last ? 32 : 16, last ? 6.4 : 4.2, 2.6);
 		world.particles.bloodMist(hitPos.x, hitPos.y, hitPos.z, -pf[0] * .2, .35, -pf[1] * .2, last ? 12 : 5, 2.5, 1.5);
+		// Exit-wound spray on the far side of the body when the sword penetrates straight through
+		if ((kind === "stab" && idx === 0) || (kind === "gut_impale" && idx === 0) || (kind === "spine_rip" && idx === 0)) {
+			world.particles.blood(hitPos.x + pf[0] * .38, hitPos.y, hitPos.z + pf[1] * .38, pf[0] * 1.4, .55, pf[1] * 1.4, 24, 6.2, 2.4);
+			world.particles.bloodMist(hitPos.x + pf[0] * .42, hitPos.y, hitPos.z + pf[1] * .42, pf[0] * .9, .3, pf[1] * .9, 9, 2.6, 1.6);
+		} else if (kind === "g_jaw" && idx <= 1) {
+			world.particles.blood(hitPos.x, hitPos.y + .45 * (ex.enemyScale || 1), hitPos.z, 0, 1.8, 0, 22, 6.0, 2.6);
+		}
 		if (kind === "point_blank") world.particles.sparks(hitPos.x, hitPos.y, hitPos.z, -pf[0], .5, -pf[1], 14);
 		// the juggernaut's helm rings and sparks under the first blows, then cracks open
 		if (kind === "g_helm" && !last) {

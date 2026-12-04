@@ -1674,65 +1674,62 @@ var EXEC_CFG = {
 		label: "CLAWED STOMP"
 	},
 	stab: {
-		dur: 1.08,
+		dur: 1.48,
 		hits: [
-			.18,
-			.34,
-			.5,
-			.66,
-			.82
+			.36,
+			.62,
+			.8
 		],
-		label: "SWORD FRENZY"
+		label: "SWORD IMPALE"
 	},
 	decap: {
-		dur: .96,
-		hits: [.56],
+		dur: 1.28,
+		hits: [.52],
 		label: "DECAPITATE"
 	},
 	spine_rip: {
-		dur: 1.06,
-		hits: [.28, .68],
+		dur: 1.42,
+		hits: [.34, .68],
 		label: "SPINE REND"
 	},
 	throat_cleave: {
-		dur: .92,
-		hits: [.24, .58],
+		dur: 1.26,
+		hits: [.26, .58],
 		label: "THROAT CLEAVE"
 	},
 	gut_impale: {
-		dur: 1.12,
+		dur: 1.52,
 		hits: [
-			.2,
-			.42,
-			.64,
-			.86
+			.28,
+			.54,
+			.78
 		],
 		label: "GUT RIP"
 	},
 	point_blank: {
-		dur: .98,
-		hits: [.24, .62],
+		dur: 1.32,
+		hits: [.26, .62],
 		label: "POINT-BLANK BLAST"
 	},
 	// ---- giant finishers: only on a slumped (nearly dead) large enemy or boss, one of its own per type ----
 	g_heart: {
-		dur: 1.55,
-		hits: [.22, .5, .82],
+		dur: 1.85,
+		hits: [.26, .52, .78],
 		label: "HEART RIP"
 	},
 	g_helm: {
-		dur: 1.5,
-		hits: [.2, .4, .78],
+		dur: 1.82,
+		hits: [.22, .42, .78],
 		label: "HELM BREAKER"
 	},
 	g_jaw: {
-		dur: 1.4,
-		hits: [.3, .5, .8],
+		dur: 1.65,
+		hits: [.3, .54, .78],
 		label: "JAW BREAKER"
 	},
 	g_devil: {
-		dur: 2.2,
-		hits: [.2, .36, .52, .84],
+		dur: 2.35,
+		hits: [.24, .38, .52, .82],
 		label: "DEVIL'S END"
 	}
 };

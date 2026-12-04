@@ -6250,18 +6250,18 @@ var EnemyView = class {
 					armLZ = -.35 * lift;
 					armRZ = .35 * lift;
 				} else {
-					// Satan: head hauled up by the horn, stabbed in the eye, wrenched down, the skull split
-					const haul = sm(pr / .14) * (1 - sm((pr - .64) / .12));
-					const wrench = sm((pr - .64) / .12);
-					headX += .12 * haul - .4 * wrench + .22 * jolt;
-					torsoX -= .12 * wrench;
-					torsoZ += .14 * jolt * (hits % 2 ? 1 : -1);
-					armLX += Math.sin(time * 11) * .12 * ache;
-					armRX -= Math.sin(time * 10) * .12 * ache;
+					// Satan: ridden on shoulders, three furious slashes, then head driven down for the final vertical skull plunge
+					const haul = sm(pr / .16) * (1 - sm((pr - .58) / .14));
+					const wrench = sm((pr - .58) / .14);
+					headX += .16 * haul - .44 * wrench + .24 * jolt;
+					torsoX -= .14 * wrench;
+					torsoZ += .16 * jolt * (hits % 2 ? 1 : -1);
+					armLX += Math.sin(time * 12) * .15 * ache;
+					armRX -= Math.sin(time * 11) * .15 * ache;
 					if (hits >= 4) {
-						const sag = sm(since / .35);
-						torsoX -= .3 * sag;
-						bobY -= .12 * sag;
+						const sag = sm(since / .32);
+						torsoX -= .34 * sag;
+						bobY -= .14 * sag;
 					}
 				}
 			} else if (ex.kind === "stomp" || ex.kind === "curbstomp") {
@@ -6274,70 +6274,91 @@ var EnemyView = class {
 				torsoY = flail * .08;
 				torsoZ = Math.sin(time * 17) * .06;
 				squashY = Math.min(.6, .2 * hits + .3 * ache);
-			} else if (ex.kind === "stab" || ex.kind === "gut_impale") {
-				// doubles over a little more with every blow, knees going, hands clawing at the wound
-				const fold = Math.min(1, hits / (ex.kind === "stab" ? 4 : 3));
-				torsoX = -.2 - .35 * fold - .3 * jolt;
-				headX = -.35 - .3 * fold - .25 * jolt;
-				headZ = Math.sin(time * 33) * .05 * ache;
+			} else if (ex.kind === "stab") {
+				// 3 beats: (1) blade driven straight through back out chest, (2) twisted inside, (3) yanked free & collapse
+				const impaled = hits >= 1 ? 1 : 0;
+				const twisted = hits >= 2 ? 1 : 0;
+				const yanked = hits >= 3 ? sm(since / .22) : 0;
+				torsoX = (.22 * impaled + .28 * jolt) * (1 - yanked) - .52 * yanked;
+				headX = (.45 * impaled + .3 * jolt) * (1 - yanked) - .42 * yanked;
+				torsoY = twisted * (1 - yanked) * (.22 * Math.sin(time * 26) + .18 * ache);
+				torsoZ = .14 * jolt + twisted * (1 - yanked) * .08 * Math.sin(time * 34);
+				armLX = (.6 + .55 * impaled + Math.sin(time * 16) * .18) * (1 - yanked) + .25 * yanked;
+				armRX = (.6 + .55 * impaled + Math.sin(time * 14 + 1) * .18) * (1 - yanked) + .25 * yanked;
+				armLZ = -.55 * impaled;
+				armRZ = .55 * impaled;
+				legLX = .28 * yanked;
+				legRX = .22 * yanked;
+				bobY = -.06 * impaled - .22 * yanked;
+			} else if (ex.kind === "gut_impale") {
+				// 3 beats: (1) sword driven straight through gut out back, (2) wrenched steeply upward, (3) boot kick blasts chest back
+				const impaled = hits >= 1 ? 1 : 0;
+				const wrench = hits >= 2 && hits < 3 ? sm(since / .14) : 0;
+				const kicked = hits >= 3 ? sm(since / .14) : 0;
+				torsoX = (-.42 * impaled + .32 * wrench - .22 * jolt) * (1 - kicked) + (.68 + .35 * jolt) * kicked;
+				headX = (-.38 * impaled + .42 * wrench - .2 * jolt) * (1 - kicked) + (.58 + .3 * jolt) * kicked;
 				torsoZ = .12 * jolt * (hits % 2 ? 1 : -1);
-				armLX = Math.PI * .5 + .25 * fold + Math.sin(time * 13) * .18;
-				armRX = Math.PI * .5 + .25 * fold + Math.sin(time * 11 + 1) * .18;
-				armLZ = -.45;
-				armRZ = .45;
-				legLX = .25 * fold;
-				legRX = -.1 * fold;
-				bobY = -.12 * fold - .05 * ache;
-				if (ex.kind === "gut_impale" && hits >= 4) torsoX = .5 + .3 * jolt;
+				armLX = (1.35 * impaled + Math.sin(time * 15) * .16) * (1 - kicked) + (.65 + .45 * ache) * kicked;
+				armRX = (1.35 * impaled + Math.sin(time * 13 + 1) * .16) * (1 - kicked) + (.65 + .45 * ache) * kicked;
+				armLZ = -.45 * (1 - kicked) - .85 * kicked;
+				armRZ = .45 * (1 - kicked) + .85 * kicked;
+				legLX = .22 * impaled * (1 - kicked) - .28 * kicked;
+				legRX = -.12 * impaled * (1 - kicked) + .2 * kicked;
+				bobY = -.1 * impaled * (1 - kicked) - .14 * kicked;
 			} else if (ex.kind === "decap") {
-				// head wrenched back by the hand, body straining against it; after the cut the body sags and folds
-				const pulled = sm(pr / .4);
-				const after = sm((pr - .56) / .4);
-				torsoX = .18 * pulled * (1 - after) - .55 * after;
-				headX = .6 * pulled;
-				armLX = (1.1 + Math.sin(time * 15) * .2) * (1 - after) + .2 * after;
-				armRX = (1 + Math.sin(time * 13 + 1) * .2) * (1 - after) + .2 * after;
+				// grabbed by shoulder & neck exposed; after the 0.52 horizontal cleave, body reels sideways and folds
+				const pulled = sm(pr / .36);
+				const after = hits >= 1 ? sm(since / .28) : 0;
+				torsoX = .18 * pulled * (1 - after) - .58 * after;
+				headX = .62 * pulled;
+				torsoY = hits >= 1 ? -.55 * jolt : 0;
+				armLX = (1.15 + Math.sin(time * 16) * .2) * (1 - after) + .2 * after;
+				armRX = (1.05 + Math.sin(time * 14 + 1) * .2) * (1 - after) + .2 * after;
 				armLZ = -.5;
 				armRZ = .5;
-				legLX = .3 * after;
-				legRX = .35 * after;
-				bobY = -.25 * after;
-				torsoZ = .15 * jolt;
+				legLX = .32 * after;
+				legRX = .36 * after;
+				bobY = -.26 * after;
+				torsoZ = .18 * jolt;
 			} else if (ex.kind === "throat_cleave") {
-				// staggered by the bash, hands fly to the throat; the cleave spins them round
+				// beat 1 (0.26): palm strike snaps head back; beat 2 (0.58): low horizontal cleave spins torso
 				const bashed = hits >= 1 ? 1 : 0;
-				headX = .55 * ache * bashed;
-				torsoX = .25 * ache * bashed;
-				armLX = bashed ? 2 + Math.sin(time * 19) * .15 : posture.a;
-				armRX = bashed ? 1.9 + Math.sin(time * 17) * .15 : posture.a;
-				armLZ = -.25;
-				armRZ = .25;
-				torsoY = hits >= 2 ? .5 * jolt : 0;
-				bobY = -.05 * bashed;
+				const cleaved = hits >= 2 ? sm(since / .24) : 0;
+				headX = .68 * ache * bashed + .22 * bashed * (1 - cleaved);
+				torsoX = .3 * ache * bashed + .12 * bashed * (1 - cleaved) - .42 * cleaved;
+				armLX = bashed ? (1.95 + Math.sin(time * 19) * .15) * (1 - cleaved) + .45 * cleaved : posture.a;
+				armRX = bashed ? (1.85 + Math.sin(time * 17) * .15) * (1 - cleaved) + .45 * cleaved : posture.a;
+				armLZ = -.28 - .35 * cleaved;
+				armRZ = .28 + .35 * cleaved;
+				torsoY = hits >= 2 ? .62 * jolt : 0;
+				torsoZ = hits >= 2 ? .18 * jolt : 0;
+				bobY = -.06 * bashed - .2 * cleaved;
 			} else if (ex.kind === "point_blank") {
-				// jabbed back by the barrel, then the blast
-				torsoX = .2 + .45 * ache;
-				headX = .35 + .5 * ache;
-				torsoZ = .15 * jolt;
-				armLX = .7 + .7 * ache;
-				armRX = .7 + .7 * ache;
-				armLZ = -.75;
-				armRZ = .75;
-				bobY = -.06 * ache;
+				// beat 1 (0.26): shoulder gripped & shotgun barrel jammed in chest; beat 2 (0.62): blasted violently back
+				const jammed = hits >= 1 ? 1 : 0;
+				const blasted = hits >= 2 ? sm(since / .15) : 0;
+				torsoX = (.22 * jammed + .2 * ache) * (1 - blasted) + (.82 + .42 * jolt) * blasted;
+				headX = (.32 * jammed + .24 * ache) * (1 - blasted) + (.75 + .35 * jolt) * blasted;
+				torsoZ = .16 * jolt;
+				armLX = (.65 * jammed + .35 * ache) * (1 - blasted) + (1.15 + .5 * ache) * blasted;
+				armRX = (.65 * jammed + .35 * ache) * (1 - blasted) + (1.15 + .5 * ache) * blasted;
+				armLZ = -.55 - .45 * blasted;
+				armRZ = .55 + .45 * blasted;
+				bobY = -.04 * jammed - .16 * blasted;
 			} else if (ex.kind === "spine_rip") {
-				// arches harder as the blade bites, then folds forward when it tears free
-				const arch = sm(pr / .62);
-				const torn = sm((pr - .68) / .2);
-				torsoX = (.6 * arch + .2 * jolt) * (1 - torn) - .5 * torn;
-				headX = .85 * arch * (1 - torn) - .4 * torn;
-				torsoZ = Math.sin(time * 40) * .07 * (1 - torn);
-				armLX = -.4 * (1 - torn) + .3 * torn;
-				armRX = -.4 * (1 - torn) + .3 * torn;
+				// beat 1 (0.34): plunged through lower back -> arches hard; beat 2 (0.68): ripped vertically up spine -> collapses
+				const impaled = hits >= 1 ? sm(since / .18) : sm(pr / .34) * .25;
+				const torn = hits >= 2 ? sm(since / .2) : 0;
+				torsoX = (.65 * impaled + .22 * jolt) * (1 - torn) - .56 * torn;
+				headX = .88 * impaled * (1 - torn) - .45 * torn;
+				torsoZ = Math.sin(time * 42) * .08 * impaled * (1 - torn);
+				armLX = -.45 * impaled * (1 - torn) + .3 * torn;
+				armRX = -.45 * impaled * (1 - torn) + .3 * torn;
 				armLZ = -.9;
 				armRZ = .9;
-				legLX = .3 * torn;
-				legRX = .3 * torn;
-				bobY = -.2 * torn;
+				legLX = .32 * torn;
+				legRX = .32 * torn;
+				bobY = -.22 * torn;
 			} else {
 				const pull = sm(pr / .35);
 				torsoX = posture.tx - .22 * pull + .3 * jolt;
@@ -8501,21 +8522,24 @@ function swordKeys(t, a) {
 	}
 	return a[a.length - 1];
 }
-/** Places the left-hand sword: idle bob + walking stride sway, or one swing (windup, slash across the view, recover). */
+/** Places the left-hand sword: hidden at rest, drawn over the left shoulder from the back to slash across view, then sheathed back over the shoulder. */
 function poseSword(sw, sword, show, swayX, swayY, time, bobP = 0, bobA = 0) {
-	sw.visible = show;
-	if (!show) return;
-	const t = sword && sword.t >= 0 ? Math.min(1, sword.t / sword.dur) : -1;
-	if (t < 0) {
-		const walkX = -Math.sin(bobP) * .016 * bobA;
-		const walkY = -Math.abs(Math.cos(bobP + .25)) * .018 * bobA;
-		const walkZ = Math.cos(bobP) * .014 * bobA;
-		sw.position.set(-.3 - swayX * .9 + walkX, -.33 + swayY * .9 + Math.sin(time * 1.7) * .004 + walkY, -.5 + walkZ);
-		sw.rotation.set(.5 + Math.cos(bobP) * .055 * bobA, .35 - Math.sin(bobP) * .035 * bobA, .45 + Math.sin(bobP) * .065 * bobA);
-		return;
-	}
-	sw.position.set(swordKeys(t, [0, -.3, .2, -.46, .6, .28, 1, -.3]), swordKeys(t, [0, -.33, .2, -.14, .6, -.36, 1, -.33]), swordKeys(t, [0, -.5, .2, -.42, .6, -.58, 1, -.5]));
-	sw.rotation.set(swordKeys(t, [0, .5, .2, .95, .6, .2, 1, .5]), swordKeys(t, [0, .35, .2, 1.1, .6, -1.25, 1, .35]), swordKeys(t, [0, .45, .2, .9, .6, -.5, 1, .45]));
+	const swinging = !!(show && sword && sword.t >= 0);
+	sw.visible = swinging;
+	if (!swinging) return;
+	const t = Math.min(1, sword.t / Math.max(.01, sword.dur));
+	const sx = swayX * .6;
+	const sy = swayY * .6;
+	sw.position.set(
+		swordKeys(t, [0, -.44, .12, -.5, .24, -.46, .4, -.02, .58, .34, .74, -.18, .88, -.46, 1, -.46]) - sx,
+		swordKeys(t, [0, .46, .12, .3, .24, .12, .4, -.14, .58, -.34, .74, .08, .88, .32, 1, .48]) + sy,
+		swordKeys(t, [0, .06, .12, -.22, .24, -.42, .4, -.6, .58, -.48, .74, -.4, .88, -.16, 1, .1])
+	);
+	sw.rotation.set(
+		swordKeys(t, [0, 1.78, .12, 1.28, .24, .78, .4, .22, .58, -.16, .74, .85, .88, 1.48, 1, 1.88]),
+		swordKeys(t, [0, .58, .12, .86, .24, 1.08, .4, -.22, .58, -1.28, .74, .48, .88, .64, 1, .54]),
+		swordKeys(t, [0, .92, .12, 1.05, .24, .88, .4, -.18, .58, -.82, .74, .52, .88, .9, 1, .94])
+	);
 }
 var HarpoonView = class {
 	constructor() {
@@ -13218,11 +13242,14 @@ var Viewmodel = class {
 		const sy = Math.max(-.04, Math.min(.04, this.swayY));
 		const bobP = player.bobPhase;
 		const bobA = player.bobAmp;
-		const inExec = !!(exec && exec.active);
-		const execKind = exec?.active ? exec.active.kind : this.lastKind;
+		const isTpExec = !!(exec && exec.active && exec.active.isThirdPerson);
+		const inExec = !!(exec && exec.active && !exec.active.isThirdPerson);
+		const execKind = inExec ? exec.active.kind : this.lastKind;
 		const gunExec = inExec && execKind === "point_blank";
 		this.ex += ((inExec ? 1 : 0) - this.ex) * Math.min(1, 14 * dt);
 		if (this.ex < .01) this.ex = 0;
+		this.tpEx = (this.tpEx || 0) + ((isTpExec ? 1 : 0) - (this.tpEx || 0)) * Math.min(1, 18 * dt);
+		if (this.tpEx < .01) this.tpEx = 0;
 		const deathDrop = player.alive ? 0 : Math.min(.6, player.deathT * .5);
 		let gx = this.restPos.x + Math.sin(bobP) * .012 * bobA + sx;
 		let gy = this.restPos.y - Math.abs(Math.cos(bobP)) * .014 * bobA + sy + Math.sin(time * 1.4) * .0015 - deathDrop;
@@ -13256,8 +13283,8 @@ var Viewmodel = class {
 			rx += .06 * gunAim + .2 * harpoon.recoil;
 			gz += .07 * harpoon.recoil;
 		}
-		if (!gunExec) gy -= .55 * this.ex;
-		this.gun.visible = gunExec || this.ex < .98;
+		if (!gunExec) gy -= .55 * Math.max(this.ex, this.tpEx);
+		this.gun.visible = !isTpExec && (gunExec || this.ex < .98);
 		this.gun.position.set(gx, gy, gz);
 		this.gun.rotation.set(rx + sy * 2, ry - sx * 2, rz);
 		this.pump.position.z = pumpZ;
@@ -13273,11 +13300,11 @@ var Viewmodel = class {
 			else this.underSpear.position.z = 0;
 			this.cableReel.rotation.x = -harpoon.reelSpin;
 		}
-		poseSword(this.swordIdle, sword, this.ex < .5 && player.alive, sx, sy, time, bobP, bobA);
-		const holdingLimb = !!(harpoon && harpoon.carry && harpoon.phase === "idle" && !gunExec);
+		poseSword(this.swordIdle, sword, !isTpExec && this.ex < .5 && player.alive, sx, sy, time, bobP, bobA);
+		const holdingLimb = !!(harpoon && harpoon.carry && harpoon.phase === "idle" && !gunExec && !isTpExec);
 		this._showCarry(holdingLimb ? harpoon.carry : null);
 		const uf = player.wingUnfurl;
-		const showWings = uf > .015 && player.alive && this.ex < .5;
+		const showWings = uf > .015 && player.alive && this.ex < .5 && !isTpExec;
 		this.wingLeft.visible = showWings;
 		this.wingRight.visible = showWings;
 		if (showWings) {
@@ -13736,6 +13763,13 @@ var PlayerAvatarView = class {
 		this.playerIndex = playerIndex;
 		this.root = new Group();
 		this.root.visible = false;
+		// Body pivot for full-body lunges, crouches, winged vaults, and backflips during 3rd-person executions
+		this.body = new Group();
+		this.root.add(this.body);
+		// Waist pivot (y = 0.84) so torso, head, arms, and wings can twist, lean, and arch fluidly
+		this.upper = new Group();
+		this.upper.position.y = .84;
+		this.body.add(this.upper);
 		// Signature player look: black hoodie (hood up), glowing red eyes with no face, black bat-like wings,
 		// black jeans, black Doc Martens boots, and human-like gray hands with pointy black nails.
 		const hoodieMat = new MeshStandardMaterial({ color: 0x16161a, roughness: .9, metalness: .04 });
@@ -13756,11 +13790,16 @@ var PlayerAvatarView = class {
 		const wingBone = new MeshStandardMaterial({ color: 0x19181d, roughness: .46, metalness: .12 });
 		const wingMembrane = new MeshStandardMaterial({ color: 0x0c0c10, roughness: .68, metalness: .06, side: 2 });
 		const gunMat = new MeshStandardMaterial({ color: 0x26282e, roughness: .45, metalness: .72 });
-		const steelMat = new MeshStandardMaterial({ color: 0xb8beca, roughness: .32, metalness: .88 });
+		const steelMat = new MeshStandardMaterial({ color: 0xc2c8d4, roughness: .28, metalness: .9 });
 		const darkIronMat = new MeshStandardMaterial({ color: 0x2e3036, roughness: .58, metalness: .6 });
 		const woodMat = new MeshStandardMaterial({ color: 0x5c3620, roughness: .75, metalness: .05 });
 		const leatherMat = new MeshStandardMaterial({ color: 0x3b2416, roughness: .7, metalness: .08 });
-		this.mats = [hoodieMat, hoodieDarkMat, stringMat, agletMat, voidMat, eyeMat, eyeCoreMat, jeansMat, seamMat, dmLeather, dmSole, dmYellow, dmEyelet, graySkin, blackNail, wingBone, wingMembrane, gunMat, steelMat, darkIronMat, woodMat, leatherMat];
+		const bloodBladeMat = new MeshStandardMaterial({ color: 0x720404, emissive: 0x260000, roughness: .18, metalness: .12, transparent: true, opacity: .92 });
+		const heartMat = new MeshStandardMaterial({ color: 0x8e0808, emissive: 0x380202, roughness: .24, metalness: .08 });
+		const flashOuterMat = new MeshBasicMaterial({ color: 0xff8c1a, transparent: true, opacity: .9, blending: 2, side: 2, depthWrite: false, toneMapped: false });
+		const flashCoreMat = new MeshBasicMaterial({ color: 0xfff0b8, transparent: true, opacity: 1, blending: 2, side: 2, depthWrite: false, toneMapped: false });
+		this.slashArcMat = new MeshBasicMaterial({ color: 0xff1e18, transparent: true, opacity: 0, blending: 2, side: 2, depthWrite: false, toneMapped: false });
+		this.mats = [hoodieMat, hoodieDarkMat, stringMat, agletMat, voidMat, eyeMat, eyeCoreMat, jeansMat, seamMat, dmLeather, dmSole, dmYellow, dmEyelet, graySkin, blackNail, wingBone, wingMembrane, gunMat, steelMat, darkIronMat, woodMat, leatherMat, bloodBladeMat, heartMat, flashOuterMat, flashCoreMat, this.slashArcMat];
 		const sharedMats = {
 			hoodie: hoodieMat,
 			hoodieCuff: hoodieDarkMat,
@@ -13776,7 +13815,7 @@ var PlayerAvatarView = class {
 		};
 		// --- TORSO: Relaxed black hoodie with kangaroo pocket, ribbed hem, hood collar, and drawstrings ---
 		const torso = new Group();
-		torso.position.y = 1.08;
+		torso.position.y = .24;
 		const chest = new Mesh(new CylinderGeometry(.24, .215, .64, 14), hoodieMat);
 		chest.scale.set(1.14, 1, .72);
 		torso.add(chest);
@@ -13809,10 +13848,30 @@ var PlayerAvatarView = class {
 			tip.position.set(sx * .061, .045, -.167);
 			torso.add(str, tip);
 		}
+		// Diagonal leather back strap wrapping over left shoulder to right hip + steel sword carried on the back
+		const strapWrap = new Group();
+		strapWrap.position.set(0, .01, .005);
+		strapWrap.rotation.z = .6;
+		const backStrap = new Mesh(new TorusGeometry(.28, .015, 6, 20), leatherMat);
+		backStrap.rotation.y = Math.PI / 2;
+		backStrap.scale.set(.69, 1.32, 1);
+		strapWrap.add(backStrap);
+		torso.add(strapWrap);
+		const backMount = new Group();
+		backMount.position.set(-.13, .24, .205);
+		backMount.rotation.set(.08, 0, .54);
+		this.backSword = makeSteelSword({ steel: steelMat, blade: steelMat, darkIron: darkIronMat, leather: leatherMat, black: hoodieDarkMat });
+		this.backSword.rotation.set(-Math.PI / 2, 0, 0);
+		this.backSword.scale.setScalar(.86);
+		// Dark leather back scabbard mouth/loop holding the blade across the back
+		const sheathLoop = new Mesh(new BoxGeometry(.072, .12, .042), leatherMat);
+		sheathLoop.position.set(0, -.18, 0);
+		backMount.add(this.backSword, sheathLoop);
+		torso.add(backMount);
 		this.torso = torso;
 		// --- HEAD: Black hoodie HOOD UP, completely faceless pitch-black shadow inside, two glowing red eyes ---
 		const head = new Group();
-		head.position.set(0, 1.56, -.01);
+		head.position.set(0, .72, -.01);
 		// Outer rounded hood dome (hood pulled up over head, deeper at back)
 		const hoodShell = new Mesh(new SphereGeometry(.21, 14, 12), hoodieMat);
 		hoodShell.scale.set(1.02, 1.12, 1.16);
@@ -13857,7 +13916,7 @@ var PlayerAvatarView = class {
 		const hips = new Mesh(new CylinderGeometry(.205, .195, .18, 12), jeansMat);
 		hips.scale.set(1.12, 1, .76);
 		hips.position.set(0, .77, 0);
-		this.root.add(hips);
+		this.body.add(hips);
 		const makeLeg = (sx) => {
 			const g = new Group();
 			g.position.set(sx, .74, 0);
@@ -13880,9 +13939,9 @@ var PlayerAvatarView = class {
 		};
 		this.legL = makeLeg(-.125);
 		this.legR = makeLeg(.125);
-		// --- RIGHT ARM: Black hoodie sleeve + gray human hand with pointy black nails holding pump shotgun ---
+		// --- RIGHT ARM: Black hoodie sleeve + gray human hand with pointy black nails holding pump shotgun OR execution sword ---
 		this.armR = new Group();
-		this.armR.position.set(.31, 1.29, -.02);
+		this.armR.position.set(.31, .45, -.02);
 		const rSleeve = new Mesh(new CylinderGeometry(.078, .062, .44, 10), hoodieMat);
 		rSleeve.position.set(0, -.12, -.16);
 		rSleeve.rotation.x = 1.18;
@@ -13893,7 +13952,8 @@ var PlayerAvatarView = class {
 		rHand.position.set(0, -.22, -.42);
 		rHand.rotation.set(.18, .1, -1.35);
 		rHand.scale.setScalar(1.15);
-		// Pump-action shotgun held in right hand
+		// Pump-action shotgun held in right hand (hidden during sword executions, active in normal play & point_blank)
+		this.gunGroup = new Group();
 		const barrel = new Mesh(new CylinderGeometry(.024, .024, .74, 8), gunMat);
 		barrel.rotation.x = Math.PI / 2;
 		barrel.position.set(0, -.13, -.64);
@@ -13907,10 +13967,38 @@ var PlayerAvatarView = class {
 		const stock = new Mesh(new BoxGeometry(.055, .095, .28), woodMat);
 		stock.position.set(0, -.21, -.04);
 		stock.rotation.x = -.15;
-		this.armR.add(rSleeve, rCuff, rHand, barrel, magTube, receiver, forend, stock);
-		// --- LEFT ARM: Black hoodie sleeve + gray human hand with pointy black nails holding steel sword ---
+		// 3D muzzle flash star for point-blank blast execution
+		this.execFlash = new Group();
+		this.execFlash.position.set(0, -.13, -1.04);
+		this.execFlash.visible = false;
+		for (let i = 0; i < 3; i++) {
+			const spike = new Mesh(new ConeGeometry(.16, .62, 5), flashOuterMat);
+			spike.rotation.set(-Math.PI / 2, 0, i * Math.PI / 3);
+			spike.position.z = -.24;
+			const flare = new Mesh(new PlaneGeometry(.54, .18), flashOuterMat);
+			flare.rotation.z = i * Math.PI / 3;
+			this.execFlash.add(spike, flare);
+		}
+		const flashCore = new Mesh(new SphereGeometry(.13, 8, 6), flashCoreMat);
+		this.execFlash.add(flashCore);
+		this.gunGroup.add(barrel, magTube, receiver, forend, stock, this.execFlash);
+		// World-space steel execution sword locked firmly in the right hand palm for 3rd-person finishers
+		this.rHandPivot = new Group();
+		this.rHandPivot.position.set(0, -.22, -.42);
+		this.execSword = makeSteelSword({ steel: steelMat, blade: steelMat, darkIron: darkIronMat, leather: leatherMat, black: hoodieDarkMat });
+		this.execSword.position.set(0, 0, .08);
+		this.execSword.scale.setScalar(1.25);
+		this.execSword.visible = false;
+		// Wet crimson blood coating along the upper blade that appears as soon as the blade pierces flesh
+		this.execBloodBlade = new Mesh(new BoxGeometry(.072, .022, .68), bloodBladeMat);
+		this.execBloodBlade.position.set(0, 0, -.58);
+		this.execBloodBlade.visible = false;
+		this.execSword.add(this.execBloodBlade);
+		this.rHandPivot.add(this.execSword);
+		this.armR.add(rSleeve, rCuff, rHand, this.gunGroup, this.rHandPivot);
+		// --- LEFT ARM: Black hoodie sleeve + gray human hand with pointy black nails (draws sword on quick swing, grips/rips during execs) ---
 		this.armL = new Group();
-		this.armL.position.set(-.31, 1.28, -.02);
+		this.armL.position.set(-.31, .44, -.02);
 		const lSleeve = new Mesh(new CylinderGeometry(.078, .062, .44, 10), hoodieMat);
 		lSleeve.position.set(0, -.18, -.08);
 		lSleeve.rotation.x = .48;
@@ -13921,22 +14009,45 @@ var PlayerAvatarView = class {
 		lHand.position.set(0, -.41, -.22);
 		lHand.rotation.set(.45, -.15, 1.45);
 		lHand.scale.setScalar(1.15);
-		const swordMesh = makeSteelSword({ steel: steelMat, blade: steelMat, darkIron: darkIronMat, leather: leatherMat, black: hoodieDarkMat });
-		swordMesh.position.set(.02, -.42, -.28);
-		swordMesh.rotation.set(-.58, .08, .12);
-		swordMesh.scale.setScalar(.92);
-		this.armL.add(lSleeve, lCuff, lHand, swordMesh);
+		this.handSword = makeSteelSword({ steel: steelMat, blade: steelMat, darkIron: darkIronMat, leather: leatherMat, black: hoodieDarkMat });
+		this.handSword.position.set(.02, -.42, -.28);
+		this.handSword.rotation.set(-.58, .08, .12);
+		this.handSword.scale.setScalar(.92);
+		this.handSword.visible = false;
+		// Sculpted pulsing crimson 3D heart gripped in left hand for Fiend Heart Rip
+		this.execHeart = new Group();
+		this.execHeart.position.set(0, -.43, -.26);
+		this.execHeart.visible = false;
+		const hLobeL = new Mesh(new SphereGeometry(.075, 9, 8), heartMat);
+		hLobeL.position.set(-.036, .03, 0);
+		hLobeL.scale.set(1, 1.15, .9);
+		const hLobeR = new Mesh(new SphereGeometry(.072, 9, 8), heartMat);
+		hLobeR.position.set(.038, .02, .01);
+		hLobeR.scale.set(.95, 1.1, .9);
+		const hApex = new Mesh(new ConeGeometry(.082, .16, 9), heartMat);
+		hApex.rotation.x = Math.PI;
+		hApex.position.set(0, -.065, 0);
+		const hAorta = new Mesh(new CylinderGeometry(.024, .028, .09, 7), heartMat);
+		hAorta.position.set(.01, .1, -.01);
+		hAorta.rotation.z = -.25;
+		this.execHeart.add(hLobeL, hLobeR, hApex, hAorta);
+		this.armL.add(lSleeve, lCuff, lHand, this.handSword, this.execHeart);
 		// --- BACK WINGS: Articulated black bat-like wings ---
 		this.wingL = buildBlackBatWing(sharedMats, -1, 1.08);
-		this.wingL.position.set(-.11, 1.32, .16);
+		this.wingL.position.set(-.11, .48, .16);
 		this.wingR = buildBlackBatWing(sharedMats, 1, 1.08);
-		this.wingR.position.set(.11, 1.32, .16);
+		this.wingR.position.set(.11, .48, .16);
+		// Glowing crimson slash ribbon for cinematic cleaves & rips
+		this.execSlashArc = new Mesh(new RingGeometry(.46, .96, 24, 1, -1.05, 2.1), this.slashArcMat);
+		this.execSlashArc.visible = false;
+		this.root.add(this.execSlashArc);
 		// Lava fire aura when burning
 		this.fireMat = new MeshBasicMaterial({ color: 0xff6a18, transparent: true, opacity: 0, blending: 2, depthWrite: false, toneMapped: false });
 		this.fireAura = new Mesh(new CylinderGeometry(.38, .48, 1.55, 8, 1, true), this.fireMat);
 		this.fireAura.position.y = .92;
 		this.fireAura.visible = false;
-		this.root.add(torso, head, this.legL, this.legR, this.armR, this.armL, this.wingL, this.wingR, this.fireAura);
+		this.upper.add(torso, head, this.armR, this.armL, this.wingL, this.wingR);
+		this.body.add(this.legL, this.legR, this.fireAura);
 		this.root.traverse((o) => {
 			if (o.isMesh && o.material?.isMeshStandardMaterial) {
 				o.castShadow = true;
@@ -13944,23 +14055,38 @@ var PlayerAvatarView = class {
 			}
 		});
 	}
-	update(player, sword, elapsed) {
+	update(player, sword, elapsed, inExec = false) {
 		this.root.position.set(player.x, player.y, player.z);
 		this.root.rotation.y = player.yaw;
-		this.head.rotation.x = Math.max(-.65, Math.min(.65, player.pitch * .7));
-		this.armR.rotation.x = Math.max(-.8, Math.min(.8, player.pitch * .75));
+		this.body.position.set(0, 0, 0);
+		this.body.rotation.set(0, 0, 0);
+		this.upper.rotation.set(0, 0, 0);
+		this.head.rotation.set(Math.max(-.65, Math.min(.65, player.pitch * .7)), 0, 0);
+		this.armR.rotation.set(Math.max(-.8, Math.min(.8, player.pitch * .75)), 0, 0);
+		this.gunGroup.visible = true;
+		this.execSword.visible = false;
+		this.execBloodBlade.visible = false;
+		this.execFlash.visible = false;
+		this.execHeart.visible = false;
+		this.execSlashArc.visible = false;
 		const spd = Math.hypot(player.vx, player.vz);
 		const stride = Math.min(1, spd / 5.5);
 		const swing = Math.sin(player.bobPhase) * .62 * stride;
-		this.legL.rotation.x = swing;
-		this.legR.rotation.x = -swing;
+		this.legL.rotation.set(swing, 0, 0);
+		this.legR.rotation.set(-swing, 0, 0);
 		if (sword && sword.t >= 0) {
-			const p = sword.t / Math.max(.01, sword.dur);
-			this.armL.rotation.x = -1.6 + Math.sin(p * Math.PI) * 2.5;
-			this.armL.rotation.y = (p - .5) * 1.1;
+			const p = Math.min(1, sword.t / Math.max(.01, sword.dur));
+			const drawn = p >= .1 && p <= .88;
+			this.backSword.visible = !drawn;
+			this.handSword.visible = drawn;
+			// Reach back over left shoulder, draw sword, slash across front, and sheathe back behind shoulder
+			this.armL.rotation.x = swordKeys(p, [0, -swing * .4, .12, -2.45, .24, -1.75, .44, .75, .58, .35, .86, -2.4, 1, -swing * .4]);
+			this.armL.rotation.y = swordKeys(p, [0, 0, .12, -.35, .24, -.55, .44, .65, .58, .85, .86, -.3, 1, 0]);
+			this.armL.rotation.z = swordKeys(p, [0, 0, .12, .45, .24, .65, .44, -.35, .58, -.25, .86, .42, 1, 0]);
 		} else {
-			this.armL.rotation.x = -swing * .4;
-			this.armL.rotation.y = 0;
+			this.backSword.visible = !inExec;
+			this.handSword.visible = false;
+			this.armL.rotation.set(-swing * .4, 0, 0);
 		}
 		if (player.wingFlying) {
 			const flap = Math.sin(player.wingFlapPhase || elapsed * 16) * .56;
@@ -13979,6 +14105,256 @@ var PlayerAvatarView = class {
 			const flick = .65 + .35 * Math.sin(elapsed * 29 + this.playerIndex * 2.1);
 			this.fireMat.opacity = Math.min(.7, (.35 + Math.min(1, player.burnT / 1.5) * .35) * flick);
 			this.fireAura.scale.set(.92 + .12 * flick, .95 + .15 * Math.cos(elapsed * 23), .92 + .12 * flick);
+			this.fireAura.rotation.y = elapsed * 4.5;
+		}
+	}
+	/** Fluid 3rd-person full-body choreography for all 10 redone assassinations (with true world-space penetration). */
+	updateExec(player, ex, elapsed) {
+		this.root.position.set(player.x, player.y, player.z);
+		this.root.rotation.y = player.yaw;
+		const p = Math.min(1, ex.t / Math.max(.01, ex.dur));
+		const kind = ex.kind;
+		const hits = ex.hitIdx || 0;
+		const standD = ex.standD || 1.15;
+		const lungeExtra = Math.max(0, standD - 1.08) * .72;
+		const sk = (a) => swordKeys(p, a);
+		const isGun = kind === "point_blank";
+		// Default pose variables
+		let bx = 0, by = 0, bz = 0, brx = 0, bry = 0, brz = 0;
+		let ux = 0, uy = 0, uz = 0;
+		let hx = 0, hy = 0;
+		let arx = .35, ary = 0, arz = 0;
+		let alx = .15, aly = 0, alz = 0;
+		let llx = 0, lrx = 0, llz = 0, lrz = 0;
+		let srx = -.35, sry = 0, srz = 0;
+		let wingSpread = .15; // 0 = folded, 1 = wide dramatic flare
+		let wingFlap = 0;
+		// Prop visibility defaults
+		this.handSword.visible = false;
+		this.backSword.visible = isGun;
+		this.gunGroup.visible = isGun;
+		this.execSword.visible = !isGun;
+		this.execBloodBlade.visible = !isGun && hits >= 1;
+		this.execFlash.visible = false;
+		this.execHeart.visible = false;
+		this.execSlashArc.visible = false;
+		const showSlash = (alpha, x, y, z, rx, ry, rz, sc = 1) => {
+			if (alpha <= .02) return;
+			this.execSlashArc.visible = true;
+			this.slashArcMat.opacity = Math.min(.95, alpha);
+			this.execSlashArc.position.set(x, y, z);
+			this.execSlashArc.rotation.set(rx, ry, rz);
+			this.execSlashArc.scale.setScalar(sc);
+		};
+		if (kind === "stab") {
+			// SWORD IMPALE (Backstab): grab shoulder, lunge driving full blade through back out chest, twist hilt, yank free
+			const L = .38 + lungeExtra;
+			bz = sk([0, 0, .2, .06, .34, -L, .66, -L - .03, .81, .16, 1, 0]);
+			by = sk([0, 0, .2, -.04, .34, -.1, .66, -.1, .81, .02, 1, 0]);
+			ux = sk([0, 0, .2, -.12, .34, -.3, .66, -.28, .81, .18, 1, 0]);
+			uy = sk([0, 0, .22, -.62, .35, .14, .58, .14, .65, .28, .81, -.45, 1, 0]);
+			arx = sk([0, .2, .22, .18, .35, .39, .68, .39, .81, -.12, 1, .15]);
+			ary = sk([0, 0, .22, -.48, .35, .16, .68, .18, .81, -.65, 1, 0]);
+			srx = sk([0, -.2, .22, -.18, .35, -.39, .68, -.39, .81, -.15, 1, -.25]);
+			const twist = sk([0, 0, .54, 0, .62, 1.55, .69, .35, .8, 0, 1, 0]);
+			srz = twist + (p > .35 && p < .78 ? Math.sin(elapsed * 34) * .04 : 0);
+			alx = sk([0, .2, .18, 1.18, .72, 1.15, .84, .18, 1, .1]);
+			aly = sk([0, 0, .18, -.26, .72, -.24, .84, .1, 1, 0]);
+			llx = sk([0, 0, .22, .36, .35, .58, .68, .54, .82, -.22, 1, 0]);
+			lrx = sk([0, 0, .22, -.32, .35, -.52, .68, -.48, .82, .28, 1, 0]);
+			wingSpread = sk([0, .15, .22, .45, .36, .95, .66, .72, .81, .85, 1, .18]);
+		} else if (kind === "decap") {
+			// DECAPITATE (Backstab): grip left shoulder, coil wide right with wings flared, explosive horizontal neck cleave
+			bz = sk([0, 0, .28, -.24 - lungeExtra * .5, .52, -.32 - lungeExtra * .6, .76, -.18, 1, 0]);
+			by = sk([0, 0, .32, -.08, .52, -.12, .76, -.04, 1, 0]);
+			ux = sk([0, 0, .34, -.16, .52, -.24, .74, -.14, 1, 0]);
+			uy = sk([0, 0, .38, -1.02, .53, 1.02, .72, .85, 1, 0]);
+			arx = sk([0, .3, .38, .58, .53, .56, .74, .22, 1, .2]);
+			ary = sk([0, 0, .38, -1.18, .53, 1.12, .74, .88, 1, 0]);
+			arz = sk([0, 0, .38, .35, .53, -.2, 1, 0]);
+			srx = sk([0, -.3, .38, -.55, .53, -.52, .74, -.25, 1, -.2]);
+			srz = sk([0, 0, .25, Math.PI * .5, .68, Math.PI * .5, 1, 0]);
+			alx = sk([0, .2, .22, 1.38, .48, 1.32, .65, .25, 1, .1]);
+			aly = sk([0, 0, .22, -.28, .48, -.24, .65, .15, 1, 0]);
+			llx = sk([0, 0, .36, .48, .53, .62, .78, .3, 1, 0]);
+			lrx = sk([0, 0, .36, -.44, .53, -.56, .78, -.25, 1, 0]);
+			wingSpread = sk([0, .18, .38, .85, .53, 1.0, .74, .55, 1, .15]);
+			const arc = Math.sin(Math.max(0, Math.min(1, (p - .46) / .16)) * Math.PI);
+			showSlash(arc, 0, 1.44, -standD + .16, Math.PI / 2, 0, .2 + (p - .46) * 5.2, 1.08);
+		} else if (kind === "spine_rip") {
+			// SPINE REND (Backstab): wings flare high, raise sword overhead, plunge straight into lower back, rip violently upward
+			const L = .34 + lungeExtra;
+			bz = sk([0, 0, .22, -.12, .34, -L, .56, -L, .69, -.18, 1, 0]);
+			by = sk([0, 0, .22, .06, .34, -.16, .56, -.16, .69, .1, 1, 0]);
+			ux = sk([0, 0, .22, .24, .34, -.42, .56, -.38, .69, .28, 1, 0]);
+			uy = sk([0, 0, .22, -.24, .34, .18, .56, .18, .69, -.22, 1, 0]);
+			arx = sk([0, .4, .22, 1.72, .34, .12, .56, .08, .69, 1.65, .86, 1.25, 1, .25]);
+			ary = sk([0, 0, .22, .12, .34, .16, .56, .16, .69, -.2, 1, 0]);
+			srx = sk([0, -.3, .22, -1.95, .34, -.32, .56, -.28, .69, -.55, 1, -.25]);
+			alx = sk([0, .2, .22, 1.45, .34, .95, .56, 1.0, .69, 1.55, 1, .15]);
+			aly = sk([0, 0, .22, -.25, .34, -.28, .56, -.28, .69, .25, 1, 0]);
+			llx = sk([0, 0, .22, .28, .34, .6, .56, .56, .69, .15, 1, 0]);
+			lrx = sk([0, 0, .22, -.28, .34, -.56, .56, -.52, .69, -.22, 1, 0]);
+			wingSpread = sk([0, .25, .22, 1.0, .34, .88, .69, 1.0, 1, .18]);
+			const arc = Math.sin(Math.max(0, Math.min(1, (p - .61) / .17)) * Math.PI);
+			showSlash(arc, .04, 1.18, -standD + .22, 0, Math.PI / 2, -.45 + (p - .61) * 4.5, 1.05);
+		} else if (kind === "throat_cleave") {
+			// THROAT CLEAVE (Front): left clawed palm strike staggers head back, drop into low lunge, wide horizontal throat cleave
+			bz = sk([0, 0, .25, -.28 - lungeExtra * .5, .44, -.26, .58, -.34 - lungeExtra * .6, .8, -.12, 1, 0]);
+			by = sk([0, 0, .25, -.05, .44, -.22, .58, -.08, .82, -.02, 1, 0]);
+			ux = sk([0, 0, .25, -.18, .44, -.32, .58, -.16, 1, 0]);
+			uy = sk([0, 0, .25, .48, .44, -.98, .58, 1.04, .78, .82, 1, 0]);
+			alx = sk([0, .2, .16, .6, .26, 1.54, .42, .45, .58, -.18, 1, .1]);
+			aly = sk([0, 0, .26, -.22, .44, .35, .58, .52, 1, 0]);
+			arx = sk([0, .2, .26, .25, .44, .46, .58, .54, .8, .18, 1, .2]);
+			ary = sk([0, 0, .26, -.55, .44, -1.16, .58, 1.1, .8, .8, 1, 0]);
+			srx = sk([0, -.2, .44, -.44, .58, -.5, .8, -.2, 1, -.2]);
+			srz = sk([0, 0, .32, Math.PI * .5, .74, Math.PI * .5, 1, 0]);
+			llx = sk([0, 0, .26, .42, .44, .72, .58, .6, 1, 0]);
+			lrx = sk([0, 0, .26, -.38, .44, -.64, .58, -.55, 1, 0]);
+			wingSpread = sk([0, .15, .26, .55, .44, .85, .58, 1.0, 1, .18]);
+			const arc = Math.sin(Math.max(0, Math.min(1, (p - .51) / .16)) * Math.PI);
+			showSlash(arc, 0, 1.36, -standD + .16, Math.PI / 2, 0, .15 + (p - .51) * 5.2, 1.08);
+		} else if (kind === "gut_impale") {
+			// GUT RIP (Front): impale straight through gut out back, wrench steeply upward, Doc Martens boot kick into chest
+			const L = .38 + lungeExtra;
+			bz = sk([0, 0, .14, .06, .28, -L, .54, -L, .67, -.12, .78, -.28 - lungeExtra * .4, .9, -.05, 1, 0]);
+			by = sk([0, 0, .28, -.12, .54, -.04, .67, -.02, .78, .02, 1, 0]);
+			ux = sk([0, 0, .28, -.32, .54, .1, .67, .12, .78, .36, .92, .05, 1, 0]);
+			uy = sk([0, 0, .14, -.52, .28, .18, .54, .12, .67, -.42, .78, -.22, 1, 0]);
+			arx = sk([0, .15, .14, .1, .28, .22, .54, .82, .67, .05, .78, .02, 1, .2]);
+			ary = sk([0, 0, .14, -.45, .28, .18, .54, .15, .67, -.78, .78, -.82, 1, 0]);
+			srx = sk([0, -.2, .28, -.22, .54, -.48, .67, -.25, 1, -.25]);
+			alx = sk([0, .15, .28, .92, .54, 1.15, .78, .55, 1, .1]);
+			aly = sk([0, 0, .28, -.2, .54, -.2, .78, .48, 1, 0]);
+			// Right Doc Martens boot chambered at .68 and driven squarely into enemy chest at .78!
+			llx = sk([0, 0, .28, .55, .54, .48, .68, -.12, .78, -.22, 1, 0]);
+			lrx = sk([0, 0, .28, -.52, .54, -.44, .68, .62, .78, 1.48, .88, .45, 1, 0]);
+			wingSpread = sk([0, .15, .28, .8, .54, .9, .78, 1.0, 1, .18]);
+		} else if (kind === "point_blank") {
+			// POINT-BLANK BLAST (Front): sword stays on back, left hand grabs shoulder, jam shotgun barrel into chest, blazing blast + recoil
+			bz = sk([0, 0, .24, -.26 - lungeExtra * .5, .58, -.28 - lungeExtra * .5, .65, .12, .84, .06, 1, 0]);
+			by = sk([0, 0, .26, -.05, .58, -.06, .66, -.02, 1, 0]);
+			ux = sk([0, 0, .26, -.16, .58, -.18, .65, .34, .82, .12, 1, 0]);
+			uy = sk([0, 0, .26, -.22, .58, -.22, .66, -.42, 1, 0]);
+			arx = sk([0, .25, .26, .38, .58, .38, .65, .98, .82, .45, 1, .25]);
+			ary = sk([0, 0, .26, .16, .58, .16, .66, .04, 1, 0]);
+			alx = sk([0, .2, .24, 1.32, .58, 1.32, .68, .42, 1, .1]);
+			aly = sk([0, 0, .24, -.26, .58, -.26, .68, .35, 1, 0]);
+			llx = sk([0, 0, .26, .45, .58, .45, .66, -.18, 1, 0]);
+			lrx = sk([0, 0, .26, -.42, .58, -.42, .66, .24, 1, 0]);
+			wingSpread = sk([0, .15, .26, .4, .58, .65, .64, 1.0, .82, .55, 1, .15]);
+			if (p >= .6 && p <= .72) {
+				const f = 1 - (p - .6) / .12;
+				this.execFlash.visible = true;
+				this.execFlash.rotation.z = elapsed * 24;
+				this.execFlash.scale.setScalar(.7 + f * 1.1);
+			}
+		} else if (kind === "g_heart") {
+			// HEART RIP (Fiend): vault onto knee, plunge sword deep into chest, pry open & rip out pulsing 3D heart, winged backflip holding heart aloft
+			bz = sk([0, 0, .18, -.55, .26, -.78, .66, -.74, .78, -.22, .9, .52, 1, 0]);
+			by = sk([0, 0, .18, .72, .26, .64, .66, .62, .81, 1.38, .92, 0, 1, 0]);
+			brx = sk([0, 0, .72, 0, .92, Math.PI * 2, 1, Math.PI * 2]);
+			ux = sk([0, 0, .26, -.34, .54, -.26, .74, .22, .94, -.12, 1, 0]);
+			uy = sk([0, 0, .26, .18, .52, -.24, .74, .32, 1, 0]);
+			arx = sk([0, .3, .16, 1.25, .26, .32, .54, .36, .76, -.15, .94, .15, 1, .2]);
+			ary = sk([0, 0, .26, .15, .54, .22, .76, -.7, 1, 0]);
+			srx = sk([0, -.3, .16, -1.1, .26, -.36, .54, -.38, .76, -.2, 1, -.25]);
+			srz = sk([0, 0, .44, 0, .52, 1.5, .66, .5, .78, 0, 1, 0]);
+			alx = sk([0, .2, .34, .6, .52, 1.38, .68, 1.34, .78, 1.92, .94, 2.08, 1, .3]);
+			aly = sk([0, 0, .52, -.28, .78, .18, .94, .22, 1, 0]);
+			llx = sk([0, 0, .22, .78, .66, .74, .82, .95, .93, .42, 1, 0]);
+			lrx = sk([0, 0, .22, -.48, .66, -.45, .82, .85, .93, -.38, 1, 0]);
+			wingSpread = sk([0, .3, .18, .95, .36, .65, .74, 1.0, .92, .9, 1, .2]);
+			wingFlap = (p < .24 || (p > .7 && p < .94)) ? Math.sin(elapsed * 22) * .45 : 0;
+			if (p >= .72 && p <= .99) {
+				this.execHeart.visible = true;
+				const beat = 1 + .16 * Math.sin(elapsed * 20);
+				this.execHeart.scale.setScalar(beat);
+			}
+		} else if (kind === "g_helm") {
+			// HELM BREAKER (Juggernaut): two heavy overhead strikes cracking visor, soaring winged leap directly overhead, vertical meteor drop through visor
+			bz = sk([0, 0, .22, -.38, .42, -.42, .64, -.72, .78, -.78, .92, -.2, 1, 0]);
+			by = sk([0, 0, .22, .08, .42, .05, .64, 1.72, .78, .44, .92, 0, 1, 0]);
+			ux = sk([0, 0, .14, .22, .22, -.36, .34, .2, .42, -.34, .64, -.22, .78, -.42, 1, 0]);
+			uy = sk([0, 0, .14, -.55, .22, .52, .34, .62, .42, -.56, .64, 0, .78, 0, 1, 0]);
+			arx = sk([0, .5, .14, 1.65, .22, .18, .34, 1.55, .42, .22, .64, 1.05, .78, .35, 1, .2]);
+			ary = sk([0, 0, .14, -.45, .22, .58, .34, .58, .42, -.55, .64, .34, .78, .34, 1, 0]);
+			srx = sk([0, -.4, .14, -1.2, .22, -.45, .34, -1.1, .42, -.45, .64, -2.58, .78, -1.92, .9, -.4, 1, -.25]);
+			alx = sk([0, .3, .22, .6, .42, .6, .64, 1.68, .78, .98, 1, .15]);
+			aly = sk([0, 0, .64, -.34, .78, -.34, 1, 0]);
+			llx = sk([0, 0, .22, .42, .64, .72, .78, .58, 1, 0]);
+			lrx = sk([0, 0, .22, -.38, .64, .56, .78, -.45, 1, 0]);
+			wingSpread = sk([0, .3, .22, .7, .42, .75, .62, 1.0, .78, .95, 1, .2]);
+			wingFlap = p > .45 && p < .72 ? Math.sin(elapsed * 24) * .5 : 0;
+			const a1 = Math.sin(Math.max(0, Math.min(1, (p - .18) / .1)) * Math.PI);
+			const a2 = Math.sin(Math.max(0, Math.min(1, (p - .38) / .1)) * Math.PI);
+			const a3 = Math.sin(Math.max(0, Math.min(1, (p - .74) / .12)) * Math.PI);
+			if (a1 > .02) showSlash(a1, 0, 1.55, -standD + .25, .2, Math.PI / 2, -.5, 1.25);
+			else if (a2 > .02) showSlash(a2, 0, 1.52, -standD + .25, -.2, Math.PI / 2, .5, 1.25);
+			else if (a3 > .02) showSlash(a3, 0, 1.48, -standD + .18, 0, Math.PI / 2, 0, 1.45);
+		} else if (kind === "g_jaw") {
+			// JAW BREAKER (Sasquatch): duck low under slumped jaw, grip chin, thrust sword straight UP through jaw out top of skull, rip upward
+			bz = sk([0, 0, .2, -.52, .3, -.62, .56, -.66, .78, -.48, 1, 0]);
+			by = sk([0, 0, .2, -.28, .3, .16, .56, .28, .78, .36, .92, 0, 1, 0]);
+			ux = sk([0, 0, .2, -.28, .3, .14, .56, .24, .78, .32, 1, 0]);
+			uy = sk([0, 0, .2, -.35, .3, .18, .56, .16, .78, -.72, 1, 0]);
+			arx = sk([0, .1, .2, -.15, .3, 1.18, .56, 1.52, .78, 1.88, 1, .2]);
+			ary = sk([0, 0, .2, .12, .3, .22, .56, .22, .78, -.88, 1, 0]);
+			srx = sk([0, .4, .2, 1.48, .3, .38, .56, .18, .78, -.35, 1, -.25]);
+			alx = sk([0, .3, .18, 1.95, .64, 2.02, .78, .65, 1, .15]);
+			aly = sk([0, 0, .18, -.28, .64, -.26, .78, .35, 1, 0]);
+			llx = sk([0, 0, .2, .68, .3, .32, .56, .25, .78, .18, 1, 0]);
+			lrx = sk([0, 0, .2, -.62, .3, -.38, .56, -.3, .78, -.22, 1, 0]);
+			wingSpread = sk([0, .2, .2, .55, .3, .88, .56, .95, .78, 1.0, 1, .18]);
+			const arc = Math.sin(Math.max(0, Math.min(1, (p - .72) / .14)) * Math.PI);
+			showSlash(arc, .06, 2.05, -standD + .22, 0, Math.PI / 2, -.6 + (p - .72) * 4.2, 1.35);
+		} else if (kind === "g_devil") {
+			// DEVIL'S END (Satan): winged leap onto Satan's shoulders, grip horn, 3 rapid furious slashes, rise & plunge vertically straight down through skull
+			bz = sk([0, 0, .16, -.92, .58, -.96, .72, -1.02, .83, -1.04, .95, -.18, 1, 0]);
+			by = sk([0, 0, .16, 1.56, .58, 1.52, .72, 2.22, .83, 1.24, .95, 0, 1, 0]);
+			ux = sk([0, 0, .16, -.28, .58, -.22, .72, .16, .83, -.44, 1, 0]);
+			uy = sk([0, 0, .18, -.78, .25, .82, .32, -.82, .39, .85, .46, -.86, .53, .88, .72, 0, .83, 0, 1, 0]);
+			arx = sk([0, .4, .18, .65, .25, .58, .32, .72, .39, .55, .46, .78, .53, .48, .72, 1.08, .83, .32, 1, .2]);
+			ary = sk([0, 0, .18, -1.02, .25, .98, .32, -1.02, .39, 1.02, .46, -1.04, .53, 1.04, .72, .35, .83, .35, 1, 0]);
+			srx = sk([0, -.3, .18, -.5, .53, -.5, .72, -2.62, .83, -1.9, .94, -.4, 1, -.25]);
+			srz = sk([0, 0, .18, Math.PI * .35, .25, -Math.PI * .35, .32, Math.PI * .35, .39, -Math.PI * .35, .46, Math.PI * .35, .53, -Math.PI * .35, .68, 0, 1, 0]);
+			alx = sk([0, .3, .16, 1.65, .58, 1.62, .72, 1.72, .83, 1.02, 1, .15]);
+			aly = sk([0, 0, .16, -.32, .58, -.32, .72, -.35, .83, -.35, 1, 0]);
+			llx = sk([0, 0, .16, .74, .62, .72, .72, .52, .83, .64, 1, 0]);
+			lrx = sk([0, 0, .16, .66, .62, .64, .72, .46, .83, .56, 1, 0]);
+			wingSpread = sk([0, .4, .16, 1.0, .58, .85, .72, 1.0, .86, .95, 1, .2]);
+			wingFlap = (p < .18 || (p > .6 && p < .76) || p > .86) ? Math.sin(elapsed * 22) * .48 : 0;
+			const s1 = Math.sin(Math.max(0, Math.min(1, (p - .21) / .08)) * Math.PI);
+			const s2 = Math.sin(Math.max(0, Math.min(1, (p - .35) / .08)) * Math.PI);
+			const s3 = Math.sin(Math.max(0, Math.min(1, (p - .49) / .08)) * Math.PI);
+			const s4 = Math.sin(Math.max(0, Math.min(1, (p - .78) / .1)) * Math.PI);
+			if (s1 > .02) showSlash(s1, 0, 2.38, -standD + .25, .45, .1, -.55, 1.55);
+			else if (s2 > .02) showSlash(s2, 0, 2.34, -standD + .25, .45, -.1, .55, 1.55);
+			else if (s3 > .02) showSlash(s3, 0, 2.3, -standD + .25, .35, .15, -.4, 1.62);
+			else if (s4 > .02) showSlash(s4, 0, 2.25, -standD + .16, 0, Math.PI / 2, 0, 1.75);
+		}
+		this.body.position.set(bx, by, bz);
+		this.body.rotation.set(brx, bry, brz);
+		this.upper.rotation.set(ux, uy, uz);
+		this.head.rotation.set(hx - ux * .35, hy - uy * .25, 0);
+		this.armR.rotation.set(arx, ary, arz);
+		this.armL.rotation.set(alx, aly, alz);
+		this.legL.rotation.set(llx, 0, llz);
+		this.legR.rotation.set(lrx, 0, lrz);
+		this.execSword.rotation.set(srx, sry, srz);
+		// Expressive black bat wings flaring dynamically on strikes and leaps
+		const wYaw = 1.04 * (1 - wingSpread) + .16 * wingSpread + wingFlap;
+		const wPitch = .12 * (1 - wingSpread) - .16 * wingSpread;
+		const wRoll = -.18 * (1 - wingSpread) + .28 * wingSpread + wingFlap * .3;
+		this.wingL.visible = this.wingR.visible = true;
+		this.wingL.rotation.set(wPitch, wYaw, wRoll);
+		this.wingR.rotation.set(wPitch, -wYaw, -wRoll);
+		const burning = player.burnT > 0 && player.alive;
+		this.fireAura.visible = burning;
+		if (burning) {
+			const flick = .65 + .35 * Math.sin(elapsed * 29 + this.playerIndex * 2.1);
+			this.fireMat.opacity = Math.min(.7, (.35 + Math.min(1, player.burnT / 1.5) * .35) * flick);
 			this.fireAura.rotation.y = elapsed * 4.5;
 		}
 	}
@@ -14754,6 +15130,140 @@ var GameRenderer = class {
 		};
 		poseCam(cam, player, "shake", "dip");
 		if (isCoop) poseCam(this.camera2, world.player2, "shake2", "dip2");
+		// Smooth, wall-collision-safe 3rd-person cinematic camera for all 10 redone assassinations (boot stomps stay 1st-person)
+		const tpExec = world.exec?.active?.isThirdPerson ? world.exec.active : null;
+		let tpBlend = 0;
+		if (tpExec && tpExec.enemy) {
+			const p = Math.min(1, tpExec.t / Math.max(.01, tpExec.dur));
+			const sm = (a, b, x) => {
+				const u = Math.max(0, Math.min(1, (x - a) / Math.max(1e-5, b - a)));
+				return u * u * (3 - 2 * u);
+			};
+			tpBlend = sm(0, .13, p) * (1 - sm(.88, 1, p));
+			const e = tpExec.enemy;
+			const kind = tpExec.kind;
+			const fwdX = -Math.sin(player.yaw);
+			const fwdZ = -Math.cos(player.yaw);
+			const rightX = Math.cos(player.yaw);
+			const rightZ = -Math.sin(player.yaw);
+			const midX = player.x * .46 + e.x * .54;
+			const midZ = player.z * .46 + e.z * .54;
+			const baseY = Math.min(player.y, e.y);
+			// Choose left or right camera side once per execution based on wall clearance (prefer player's right/sword side)
+			if (this._execCamRef !== tpExec) {
+				this._execCamRef = tpExec;
+				const probeY = baseY + 1.25;
+				const hitR = world.physics.raycast(midX, probeY, midZ, rightX, 0, rightZ, 3.4);
+				const hitL = world.physics.raycast(midX, probeY, midZ, -rightX, 0, -rightZ, 3.4);
+				const clearR = hitR ? hitR.t : 3.4;
+				const clearL = hitL ? hitL.t : 3.4;
+				this._execCamSide = clearR >= clearL - .35 ? 1 : -1;
+			}
+			const side = this._execCamSide || 1;
+			// Per-finisher dramatic orbit angle, distance, focal height, and elevation
+			let ang = 1.42 - .34 * p;
+			let dist = 2.55 - .25 * p;
+			let focusY = baseY + 1.15;
+			let camH = .18;
+			if (kind === "stab") {
+				ang = 1.46 - .48 * sm(.2, .65, p);
+				dist = 2.58 - .36 * sm(.22, .62, p);
+				focusY = baseY + 1.12;
+				camH = .16;
+			} else if (kind === "decap") {
+				ang = 1.22 + .46 * sm(.25, .75, p);
+				dist = 2.48 - .22 * sm(.35, .6, p);
+				focusY = baseY + 1.38;
+				camH = .2;
+			} else if (kind === "spine_rip") {
+				ang = 1.88 - .46 * sm(.2, .75, p);
+				dist = 2.68 - .28 * sm(.25, .72, p);
+				focusY = baseY + 1.15;
+				camH = -.1 + .38 * sm(.3, .72, p);
+			} else if (kind === "throat_cleave") {
+				ang = 1.34 + .44 * sm(.2, .7, p);
+				dist = 2.45 - .28 * sm(.3, .62, p);
+				focusY = baseY + 1.3;
+				camH = .12;
+			} else if (kind === "gut_impale") {
+				ang = 1.54 - .24 * sm(.2, .82, p);
+				dist = 2.66 - .18 * sm(.2, .65, p);
+				focusY = baseY + 1.06;
+				camH = .08;
+			} else if (kind === "point_blank") {
+				ang = 1.32 + .34 * sm(.55, .8, p);
+				dist = 2.38 + .32 * sm(.58, .78, p);
+				focusY = baseY + 1.18;
+				camH = .06;
+			} else if (kind === "g_heart") {
+				ang = 1.36 + .52 * sm(.25, .88, p);
+				dist = 3.55 + .55 * sm(.68, .92, p);
+				focusY = baseY + 1.52 + .3 * sm(.68, .86, p);
+				camH = -.08 + .4 * sm(.65, .9, p);
+			} else if (kind === "g_helm") {
+				const leap = sm(.44, .64, p) * (1 - sm(.68, .82, p));
+				ang = 1.3 + .38 * p;
+				dist = 3.75 - .3 * sm(.55, .8, p);
+				focusY = baseY + 1.55 + leap * .72;
+				camH = .25 + leap * .48;
+			} else if (kind === "g_jaw") {
+				ang = 1.32 + .42 * p;
+				dist = 3.38 - .25 * sm(.25, .78, p);
+				focusY = baseY + 1.5;
+				camH = -.2 + .35 * sm(.55, .82, p);
+			} else if (kind === "g_devil") {
+				ang = 1.18 + .78 * p;
+				dist = 4.55 - .4 * sm(.55, .85, p);
+				focusY = baseY + 2.12 + .35 * sm(.6, .76, p);
+				camH = .52 + .35 * sm(.6, .76, p);
+			}
+			const dirX = Math.sin(ang) * side * rightX + Math.cos(ang) * fwdX;
+			const dirZ = Math.sin(ang) * side * rightZ + Math.cos(ang) * fwdZ;
+			const desiredY = focusY + camH;
+			let vx = dirX * dist;
+			let vy = desiredY - focusY;
+			let vz = dirZ * dist;
+			const fullLen = Math.hypot(vx, vy, vz);
+			if (fullLen > .001) {
+				const hit = world.physics.raycast(midX, focusY, midZ, vx / fullLen, vy / fullLen, vz / fullLen, fullLen + .38);
+				if (hit && hit.t < fullLen + .34) {
+					const safe = Math.max(1.05, hit.t - .36);
+					const k = safe / fullLen;
+					vx *= k;
+					vy *= k;
+					vz *= k;
+				}
+			}
+			let cx = midX + vx;
+			let cz = midZ + vz;
+			const ceilHere = world.level.ceilAtForY(cx, cz, baseY);
+			let cy = Math.max(baseY + .35, Math.min(ceilHere - .28, focusY + vy));
+			// Apply subtle impact shake onto 3rd-person camera
+			const sh = Math.min(.6, this.shake);
+			if (sh > .001) {
+				cx += (Math.random() - .5) * sh * .08;
+				cy += (Math.random() - .5) * sh * .08;
+				cz += (Math.random() - .5) * sh * .08;
+			}
+			this._exPos1 ||= new Vector3();
+			this._exPos2 ||= new Vector3();
+			this._exLook ||= new Vector3();
+			this._exUp ||= new Vector3(0, 1, 0);
+			this._exMat ||= new Matrix4();
+			this._exQ1 ||= new Quaternion();
+			this._exQ2 ||= new Quaternion();
+			this._exPos1.copy(cam.position);
+			this._exQ1.copy(cam.quaternion);
+			this._exPos2.set(cx, cy, cz);
+			this._exLook.set(midX, focusY, midZ);
+			this._exMat.lookAt(this._exPos2, this._exLook, this._exUp);
+			this._exQ2.setFromRotationMatrix(this._exMat);
+			cam.position.lerpVectors(this._exPos1, this._exPos2, tpBlend);
+			cam.quaternion.slerpQuaternions(this._exQ1, this._exQ2, tpBlend);
+		} else {
+			this._execCamRef = null;
+		}
+		const showP1ThirdPerson = !!(tpExec && tpBlend > .16);
 		this.flashT = Math.max(0, this.flashT - simDt);
 		this.flashT2 = Math.max(0, this.flashT2 - simDt);
 		const flashStrength = this.flashT / .14 * 3.4;
@@ -14804,13 +15314,17 @@ var GameRenderer = class {
 		this.particles.update();
 		this.viewmodel.setLight(p1Light);
 		this.viewmodel.update(simDt, world.weapon, player, this.simElapsed, lookYaw, lookPitch, world.exec, world.harpoon, world.sword);
+		if (tpExec) {
+			this.avatars[0].updateExec(player, tpExec, this.simElapsed);
+		} else if (isCoop) {
+			this.avatars[0].update(player, world.sword, this.simElapsed, !!world.exec?.active);
+		}
 		if (isCoop) {
 			this.viewmodel2.setLight(p2Light);
 			this.viewmodel2.update(simDt, world.weapon2, p2, this.simElapsed, lookYaw2, lookPitch2, { active: null }, world.harpoon2, world.sword2);
-			this.avatars[0].update(player, world.sword, this.simElapsed);
-			this.avatars[1].update(p2, world.sword2, this.simElapsed);
+			this.avatars[1].update(p2, world.sword2, this.simElapsed, false);
 		} else {
-			this.avatars[0].root.visible = false;
+			this.avatars[0].root.visible = showP1ThirdPerson;
 			this.avatars[1].root.visible = false;
 		}
 		this.propViews.update(world.props.list, simDt, world.level);
@@ -14850,10 +15364,13 @@ var GameRenderer = class {
 					this._extraShadowSweep(false);
 				}
 			}
+			this.avatars[0].root.visible = showP1ThirdPerson;
 			this.renderer.clear();
 			this.renderer.render(this.scene, cam);
-			this.renderer.clearDepth();
-			this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
+			if (!showP1ThirdPerson) {
+				this.renderer.clearDepth();
+				this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
+			}
 			this._renderViewportOverlay(cam);
 		} else {
 			const W = this.pxW;
@@ -14881,7 +15398,8 @@ var GameRenderer = class {
 					vp.cam.updateProjectionMatrix();
 					vp.vm.resize(vpAspect);
 				}
-				this.avatars[0].root.visible = vpIdx === 1 && player.alive;
+				const hideVm = vpIdx === 0 && showP1ThirdPerson;
+				this.avatars[0].root.visible = (vpIdx === 1 && player.alive) || hideVm;
 				this.avatars[1].root.visible = vpIdx === 0 && p2.alive;
 				this.skybox.follow(vp.cam.position.x, vp.cam.position.y, vp.cam.position.z);
 				this._applyFogFor(vp.pl, vp.fogKey, dt);
@@ -14890,8 +15408,10 @@ var GameRenderer = class {
 				this.renderer.setScissor(vp.x, vp.y, vp.w, vp.h);
 				this.renderer.clearDepth();
 				this.renderer.render(this.scene, vp.cam);
-				this.renderer.clearDepth();
-				this.renderer.render(vp.vm.scene, vp.vm.camera);
+				if (!hideVm) {
+					this.renderer.clearDepth();
+					this.renderer.render(vp.vm.scene, vp.vm.camera);
+				}
 				this._renderViewportOverlay(vp.cam);
 			}
 			this.avatars[0].root.visible = false;
