@@ -64,6 +64,10 @@ var createHarpoonState = () => ({
 var GameWorld = class {
 	constructor(seed = 1337) {
 		this.coop = false;
+		this.onlineRole = null; // null | "host" | "guest"
+		this._enemyByNetId = /* @__PURE__ */ new Map();
+		this._netP1Tgt = null;
+		this._netP2Tgt = null;
 		this.harpoon = createHarpoonState();
 		this.harpoon2 = createHarpoonState();
 		this.enemies = [];
@@ -196,6 +200,13 @@ var GameWorld = class {
 	}
 	setCoop(enabled) {
 		this.coop = !!enabled;
+	}
+	setOnlineRole(role) {
+		this.onlineRole = role === "host" || role === "guest" ? role : null;
+		this._netP1Tgt = null;
+		this._netP2Tgt = null;
+		this._netP1Init = false;
+		this._netP2Init = false;
 	}
 	_withPlayer(pl, fn) {
 		if (!pl || pl === this._p1) {
@@ -526,6 +537,10 @@ var GameWorld = class {
 		}
 	}
 	start() {
+		this._netP1Init = false;
+		this._netP2Init = false;
+		this._netP1Tgt = null;
+		this._netP2Tgt = null;
 		this.bus.emit("world:reset");
 		this.enemies.length = 0;
 		this.pickups.length = 0;
@@ -584,9 +599,12 @@ var GameWorld = class {
 		// running tally per level: how many enemies each level has, and how many of them are dead
 		this.levelTotals = {};
 		this.levelKills = {};
+		this._enemyByNetId.clear();
+		let netEnemyId = 1;
 		for (const spec of this.level.enemySpawns) {
 			this.levelTotals[spec.level] = (this.levelTotals[spec.level] || 0) + 1;
 			const enemy = createEnemy(spec.type, spec.x, spec.z, spec.yaw);
+			enemy.netId = netEnemyId++;
 			enemy.homeLevel = spec.level;
 			// perched on a forest canopy walkway: never walks off it on its own
 			enemy.perch = !!spec.perch;
@@ -595,6 +613,7 @@ var GameWorld = class {
 			enemy.ai = ENEMY_AIS[spec.type];
 			enemy.ai.init(enemy, this.ctx);
 			this.enemies.push(enemy);
+			this._enemyByNetId.set(enemy.netId, enemy);
 			this.bus.emit("enemy:spawn", enemy);
 		}
 		this.totalEnemies = this.enemies.length;
@@ -3477,6 +3496,544 @@ var GameWorld = class {
 				g.open = Math.min(1, g.open + dt * .55);
 			}
 		}
+	}
+	// ============================================================================
+	// Online Co-op Host Serialization & Guest Sync
+	// ============================================================================
+	serializeNetState() {
+		const r2 = (n) => Math.round((n || 0) * 100) / 100;
+		const r3 = (n) => Math.round((n || 0) * 1000) / 1000;
+		const packPlayer = (pl, wp, sw, hp) => [
+			r3(pl.x),
+			r3(pl.y),
+			r3(pl.z),
+			r2(pl.vx),
+			r2(pl.vy),
+			r2(pl.vz),
+			r3(pl.yaw),
+			r3(pl.pitch),
+			Math.round(pl.health),
+			Math.round(pl.shells),
+			pl.alive ? 1 : 0,
+			pl.hasKey ? 1 : 0,
+			r2(pl.wingEnergy),
+			pl.wingFlying ? 1 : 0,
+			r2(pl.burnT),
+			pl.kills || 0,
+			r2(pl.respawnT),
+			wp.phase || "ready",
+			r2(wp.t),
+			r2(sw.t),
+			hp.phase || "idle",
+			r2(hp.x),
+			r2(hp.y),
+			r2(hp.z),
+			hp.target?.netId || 0,
+			r2(hp.cooldown),
+			pl.bloodyBoots > .05 ? r2(pl.bloodyBoots) : 0
+		];
+		const p1 = this.player;
+		const p2 = this.player2;
+		const enemies = [];
+		for (let i = 0; i < this.enemies.length; i++) {
+			const e = this.enemies[i];
+			if (!e.netId) continue;
+			const d1 = Math.abs(e.x - p1.x) + Math.abs(e.z - p1.z);
+			const d2 = Math.abs(e.x - p2.x) + Math.abs(e.z - p2.z);
+			const isBoss = e.type === "satan";
+			if (!isBoss && e.alive && !e.slumped && e.state === "idle" && Math.min(d1, d2) > 95) continue;
+			let severMask = 0;
+			let armorMask = 0;
+			for (let k = 0; k < PART_NAMES.length; k++) {
+				const pt = e.parts[PART_NAMES[k]];
+				if (pt?.severed) severMask |= 1 << k;
+				if (pt?.armorBroken) armorMask |= 1 << k;
+			}
+			const wingMask = (e.wingLost?.L ? 1 : 0) | (e.wingLost?.R ? 2 : 0);
+			enemies.push([
+				e.netId,
+				r2(e.x),
+				r2(e.y),
+				r2(e.z),
+				r2(e.yaw),
+				r2(e.pitch),
+				r2(e.leapY || 0),
+				e.alive ? 1 : 0,
+				e.gibbed ? 1 : 0,
+				e.slumped ? 1 : 0,
+				e.state || "idle",
+				r2(e.walkPhase || 0),
+				r2(e.speedNow || 0),
+				r2(e.hurtFlash || 0),
+				r2(e.attackT || 0),
+				Math.round(e.parts?.torso?.hp || 0),
+				severMask,
+				armorMask,
+				wingMask,
+				r2(e.deathT || 0),
+				r2(e.flapPhase || 0)
+			]);
+		}
+		const removedIds = [];
+		for (const [netId, e] of this._enemyByNetId) {
+			if (e.removed) removedIds.push(netId);
+		}
+		const projectiles = [];
+		for (let i = 0; i < this.projectiles.list.length; i++) {
+			const pr = this.projectiles.list[i];
+			projectiles.push([
+				pr.id,
+				pr.kind,
+				r2(pr.x),
+				r2(pr.y),
+				r2(pr.z),
+				r2(pr.vx),
+				r2(pr.vy),
+				r2(pr.vz),
+				r2(pr.life)
+			]);
+		}
+		const shockwaves = [];
+		for (let i = 0; i < this.projectiles.shockwaves.length; i++) {
+			const sw = this.projectiles.shockwaves[i];
+			shockwaves.push([sw.id, r2(sw.x), r2(sw.y), r2(sw.z), r2(sw.radius), r2(sw.maxRadius), sw.color || "crimson"]);
+		}
+		const takenPickups = [];
+		for (let i = 0; i < this.pickups.length; i++) {
+			if (this.pickups[i].taken) takenPickups.push(this.pickups[i].id);
+		}
+		const gates = (this.level.gates || []).map((g) => [g.unlocked ? 1 : 0, Math.round((g.open || 0) * 100)]);
+		return {
+			t: r2(this.time),
+			lv: this.levelIndex,
+			st: this.state,
+			sm: r2(this.slowMoStrength),
+			ts: r2(this.timeScale),
+			lk: this.levelKills,
+			p1: packPlayer(p1, this.weapon, this.sword, this.harpoon),
+			p2: packPlayer(p2, this.weapon2, this.sword2, this.harpoon2),
+			e: enemies,
+			rm: removedIds,
+			pr: projectiles,
+			sw: shockwaves,
+			pk: takenPickups,
+			g: gates,
+			ch: [this.godMode ? 1 : 0, this.infAmmo ? 1 : 0, this.infHealth ? 1 : 0, this.infFly ? 1 : 0, this.infSlowMo ? 1 : 0]
+		};
+	}
+	bindNetEvents(sendEvent) {
+		const bus = this.bus;
+		const r2 = (n) => Math.round((n || 0) * 100) / 100;
+		const unsubs = [
+			bus.on("weapon:fire", (ev) => sendEvent("weapon:fire", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("weapon:pump", (ev) => sendEvent("weapon:pump", { playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("sword:swing", (ev) => sendEvent("sword:swing", { playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("harpoon:fire", (ev) => sendEvent("harpoon:fire", { playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("harpoon:hook", (ev) => sendEvent("harpoon:hook", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("harpoon:wall", (ev) => sendEvent("harpoon:wall", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("harpoon:deflect", (ev) => sendEvent("harpoon:deflect", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("harpoon:fling", (ev) => sendEvent("harpoon:fling", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("pellet:wall", (ev) => sendEvent("pellet:wall", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), nx: r2(ev?.nx), ny: r2(ev?.ny), nz: r2(ev?.nz) })),
+			bus.on("enemy:die", (ev) => sendEvent("enemy:die", { netId: ev?.enemy?.netId || 0, x: r2(ev?.enemy?.x), y: r2(ev?.enemy?.y), z: r2(ev?.enemy?.z), gibbed: !!ev?.enemy?.gibbed })),
+			bus.on("enemy:gib", (ev) => sendEvent("enemy:gib", { netId: ev?.enemy?.netId || 0, x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("enemy:splat", (ev) => sendEvent("enemy:splat", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("enemy:crash", (ev) => sendEvent("enemy:crash", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("enemy:charge", (ev) => sendEvent("enemy:charge", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("player:hurt", (ev) => sendEvent("player:hurt", { dmg: r2(ev?.dmg), rel: r2(ev?.rel), health: r2(ev?.health), kind: ev?.kind || "melee", playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("player:hitconfirm", (ev) => sendEvent("player:hitconfirm", { critical: !!ev?.critical, playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("player:ignite", (ev) => sendEvent("player:ignite", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("player:scream", (ev) => sendEvent("player:scream", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("player:die", () => sendEvent("player:die", {})),
+			bus.on("blood:splat", (ev) => sendEvent("blood:splat", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), size: r2(ev?.size || .7) })),
+			bus.on("blood:wallsplat", (ev) => sendEvent("blood:wallsplat", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), nx: r2(ev?.nx), nz: r2(ev?.nz), size: r2(ev?.size || .7) })),
+			bus.on("crate:smash", (ev) => sendEvent("crate:smash", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("lava:burn", (ev) => sendEvent("lava:burn", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("acid:sizzle", (ev) => sendEvent("acid:sizzle", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("projectile:impact", (ev) => sendEvent("projectile:impact", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), nx: r2(ev?.nx), ny: r2(ev?.ny), nz: r2(ev?.nz), kind: ev?.kind || "arrow" })),
+			bus.on("hud:message", (ev) => {
+				if (ev?.text && (ev.playerIndex === 1 || ev.playerIndex == null)) {
+					sendEvent("hud:message", { text: String(ev.text).slice(0, 120), time: r2(ev.time || 2.5), playerIndex: ev.playerIndex ?? null });
+				}
+			}),
+			bus.on("level:complete", (ev) => sendEvent("level:complete", { level: ev?.level || this.levelIndex })),
+			bus.on("game:won", () => sendEvent("game:won", {}))
+		];
+		return () => {
+			for (const off of unsubs) off();
+		};
+	}
+	applyNetState(snap) {
+		if (!snap || this.onlineRole !== "guest") return;
+		if (typeof snap.t === "number") this.time = snap.t;
+		if (typeof snap.lv === "number" && snap.lv !== this.levelIndex) {
+			this._enterLevel(snap.lv, false);
+		}
+		if (typeof snap.st === "string") {
+			const prevState = this.state;
+			this.state = snap.st;
+			if (prevState === "playing" && snap.st === "dead") this.bus.emit("player:die");
+			else if (prevState === "playing" && snap.st === "won") this.bus.emit("game:won");
+		}
+		if (typeof snap.sm === "number") this.slowMoStrength = snap.sm;
+		if (typeof snap.ts === "number") this.timeScale = Math.max(.1, Math.min(1, snap.ts));
+		if (snap.lk && typeof snap.lk === "object") this.levelKills = { ...snap.lk };
+		if (Array.isArray(snap.ch) && snap.ch.length >= 5) {
+			this.godMode = !!snap.ch[0];
+			this.infAmmo = !!snap.ch[1];
+			this.infHealth = !!snap.ch[2];
+			this.infFly = !!snap.ch[3];
+			this.infSlowMo = !!snap.ch[4];
+		}
+
+		const applyPlayerMeta = (pl, wp, sw, hp, arr, isLocal) => {
+			if (!Array.isArray(arr) || arr.length < 25) return null;
+			const [x, y, z, vx, vy, vz, yaw, pitch, health, shells, alive, hasKey, wingEnergy, wingFlying, burnT, kills, respawnT, wpPhase, wpT, swT, hpPhase, hpX, hpY, hpZ, hpTargetId, hpCd, bloodyBoots] = arr;
+			const wasAlive = pl.alive;
+			pl.health = health;
+			pl.shells = shells;
+			pl.alive = !!alive;
+			pl.hasKey = !!hasKey;
+			if (!isLocal) {
+				pl.wingEnergy = wingEnergy;
+				pl.wingFlying = !!wingFlying;
+				pl.vx = vx;
+				pl.vy = vy;
+				pl.vz = vz;
+			} else {
+				// gently sync wing energy & alive state on local guest player
+				pl.wingEnergy += (wingEnergy - pl.wingEnergy) * .35;
+				if (!wasAlive && pl.alive) {
+					pl.x = x;
+					pl.y = y;
+					pl.z = z;
+					pl.vx = 0;
+					pl.vy = 0;
+					pl.vz = 0;
+					pl.deathT = 0;
+				}
+			}
+			pl.burnT = burnT;
+			pl.kills = kills;
+			pl.respawnT = respawnT;
+			pl.bloodyBoots = bloodyBoots || 0;
+			wp.phase = wpPhase || "ready";
+			wp.t = wpT || 0;
+			sw.t = typeof swT === "number" ? swT : -1;
+			hp.phase = hpPhase || "idle";
+			hp.x = hpX || 0;
+			hp.y = hpY || 0;
+			hp.z = hpZ || 0;
+			hp.cooldown = hpCd || 0;
+			hp.target = hpTargetId ? this._enemyByNetId.get(hpTargetId) || null : null;
+			return { x, y, z, vx, vy, vz, yaw, pitch };
+		};
+
+		this._netP1Tgt = applyPlayerMeta(this.player, this.weapon, this.sword, this.harpoon, snap.p1, false);
+		this._netP2Tgt = applyPlayerMeta(this.player2, this.weapon2, this.sword2, this.harpoon2, snap.p2, true);
+
+		// Snap P1 on very first packet
+		if (this._netP1Tgt && !this._netP1Init) {
+			this._netP1Init = true;
+			this.player.x = this._netP1Tgt.x;
+			this.player.y = this._netP1Tgt.y;
+			this.player.z = this._netP1Tgt.z;
+			this.player.yaw = this._netP1Tgt.yaw;
+			this.player.pitch = this._netP1Tgt.pitch;
+		}
+		if (this._netP2Tgt && !this._netP2Init) {
+			this._netP2Init = true;
+			this.player2.x = this._netP2Tgt.x;
+			this.player2.y = this._netP2Tgt.y;
+			this.player2.z = this._netP2Tgt.z;
+			this.player2.yaw = this._netP2Tgt.yaw;
+			this.player2.pitch = this._netP2Tgt.pitch;
+		}
+
+		// Sync gates
+		if (Array.isArray(snap.g) && this.level.gates) {
+			for (let i = 0; i < Math.min(snap.g.length, this.level.gates.length); i++) {
+				const g = this.level.gates[i];
+				const sg = snap.g[i];
+				if (!Array.isArray(sg)) continue;
+				g.unlocked = !!sg[0];
+				g.open = Math.max(0, Math.min(1, (sg[1] || 0) / 100));
+			}
+		}
+
+		// Sync pickups
+		if (Array.isArray(snap.pk)) {
+			const takenSet = new Set(snap.pk);
+			for (let i = 0; i < this.pickups.length; i++) {
+				const it = this.pickups[i];
+				if (!it.taken && takenSet.has(it.id)) {
+					it.taken = true;
+					this.bus.emit("pickup:take", { ...it, playerIndex: 1 });
+				}
+			}
+		}
+
+		// Sync removed enemies
+		if (Array.isArray(snap.rm)) {
+			for (let i = 0; i < snap.rm.length; i++) {
+				const e = this._enemyByNetId.get(snap.rm[i]);
+				if (e && !e.removed) {
+					e.removed = true;
+					e.alive = false;
+				}
+			}
+		}
+
+		// Sync active enemies
+		if (Array.isArray(snap.e)) {
+			for (let i = 0; i < snap.e.length; i++) {
+				const row = snap.e[i];
+				if (!Array.isArray(row) || row.length < 20) continue;
+				const [netId, x, y, z, yaw, pitch, leapY, alive, gibbed, slumped, state, walkPhase, speedNow, hurtFlash, attackT, torsoHp, severMask, armorMask, wingMask, deathT, flapPhase] = row;
+				const e = this._enemyByNetId.get(netId);
+				if (!e) continue;
+				const wasAlive = e.alive;
+				if (!e._netInit) {
+					e._netInit = true;
+					e.x = x;
+					e.y = y;
+					e.z = z;
+					e.yaw = yaw;
+					e.pitch = pitch;
+					e.leapY = leapY;
+				}
+				e._netTgt = { x, y, z, yaw, pitch, leapY };
+				e.alive = !!alive;
+				e.gibbed = !!gibbed;
+				e.slumped = !!slumped;
+				if (e.slumped && !e.slumpDrop) e.slumpDrop = .42;
+				e.state = state;
+				e.walkPhase = walkPhase;
+				e.speedNow = speedNow;
+				e.hurtFlash = Math.max(e.hurtFlash || 0, hurtFlash);
+				e.attackT = attackT;
+				e.deathT = deathT;
+				if (typeof flapPhase === "number") e.flapPhase = flapPhase;
+				if (e.parts?.torso) e.parts.torso.hp = torsoHp;
+				for (let k = 0; k < PART_NAMES.length; k++) {
+					const name = PART_NAMES[k];
+					const pt = e.parts[name];
+					if (!pt) continue;
+					const wantSev = !!(severMask & (1 << k));
+					if (wantSev && !pt.severed) {
+						pt.severed = true;
+						pt.hp = 0;
+						this.bus.emit("enemy:sever", { enemy: e, part: name });
+					}
+					const wantArm = !!(armorMask & (1 << k));
+					if (wantArm && !pt.armorBroken) {
+						pt.armorBroken = true;
+						pt.armor = 0;
+						this.bus.emit("enemy:armorBreak", { enemy: e, part: name, x: e.x, z: e.z });
+					}
+				}
+				if (e.wingLost) {
+					const wantL = !!(wingMask & 1);
+					const wantR = !!(wingMask & 2);
+					if (wantL && !e.wingLost.L) {
+						e.wingLost.L = true;
+						this.bus.emit("enemy:wingLost", { enemy: e, side: "L" });
+					}
+					if (wantR && !e.wingLost.R) {
+						e.wingLost.R = true;
+						this.bus.emit("enemy:wingLost", { enemy: e, side: "R" });
+					}
+				}
+				if (wasAlive && !e.alive && !e._netDeathEmitted) {
+					e._netDeathEmitted = true;
+					this.bus.emit("enemy:die", { enemy: e });
+				}
+			}
+		}
+
+		// Sync projectiles by id
+		if (Array.isArray(snap.pr)) {
+			const seenIds = new Set();
+			for (let i = 0; i < snap.pr.length; i++) {
+				const row = snap.pr[i];
+				if (!Array.isArray(row) || row.length < 9) continue;
+				const [id, kind, x, y, z, vx, vy, vz, life] = row;
+				seenIds.add(id);
+				let pr = this.projectiles.list.find((p) => p.id === id);
+				if (!pr) {
+					pr = { id, kind, shape: kind, x, y, z, vx, vy, vz, life, dmg: 0, owner: null, gravity: 0 };
+					this.projectiles.list.push(pr);
+					this.bus.emit("projectile:spawn", pr);
+				} else {
+					pr.x = x;
+					pr.y = y;
+					pr.z = z;
+					pr.vx = vx;
+					pr.vy = vy;
+					pr.vz = vz;
+					pr.life = life;
+				}
+			}
+			for (let i = this.projectiles.list.length - 1; i >= 0; i--) {
+				const pr = this.projectiles.list[i];
+				if (!seenIds.has(pr.id)) {
+					this.bus.emit("projectile:remove", pr.id);
+					this.projectiles.list.splice(i, 1);
+				}
+			}
+		}
+
+		// Sync shockwaves by id
+		if (Array.isArray(snap.sw)) {
+			const seenSw = new Set();
+			for (let i = 0; i < snap.sw.length; i++) {
+				const row = snap.sw[i];
+				if (!Array.isArray(row) || row.length < 7) continue;
+				const [id, x, y, z, radius, maxRadius, color] = row;
+				seenSw.add(id);
+				let sw = this.projectiles.shockwaves.find((s) => s.id === id);
+				if (!sw) {
+					sw = { id, x, y, z, radius, maxRadius, speed: 12, dmg: 0, color, hitPlayer: false, hitPlayers: new Set(), owner: null };
+					this.projectiles.shockwaves.push(sw);
+					this.bus.emit("shockwave:spawn", sw);
+				} else {
+					sw.radius = radius;
+				}
+			}
+			for (let i = this.projectiles.shockwaves.length - 1; i >= 0; i--) {
+				const sw = this.projectiles.shockwaves[i];
+				if (!seenSw.has(sw.id)) {
+					this.bus.emit("shockwave:remove", sw.id);
+					this.projectiles.shockwaves.splice(i, 1);
+				}
+			}
+		}
+	}
+	applyNetEvent(kind, data) {
+		if (this.onlineRole !== "guest" || !kind) return;
+		const d = data || {};
+		if (kind === "enemy:die") {
+			const e = d.netId ? this._enemyByNetId.get(d.netId) : null;
+			if (e && !e._netDeathEmitted) {
+				e._netDeathEmitted = true;
+				e.alive = false;
+				e.gibbed = !!d.gibbed;
+				this.bus.emit("enemy:die", { enemy: e });
+			}
+			if (typeof d.x === "number") this.particles.blood(d.x, (d.y || 0) + 1, d.z, 0, 2.4, 0, 18, 3.2, 1.3);
+			return;
+		}
+		if (kind === "enemy:gib") {
+			const e = d.netId ? this._enemyByNetId.get(d.netId) : null;
+			this.bus.emit("enemy:gib", { x: d.x || 0, y: d.y || 0, z: d.z || 0, enemy: e });
+			this.particles.blood(d.x || 0, (d.y || 0) + 1, d.z || 0, 0, 3.6, 0, 30, 4.2, 1.6);
+			return;
+		}
+		if (kind === "pellet:wall") {
+			this.particles.sparks(d.x || 0, d.y || 0, d.z || 0, (d.nx || 0) * .8, (d.ny || 0) * .8 + .3, (d.nz || 0) * .8, 5);
+			this.bus.emit("pellet:wall", d);
+			return;
+		}
+		if (kind === "player:hurt") {
+			if (d.playerIndex === 1) {
+				this.player2.kickPitch += .04 + (d.dmg || 0) * .002;
+				this.player2.kickRoll += (Math.random() - .5) * .12;
+			}
+			this.bus.emit("player:hurt", {
+				dmg: d.dmg || 0,
+				rel: d.rel || 0,
+				health: d.health ?? this.player2.health,
+				src: null,
+				kind: d.kind || "melee",
+				playerIndex: d.playerIndex ?? 0,
+				player: d.playerIndex === 1 ? this.player2 : this.player
+			});
+			return;
+		}
+		this.bus.emit(kind, d);
+	}
+	stepGuest(dt, localInput) {
+		const simDt = dt * this.timeScale;
+		this.time += simDt;
+		const hasInfFly = this.godMode || this.infFly;
+		const effective = this.state === "playing" ? localInput : EMPTY_INPUT;
+		// Instant local look + movement prediction for Player 2 (Guest)
+		this.player2.update(simDt, effective, hasInfFly);
+		// Reconcile Player 2 position smoothly toward authoritative Host snapshot
+		if (this._netP2Tgt) {
+			const tgt = this._netP2Tgt;
+			const dx = tgt.x - this.player2.x;
+			const dy = tgt.y - this.player2.y;
+			const dz = tgt.z - this.player2.z;
+			const err = Math.hypot(dx, dy, dz);
+			if (err > 2.8) {
+				this.player2.x = tgt.x;
+				this.player2.y = tgt.y;
+				this.player2.z = tgt.z;
+			} else if (err > .06) {
+				const k = Math.min(1, dt * 11);
+				this.player2.x += dx * k;
+				this.player2.y += dy * k;
+				this.player2.z += dz * k;
+			}
+		}
+		// Smoothly interpolate Host (Player 1) avatar
+		if (this._netP1Tgt) {
+			const tgt = this._netP1Tgt;
+			const k = Math.min(1, dt * 16);
+			const dPos = Math.hypot(tgt.x - this.player.x, tgt.y - this.player.y, tgt.z - this.player.z);
+			if (dPos > 6) {
+				this.player.x = tgt.x;
+				this.player.y = tgt.y;
+				this.player.z = tgt.z;
+			} else {
+				this.player.x += (tgt.x - this.player.x) * k;
+				this.player.y += (tgt.y - this.player.y) * k;
+				this.player.z += (tgt.z - this.player.z) * k;
+			}
+			this.player.yaw += angleDiff(this.player.yaw, tgt.yaw) * k;
+			this.player.pitch += (tgt.pitch - this.player.pitch) * k;
+			const spd = Math.hypot(this.player.vx, this.player.vz);
+			this.player.bobAmp = Math.min(1, spd / 5);
+			this.player.bobPhase += simDt * (2 + spd * 1.4);
+			this.player.wingUnfurl += ((this.player.wingFlying ? 1 : 0) - this.player.wingUnfurl) * Math.min(1, simDt * 8);
+			if (this.player.wingFlying) this.player.wingFlapPhase += simDt * 12;
+		}
+		// Smoothly interpolate enemies
+		const ek = Math.min(1, dt * 14);
+		for (let i = 0; i < this.enemies.length; i++) {
+			const e = this.enemies[i];
+			if (e.removed) continue;
+			if (e._netTgt) {
+				const t = e._netTgt;
+				const jump = Math.hypot(t.x - e.x, t.z - e.z);
+				if (jump > 6) {
+					e.x = t.x;
+					e.y = t.y;
+					e.z = t.z;
+				} else {
+					e.x += (t.x - e.x) * ek;
+					e.y += (t.y - e.y) * ek;
+					e.z += (t.z - e.z) * ek;
+				}
+				e.yaw += angleDiff(e.yaw, t.yaw) * ek;
+				e.pitch += (t.pitch - e.pitch) * ek;
+				e.leapY = (e.leapY || 0) + (t.leapY - (e.leapY || 0)) * ek;
+			}
+			e.hurtFlash = Math.max(0, (e.hurtFlash || 0) - simDt);
+		}
+		// Extrapolate projectiles between snapshots
+		for (let i = 0; i < this.projectiles.list.length; i++) {
+			const pr = this.projectiles.list[i];
+			pr.x += pr.vx * simDt;
+			pr.y += pr.vy * simDt;
+			pr.z += pr.vz * simDt;
+		}
+		this.particles.update(simDt);
+		this.gibs.update(simDt);
+		this.props.update(simDt);
+		this._withPlayer(this.player2, () => this._markExplored());
+		this._markSeen(dt);
+		this.player2.aimFriction = this._withPlayer(this.player2, () => this._calcAimFriction());
 	}
 };
 

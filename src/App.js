@@ -12,12 +12,19 @@ import { LEVEL_INFO } from "./game/constants.js";
 import { Hud } from "./components/Hud.js";
 import { GameScreens } from "./components/GameScreens.js";
 import { LoadingScreen, nextFrame } from "./components/LoadingScreen.js";
+import { OnlineCoop, readJoinCodeFromUrl, clearJoinCodeFromUrl } from "./net/OnlineCoop.js";
 // src/App.tsx
 /**
 * @license
 * SPDX-License-Identifier: Apache-2.0
 */
 var FIXED_DT = 1 / 120;
+function wrapAngleDiff(from, to) {
+	let d = (to - from) % (Math.PI * 2);
+	if (d > Math.PI) d -= Math.PI * 2;
+	if (d < -Math.PI) d += Math.PI * 2;
+	return d;
+}
 function datasetStateFor(mode) {
 	if (mode === "dead" || mode === "won") return "gameover";
 	return mode;
@@ -51,6 +58,21 @@ function App() {
 	const [antialias, setAntialias] = (0, import_react.useState)(!!initialSettings.antialias);
 	const [coop, setCoop] = (0, import_react.useState)(false);
 	const [splitLayout, setSplitLayout] = (0, import_react.useState)(initialSettings.splitLayout === "vertical" ? "vertical" : "horizontal");
+	const [onlineState, setOnlineState] = (0, import_react.useState)({
+		role: null,
+		status: "idle",
+		roomCode: "",
+		levelIndex: 1,
+		device: "PC",
+		partnerConnected: false,
+		partnerDevice: "",
+		error: "",
+		rttMs: 0,
+		inviteUrl: ""
+	});
+	const [onlineModalOpen, setOnlineModalOpen] = (0, import_react.useState)(false);
+	const [onlineInitialTab, setOnlineInitialTab] = (0, import_react.useState)("host");
+	const [onlineInitialCode, setOnlineInitialCode] = (0, import_react.useState)("");
 	const [summary, setSummary] = (0, import_react.useState)({
 		kills: 0,
 		total: 29,
@@ -60,6 +82,24 @@ function App() {
 	});
 	const modeRef = (0, import_react.useRef)("title");
 	const coopRef = (0, import_react.useRef)(false);
+	const onlineRoleRef = (0, import_react.useRef)(null);
+	const onlineCoopRef = (0, import_react.useRef)(null);
+	const netUnbindEventsRef = (0, import_react.useRef)(null);
+	const remoteGuestInputRef = (0, import_react.useRef)({
+		moveX: 0,
+		moveZ: 0,
+		yaw: 0,
+		pitch: 0,
+		hasYaw: false,
+		fly: false,
+		fire: false,
+		harpoon: false,
+		harpoonPad: false,
+		slowMo: false,
+		sword: false,
+		execute: false,
+		disengage: false
+	});
 	const splitLayoutRef = (0, import_react.useRef)(initialSettings.splitLayout === "vertical" ? "vertical" : "horizontal");
 	const engineRef = (0, import_react.useRef)(null);
 	const endTimerRef = (0, import_react.useRef)(null);
@@ -98,9 +138,96 @@ function App() {
 			chamber: region?.name || "Castle Drawbridge"
 		});
 	}, []);
+	const resetRemoteGuestInput = (0, import_react.useCallback)(() => {
+		remoteGuestInputRef.current = {
+			moveX: 0,
+			moveZ: 0,
+			yaw: 0,
+			pitch: 0,
+			hasYaw: false,
+			fly: false,
+			fire: false,
+			harpoon: false,
+			harpoonPad: false,
+			slowMo: false,
+			sword: false,
+			execute: false,
+			disengage: false
+		};
+	}, []);
+	const startOnlineMatch = (0, import_react.useCallback)((role, seed, levelIndex) => {
+		const eng = engineRef.current;
+		if (!eng || modeRef.current === "loading") return;
+		if (endTimerRef.current !== null) {
+			window.clearTimeout(endTimerRef.current);
+			endTimerRef.current = null;
+		}
+		setOnlineModalOpen(false);
+		setShowEndModal(false);
+		coopRef.current = true;
+		setCoop(true);
+		onlineRoleRef.current = role;
+		resetRemoteGuestInput();
+		if (netUnbindEventsRef.current) {
+			netUnbindEventsRef.current();
+			netUnbindEventsRef.current = null;
+		}
+		eng.input.coopMode = false;
+		eng.world.setCoop(true);
+		eng.world.setOnlineRole(role);
+		eng.renderer.setCoop(true, splitLayoutRef.current, {
+			splitScreen: false,
+			viewPlayerIdx: role === "guest" ? 1 : 0
+		});
+		if (role === "host" && onlineCoopRef.current) {
+			netUnbindEventsRef.current = eng.world.bindNetEvents((kind, data) => {
+				onlineCoopRef.current?.sendHostEvent(kind, data);
+			});
+		}
+		eng.audio.resume();
+		eng.input.capturingBinding = false;
+		eng.input.clearInputs();
+		const inIframe = window.self !== window.top;
+		if (!inIframe && !autoFsDoneRef.current && !eng.input.isFullscreen) eng.input.enterFullscreen().then((entered) => {
+			if (entered) autoFsDoneRef.current = true;
+		});
+		if (eng.input.lastDevice !== "pad") eng.input.requestLock();
+		applyMode("loading");
+		const prevFixed = eng.world.fixedSeed;
+		eng.world.seed = seed;
+		eng.world.fixedSeed = true;
+		loadWorld(eng, () => {
+			eng.world.loadLevel(levelIndex || 1, false);
+			hudRef.current?.reset(eng.world);
+		}).then(() => {
+			eng.world.fixedSeed = prevFixed;
+			if (engineRef.current !== eng) return;
+			eng.input.clearInputs();
+			applyMode("playing");
+			if (role === "host" && onlineCoopRef.current) {
+				onlineCoopRef.current.startMatch(seed, levelIndex || 1);
+				if (onlineCoopRef.current.partnerConnected) {
+					onlineCoopRef.current.sendHostState(eng.world.serializeNetState());
+				}
+			}
+			try {
+				window.focus();
+				canvasRef.current?.focus({ preventScroll: true });
+			} catch {}
+			eng.showLevelBanner?.(eng.world.levelIndex);
+			if (eng.input.lastDevice !== "pad" && !eng.input.locked) eng.input.requestLock();
+		});
+	}, [applyMode, loadWorld, resetRemoteGuestInput]);
 	const beginGame = (0, import_react.useCallback)((lvl, wantCoop) => {
 		const eng = engineRef.current;
 		if (!eng || modeRef.current === "loading") return;
+		if (onlineRoleRef.current === "host" && onlineCoopRef.current?.roomCode) {
+			const nextLvl = typeof lvl === "number" ? lvl : eng.world.state === "won" ? 1 : eng.world.levelIndex;
+			const nextSeed = 1 + Math.floor(Math.random() * 2147483646);
+			startOnlineMatch("host", nextSeed, nextLvl);
+			return;
+		}
+		if (onlineRoleRef.current === "guest") return;
 		if (endTimerRef.current !== null) {
 			window.clearTimeout(endTimerRef.current);
 			endTimerRef.current = null;
@@ -108,9 +235,11 @@ function App() {
 		const nextCoop = typeof wantCoop === "boolean" ? wantCoop : coopRef.current;
 		coopRef.current = nextCoop;
 		setCoop(nextCoop);
+		onlineRoleRef.current = null;
 		eng.input.coopMode = nextCoop;
 		eng.world.setCoop(nextCoop);
-		eng.renderer.setCoop(nextCoop, splitLayoutRef.current);
+		eng.world.setOnlineRole(null);
+		eng.renderer.setCoop(nextCoop, splitLayoutRef.current, { splitScreen: true, viewPlayerIdx: 0 });
 		setShowEndModal(false);
 		eng.audio.resume();
 		eng.input.capturingBinding = false;
@@ -139,7 +268,7 @@ function App() {
 			eng.showLevelBanner?.(eng.world.levelIndex);
 			if (eng.input.lastDevice !== "pad" && !eng.input.locked) eng.input.requestLock();
 		});
-	}, [applyMode, loadWorld]);
+	}, [applyMode, loadWorld, startOnlineMatch]);
 	const pauseGame = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
 		if (!eng || modeRef.current !== "playing") return;
@@ -165,19 +294,30 @@ function App() {
 		} catch {}
 		if (eng.input.lastDevice !== "pad") eng.input.requestLock();
 	}, [applyMode]);
-	const returnToTitle = (0, import_react.useCallback)(() => {
+	const returnToTitle = (0, import_react.useCallback)((keepOnlineModal = false) => {
 		const eng = engineRef.current;
 		if (!eng || modeRef.current === "loading") return;
 		if (endTimerRef.current !== null) {
 			window.clearTimeout(endTimerRef.current);
 			endTimerRef.current = null;
 		}
+		if (netUnbindEventsRef.current) {
+			netUnbindEventsRef.current();
+			netUnbindEventsRef.current = null;
+		}
+		if (onlineCoopRef.current && onlineCoopRef.current.roomCode) {
+			onlineCoopRef.current.leaveRoom();
+		}
+		resetRemoteGuestInput();
+		onlineRoleRef.current = null;
+		if (!keepOnlineModal) setOnlineModalOpen(false);
 		setShowEndModal(false);
 		coopRef.current = false;
 		setCoop(false);
 		eng.input.coopMode = false;
 		eng.world.setCoop(false);
-		eng.renderer.setCoop(false, splitLayoutRef.current);
+		eng.world.setOnlineRole(null);
+		eng.renderer.setCoop(false, splitLayoutRef.current, { splitScreen: true, viewPlayerIdx: 0 });
 		eng.input.clearInputs();
 		eng.input.releaseLock();
 		applyMode("loading");
@@ -189,7 +329,31 @@ function App() {
 			eng.input.clearInputs();
 			applyMode("title");
 		});
-	}, [applyMode, loadWorld]);
+	}, [applyMode, loadWorld, resetRemoteGuestInput]);
+	const handleOpenOnlineCoop = (0, import_react.useCallback)(() => {
+		setOnlineModalOpen(true);
+	}, []);
+	const handleCloseOnlineCoop = (0, import_react.useCallback)(() => {
+		setOnlineModalOpen(false);
+		if (engineRef.current) engineRef.current.input.capturingBinding = false;
+	}, []);
+	const handleHostCreate = (0, import_react.useCallback)((levelIndex) => {
+		onlineCoopRef.current?.hostRoom(levelIndex);
+	}, []);
+	const handleHostSetLevel = (0, import_react.useCallback)((levelIndex) => {
+		onlineCoopRef.current?.setLevel(levelIndex);
+	}, []);
+	const handleHostLaunch = (0, import_react.useCallback)((levelIndex) => {
+		const seed = 1 + Math.floor(Math.random() * 2147483646);
+		startOnlineMatch("host", seed, levelIndex || 1);
+	}, [startOnlineMatch]);
+	const handleJoinRoom = (0, import_react.useCallback)((code) => {
+		onlineCoopRef.current?.joinRoom(code);
+	}, []);
+	const handleLeaveRoom = (0, import_react.useCallback)(() => {
+		onlineCoopRef.current?.leaveRoom();
+		onlineRoleRef.current = null;
+	}, []);
 	const exitToDesktop = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
 		if (eng) {
@@ -410,7 +574,7 @@ function App() {
 		splitLayoutRef.current = next;
 		saveSettings({ splitLayout: next });
 		setSplitLayout(next);
-		engineRef.current?.renderer.setCoop(coopRef.current, next);
+		if (!onlineRoleRef.current) engineRef.current?.renderer.setCoop(coopRef.current, next, { splitScreen: true, viewPlayerIdx: 0 });
 	}, []);
 	const handleUiMove = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
@@ -505,11 +669,63 @@ function App() {
 		const input = new InputManager(canvas);
 		const unbindRumble = bindRumble(world, input);
 		const unbindHud = hudRef.current?.bindWorld(world);
+		const online = new OnlineCoop();
+		onlineCoopRef.current = online;
+		setOnlineState(online.getSnapshot());
+		online.onStatusChange = (snap) => {
+			setOnlineState(snap);
+		};
+		online.onGameStart = ({ seed: matchSeed, levelIndex }) => {
+			startOnlineMatch("guest", matchSeed, levelIndex);
+		};
+		online.onGuestInput = (inp) => {
+			const cur = remoteGuestInputRef.current;
+			cur.moveX = inp.moveX || 0;
+			cur.moveZ = inp.moveZ || 0;
+			cur.yaw = inp.yaw || 0;
+			cur.pitch = inp.pitch || 0;
+			cur.hasYaw = true;
+			cur.fly = !!inp.fly;
+			cur.fire = !!inp.fire;
+			cur.harpoon = !!inp.harpoon;
+			cur.harpoonPad = !!inp.harpoonPad;
+			cur.slowMo = !!inp.slowMo;
+			if (inp.sword) cur.sword = true;
+			if (inp.execute) cur.execute = true;
+			if (inp.disengage) cur.disengage = true;
+		};
+		online.onHostState = (snap) => {
+			if (world.onlineRole === "guest") world.applyNetState(snap);
+		};
+		online.onHostEvent = (kind, data) => {
+			if (world.onlineRole === "guest") world.applyNetEvent(kind, data);
+		};
+		online.onPartnerJoined = (dev) => {
+			if (modeRef.current === "playing" && world.onlineRole === "host") {
+				hudRef.current?.flashMessage(`Partner joined (${dev})!`, 3, 0);
+				online.sendHostState(world.serializeNetState());
+			}
+		};
+		online.onPartnerLeft = () => {
+			resetRemoteGuestInput();
+			if (modeRef.current === "playing" && world.onlineRole === "host") {
+				hudRef.current?.flashMessage("Partner disconnected — room still open", 3.5, 0);
+			}
+		};
+		online.onRoomClosed = (_reason, prevRole) => {
+			resetRemoteGuestInput();
+			if (prevRole === "guest" && modeRef.current !== "title") {
+				setOnlineModalOpen(true);
+				setOnlineInitialTab("join");
+				returnToTitle(true);
+			}
+		};
 		engineRef.current = {
 			world,
 			renderer,
 			audio,
-			input
+			input,
+			online
 		};
 		const syncReactFromEngine = () => {
 			setMuted(audio.muted);
@@ -785,18 +1001,22 @@ function App() {
 				scheduleNext();
 			}
 		};
+		let hostStateAcc = 0;
+		let guestInputAcc = 0;
+		let prevGuestButtons = "";
 		const tickBody = () => {
 			const now = performance.now();
 			const rawDt = Math.min(.05, Math.max(.001, (now - lastTime) / 1e3));
 			lastTime = now;
 			elapsed += rawDt;
-			input.padFriction = world.aimFriction ?? 1;
+			const netRole = onlineRoleRef.current;
+			input.padFriction = netRole === "guest" ? (world.player2?.aimFriction ?? 1) : (world.aimFriction ?? 1);
 			input.pad2Friction = world.player2?.aimFriction ?? 1;
 			const polled = input.poll(rawDt);
 			if (!input.capturingBinding) {
 				if (polled.edges.invert) handleToggleInvertY();
-				if (polled.edges.map && modeRef.current === "playing") hudRef.current?.toggleBigMap(undefined, 0);
-				if (world.coop && polled.p2?.edges?.map && modeRef.current === "playing") hudRef.current?.toggleBigMap(undefined, 1);
+				if (polled.edges.map && modeRef.current === "playing") hudRef.current?.toggleBigMap(undefined, netRole === "guest" ? 1 : 0);
+				if (world.coop && !netRole && polled.p2?.edges?.map && modeRef.current === "playing") hudRef.current?.toggleBigMap(undefined, 1);
 			}
 			const curMode = modeRef.current;
 			if (curMode === "loading") {
@@ -840,7 +1060,7 @@ function App() {
 				scheduleNext();
 				return;
 			}
-			if (curMode === "playing" && (polled.edges.pause || world.coop && polled.p2?.edges?.pause)) {
+			if (curMode === "playing" && (polled.edges.pause || world.coop && !netRole && polled.p2?.edges?.pause)) {
 				pauseGame();
 				renderer.render(0, elapsed, 0, 0, false, 0, 0);
 				scheduleNext();
@@ -875,56 +1095,137 @@ function App() {
 			let execEdge2 = !!polled.p2?.edges?.execute;
 			let swordEdge2 = !!polled.p2?.edges?.sword;
 			let disengageEdge2 = !!polled.p2?.edges?.disengage;
-			while (acc >= FIXED_DT && steps < 6) {
-				const p2In = world.coop && polled.p2 ? {
-					moveX: polled.p2.moveX,
-					moveZ: polled.p2.moveZ,
-					lookYaw: lookYaw2,
-					lookPitch: lookPitch2,
-					fly: polled.p2.fly,
-					disengage: disengageEdge2,
-					fire: polled.p2.fire,
-					harpoon: polled.p2.harpoon,
-					harpoonPad: polled.p2.harpoonPad,
-					slowMo: polled.p2.slowMo,
-					execute: execEdge2,
-					sword: swordEdge2
-				} : null;
-				world.update(FIXED_DT, {
-					moveX: polled.moveX,
-					moveZ: polled.moveZ,
-					lookYaw,
-					lookPitch,
-					fly: polled.fly,
-					disengage: disengageEdge,
-					fire: polled.fire,
-					harpoon: polled.harpoon,
-					harpoonPad: polled.harpoonPad,
-					slowMo: polled.slowMo,
-					execute: execEdge,
-					sword: swordEdge
-				}, p2In);
-				lookYaw = 0;
-				lookPitch = 0;
-				execEdge = false;
-				swordEdge = false;
-				disengageEdge = false;
-				lookYaw2 = 0;
-				lookPitch2 = 0;
-				execEdge2 = false;
-				swordEdge2 = false;
-				disengageEdge2 = false;
-				acc -= FIXED_DT;
-				steps++;
+			if (netRole === "guest") {
+				const wantEdgeSend = execEdge || swordEdge || disengageEdge;
+				while (acc >= FIXED_DT && steps < 6) {
+					world.stepGuest(FIXED_DT, {
+						moveX: polled.moveX,
+						moveZ: polled.moveZ,
+						lookYaw,
+						lookPitch,
+						fly: polled.fly,
+						disengage: disengageEdge,
+						fire: polled.fire,
+						harpoon: polled.harpoon,
+						harpoonPad: polled.harpoonPad,
+						slowMo: polled.slowMo,
+						execute: execEdge,
+						sword: swordEdge
+					});
+					lookYaw = 0;
+					lookPitch = 0;
+					execEdge = false;
+					swordEdge = false;
+					disengageEdge = false;
+					acc -= FIXED_DT;
+					steps++;
+				}
+				if (steps === 6) acc = 0;
+				guestInputAcc += rawDt;
+				const btnSig = `${polled.fire?1:0}${polled.harpoon?1:0}${polled.fly?1:0}${polled.slowMo?1:0}`;
+				if (wantEdgeSend || btnSig !== prevGuestButtons || guestInputAcc >= .033) {
+					guestInputAcc = 0;
+					prevGuestButtons = btnSig;
+					online.sendGuestInput({
+						moveX: polled.moveX,
+						moveZ: polled.moveZ,
+						yaw: world.player2.yaw,
+						pitch: world.player2.pitch,
+						fly: polled.fly,
+						fire: polled.fire,
+						harpoon: polled.harpoon,
+						harpoonPad: polled.harpoonPad,
+						slowMo: polled.slowMo,
+						sword: polled.edges.sword,
+						execute: polled.edges.execute,
+						disengage: polled.edges.disengage
+					});
+				}
+			} else {
+				while (acc >= FIXED_DT && steps < 6) {
+					let p2In = null;
+					if (netRole === "host") {
+						const rem = remoteGuestInputRef.current;
+						p2In = {
+							moveX: rem.moveX,
+							moveZ: rem.moveZ,
+							lookYaw: rem.hasYaw ? wrapAngleDiff(world.player2.yaw, rem.yaw) : 0,
+							lookPitch: rem.hasYaw ? rem.pitch - world.player2.pitch : 0,
+							fly: rem.fly,
+							disengage: rem.disengage,
+							fire: rem.fire,
+							harpoon: rem.harpoon,
+							harpoonPad: rem.harpoonPad,
+							slowMo: rem.slowMo,
+							execute: rem.execute,
+							sword: rem.sword
+						};
+						rem.sword = false;
+						rem.execute = false;
+						rem.disengage = false;
+					} else if (world.coop && polled.p2) {
+						p2In = {
+							moveX: polled.p2.moveX,
+							moveZ: polled.p2.moveZ,
+							lookYaw: lookYaw2,
+							lookPitch: lookPitch2,
+							fly: polled.p2.fly,
+							disengage: disengageEdge2,
+							fire: polled.p2.fire,
+							harpoon: polled.p2.harpoon,
+							harpoonPad: polled.p2.harpoonPad,
+							slowMo: polled.p2.slowMo,
+							execute: execEdge2,
+							sword: swordEdge2
+						};
+					}
+					world.update(FIXED_DT, {
+						moveX: polled.moveX,
+						moveZ: polled.moveZ,
+						lookYaw,
+						lookPitch,
+						fly: polled.fly,
+						disengage: disengageEdge,
+						fire: polled.fire,
+						harpoon: polled.harpoon,
+						harpoonPad: polled.harpoonPad,
+						slowMo: polled.slowMo,
+						execute: execEdge,
+						sword: swordEdge
+					}, p2In);
+					lookYaw = 0;
+					lookPitch = 0;
+					execEdge = false;
+					swordEdge = false;
+					disengageEdge = false;
+					lookYaw2 = 0;
+					lookPitch2 = 0;
+					execEdge2 = false;
+					swordEdge2 = false;
+					disengageEdge2 = false;
+					acc -= FIXED_DT;
+					steps++;
+				}
+				if (steps === 6) acc = 0;
+				if (netRole === "host" && online.partnerConnected) {
+					hostStateAcc += rawDt;
+					if (hostStateAcc >= .04) {
+						hostStateAcc = 0;
+						online.sendHostState(world.serializeNetState());
+					}
+				}
 			}
-			if (steps === 6) acc = 0;
 			audio.update(rawDt, curMode);
 			const padNow = input.hasPad();
 			hudRef.current?.updateFrame(world, rawDt, input.lastDevice, padNow, !!polled.p2?.pad);
 			// no mouse pointer over the game while a controller is plugged in
 			const cur = padNow ? "none" : "";
 			if (canvas.style.cursor !== cur) canvas.style.cursor = cur;
-			renderer.render(rawDt, elapsed, polled.lookYaw, polled.lookPitch, false, polled.p2?.lookYaw || 0, polled.p2?.lookPitch || 0);
+			const rYaw1 = netRole === "guest" ? 0 : polled.lookYaw;
+			const rPitch1 = netRole === "guest" ? 0 : polled.lookPitch;
+			const rYaw2 = netRole === "guest" ? polled.lookYaw : (polled.p2?.lookYaw || 0);
+			const rPitch2 = netRole === "guest" ? polled.lookPitch : (polled.p2?.lookPitch || 0);
+			renderer.render(rawDt, elapsed, rYaw1, rPitch1, false, rYaw2, rPitch2);
 			scheduleNext();
 		};
 		// get every shader + texture of the first world ready before showing anything
@@ -933,6 +1234,14 @@ function App() {
 		loader.hide();
 		applyMode(firstMode);
 		if (firstMode === "playing") showLevelBanner(world.levelIndex);
+		const urlJoinCode = readJoinCodeFromUrl();
+		if (urlJoinCode && firstMode === "title") {
+			clearJoinCodeFromUrl();
+			setOnlineInitialTab("join");
+			setOnlineInitialCode(urlJoinCode);
+			setOnlineModalOpen(true);
+			online.joinRoom(urlJoinCode);
+		}
 		lastTime = performance.now();
 		scheduleNext();
 		cleanup = () => {
@@ -940,6 +1249,12 @@ function App() {
 			if (rafId) window.cancelAnimationFrame(rafId);
 			if (timerId) window.clearTimeout(timerId);
 			if (endTimerRef.current !== null) window.clearTimeout(endTimerRef.current);
+			if (netUnbindEventsRef.current) {
+				netUnbindEventsRef.current();
+				netUnbindEventsRef.current = null;
+			}
+			online.dispose();
+			onlineCoopRef.current = null;
 			ro.disconnect();
 			detachAutoFs();
 			window.removeEventListener("pointerdown", earlyFs, true);
@@ -983,8 +1298,10 @@ function App() {
 		handleToggleInvertY,
 		handleToggleMute,
 		pauseGame,
+		resetRemoteGuestInput,
 		resumeGame,
-		returnToTitle
+		returnToTitle,
+		startOnlineMatch
 	]);
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("main", {
 		className: "relative w-screen h-screen overflow-hidden bg-[#050403]",
@@ -1004,6 +1321,8 @@ function App() {
 				muted,
 				coop,
 				splitLayout,
+				onlineRole: onlineState.role,
+				onlineInfo: onlineState,
 				onToggleMute: handleToggleMute,
 				onTogglePause: () => mode === "paused" ? resumeGame() : pauseGame()
 			}),
@@ -1031,10 +1350,21 @@ function App() {
 				renderResLabel: (RES_OPTIONS.find((o) => o.id === renderRes) || RES_OPTIONS[0]).label,
 				splitLayout,
 				summary,
+				onlineState,
+				onlineModalOpen,
+				onlineInitialTab,
+				onlineInitialCode,
+				onOpenOnlineCoop: handleOpenOnlineCoop,
+				onCloseOnlineCoop: handleCloseOnlineCoop,
+				onHostCreate: handleHostCreate,
+				onHostSetLevel: handleHostSetLevel,
+				onHostLaunch: handleHostLaunch,
+				onJoinRoom: handleJoinRoom,
+				onLeaveRoom: handleLeaveRoom,
 				onStart: beginGame,
 				onResume: resumeGame,
 				onRestart: () => beginGame(undefined, coopRef.current),
-				onReturnTitle: returnToTitle,
+				onReturnTitle: () => returnToTitle(false),
 				onExit: exitToDesktop,
 				onSetAudioVolume: handleSetAudioVolume,
 				onAdjustAudioVolume: handleAdjustAudioVolume,

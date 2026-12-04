@@ -3,6 +3,7 @@ import * as import_jsx_runtime from "react/jsx-runtime";
 import { MOUSE } from "three";
 import { ACTION_LABELS, ACTION_ORDER, PAD_ACTIONS, formatBindLabel, isMobileDevice } from "../game/settings.js";
 import { TitleLogo } from "./TitleLogo.js";
+import { OnlineCoopModal, copyText } from "./OnlineCoopModal.js";
 // src/components/GameScreens.tsx
 function formatTime(sec) {
 	const total = Math.max(0, Math.floor(sec));
@@ -18,8 +19,9 @@ var LEVEL_SELECT_LIST = [
 	{ id: 4, name: "Heaven", sub: "Level 4 · Golden Clouds" },
 	{ id: 5, name: "Hell", sub: "Level 5 · River of Fire" }
 ];
-var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onStart, onResume, onRestart, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
 	const isPc = !isMobileDevice();
+	const [pauseCopied, setPauseCopied] = (0, import_react.useState)(false);
 	const settingsScrollRef = (0, import_react.useRef)(null);
 	const [settingsOpen, setSettingsOpen] = (0, import_react.useState)(false);
 	const [settingsTab, setSettingsTab] = (0, import_react.useState)("general");
@@ -191,6 +193,9 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	const propsRef = (0, import_react.useRef)({
 		mode,
 		showEndModal,
+		onlineModalOpen,
+		onOpenOnlineCoop,
+		onCloseOnlineCoop,
 		onStart,
 		onResume,
 		onRestart,
@@ -222,6 +227,9 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	propsRef.current = {
 		mode,
 		showEndModal,
+		onlineModalOpen,
+		onOpenOnlineCoop,
+		onCloseOnlineCoop,
 		onStart,
 		onResume,
 		onRestart,
@@ -257,16 +265,17 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	const controlsBackIdx = controlsResetIdx + 1;
 	const levelsBackIdx = LEVEL_SELECT_LIST.length + 1;
 	const cheatsBackIdx = 6;
-	const coopIdx = isPc ? 1 : -1;
-	const settingsIdx = isPc ? 2 : 1;
-	const exitIdx = isPc ? 3 : 2;
-	const titleCount = isPc ? 4 : 3;
+	const onlineCoopIdx = 1;
+	const coopIdx = isPc ? 2 : -1;
+	const settingsIdx = isPc ? 3 : 2;
+	const exitIdx = isPc ? 4 : 3;
+	const titleCount = isPc ? 5 : 4;
 	(0, import_react.useImperativeHandle)(ref, () => ({
 		nav(dir) {
 			const p = propsRef.current;
 			if (p.mode === "playing") return;
 			if ((p.mode === "dead" || p.mode === "won") && !p.showEndModal) return;
-			if (capturingRef.current) return;
+			if (capturingRef.current || p.onlineModalOpen) return;
 			const cur = focusRef.current;
 			if (settingsOpenRef.current) {
 				const tab = settingsTabRef.current;
@@ -398,7 +407,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			const p = propsRef.current;
 			if (p.mode === "playing") return;
 			if ((p.mode === "dead" || p.mode === "won") && !p.showEndModal) return;
-			if (capturingRef.current) return;
+			if (capturingRef.current || p.onlineModalOpen) return;
 			const cur = focusRef.current;
 			p.onUiSelect?.();
 			if (settingsOpenRef.current) {
@@ -482,6 +491,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			}
 			if (p.mode === "title") {
 				if (cur === 0) p.onStart(undefined, false);
+				else if (cur === onlineCoopIdx) p.onOpenOnlineCoop?.();
 				else if (isPc && cur === coopIdx) p.onStart(undefined, true);
 				else if (cur === settingsIdx) openSettings();
 				else if (cur === exitIdx) p.onExit();
@@ -500,6 +510,11 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		back() {
 			if (capturingRef.current) {
 				endCapture();
+				return true;
+			}
+			if (propsRef.current.onlineModalOpen) {
+				propsRef.current.onUiSelect?.();
+				propsRef.current.onCloseOnlineCoop?.();
 				return true;
 			}
 			if (settingsOpenRef.current) {
@@ -1173,6 +1188,19 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			})
 		});
 	}
+	if (onlineModalOpen && mode === "title") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(OnlineCoopModal, {
+		onlineState: onlineState || {},
+		initialTab: onlineInitialTab,
+		initialCode: onlineInitialCode,
+		onHostCreate,
+		onHostSetLevel,
+		onHostLaunch,
+		onJoinRoom,
+		onLeaveRoom,
+		onClose: onCloseOnlineCoop,
+		onInputFocusChange: onCapturingChange,
+		onUiSelect
+	});
 	if (mode === "title") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "fixed inset-0 z-20 menu-scroll flex flex-col items-center px-6 py-8 select-none",
 		style: { background: "radial-gradient(ellipse at 50% 46%, rgba(8, 5, 4, 0.06) 0%, rgba(7, 4, 3, 0.44) 68%, rgba(4, 2, 2, 0.78) 100%)" },
@@ -1195,6 +1223,20 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						className: "text-[#f3cb74] text-xs",
 						children: "▸"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Enter Keep" })]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					tabIndex: -1,
+					onMouseDown: preventNativeFocus,
+					onMouseEnter: () => setFocus(onlineCoopIdx, true),
+					onClick: () => {
+						onUiSelect?.();
+						onOpenOnlineCoop?.();
+					},
+					className: `cursor-pointer font-display font-bold tracking-[0.2em] uppercase text-sm sm:text-base px-8 py-3.5 active:translate-y-px text-[#f8e1b6] border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === onlineCoopIdx ? "bg-[#224c68] border-[#96d8ff] ring-2 ring-[#96d8ff]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#153145]/95 hover:bg-[#1e435d] border-[#5f9ec4]"}`,
+					children: [focusIdx === onlineCoopIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-[#96d8ff] text-xs",
+						children: "▸"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Online Co-op" })]
 				}), isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,
@@ -1244,12 +1286,15 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			})]
 		})
 	});
-	if (mode === "paused") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+	if (mode === "paused") {
+		const isOnline = !!(onlineState && onlineState.role);
+		const isGuest = onlineState?.role === "guest";
+		return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "fixed inset-0 z-20 menu-scroll flex justify-center bg-[#060403]/72 px-4 py-6 select-none",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 			className: "my-auto w-full max-w-sm bg-[#130d0b] border-2 border-[#594232] shadow-[0_18px_48px_rgba(0,0,0,0.92)] p-7",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "flex items-center justify-between border-b border-[#34251c] pb-3.5 mb-5",
+				className: "flex items-center justify-between border-b border-[#34251c] pb-3.5 mb-4",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
 					className: "font-display text-2xl font-bold tracking-[0.22em] text-[#f2d6a6]",
 					children: "PAUSED"
@@ -1257,6 +1302,31 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					className: "font-mono text-[11px] tracking-[0.14em] text-[#9b8068] uppercase",
 					children: summary.chamber
 				})]
+			}), isOnline && onlineState.roomCode && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "mb-4 px-3 py-2 bg-[#0d0807] border border-[#4e3a2c] flex items-center justify-between gap-2 font-mono text-[11px]",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "text-[#cbb08b]",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#9b8068] text-[9px] block uppercase tracking-[0.14em]", children: isGuest ? "Online Guest" : "Online Host Room" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#f6d99c] font-bold tracking-[0.2em]", children: onlineState.roomCode })
+						]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						tabIndex: -1,
+						onMouseDown: preventNativeFocus,
+						onClick: () => {
+							onUiSelect?.();
+							copyText(onlineState.inviteUrl || onlineState.roomCode).then(() => {
+								setPauseCopied(true);
+								window.setTimeout(() => setPauseCopied(false), 1600);
+							});
+						},
+						className: "cursor-pointer px-2.5 py-1 bg-[#211713] hover:bg-[#32231c] border border-[#543e2f] text-[10px] font-bold tracking-[0.12em] uppercase text-[#f2d6a6]",
+						children: pauseCopied ? "Copied!" : "Copy Invite"
+					})
+				]
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "flex flex-col gap-2.5",
 				children: [
@@ -1291,8 +1361,8 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Settings" })]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "grid grid-cols-2 gap-2.5",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						className: isGuest ? "grid grid-cols-1 gap-2.5" : "grid grid-cols-2 gap-2.5",
+						children: [!isGuest && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
 							tabIndex: -1,
 							onMouseDown: preventNativeFocus,
@@ -1319,14 +1389,17 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							children: [focusIdx === 3 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 								className: "text-[#e6b368]",
 								children: "▸"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Title" })]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isOnline ? "Leave Co-op" : "Title" })]
 						})]
 					})
 				]
 			})]
 		})
 	});
+	}
 	if (!showEndModal) return null;
+	const isOnlineGuestEnd = onlineState?.role === "guest";
+	const isOnlineActiveEnd = !!onlineState?.role;
 	if (mode === "dead") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "fixed inset-0 z-20 menu-scroll flex justify-center bg-[#180404]/78 px-4 py-6 select-none",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -1363,7 +1436,10 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex flex-col gap-2.5",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					children: [isOnlineGuestEnd ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "w-full py-3 px-4 text-[#d3b68d] font-mono text-[11px] tracking-[0.18em] uppercase border border-[#4a3228] bg-[#1a110e]",
+						children: "Waiting for Host to Restart..."
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 						type: "button",
 						tabIndex: -1,
 						"data-start": "true",
@@ -1391,7 +1467,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							className: "text-[#e6b368]",
 							children: "▸"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Title" })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isOnlineActiveEnd ? "Leave Co-op" : "Title" })]
 					})]
 				})
 			]
@@ -1443,7 +1519,10 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex flex-col gap-2.5",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					children: [isOnlineGuestEnd ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "w-full py-3 px-4 text-[#d3b68d] font-mono text-[11px] tracking-[0.18em] uppercase border border-[#4a3228] bg-[#1a110e]",
+						children: "Waiting for Host to Restart..."
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 						type: "button",
 						tabIndex: -1,
 						"data-start": "true",
@@ -1471,7 +1550,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							className: "text-[#e6b368]",
 							children: "▸"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Title" })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isOnlineActiveEnd ? "Leave Co-op" : "Title" })]
 					})]
 				})
 			]

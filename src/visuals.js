@@ -14464,9 +14464,11 @@ var GameRenderer = class {
 		this.resize();
 		if (!this.isSoftwareGl) this.renderer.compile(this.scene, this.camera);
 	}
-	setCoop(coop, splitLayout = this.splitLayout) {
+	setCoop(coop, splitLayout = this.splitLayout, opts = null) {
 		this.coop = !!coop;
 		this.splitLayout = splitLayout === "vertical" ? "vertical" : "horizontal";
+		this.splitScreen = opts && typeof opts.splitScreen === "boolean" ? opts.splitScreen : true;
+		this.viewPlayerIdx = opts && opts.viewPlayerIdx === 1 ? 1 : 0;
 		this.resize();
 	}
 	setShadowsEnabled(enabled, persist = true) {
@@ -14979,7 +14981,7 @@ var GameRenderer = class {
 		this.pxH = targetH;
 		let vpW = targetW;
 		let vpH = targetH;
-		if (this.coop) {
+		if (this.coop && this.splitScreen !== false) {
 			if (this.splitLayout === "vertical") vpW = Math.max(1, Math.floor(targetW / 2));
 			else vpH = Math.max(1, Math.floor(targetH / 2));
 		}
@@ -15101,6 +15103,8 @@ var GameRenderer = class {
 		this.simElapsed += simDt;
 		SHARED_UNIFORMS.uTime.value = this.simElapsed;
 		const isCoop = !!(this.coop && world.coop && world.player2);
+		const isSplit = isCoop && this.splitScreen !== false;
+		const localIdx = isCoop && !isSplit && this.viewPlayerIdx === 1 ? 1 : 0;
 		const dayT = world.levelIndex === 4 ? 1 : 0;
 		this.dayBlend = (this.dayBlend ?? 0) + (dayT - (this.dayBlend ?? 0)) * Math.min(1, dt * 1.5);
 		this.skybox.uniforms && (this.skybox.uniforms.uDay.value = this.dayBlend);
@@ -15124,7 +15128,7 @@ var GameRenderer = class {
 			if (Math.abs(targetCam.fov - targetFov) > .05) {
 				targetCam.fov += (targetFov - targetCam.fov) * Math.min(1, dt * 16);
 				targetCam.updateProjectionMatrix();
-				const vpH = isCoop && this.splitLayout === "horizontal" ? Math.max(1, Math.floor(this.pxH / 2)) : this.pxH;
+				const vpH = isSplit && this.splitLayout === "horizontal" ? Math.max(1, Math.floor(this.pxH / 2)) : this.pxH;
 				this.particles.setScale(vpH / (2 * Math.tan(targetCam.fov * Math.PI / 360)));
 			}
 		};
@@ -15328,11 +15332,15 @@ var GameRenderer = class {
 			this.avatars[1].root.visible = false;
 		}
 		this.propViews.update(world.props.list, simDt, world.level);
-		this.heaven?.update(this.simElapsed, cam.position.y, cam.position.x, cam.position.z, world.level);
+		const primaryCam = localIdx === 1 ? this.camera2 : cam;
+		const primaryVm = localIdx === 1 ? this.viewmodel2 : this.viewmodel;
+		const primaryPl = localIdx === 1 ? p2 : player;
+		const primaryFogKey = localIdx === 1 ? "fogBlend2" : "fogBlend";
+		this.heaven?.update(this.simElapsed, primaryCam.position.y, primaryCam.position.x, primaryCam.position.z, world.level);
 		// inside a fog veil the whole view whites out (strongest in the middle of the passage)
 		{
 			let white = 0;
-			const c = cam.position;
+			const c = primaryCam.position;
 			for (const v of world.level.fogVeils || []) {
 				if (c.x < v.x0 - .3 || c.x > v.x1 + .3 || c.y < v.y0 - .5 || c.y > v.y1 + .5) continue;
 				const into = Math.min(c.z - (v.z0 - .4), (v.z1 + .6) - c.z);
@@ -15350,28 +15358,36 @@ var GameRenderer = class {
 			}
 		}
 		this.stalactites?.update(world, this.simElapsed);
-		if (!isCoop) {
+		if (!isSplit) {
+			const fullAspect = this.pxW / Math.max(1, this.pxH);
+			if (Math.abs(primaryCam.aspect - fullAspect) > .01) {
+				primaryCam.aspect = fullAspect;
+				primaryCam.updateProjectionMatrix();
+				primaryVm.resize(fullAspect);
+			}
 			this.renderer.setScissorTest(false);
 			this.renderer.setViewport(0, 0, this.pxW, this.pxH);
-			this.skybox.follow(cam.position.x, cam.position.y, cam.position.z);
-			this._applyFogFor(player, "fogBlend", dt);
-			this.lights.update(this.simElapsed, simDt, player, world.level, world.projectiles.list);
+			this.skybox.follow(primaryCam.position.x, primaryCam.position.y, primaryCam.position.z);
+			this._applyFogFor(primaryPl, primaryFogKey, dt);
+			this.lights.update(this.simElapsed, simDt, primaryPl, world.level, world.projectiles.list);
 			if (SHADOW_EXTRA && this.shadowsEnabled) {
-				this._updatePlayerShadow(player);
+				this._updatePlayerShadow(primaryPl);
 				this._shadowSweepT = (this._shadowSweepT ?? 0) - dt;
 				if (this._shadowSweepT <= 0) {
 					this._shadowSweepT = .4;
 					this._extraShadowSweep(false);
 				}
 			}
-			this.avatars[0].root.visible = showP1ThirdPerson;
+			const hideVm = localIdx === 0 && showP1ThirdPerson;
+			this.avatars[0].root.visible = (isCoop && localIdx === 1 && player.alive) || hideVm;
+			this.avatars[1].root.visible = isCoop && localIdx === 0 && p2.alive;
 			this.renderer.clear();
-			this.renderer.render(this.scene, cam);
-			if (!showP1ThirdPerson) {
+			this.renderer.render(this.scene, primaryCam);
+			if (!hideVm) {
 				this.renderer.clearDepth();
-				this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
+				this.renderer.render(primaryVm.scene, primaryVm.camera);
 			}
-			this._renderViewportOverlay(cam);
+			this._renderViewportOverlay(primaryCam);
 		} else {
 			const W = this.pxW;
 			const H = this.pxH;

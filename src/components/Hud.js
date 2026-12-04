@@ -68,7 +68,7 @@ var drawFireOverlay = (cv, intensity, time) => {
 	ctx.restore();
 };
 
-var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, containerStyle }, ref) => {
+var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, containerStyle, isOnline = false, onlineInfo = null }, ref) => {
 	const damageRef = (0, import_react.useRef)(null);
 	const fireRef = (0, import_react.useRef)(null);
 	const lowHpRef = (0, import_react.useRef)(null);
@@ -101,6 +101,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 	const respawnRef = (0, import_react.useRef)(null);
 	const respawnTextRef = (0, import_react.useRef)(null);
 	const padHintRef = (0, import_react.useRef)(null);
+	const partnerHpRef = (0, import_react.useRef)(null);
 	const paneRef = (0, import_react.useRef)(null);
 
 	const stateRef = (0, import_react.useRef)({
@@ -141,7 +142,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 		if (!cv) return;
 		const ctx = cv.getContext("2d");
 		const big = stateRef.current.bigMap;
-		const miniSize = coop ? 128 : 176;
+		const miniSize = compact ? 128 : 176;
 		if (big) {
 			const rect = paneRef.current ? paneRef.current.getBoundingClientRect() : { width: window.innerWidth, height: window.innerHeight };
 			const bw = Math.max(120, Math.round(rect.width)), bh = Math.max(120, Math.round(rect.height));
@@ -502,7 +503,15 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 				}
 			}
 			if (padHintRef.current) {
-				padHintRef.current.style.opacity = coop && playerIndex === 1 && !hasPad2 ? "1" : "0";
+				padHintRef.current.style.opacity = coop && !isOnline && playerIndex === 1 && !hasPad2 ? "1" : "0";
+			}
+			if (isOnline && partnerHpRef.current) {
+				const other = playerIndex === 0 ? world.player2 : world.player;
+				if (other) {
+					const oHp = Math.max(0, Math.ceil(other.health));
+					partnerHpRef.current.textContent = other.alive ? `${oHp} HP` : `DOWN (${Math.max(1, Math.ceil(other.respawnT || 0))}s)`;
+					partnerHpRef.current.style.color = !other.alive || oHp <= 30 ? "#e3483b" : "#9fe6a0";
+				}
 			}
 		}
 	}));
@@ -606,7 +615,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 					strokeLinecap: "square"
 				})
 			}),
-			playerIndex === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			(playerIndex === 0 || isOnline) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				ref: bossRef,
 				className: "absolute pointer-events-none",
 				style: { top: compact ? "26px" : "44px", left: "50%", transform: "translateX(-50%)", width: compact ? "min(360px, 60%)" : "min(520px, 70vw)", opacity: 0, transition: "opacity .8s ease", textAlign: "center" },
@@ -623,25 +632,51 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 				})]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: `absolute ${topLeftCorner} flex items-center gap-2`,
+				className: `absolute ${topLeftCorner} flex flex-col items-start gap-1.5`,
 				children: [
-					coop && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-						className: "px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-[0.16em] border",
-						style: playerIndex === 1
-							? { background: "rgba(14,24,38,0.88)", borderColor: "#488ab8", color: "#8ad9ff" }
-							: { background: "rgba(38,14,12,0.88)", borderColor: "#9e2b22", color: "#f6c78d" },
-						children: playerIndex === 1 ? "P2" : "P1"
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center gap-2",
+						children: [
+							coop && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-[0.16em] border",
+								style: playerIndex === 1
+									? { background: "rgba(14,24,38,0.88)", borderColor: "#488ab8", color: "#8ad9ff" }
+									: { background: "rgba(38,14,12,0.88)", borderColor: "#9e2b22", color: "#f6c78d" },
+								children: isOnline ? (playerIndex === 1 ? "P2 · GUEST" : "P1 · HOST") : (playerIndex === 1 ? "P2" : "P1")
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-1.5 h-3.5 bg-[#9e1e18]" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								ref: chamberRef,
+								className: `font-display ${compact ? "text-[11px]" : "text-xs sm:text-sm"} font-bold tracking-[0.2em] text-[#d9bc8c]`,
+								style: { textShadow: "0 2px 4px rgba(0,0,0,0.95)" },
+								children: "CASTLE DRAWBRIDGE"
+							})
+						]
 					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-1.5 h-3.5 bg-[#9e1e18]" }),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						ref: chamberRef,
-						className: `font-display ${compact ? "text-[11px]" : "text-xs sm:text-sm"} font-bold tracking-[0.2em] text-[#d9bc8c]`,
-						style: { textShadow: "0 2px 4px rgba(0,0,0,0.95)" },
-						children: "CASTLE DRAWBRIDGE"
+					isOnline && onlineInfo?.roomCode && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center gap-2 px-2 py-0.5 bg-[#120d0b]/85 border border-[#49372a] font-mono text-[10px] tracking-[0.14em] text-[#cbb08b] uppercase",
+						style: { textShadow: "0 1px 2px #000" },
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "text-[#f2d6a6] font-bold",
+								children: ["ROOM ", onlineInfo.roomCode]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#5c4636]", children: "·" }),
+							onlineInfo.partnerConnected ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "flex items-center gap-1.5",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["ALLY (", onlineInfo.partnerDevice || "PC", ")"] }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { ref: partnerHpRef, className: "tabular-nums font-bold text-[#9fe6a0]", children: "100 HP" })
+								]
+							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[#d9a45b]",
+								children: "WAITING FOR PARTNER"
+							})
+						]
 					})
 				]
 			}),
-			(!coop || playerIndex === 0) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			(!coop || playerIndex === 0 || isOnline) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: `absolute ${topRightCorner} flex items-center gap-2`,
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -672,8 +707,8 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("canvas", {
 				ref: mapRef,
-				width: coop ? 128 : 176,
-				height: coop ? 128 : 176,
+				width: compact ? 128 : 176,
+				height: compact ? 128 : 176,
 				className: `absolute ${compact ? "top-10 right-3" : "top-14 right-4 sm:right-6"} pointer-events-none`,
 				style: { background: "rgba(10,8,6,0.5)", border: "1px solid #49372a" }
 			}),
@@ -800,9 +835,18 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 });
 PlayerHudPane.displayName = "PlayerHudPane";
 
-var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "horizontal" }, ref) => {
+var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "horizontal", onlineRole = null, onlineInfo = null }, ref) => {
 	const p1Ref = (0, import_react.useRef)(null);
 	const p2Ref = (0, import_react.useRef)(null);
+	const onlineRoleRef = (0, import_react.useRef)(onlineRole);
+	onlineRoleRef.current = onlineRole;
+
+	const getLocalRef = (playerIndex) => {
+		const role = onlineRoleRef.current;
+		if (role === "guest") return playerIndex === 1 ? p1Ref.current : null;
+		if (role === "host") return playerIndex === 0 ? p1Ref.current : null;
+		return playerIndex === 1 ? p2Ref.current : p1Ref.current;
+	};
 
 	(0, import_react.useImperativeHandle)(ref, () => ({
 		bindWorld(world) {
@@ -813,27 +857,25 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 					p2Ref.current?.onWorldReset();
 				}),
 				bus.on("hud:message", ({ text, time, playerIndex }) => {
-					if (playerIndex === 1) p2Ref.current?.onMessage(text, time);
-					else if (playerIndex === 0) p1Ref.current?.onMessage(text, time);
+					if (playerIndex === 1 || playerIndex === 0) getLocalRef(playerIndex)?.onMessage(text, time);
 					else {
 						p1Ref.current?.onMessage(text, time);
 						p2Ref.current?.onMessage(text, time);
 					}
 				}),
 				bus.on("player:hurt", ({ dmg, rel, playerIndex }) => {
-					if (playerIndex === 1) p2Ref.current?.onHurt(dmg, rel);
-					else p1Ref.current?.onHurt(dmg, rel);
+					getLocalRef(playerIndex === 1 ? 1 : 0)?.onHurt(dmg, rel);
 				}),
 				bus.on("player:hitconfirm", ({ critical, playerIndex }) => {
-					if (playerIndex === 1) p2Ref.current?.onHitConfirm(critical);
-					else p1Ref.current?.onHitConfirm(critical);
+					getLocalRef(playerIndex === 1 ? 1 : 0)?.onHitConfirm(critical);
 				}),
 				bus.on("pickup:take", (item) => {
 					if (item.kind === "key") {
 						p1Ref.current?.onPickup(item);
 						p2Ref.current?.onPickup(item);
-					} else if (item.playerIndex === 1) p2Ref.current?.onPickup(item);
-					else p1Ref.current?.onPickup(item);
+					} else {
+						getLocalRef(item.playerIndex === 1 ? 1 : 0)?.onPickup(item);
+					}
 				})
 			];
 			return () => {
@@ -841,7 +883,8 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 			};
 		},
 		toggleBigMap(force, playerIndex = 0) {
-			if (playerIndex === 1) p2Ref.current?.toggleBigMap(force);
+			if (onlineRoleRef.current) p1Ref.current?.toggleBigMap(force);
+			else if (playerIndex === 1) p2Ref.current?.toggleBigMap(force);
 			else p1Ref.current?.toggleBigMap(force);
 		},
 		reset(world) {
@@ -849,8 +892,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 			p2Ref.current?.reset(world);
 		},
 		flashMessage(text, duration = 3.5, playerIndex = null) {
-			if (playerIndex === 1) p2Ref.current?.onMessage(text, duration);
-			else if (playerIndex === 0) p1Ref.current?.onMessage(text, duration);
+			if (playerIndex === 1 || playerIndex === 0) getLocalRef(playerIndex)?.onMessage(text, duration);
 			else {
 				p1Ref.current?.onMessage(text, duration);
 				p2Ref.current?.onMessage(text, duration);
@@ -858,12 +900,14 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 		},
 		updateFrame(world, dt, _lastDevice, _padConnected = false, pad2Connected = false) {
 			p1Ref.current?.updateFrame(world, dt, pad2Connected);
-			if (world.coop) p2Ref.current?.updateFrame(world, dt, pad2Connected);
+			if (world.coop && !onlineRoleRef.current) p2Ref.current?.updateFrame(world, dt, pad2Connected);
 		}
 	}));
 
+	const isOnline = onlineRole === "host" || onlineRole === "guest";
+	const isSplit = coop && !isOnline;
 	const isVert = splitLayout === "vertical";
-	const p1Style = !coop
+	const p1Style = !isSplit
 		? { inset: 0 }
 		: isVert
 			? { top: 0, left: 0, width: "50%", height: "100%" }
@@ -878,19 +922,21 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(PlayerHudPane, {
 				ref: p1Ref,
-				playerIndex: 0,
-				coop,
-				compact: coop,
+				playerIndex: onlineRole === "guest" ? 1 : 0,
+				coop: coop || isOnline,
+				compact: isSplit,
+				isOnline,
+				onlineInfo,
 				containerStyle: p1Style
 			}),
-			coop && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PlayerHudPane, {
+			isSplit && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PlayerHudPane, {
 				ref: p2Ref,
 				playerIndex: 1,
-				coop,
+				coop: true,
 				compact: true,
 				containerStyle: p2Style
 			}),
-			coop && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+			isSplit && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				className: "fixed pointer-events-none z-20",
 				style: isVert
 					? { top: 0, bottom: 0, left: "50%", width: "2px", transform: "translateX(-1px)", background: "#3a261d", boxShadow: "0 0 6px rgba(0,0,0,0.9)" }

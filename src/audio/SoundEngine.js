@@ -629,7 +629,7 @@ var SoundEngine = class {
 	}
 	/** Each frame: the 3 nearest fireballs each carry a looping crackle, placed in 3D, pitched by how fast it closes in. */
 	_fireLoops() {
-		const ctx = this.ctx, pl = this.world.player;
+		const ctx = this.ctx, pl = this.world.onlineRole === "guest" ? this.world.player2 : this.world.player;
 		if (!this.fireVoices) this.fireVoices = new Map();
 		const near = [];
 		for (const p of this.world.projectiles.list) {
@@ -764,7 +764,7 @@ var SoundEngine = class {
 	}
 	/** Faint crackle from the two nearest torches / braziers within a few metres. */
 	_torchLoops(dt) {
-		const ctx = this.ctx, pl = this.world.player, now = ctx.currentTime;
+		const ctx = this.ctx, pl = this.world.onlineRole === "guest" ? this.world.player2 : this.world.player, now = ctx.currentTime;
 		if (!this.torchVoices) this.torchVoices = new Map();
 		this.torchPick = (this.torchPick || 0) - dt;
 		if (this.torchPick <= 0 || this.torchLevel !== this.world.level) {
@@ -856,7 +856,7 @@ var SoundEngine = class {
 		this._fireLoops();
 		this._torchLoops(dt);
 		this._playerBurnLoop();
-		const p = this.world.player;
+		const p = this.world.onlineRole === "guest" ? this.world.player2 : this.world.player;
 		const ctx = this.ctx;
 		const listener = ctx.listener;
 		if (this.slowMoFilter) {
