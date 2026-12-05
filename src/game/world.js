@@ -1,6 +1,8 @@
 import { SLUMP_CFG, ENEMY_SCALE, FLYERS, HARPOON_CFG, MAX_LEVEL, PAIN_THRESHOLD, PART_NAMES, PLAYER_CFG, SHOTGUN_CFG } from "./constants.js";
 import { EventBus } from "./events.js";
 import { Rng, buildWorld } from "./rng.js";
+import { collectDeathmatchCandidates, selectDeathmatchSpawns, chooseClearSpawnYaw } from "./dmSpawns.js";
+import { findCatchableProjectile } from "./satanBoss.js";
 import { Physics } from "./physics.js";
 import { NavGrid } from "./nav.js";
 import { ParticleSim } from "./particles.js";
@@ -469,76 +471,21 @@ var GameWorld = class {
 	_placeDeathmatchSpawns(sub) {
 		const st = sub.start;
 		const active = this.players;
-		const baseY = st.y;
-		const candidates = [];
-		const okPos = (x, z) => {
-			const gx = Math.floor(x / this.level.cell);
-			const gz = Math.floor(z / this.level.cell);
-			if (!this.level.inBounds(gx, gz) || this.level.isSolid(gx, gz) || this.level.isPitAt(x, z)) return null;
-			const y = this.level.floorAtForY(x, z, baseY + .5, 1.2);
-			if (Math.abs(y - baseY) > 2.4) return null;
-			// Ensure wall clearance around spawn
-			const pad = PLAYER_CFG.radius * 1.45;
-			for (const [ox, oz] of [[pad, 0], [-pad, 0], [0, pad], [0, -pad]]) {
-				const cx = Math.floor((x + ox) / this.level.cell);
-				const cz = Math.floor((z + oz) / this.level.cell);
-				if (!this.level.inBounds(cx, cz) || this.level.isSolid(cx, cz) || this.level.isPitAt(x + ox, z + oz)) return null;
-			}
-			return y;
-		};
-		// Search a compact ring around level start (6m..15m) so players engage quickly and matches stay short
-		const radii = [8.5, 11.5, 6.2, 14.5, 4.5];
-		for (const rad of radii) {
-			for (let k = 0; k < 16; k++) {
-				const ang = st.yaw + (k / 16) * Math.PI * 2;
-				const x = st.x + Math.cos(ang) * rad;
-				const z = st.z + Math.sin(ang) * rad;
-				const y = okPos(x, z);
-				if (y !== null) candidates.push({ x, y, z });
-			}
-		}
-		const chosen = [{ x: st.x, y: st.y, z: st.z }];
-		for (let i = 1; i < active.length; i++) {
-			let best = null;
-			let bestMinDist = -1;
-			for (let j = 0; j < candidates.length; j++) {
-				const c = candidates[j];
-				let minD = Infinity;
-				for (const prev of chosen) {
-					minD = Math.min(minD, Math.hypot(c.x - prev.x, c.z - prev.z));
-				}
-				// Prefer 6m..16m spacing so nobody spawns on top of another player yet fights happen fast
-				const score = minD > 16 ? 16 - (minD - 16) * .4 : minD;
-				if (score > bestMinDist) {
-					bestMinDist = score;
-					best = c;
-				}
-			}
-			if (best && bestMinDist > 2.2) chosen.push(best);
-			else chosen.push({ x: st.x, y: st.y, z: st.z });
-		}
-		// Compute centroid so every player spawns facing inward toward the arena center
-		let cx = 0, cz = 0;
-		for (const pt of chosen) {
-			cx += pt.x;
-			cz += pt.z;
-		}
-		cx /= chosen.length;
-		cz /= chosen.length;
+		const candidates = collectDeathmatchCandidates(this.level, this.nav, sub, PLAYER_CFG.radius);
+		const chosen = selectDeathmatchSpawns(candidates, active.length, this.rng, {
+			lineClear: (ax, az, bx, bz) => this.level.lineClear(ax, az, bx, bz)
+		});
 		for (let i = 0; i < active.length; i++) {
 			const pl = active[i];
-			const pt = chosen[i];
-			if (i > 0 && pt.x === st.x && pt.z === st.z) {
-				this._placeNear(pl, active[0]);
-			} else {
-				pl.x = pt.x;
-				pl.y = pt.y;
-				pl.z = pt.z;
-			}
-			const dx = cx - pl.x;
-			const dz = cz - pl.z;
-			pl.yaw = Math.hypot(dx, dz) > .5 ? yawToward(dx, dz) : st.yaw + i * (Math.PI * .5);
+			const pt = chosen[i] || st;
+			pl.x = pt.x;
+			pl.y = pt.y;
+			pl.z = pt.z;
+			pl.yaw = chooseClearSpawnYaw(this.level, pt, this.rng, st.yaw + i * (Math.PI * .5));
 			pl.pitch = 0;
+			pl.vx = 0;
+			pl.vy = 0;
+			pl.vz = 0;
 			pl.safeX = pl.x;
 			pl.safeY = pl.y;
 			pl.safeZ = pl.z;
@@ -1892,9 +1839,10 @@ var GameWorld = class {
 			}
 		}
 		const propAim = !h.carry ? this.props.raycast(ox, oy, oz, fwd.x, fwd.y, fwd.z, bestHit ? bestHit.t : maxT, .14) : null;
+		const projAim = !h.carry ? findCatchableProjectile(this.projectiles.list, ox, oy, oz, fwd.x, fwd.y, fwd.z, bestHit ? bestHit.t : maxT, 1.55) : null;
 		const floorUnder = this.level.floorAtForY(player.x, player.z, player.y, PLAYER_CFG.stepHeight);
 		const airborne = player.wingFlying || !player.onGround && player.y - floorUnder > .35;
-		h.aimedUnaware = !!bestEnemy || !!propAim;
+		h.aimedUnaware = !!bestEnemy || !!propAim || !!projAim;
 	}
 	_updateHarpoon(dt, realDt = dt) {
 		const h = this.harpoon;
@@ -1973,6 +1921,52 @@ var GameWorld = class {
 				if (headGib) {
 					this._grabGroundHead(headGib);
 					return;
+				}
+			}
+			// Mid-air catch: thrown crate, barrel, or stalactite flying through the air (especially easy to snag in slow motion!).
+			if (!h.thrown && !h.carry && !h.reelProp && this.projectiles.list.length) {
+				const slowActive = this.timeScale < .85 || (player.slowMoStrength || 0) > .15;
+				const catchR = slowActive ? 1.7 : 1.25;
+				const projCatch = findCatchableProjectile(this.projectiles.list, h.x, h.y, h.z, h.dx, h.dy, h.dz, (bestHit ? bestHit.t : maxT) + .35, catchR);
+				if (projCatch) {
+					const pr = projCatch.projectile;
+					const idx = this.projectiles.list.indexOf(pr);
+					if (idx >= 0) {
+						this.projectiles.list.splice(idx, 1);
+						this.bus.emit("projectile:remove", pr.id);
+					}
+					if (pr.kind === "crate" || pr.kind === "barrel") {
+						const caughtProp = this.props.spawn(pr.kind, pr.x, pr.z, pr.y - (pr.kind === "barrel" ? .425 : .3), this.levelIndex);
+						caughtProp._midAirCatch = true;
+						this._grabProp(caughtProp, projCatch);
+						return;
+					}
+					if (pr.kind === "stalactite") {
+						const st = this.stalactites?.find((q) => q.id === pr.stalId) || null;
+						if (st) {
+							st.state = 5;
+							st.holder = null;
+							st._shown = -1;
+						}
+						h.x = pr.x;
+						h.y = pr.y;
+						h.z = pr.z;
+						h.carry = {
+							part: "stalactite",
+							type: "stalactite",
+							stal: pr.stalId ?? -1,
+							len: pr.stalLen || 2.5,
+							r: pr.stalR || .45,
+							seed: pr.id
+						};
+						this.particles.dust(pr.x, pr.y, pr.z, -h.dx, .4, -h.dz, 7);
+						this.particles.sparks(pr.x, pr.y, pr.z, -h.dx, .35, -h.dz, 5);
+						this.bus.emit("stalactite:crack", { x: pr.x, y: pr.y, z: pr.z });
+						this.bus.emit("player:hitconfirm", { critical: true, playerIndex: player.id });
+						this.slowMoEnemy = null;
+						h.phase = "retracting";
+						return;
+					}
 				}
 			}
 			// Loose crate or barrel: harpooning it reels it back to the player for shotgun ammo.
@@ -2460,12 +2454,22 @@ var GameWorld = class {
 				e.throwArm = null;
 				if (e.attackKind === "throw") e.attackKind = null;
 			}
+			if (e.satanTask && e.satanTask.prop === prop) {
+				e.satanTask.prop = null;
+				e.throwArm = null;
+				if (e.attackKind === "throw") e.attackKind = null;
+			}
 		}
 		if (prop.claimed) {
 			const e = prop.claimed;
 			prop.claimed = null;
 			if (e.thr && e.thr.prop === prop) {
 				e.thr = null;
+				e.throwArm = null;
+				if (e.attackKind === "throw") e.attackKind = null;
+			}
+			if (e.satanTask && e.satanTask.prop === prop) {
+				e.satanTask.prop = null;
 				e.throwArm = null;
 				if (e.attackKind === "throw") e.attackKind = null;
 			}
@@ -2488,15 +2492,16 @@ var GameWorld = class {
 		h.phase = "retracting";
 	}
 	/** Award shotgun shells when the player breaks a crate or barrel by any method. */
-	awardPropAmmo() {
+	awardPropAmmo(midAir = false) {
 		if (!this.player || !this.player.alive) return;
-		const gain = Math.min(PLAYER_CFG.maxShells - this.player.shells, 3);
+		const bonus = midAir ? 4 : 3;
+		const gain = Math.min(PLAYER_CFG.maxShells - this.player.shells, bonus);
 		if (gain > 0) {
 			this.player.shells += gain;
 			this.bus.emit("ammo:gain", { amount: gain, playerIndex: this.player.id });
-			this.bus.emit("hud:message", { text: `Shotgun shells +${gain}`, time: 2.2, playerIndex: this.player.id });
+			this.bus.emit("hud:message", { text: midAir ? `Mid-air catch! Shotgun shells +${gain}` : `Shotgun shells +${gain}`, time: 2.4, playerIndex: this.player.id });
 		} else {
-			this.bus.emit("hud:message", { text: "Shotgun shells full", time: 1.6, playerIndex: this.player.id });
+			this.bus.emit("hud:message", { text: midAir ? "Mid-air catch! Shells full" : "Shotgun shells full", time: 1.6, playerIndex: this.player.id });
 		}
 	}
 	/** A harpooned crate or barrel reached the player: smash it open and award shotgun shells. */
@@ -3418,8 +3423,21 @@ var GameWorld = class {
 		enemy.stagger = 0;
 		enemy.leapY = Math.min(enemy.leapY || 0, 0);
 		enemy.thr = null;
+		enemy.satanTask = null;
 		enemy.throwArm = null;
 		this.props.dropHeld(enemy);
+		for (const st of this.stalactites || []) {
+			if (st.state === 9 && st.holder === enemy) {
+				st.state = 2;
+				st.holder = null;
+				st.x = enemy.x;
+				st.z = enemy.z;
+				st.top = enemy.y + 4 + st.len;
+				st.dy = 0;
+				st.vy = 0;
+				st._shown = -1;
+			}
+		}
 		if (this.harpoon.target === enemy) this.releaseHarpoon();
 		if (this.harpoon2.target === enemy) this._withPlayer(this.player2, () => this.releaseHarpoon());
 		enemy.flinch = .3;
@@ -3438,6 +3456,22 @@ var GameWorld = class {
 		if (!enemy.alive) return;
 		if (this._slumpInstead(enemy, cause)) return;
 		this.props.dropHeld(enemy);
+		if (enemy.satanTask) {
+			enemy.satanTask = null;
+			enemy.throwArm = null;
+		}
+		for (const st of this.stalactites || []) {
+			if (st.state === 9 && st.holder === enemy) {
+				st.state = 2;
+				st.holder = null;
+				st.x = enemy.x;
+				st.z = enemy.z;
+				st.top = enemy.y + (enemy.leapY || 0) + 4 + st.len;
+				st.dy = 0;
+				st.vy = 0;
+				st._shown = -1;
+			}
+		}
 		enemy.alive = false;
 		if ((enemy.leapY || 0) < .3) this._clearFromWalls(enemy);
 		enemy.deathT = 0;
@@ -3469,6 +3503,22 @@ var GameWorld = class {
 		if (enemy.gibbed) return;
 		if (this._slumpInstead(enemy, "gib")) return;
 		this.props.dropHeld(enemy);
+		if (enemy.satanTask) {
+			enemy.satanTask = null;
+			enemy.throwArm = null;
+		}
+		for (const st of this.stalactites || []) {
+			if (st.state === 9 && st.holder === enemy) {
+				st.state = 2;
+				st.holder = null;
+				st.x = enemy.x;
+				st.z = enemy.z;
+				st.top = enemy.y + (enemy.leapY || 0) + 4 + st.len;
+				st.dy = 0;
+				st.vy = 0;
+				st._shown = -1;
+			}
+		}
 		const wasAlive = enemy.alive;
 		if (wasAlive) {
 			enemy.alive = false;
@@ -3601,8 +3651,8 @@ var GameWorld = class {
 			if (stump.t <= 0) enemy.stumps.splice(i, 1);
 		}
 	}
-	spawnProjectile(kind, x, y, z, vx, vy, vz, dmg, owner, gravity = 0) {
-		return this.projectiles.spawn(kind, x, y, z, vx, vy, vz, dmg, owner, gravity);
+	spawnProjectile(kind, x, y, z, vx, vy, vz, dmg, owner, gravity = 0, extra = null) {
+		return this.projectiles.spawn(kind, x, y, z, vx, vy, vz, dmg, owner, gravity, extra);
 	}
 	spawnShockwave(x, y, z, maxRadius, speed, dmg, owner, color = "crimson") {
 		return this.projectiles.spawnShockwave(x, y, z, maxRadius, speed, dmg, owner, color);
@@ -4316,7 +4366,9 @@ var GameWorld = class {
 				r2(pr.vx),
 				r2(pr.vy),
 				r2(pr.vz),
-				r2(pr.life)
+				r2(pr.life),
+				r2(pr.stalLen || 0),
+				r2(pr.stalR || 0)
 			]);
 		}
 		const shockwaves = [];
@@ -4411,6 +4463,11 @@ var GameWorld = class {
 			bus.on("enemy:splat", (ev) => sendEvent("enemy:splat", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("enemy:crash", (ev) => sendEvent("enemy:crash", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("enemy:charge", (ev) => sendEvent("enemy:charge", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("enemy:roar", (ev) => sendEvent("enemy:roar", { type: ev?.type || "satan", x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), cutscene: !!ev?.cutscene })),
+			bus.on("stalactite:crack", (ev) => sendEvent("stalactite:crack", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("stalactite:shatter", (ev) => sendEvent("stalactite:shatter", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("prop:grab", (ev) => sendEvent("prop:grab", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("prop:throw", (ev) => sendEvent("prop:throw", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("player:hurt", (ev) => sendEvent("player:hurt", { dmg: r2(ev?.dmg), rel: r2(ev?.rel), health: r2(ev?.health), kind: ev?.kind || "melee", playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("player:hitconfirm", (ev) => {
 				if (typeof ev?.playerIndex === "number") sendEvent("player:hitconfirm", { critical: !!ev?.critical, playerIndex: ev.playerIndex });
@@ -4674,11 +4731,15 @@ var GameWorld = class {
 			for (let i = 0; i < snap.pr.length; i++) {
 				const row = snap.pr[i];
 				if (!Array.isArray(row) || row.length < 9) continue;
-				const [id, kind, x, y, z, vx, vy, vz, life] = row;
+				const [id, kind, x, y, z, vx, vy, vz, life, stalLen, stalR] = row;
 				seenIds.add(id);
 				let pr = this.projectiles.list.find((p) => p.id === id);
 				if (!pr) {
 					pr = { id, kind, shape: kind, x, y, z, vx, vy, vz, life, dmg: 0, owner: null, gravity: 0 };
+					if (kind === "stalactite") {
+						pr.stalLen = stalLen || 2.8;
+						pr.stalR = stalR || .48;
+					}
 					this.projectiles.list.push(pr);
 					this.bus.emit("projectile:spawn", pr);
 				} else {

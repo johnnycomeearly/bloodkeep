@@ -8,7 +8,7 @@ var ProjectileSim = class {
 		this.nextWaveId = 1;
 		this.world = world;
 	}
-	spawn(kind, x, y, z, vx, vy, vz, dmg, owner, gravity = 0) {
+	spawn(kind, x, y, z, vx, vy, vz, dmg, owner, gravity = 0, extra = null) {
 		const p = {
 			id: this.nextId++,
 			kind,
@@ -20,9 +20,10 @@ var ProjectileSim = class {
 			vz,
 			dmg,
 			owner,
-			life: kind === "fireorb" ? 4.5 : 4,
+			life: kind === "stalactite" ? 5 : kind === "fireorb" || kind === "crate" || kind === "barrel" ? 4.5 : 4,
 			shape: kind,
-			gravity
+			gravity,
+			...(extra || null)
 		};
 		this.list.push(p);
 		this.world.bus.emit("projectile:spawn", p);
@@ -82,7 +83,7 @@ var ProjectileSim = class {
 			const nz = p.z + p.vz * pdt;
 			let hit = null;
 			let hitPlayer = null;
-			const hitR = p.kind === "fireorb" ? .68 : .56;
+			const hitR = p.kind === "crate" || p.kind === "barrel" ? .82 : p.kind === "stalactite" ? .72 : p.kind === "fireorb" ? .68 : .56;
 			for (let k = 0; k < players.length; k++) {
 				const pl = players[k];
 				if (pl.alive && Math.hypot(nx - pl.x, nz - pl.z) < hitR && ny > pl.y && ny < pl.y + 1.85) {
@@ -144,18 +145,51 @@ var ProjectileSim = class {
 			}
 			if (hit || p.life <= 0) {
 				if (hit === "player") {
-					world.hurtPlayer(p.dmg, p.x - p.vx * .1, p.z - p.vz * .1, p.kind === "crate" || p.kind === "barrel" ? 6 : 3.2, p.owner, "projectile", hitPlayer);
+					const knock = p.kind === "stalactite" ? 9 : p.kind === "crate" || p.kind === "barrel" ? 6 : 3.2;
+					const dmgKind = p.kind === "stalactite" ? "stalactite" : "projectile";
+					world.hurtPlayer(p.dmg, p.x - p.vx * .1, p.z - p.vz * .1, knock, p.owner, dmgKind, hitPlayer);
 					if (p.kind === "crate" || p.kind === "barrel") world.bus.emit("crate:smash", { x: p.x, y: p.y, z: p.z });
+					if (p.kind === "stalactite") {
+						const st = typeof p.stalId === "number" ? world.stalactites?.find((q) => q.id === p.stalId) : null;
+						if (st) { st.state = 3; st._shown = -1; }
+						world.particles?.dust(p.x, p.y, p.z, 0, 1, 0, 14);
+						world.bus.emit("stalactite:shatter", { x: p.x, y: p.y, z: p.z, r: p.stalR || .48 });
+					}
+				} else if (hit) {
+					if (p.kind === "stalactite") {
+						const st = typeof p.stalId === "number" ? world.stalactites?.find((q) => q.id === p.stalId) : null;
+						const lava = level.lavaAt && level.lavaAt(nx, nz);
+						if (st && hit.kind === "floor" && !lava) {
+							// Bury the thrown stalactite tip-down into the floor so both player & Satan can grab it again
+							const floor = level.floorAtForY(nx, nz, p.y + .6, .6);
+							st.state = 4;
+							st.x = nx;
+							st.z = nz;
+							st.fy = floor;
+							st.holder = null;
+							st._shown = -1;
+							world.particles?.dust(nx, floor + .2, nz, 0, 1, 0, 14);
+							world.bus.emit("stalactite:shatter", { x: nx, y: floor, z: nz, r: st.r });
+						} else {
+							if (st) { st.state = 3; st.holder = null; st._shown = -1; }
+							world.particles?.dust(p.x, p.y, p.z, hit.nx || 0, 1, hit.nz || 0, 16);
+							world.bus.emit("stalactite:shatter", { x: p.x, y: p.y, z: p.z, r: p.stalR || .48 });
+						}
+					} else {
+						world.bus.emit("projectile:impact", {
+							x: p.x,
+							y: p.y,
+							z: p.z,
+							nx: hit.nx || 0,
+							ny: hit.kind === "floor" ? 1 : hit.kind === "ceil" ? -1 : 0,
+							nz: hit.nz || 0,
+							kind: p.kind
+						});
+					}
+				} else if (p.kind === "stalactite") {
+					const st = typeof p.stalId === "number" ? world.stalactites?.find((q) => q.id === p.stalId) : null;
+					if (st) { st.state = 3; st.holder = null; st._shown = -1; }
 				}
-				else if (hit) world.bus.emit("projectile:impact", {
-					x: p.x,
-					y: p.y,
-					z: p.z,
-					nx: hit.nx || 0,
-					ny: hit.kind === "floor" ? 1 : hit.kind === "ceil" ? -1 : 0,
-					nz: hit.nz || 0,
-					kind: p.kind
-				});
 				world.bus.emit("projectile:remove", p.id);
 				this.list.splice(i, 1);
 				continue;

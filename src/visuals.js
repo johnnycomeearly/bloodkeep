@@ -2413,7 +2413,18 @@ var StalactiteView = class {
 			_stalDir.set(st.dx, st.dy, st.dz).normalize();
 			d.quaternion.setFromUnitVectors(_stalDown, _stalDir);
 			d.position.set(st.px - _stalDir.x * st.len, st.py - _stalDir.y * st.len, st.pz - _stalDir.z * st.len);
-		} else if (st.state === 3 || st.state === 5 || st.state === 6) d.scale.setScalar(0);
+		} else if (st.state === 9 && st.holder && !st.holder.removed) {
+			// clutched in Satan's raised claws as he flies and prepares to hurl it
+			const e = st.holder, sc = ENEMY_SCALE[e.type]?.scale || 3.1;
+			const fx = -Math.sin(e.yaw), fz = -Math.cos(e.yaw);
+			const tiltY = (e.leapY || 0) > 2 ? -.32 : -.08;
+			_stalDir.set(fx, tiltY, fz).normalize();
+			d.quaternion.setFromUnitVectors(_stalDown, _stalDir);
+			const hx = e.x + fx * 1.35;
+			const hy = e.y + (e.leapY || 0) + 1.9 * sc + .35;
+			const hz = e.z + fz * 1.35;
+			d.position.set(hx - _stalDir.x * st.len * .45, hy - _stalDir.y * st.len * .45, hz - _stalDir.z * st.len * .45);
+		} else if (st.state === 3 || st.state === 5 || st.state === 6 || st.state === 9) d.scale.setScalar(0);
 		d.updateMatrix();
 		this.mesh.setMatrixAt(i, d.matrix);
 	}
@@ -6649,6 +6660,13 @@ var EnemyView = class {
 		if (e.alive && !e.exec) {
 			if (type === "warlock") bobY += .16 + Math.sin(time * 3.4 + e.id) * .08;
 			else if (FLYERS[type] && (e.leapY || 0) > .2) bobY += Math.sin(time * 16) * .06;
+			else if (type === "satan" && (e.leapY || 0) > .3) {
+				const beat = Math.sin(e.flapPhase || time * 7.5);
+				bobY += beat * .14;
+				torsoX += .16 + beat * .07;
+				legLX = .36 + beat * .12;
+				legRX = .26 - beat * .12;
+			}
 		}
 		if (e.alive) {
 			const flinch = Math.min(1, e.flinch / .2);
@@ -7930,7 +7948,7 @@ var PropView = class {
 	}
 };
 // Projectiles: real-looking fireballs, blood globs and crossbow bolts, each with a trail.
-var TRAIL_LEN = { fireorb: 12, gob: 7, bolt: 6, arrow: 6 };
+var TRAIL_LEN = { fireorb: 12, gob: 7, bolt: 6, arrow: 6, stalactite: 8 };
 var ProjectileView = class {
 	constructor() {
 		this.group = new Group();
@@ -7997,6 +8015,15 @@ var ProjectileView = class {
 		if (p.kind === "crate" || p.kind === "barrel") {
 			g.add(buildPropMesh(p.kind));
 			g.userData.tumble = true;
+		} else if (p.kind === "stalactite") {
+			const len = p.stalLen || 2.8;
+			const r = p.stalR || .48;
+			const spike = new Mesh(stalactiteGeometry(), stalactiteMaterial());
+			spike.scale.set(r, len, r);
+			spike.rotation.x = -Math.PI / 2;
+			spike.position.z = -len * .45;
+			g.add(spike);
+			this._trail(g, "stalactite");
 		} else if (p.kind === "fireorb") {
 			const outer = new Mesh(this.fireShellGeo, this.fireOuterMat);
 			outer.scale.setScalar(1.35);

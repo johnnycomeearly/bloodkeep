@@ -2423,6 +2423,60 @@ var SoundEngine = class {
 		}
 	}
 	roar(enemy) {
+		if (enemy && enemy.type === "satan" && enemy.cutscene) {
+			// Heaven throne-room grab: unattenuated, thunderous double-layered demonic roar
+			const o = this._out(null, .55, 2.25, 2.6);
+			const played = this._play(o, "monster_roar", {
+				vol: 2.0,
+				rate: .56,
+				jitter: .02
+			});
+			this._play(o, "monster_roar", {
+				vol: 1.5,
+				rate: .42,
+				jitter: .02,
+				delay: .04
+			});
+			// Deep resonant sub-growl layer for extra chest-rattling punch
+			this._tone(o, {
+				type: "sawtooth",
+				f0: 70,
+				f1: 34,
+				dur: 1.55,
+				vol: played ? .55 : .95,
+				shape: true,
+				attack: .06
+			});
+			return;
+		}
+		if (enemy && enemy.type === "satan") {
+			const o = this._out({
+				x: enemy.x,
+				y: enemy.y + 4.5,
+				z: enemy.z
+			}, .55, 1.45, 2.0);
+			const played = this._play(o, "monster_roar", {
+				vol: 1.4,
+				rate: .62,
+				jitter: .04
+			});
+			this._play(o, "monster_roar", {
+				vol: .95,
+				rate: .48,
+				jitter: .03,
+				delay: .05
+			});
+			if (!played) this._tone(o, {
+				type: "sawtooth",
+				f0: 68,
+				f1: 38,
+				dur: 1.3,
+				vol: .65,
+				shape: true,
+				attack: .07
+			});
+			return;
+		}
 		const o = this._out({
 			x: enemy.x,
 			y: enemy.y + 1.6,

@@ -72,6 +72,11 @@ const ALLOWED_EVENT_KINDS = new Set([
   "cutscene:start",
   "cutscene:fire",
   "cutscene:end",
+  "enemy:roar",
+  "stalactite:crack",
+  "stalactite:shatter",
+  "prop:grab",
+  "prop:throw",
 ]);
 
 const MIME_TYPES = {

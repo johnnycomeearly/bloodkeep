@@ -1,5 +1,12 @@
 import { countArms, countLegs, enemySpeed } from "./damage.js";
 import { ENEMY_SCALE, FLYERS } from "./constants.js";
+import {
+	getArenaBounds,
+	pickSatanStalactite,
+	computeSatanFlightTarget,
+	pickSatanCrateOrBarrel,
+	computeThrowVelocity
+} from "./satanBoss.js";
 // src/game/enemies.ts
 function angleDiff(a, b) {
 	let d = (b - a) % (Math.PI * 2);
@@ -3857,15 +3864,79 @@ var CherubAI = {
 };
 ENEMY_AIS.cherub = CherubAI;
 // ===== SATAN: the final boss in his pit =====
-// Waits on his side of the pit until the player comes in, then roars and stalks them. Three attacks, picked by distance:
-// claw swipe (close), stomp (ground shockwave), and a fan of homing fireballs (far). Under half health he gets angrier:
-// shorter waits, more fireballs, and a ring of fire after each stomp. He is never stunned or pulled by the harpoon.
+// Waits on his side of the pit until the player comes in, then roars and stalks them. Attacks:
+// claw swipe (close), stomp (ground shockwave), fan of homing fireballs, flying up to rip stalactites off the
+// ceiling or swooping to yank floor stalactites and hurling them, and throwing crates/barrels so the player can
+// slow-motion harpoon them mid-air for shotgun ammo. Under half health he gets angrier. Never stunned or pulled.
 var SATAN_REACH = 7;
+function releaseSatanTask(e) {
+	const task = e.satanTask;
+	if (!task) return;
+	if (task.st && task.st.state === 9 && task.st.holder === e) {
+		const sc = ENEMY_SCALE.satan.scale;
+		task.st.state = 2;
+		task.st.holder = null;
+		task.st.x = e.x;
+		task.st.z = e.z;
+		task.st.top = e.y + (e.leapY || 0) + 1.8 * sc + task.st.len;
+		task.st.dy = 0;
+		task.st.vy = 0;
+	}
+	if (task.prop) {
+		if (task.prop.held === e) {
+			task.prop.held = null;
+			task.prop.x = e.x;
+			task.prop.z = e.z;
+			task.prop.y = e.y;
+		}
+		if (task.prop.claimed === e) task.prop.claimed = null;
+	}
+	e.satanTask = null;
+	e.throwArm = null;
+	if (e.attackKind === "throw") e.attackKind = null;
+}
+function satanFlyStep(e, ctx, dt, tx, tz, targetLeapY, speed) {
+	const bounds = getArenaBounds(ctx.level);
+	const dx = tx - e.x;
+	const dz = tz - e.z;
+	const dHoriz = Math.hypot(dx, dz);
+	const curLeap = e.leapY || 0;
+	const dY = targetLeapY - curLeap;
+	const stepH = Math.min(dHoriz, speed * dt);
+	if (dHoriz > .05) {
+		e.x += (dx / dHoriz) * stepH;
+		e.z += (dz / dHoriz) * stepH;
+	}
+	if (bounds) {
+		e.x = Math.max(bounds.x0, Math.min(bounds.x1, e.x));
+		e.z = Math.max(bounds.z0, Math.min(bounds.z1, e.z));
+	}
+	const fy = ctx.level.floorAt(e.x, e.z);
+	if (Number.isFinite(fy)) e.y = fy;
+	const climbRate = dY > 0 ? speed * .9 : speed * 1.1;
+	const stepY = Math.min(Math.abs(dY), climbRate * dt);
+	e.leapY = Math.max(0, curLeap + Math.sign(dY) * stepY);
+	e.leapVy = 0;
+	e.vx = 0;
+	e.vz = 0;
+	e.speedNow = dHoriz > .2 ? speed : 0;
+	// Powerful wing beats while airborne
+	const prevFlap = e.flapPhase || 0;
+	e.flapPhase = prevFlap + dt * 7.8;
+	if (e.leapY > .8 && Math.floor(prevFlap / (Math.PI * 2)) !== Math.floor(e.flapPhase / (Math.PI * 2))) {
+		ctx.bus.emit("enemy:wingFlap", { x: e.x, y: e.y + e.leapY + 4, z: e.z });
+	}
+	return dHoriz < 1.35 && Math.abs(targetLeapY - e.leapY) < .85;
+}
 ENEMY_AIS.satan = {
 	base: "dormant",
 	init(e, ctx) {
 		e.cool = 1.5;
 		e.fireCool = 3;
+		e.stalCool = 4.2;
+		e.crateCool = 5.5;
+		e.flapPhase = 0;
+		e.satanTask = null;
 		e.stagger = 0;
 		setState(e, "dormant");
 	},
@@ -3874,6 +3945,8 @@ ENEMY_AIS.satan = {
 		e.stateT += dt;
 		e.cool = (e.cool ?? 0) - dt;
 		e.fireCool = (e.fireCool ?? 0) - dt;
+		e.stalCool = (e.stalCool ?? 0) - dt;
+		e.crateCool = (e.crateCool ?? 0) - dt;
 		// bullets and hooks make him flinch, never stop him
 		e.stagger = 0;
 		e.stunned = false;
@@ -3884,6 +3957,7 @@ ENEMY_AIS.satan = {
 		const dx = player.x - e.x, dz = player.z - e.z;
 		const dist = Math.hypot(dx, dz);
 		const toward = yawToward(dx, dz);
+		const sc = ENEMY_SCALE.satan.scale;
 		const begin = (kind, state) => {
 			e.attackKind = kind;
 			e.attackT = 0;
@@ -3918,19 +3992,266 @@ ENEMY_AIS.satan = {
 				return;
 			case "stalk": {
 				e.attackKind = null;
+				e.throwArm = null;
+				if ((e.leapY || 0) > .05) {
+					satanFlyStep(e, ctx, dt, e.x, e.z, 0, 14);
+					return;
+				}
+				e.leapY = 0;
 				if (!player.alive) {
 					dampVelocity(e, dt);
 					stepEnemyBody(e, ctx, dt);
 					return;
 				}
 				const reachable = Math.abs(player.y - e.y) < 4.5;
+				const lowAmmo = (player.shells ?? 9) <= 3;
 				if (e.cool <= 0) {
 					if (dist < SATAN_REACH && reachable && countArms(e) > 0) return begin("swipe", "swipe");
+					// Prioritize throwing a crate/barrel when player is low on shells (or on cooldown) so they can slow-mo grab it for ammo
+					if (countArms(e) > 0 && (e.crateCool <= 0 || (lowAmmo && e.crateCool <= 2.5)) && dist >= 7.5 && dist <= 58) {
+						let prop = pickSatanCrateOrBarrel(ctx.world.props?.list, ctx.level, e);
+						let spawnedFresh = false;
+						if (!prop && ctx.world.props) {
+							const f = forwardXZ(e.yaw);
+							const kind = ctx.rng.next() < .5 ? "crate" : "barrel";
+							const px = e.x + f[0] * (e.radius + 1.1);
+							const pz = e.z + f[1] * (e.radius + 1.1);
+							prop = ctx.world.props.spawn(kind, px, pz, e.y, e.homeLevel || 5);
+							spawnedFresh = true;
+							ctx.world.particles.sparks(px, e.y + .4, pz, 0, 1, 0, 14);
+						}
+						if (prop) {
+							prop.claimed = e;
+							e.satanTask = {
+								kind: "crate",
+								prop,
+								phase: spawnedFresh ? "grab" : "approach",
+								t: 0
+							};
+							if (spawnedFresh) {
+								prop.held = e;
+								ctx.bus.emit("prop:grab", { x: e.x, y: e.y + 2, z: e.z });
+							}
+							setState(e, "throw_crate");
+							return;
+						}
+					}
+					// Take flight to rip a stalactite off the ceiling or yank one off the floor and hurl it
+					if (e.stalCool <= 0 && countArms(e) > 0) {
+						const pick = pickSatanStalactite(ctx.world.stalactites, ctx.level, e, player, ctx.rng);
+						if (pick) {
+							const target = computeSatanFlightTarget(pick.st, pick.source, ctx.level, e);
+							e.satanTask = {
+								kind: "stalactite",
+								st: pick.st,
+								source: pick.source,
+								target,
+								phase: "fly",
+								t: 0
+							};
+							ctx.bus.emit("enemy:wingFlap", { x: e.x, y: e.y + 4, z: e.z });
+							setState(e, "fly_stalactite");
+							return;
+						}
+						e.stalCool = 3;
+					}
 					if (dist < 12 && reachable && countLegs(e) > 0) return begin("slam", "stomp");
 					if (e.fireCool <= 0 && dist > 9 && e.seesPlayer) return begin("cast", "fire");
 				}
 				if (e.fireCool <= 0 && e.cool <= 0 && e.seesPlayer && !reachable) return begin("cast", "fire");
 				moveToward(e, ctx, player.x, player.z, enemySpeed(e) * (rage ? 1.25 : 1), dt, { stopDist: 4.2, turnRate: 2.4 });
+				return;
+			}
+			case "fly_stalactite": {
+				const task = e.satanTask;
+				if (!task || task.kind !== "stalactite" || !player.alive || countArms(e) === 0) {
+					releaseSatanTask(e);
+					setState(e, "stalk");
+					return;
+				}
+				task.t += dt;
+				const st = task.st;
+				const flySpd = rage ? 17.5 : 14.5;
+				if (task.phase === "fly") {
+					// If someone else grabbed or broke the stalactite before Satan reached it, abort and land
+					if (!st || (st.state !== 0 && st.state !== 4) || task.t > 6.5) {
+						task.phase = "land";
+						task.t = 0;
+						return;
+					}
+					turnToward(e, yawToward(st.x - e.x, st.z - e.z), 4.5, dt);
+					const arrived = satanFlyStep(e, ctx, dt, task.target.x, task.target.z, task.target.leapY, flySpd);
+					if (arrived) {
+						task.phase = "grab";
+						task.t = 0;
+						st.state = 9;
+						st.holder = e;
+						st._shown = -1;
+						const dustY = task.source === "ceiling" ? st.top - .3 : (st.fy ?? e.y) + .4;
+						ctx.world.particles.dust(st.x, dustY, st.z, 0, task.source === "ceiling" ? -1 : 1, 0, 14);
+						ctx.bus.emit("stalactite:crack", { x: st.x, y: dustY, z: st.z });
+						ctx.bus.emit("prop:grab", { x: st.x, y: dustY, z: st.z });
+					}
+					return;
+				}
+				if (task.phase === "grab") {
+					// Lift slightly into an aerial throwing vantage while hoisting the stalactite overhead
+					const vantageLeap = task.source === "floor" ? Math.max(task.target.leapY, 6.2) : task.target.leapY;
+					satanFlyStep(e, ctx, dt, e.x, e.z, vantageLeap, flySpd * .75);
+					turnToward(e, toward, 5, dt);
+					e.throwArm = Math.min(2.6, (task.t / .55) * 2.6);
+					if (task.t >= .55) {
+						task.phase = "aim";
+						task.t = 0;
+						e.attackKind = "throw";
+						ctx.bus.emit("enemy:attack", { enemy: e, kind: "throw" });
+					}
+					return;
+				}
+				if (task.phase === "aim") {
+					const hoverLeap = Math.max(4.5, e.leapY || 5);
+					satanFlyStep(e, ctx, dt, e.x, e.z, hoverLeap, flySpd * .5);
+					turnToward(e, toward, 6.5, dt);
+					e.throwArm = 2.6;
+					e.attackT = Math.min(1, task.t / .7);
+					if (task.t >= .7) {
+						task.phase = "release";
+						task.t = 0;
+						const f = forwardXZ(e.yaw);
+						const ox = e.x + f[0] * (e.radius + .8);
+						const oz = e.z + f[1] * (e.radius + .8);
+						const oy = e.y + (e.leapY || 0) + 1.85 * sc;
+						const tx = player.x + (player.vx || 0) * .28;
+						const tz = player.z + (player.vz || 0) * .28;
+						const ty = player.y + 1.15;
+						const spd = rage ? 25 : 21;
+						const grav = 8.5;
+						const vel = computeThrowVelocity(ox, oy, oz, tx, ty, tz, spd, grav);
+						// Consume the held instance and launch the stalactite projectile (floor hit will re-embed st in state 4!)
+						st.state = 5;
+						st.holder = null;
+						st._shown = -1;
+						ctx.world.spawnProjectile("stalactite", ox, oy, oz, vel.vx, vel.vy, vel.vz, rage ? 28 : 24, e, grav, {
+							stalId: st.id,
+							stalLen: st.len,
+							stalR: st.r
+						});
+						ctx.bus.emit("prop:throw", { x: ox, y: oy, z: oz });
+						task.st = null;
+					}
+					return;
+				}
+				if (task.phase === "release") {
+					satanFlyStep(e, ctx, dt, e.x, e.z, e.leapY || 0, flySpd * .4);
+					e.throwArm = Math.max(-.4, 2.6 - (task.t / .24) * 3);
+					if (task.t >= .38) {
+						e.throwArm = null;
+						e.attackKind = null;
+						task.phase = "land";
+						task.t = 0;
+					}
+					return;
+				}
+				// "land": swoop back down onto the arena floor
+				const landed = satanFlyStep(e, ctx, dt, e.x, e.z, 0, flySpd * 1.15);
+				if (landed || e.leapY <= .15 || task.t > 3.5) {
+					e.leapY = 0;
+					e.satanTask = null;
+					e.throwArm = null;
+					e.attackKind = null;
+					e.cool = rage ? ctx.rng.range(.7, 1.2) : ctx.rng.range(1.1, 1.8);
+					e.stalCool = rage ? ctx.rng.range(5.5, 8.5) : ctx.rng.range(8, 12);
+					ctx.world.particles.dust(e.x, e.y + .2, e.z, 0, 1, 0, 14);
+					ctx.bus.emit("enemy:crash", e);
+					setState(e, "stalk");
+				}
+				return;
+			}
+			case "throw_crate": {
+				const task = e.satanTask;
+				if (!task || task.kind !== "crate" || !task.prop || task.prop.removed || task.prop.harpooned || !player.alive || countArms(e) === 0) {
+					releaseSatanTask(e);
+					e.crateCool = ctx.rng.range(3, 5);
+					setState(e, "stalk");
+					return;
+				}
+				task.t += dt;
+				const prop = task.prop;
+				if (task.phase === "approach") {
+					const dProp = Math.hypot(prop.x - e.x, prop.z - e.z);
+					if (task.t > 5.5) {
+						releaseSatanTask(e);
+						e.crateCool = ctx.rng.range(3, 5);
+						setState(e, "stalk");
+						return;
+					}
+					if (dProp > 11) {
+						// Short wing-assisted swoop to distant crates/barrels in his pit
+						turnToward(e, yawToward(prop.x - e.x, prop.z - e.z), 5, dt);
+						satanFlyStep(e, ctx, dt, prop.x, prop.z, Math.min(3.2, (dProp - 4) * .25), rage ? 15 : 12.5);
+					} else {
+						if ((e.leapY || 0) > .1) satanFlyStep(e, ctx, dt, prop.x, prop.z, 0, 13);
+						else moveToward(e, ctx, prop.x, prop.z, enemySpeed(e) * (rage ? 1.4 : 1.2), dt, { stopDist: e.radius + 1.15, turnRate: 4.5 });
+					}
+					if (Math.hypot(prop.x - e.x, prop.z - e.z) <= e.radius + 1.65 && (e.leapY || 0) < 1.2) {
+						e.leapY = 0;
+						task.phase = "grab";
+						task.t = 0;
+						prop.held = e;
+						ctx.bus.emit("prop:grab", { x: e.x, y: e.y + 1.5, z: e.z });
+					}
+					return;
+				}
+				dampVelocity(e, dt);
+				stepEnemyBody(e, ctx, dt);
+				if (task.phase === "grab") {
+					turnToward(e, toward, 5, dt);
+					e.throwArm = Math.min(2.6, (task.t / .48) * 2.6);
+					if (task.t >= .48) {
+						task.phase = "wind";
+						task.t = 0;
+						e.attackKind = "throw";
+						ctx.bus.emit("enemy:attack", { enemy: e, kind: "throw" });
+					}
+					return;
+				}
+				if (task.phase === "wind") {
+					turnToward(e, toward, 6.5, dt);
+					e.throwArm = 2.6;
+					e.attackT = Math.min(1, task.t / .65);
+					if (task.t >= .65) {
+						task.phase = "release";
+						task.t = 0;
+						const f = forwardXZ(e.yaw);
+						const ox = e.x + f[0] * (e.radius + .5);
+						const oz = e.z + f[1] * (e.radius + .5);
+						const oy = e.y + (e.leapY || 0) + 1.9 * sc + .3;
+						const tx = player.x + (player.vx || 0) * .22;
+						const tz = player.z + (player.vz || 0) * .22;
+						const ty = player.y + 1.2;
+						// Readable arc speed (14.5 m/s) so the player can activate slow-mo and snag it mid-air with the harpoon!
+						const spd = 14.5;
+						const grav = 11;
+						const vel = computeThrowVelocity(ox, oy, oz, tx, ty, tz, spd, grav);
+						const kind = prop.kind;
+						ctx.world.props.remove(prop);
+						ctx.world.spawnProjectile(kind, ox, oy, oz, vel.vx, vel.vy, vel.vz, 18, e, grav);
+						ctx.bus.emit("prop:throw", { x: ox, y: oy, z: oz });
+						task.prop = null;
+					}
+					return;
+				}
+				// release
+				e.throwArm = Math.max(-.4, 2.6 - (task.t / .22) * 3);
+				if (task.t >= .36) {
+					e.satanTask = null;
+					e.throwArm = null;
+					e.attackKind = null;
+					const lowAmmo = (player.shells ?? 9) <= 3;
+					e.cool = rage ? ctx.rng.range(.7, 1.2) : ctx.rng.range(1.1, 1.8);
+					e.crateCool = lowAmmo ? ctx.rng.range(4.2, 6.2) : ctx.rng.range(7.5, 11);
+					setState(e, "stalk");
+				}
 				return;
 			}
 			case "swipe": {
@@ -3984,7 +4305,6 @@ ENEMY_AIS.satan = {
 				turnToward(e, toward, 3, dt);
 				if (!e.hit && e.attackT >= .48) {
 					e.hit = true;
-					const sc = ENEMY_SCALE.satan.scale;
 					const f = forwardXZ(e.yaw);
 					const hx = e.x + f[0] * 1.6, hz = e.z + f[1] * 1.6, hy = e.y + 1.75 * sc;
 					const n = rage ? 5 : 3;

@@ -168,12 +168,22 @@ var PropSim = class {
 				e.throwArm = null;
 				if (e.attackKind === "throw") e.attackKind = null;
 			}
+			if (e.satanTask && e.satanTask.prop === p) {
+				e.satanTask.prop = null;
+				e.throwArm = null;
+				if (e.attackKind === "throw") e.attackKind = null;
+			}
 		}
 		if (p.claimed) {
 			const e = p.claimed;
 			p.claimed = null;
 			if (e.thr && e.thr.prop === p) {
 				e.thr = null;
+				e.throwArm = null;
+				if (e.attackKind === "throw") e.attackKind = null;
+			}
+			if (e.satanTask && e.satanTask.prop === p) {
+				e.satanTask.prop = null;
 				e.throwArm = null;
 				if (e.attackKind === "throw") e.attackKind = null;
 			}
@@ -193,7 +203,7 @@ var PropSim = class {
 			kind: p.kind,
 			dir: d
 		});
-		if (byPlayer && this.world.awardPropAmmo) this.world.awardPropAmmo();
+		if (byPlayer && this.world.awardPropAmmo) this.world.awardPropAmmo(!!p._midAirCatch);
 	}
 	/** Closest free prop within range on about the same floor, with a clear line to it. */
 	nearest(e, range) {
@@ -238,8 +248,8 @@ var PropSim = class {
 				if (!e.alive || e.exec) continue;
 				const ey = e.y + (e.leapY || 0);
 				if (Math.abs(ey - p.y) > 1.5) continue;
-				// let a Juggernaut walk up to and grab the prop it claimed without smashing it first
-				if (e.thr && e.thr.prop === p) continue;
+				// let a Juggernaut or Satan walk up to and grab the prop it claimed without smashing it first
+				if ((e.thr && e.thr.prop === p) || (e.satanTask && e.satanTask.prop === p)) continue;
 				const dx = p.x - e.x;
 				const dz = p.z - e.z;
 				const dist = Math.hypot(dx, dz);
@@ -359,16 +369,20 @@ var PropSim = class {
 			placed.push({ x, z, y, level: lv });
 			this.spawn(kind, x, z, y, lv);
 		};
-		// 1. Place a few near every Juggernaut so it always has something to pick up and throw
+		// 1. Place a few near every Juggernaut and inside Satan's Pit so bosses always have crates & barrels to throw
 		for (const sp of enemySpecs) {
-			if (sp.type !== "juggernaut") continue;
+			if (sp.type !== "juggernaut" && sp.type !== "satan") continue;
 			const lv = sp.level || 1;
+			const wantN = sp.type === "satan" ? 8 : 3;
+			const minD = sp.type === "satan" ? 5.5 : 2.5;
+			const maxD = sp.type === "satan" ? 30 : 6.5;
 			let n = 0;
-			for (let t = 0; t < 40 && n < 3; t++) {
+			for (let t = 0; t < 80 && n < wantN; t++) {
 				const a = rng.range(0, 6.28);
-				const d = rng.range(2.5, 6.5);
+				const d = rng.range(minD, maxD);
 				const x = sp.x + Math.cos(a) * d;
 				const z = sp.z + Math.sin(a) * d;
+				if (sp.type === "satan" && !level.regionAt(x, z)?.arena) continue;
 				if (!okFloor(x, z) || Math.abs(level.floorAt(x, z) - (sp.y ?? level.floorAt(sp.x, sp.z))) > .6) continue;
 				add(x, z, level.floorAt(x, z), lv);
 				n++;
