@@ -132,12 +132,47 @@ var Physics = class {
 			});
 		}
 	}
-	_cellBlocksHoriz(cx, cz, feetY, stepHeight, avoidPits) {
-		if (this.level.isSolid(cx, cz)) return true;
-		if (avoidPits && this.level.isPit(cx, cz)) return true;
-		const i = this.level.idx(cx, cz);
-		if ((this.level.slopeDir[i] !== 0 ? Math.min(this.level.floorStartY[i], this.level.floorEndY[i]) : this.level.floorY[i]) > feetY + stepHeight) return true;
-		if (!this.level.isOutdoor(cx, cz) && this.level.ceil[i] < feetY + 1.15) return true;
+	_cellBlocksHoriz(cx, cz, feetY, stepHeight, avoidPits, curCx, curCz) {
+		if (cx === curCx && cz === curCz) return false;
+		const lv = this.level;
+		const cs = lv.cell;
+		const curValid = curCx !== undefined && lv.inBounds(curCx, curCz);
+		const curSolid = curValid ? lv.isSolid(curCx, curCz) : false;
+		const curOutdoor = curValid ? lv.isOutdoor(curCx, curCz) : false;
+		const curRoof = curValid ? lv.roofTopAt(curCx, curCz) : null;
+		const inIndoorRoom = curValid && !curSolid && !curOutdoor && (curRoof === null || feetY < curRoof - .45);
+		const targetRoof = lv.roofTopAt(cx, cz);
+		// Level 3 Moon Throne exit house pitched wooden roof: passable above the eaves
+		const eh = lv._exitHouse;
+		if (eh && lv.inBounds(cx, cz) && lv.regionOf[lv.idx(cx, cz)] === "L3:exit_room" && !inIndoorRoom) {
+			if (feetY + stepHeight >= eh.eave) return false;
+		}
+		if (lv.isSolid(cx, cz)) {
+			if (targetRoof === null || inIndoorRoom) return true;
+			return feetY + stepHeight < targetRoof;
+		}
+		const onTargetRoof = targetRoof !== null && feetY + stepHeight >= targetRoof;
+		if (avoidPits && lv.isPit(cx, cz) && !onTargetRoof) return true;
+		const i = lv.idx(cx, cz);
+		if (!onTargetRoof && (lv.slopeDir[i] !== 0 ? Math.min(lv.floorStartY[i], lv.floorEndY[i]) : lv.floorY[i]) > feetY + stepHeight) return true;
+		// Upper facade walls between a taller open cell and an adjacent lower indoor room (nbrTop .. wallTop)
+		if (curValid && !curSolid && !inIndoorRoom) {
+			const curWallTop = lv.wallTopAt(curCx, curCz);
+			const targetWallTop = lv.wallTopAt(cx, cz);
+			if (curOutdoor && !lv.isOutdoor(cx, cz) && targetWallTop < curWallTop - .05) {
+				if (feetY + 1.15 > targetWallTop && feetY + stepHeight < curWallTop) return true;
+			}
+			if (!curOutdoor && lv.isOutdoor(cx, cz) && curWallTop < targetWallTop - .05) {
+				if (feetY + stepHeight < targetWallTop) return true;
+			}
+		}
+		if (!lv.isOutdoor(cx, cz)) {
+			if (inIndoorRoom) {
+				if (lv.ceil[i] < feetY + 1.15) return true;
+			} else if (!onTargetRoof && lv.ceil[i] < feetY + 1.15) {
+				return true;
+			}
+		}
 		return false;
 	}
 	_pushOutAabb(rx, rz, radius, minX, maxX, minZ, maxZ) {
@@ -175,12 +210,14 @@ var Physics = class {
 		let rz = z;
 		const headY = feetY + 1.72;
 		for (let iter = 0; iter < 3; iter++) {
+			const curCx = Math.floor(rx / cs);
+			const curCz = Math.floor(rz / cs);
 			const minX = Math.floor((rx - radius) / cs);
 			const maxX = Math.floor((rx + radius) / cs);
 			const minZ = Math.floor((rz - radius) / cs);
 			const maxZ = Math.floor((rz + radius) / cs);
 			for (let cz = minZ; cz <= maxZ; cz++) for (let cx = minX; cx <= maxX; cx++) {
-				if (!this._cellBlocksHoriz(cx, cz, feetY, stepHeight, avoidPits)) continue;
+				if (!this._cellBlocksHoriz(cx, cz, feetY, stepHeight, avoidPits, curCx, curCz)) continue;
 				const out = this._pushOutAabb(rx, rz, radius, cx * cs, (cx + 1) * cs, cz * cs, (cz + 1) * cs);
 				rx = out.x;
 				rz = out.z;
@@ -195,6 +232,14 @@ var Physics = class {
 			for (let i = 0; i < this.obstacleBoxes.length; i++) {
 				const b = this.obstacleBoxes[i];
 				if (b.gate && b.gate.open > .8) continue;
+				// Locked exit gates also prevent flying/walking over their passage roof to skip a level
+				if (b.gate) {
+					if (headY <= b.minY) continue;
+					const out = this._pushOutAabb(rx, rz, radius, b.minX - .45, b.maxX + .45, b.minZ, b.maxZ);
+					rx = out.x;
+					rz = out.z;
+					continue;
+				}
 				if (feetY >= b.maxY - stepHeight * .5 || headY <= b.minY) continue;
 				const out = this._pushOutAabb(rx, rz, radius, b.minX, b.maxX, b.minZ, b.maxZ);
 				rx = out.x;
@@ -336,13 +381,21 @@ var Physics = class {
 		const rdz = dz * invD;
 		for (let i = 0; i < this.obstacleBoxes.length; i++) if (!this.obstacleBoxes[i].cage && (!this.obstacleBoxes[i].gate || this.obstacleBoxes[i].gate.open <= .8) && intersectRayAabb(x1, y1, z1, rdx, rdy, rdz, this.obstacleBoxes[i], dist - .1)) return false;
 		const steps = Math.min(28, Math.max(2, Math.ceil(horiz / 1.8)));
+		let prevY = y1;
 		for (let i = 1; i < steps; i++) {
 			const t = i / steps;
 			const px = x1 + dx * t;
 			const py = y1 + dy * t;
 			const pz = z1 + dz * t;
-			if (py < this.level.floorAt(px, pz) - .05) return false;
-			if (py > this.level.ceilAt(px, pz) + .05) return false;
+			const ry = this.level.roofAt(px, pz);
+			if (this.level.isSolidAt(px, pz)) {
+				if (ry === null || py <= ry + .05) return false;
+			} else {
+				if (py < this.level.floorAt(px, pz) - .05) return false;
+				if (ry !== null && ((prevY < ry - .02 && py > ry + .02) || (prevY > ry + .02 && py < ry - .02))) return false;
+			}
+			if (py > this.level.ceilAtForY(px, pz, py) + .05) return false;
+			prevY = py;
 		}
 		return true;
 	}
@@ -381,7 +434,7 @@ var Physics = class {
 				const t = wHit.t / horiz;
 				if (t <= maxDist) {
 					const hy = oy + dy * t;
-					if (hy <= this.level.ceilAt(wHit.x - wHit.nx * .1, wHit.z - wHit.nz * .1) + 18) best = {
+					if (hy <= this.level.ceilAtForY(wHit.x - wHit.nx * .1, wHit.z - wHit.nz * .1, hy) + 18) best = {
 						t,
 						x: wHit.x,
 						y: hy,
@@ -451,6 +504,29 @@ var Physics = class {
 					}
 				}
 			}
+			const ry = this.level.roofAt(px, pz);
+			if (ry !== null) {
+				if (prevY > ry && py <= ry) return {
+					t,
+					x: px,
+					y: ry,
+					z: pz,
+					nx: 0,
+					ny: 1,
+					nz: 0,
+					kind: "floor"
+				};
+				if (!this.level.isSolidAt(px, pz) && prevY < ry - .03 && py >= ry - .03) return {
+					t,
+					x: px,
+					y: ry - .03,
+					z: pz,
+					nx: 0,
+					ny: -1,
+					nz: 0,
+					kind: "ceil"
+				};
+			}
 			const fl = this.level.floorAt(px, pz);
 			if (py <= fl) {
 				const prevFl = this.level.floorAt(prevX, prevZ);
@@ -478,7 +554,7 @@ var Physics = class {
 					kind: "floor"
 				};
 			}
-			const cl = this.level.ceilAt(px, pz);
+			const cl = this.level.ceilAtForY(px, pz, prevY);
 			if (py >= cl) return {
 				t,
 				x: px,

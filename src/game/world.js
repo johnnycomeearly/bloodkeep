@@ -561,7 +561,8 @@ var GameWorld = class {
 		for (const [ox, oz] of offsets) {
 			const tx = anchor.x + ox;
 			const tz = anchor.z + oz;
-			if (!this.level.isSolidAt(tx, tz) && !this.level.isPitAt(tx, tz)) {
+			const onRoof = this.level.isOnRoofAt && this.level.isOnRoofAt(tx, tz, anchor.y + .4);
+			if ((!this.level.isSolidAt(tx, tz) && !this.level.isPitAt(tx, tz)) || onRoof) {
 				const moved = this.physics.moveCircle(anchor.x, anchor.z, ox, oz, target.radius, anchor.y, PLAYER_CFG.stepHeight, true);
 				if (Math.hypot(moved.x - anchor.x, moved.z - anchor.z) > .55) {
 					sx = moved.x;
@@ -719,7 +720,8 @@ var GameWorld = class {
 	}
 	_emitFootprint(bothFeet) {
 		const p = this.player;
-		if (!p.alive || p.bloodyBoots <= .08 || this.level.isPitAt(p.x, p.z)) return;
+		const onRoof = this.level.isOnRoofAt && this.level.isOnRoofAt(p.x, p.z, p.y);
+		if (!p.alive || p.bloodyBoots <= .08 || (!onRoof && this.level.isPitAt(p.x, p.z))) return;
 		const inPool = this.isPlayerInBloodPool();
 		const footYaw = Math.hypot(p.vx, p.vz) > .75 ? Math.atan2(-p.vx, -p.vz) : p.yaw;
 		const rightX = Math.cos(footYaw);
@@ -728,7 +730,8 @@ var GameWorld = class {
 		const stamp = (side, alpha) => {
 			const fx = p.x + rightX * (side * .155);
 			const fz = p.z + rightZ * (side * .155);
-			if (this.level.isSolidAt(fx, fz) || this.level.isPitAt(fx, fz)) return;
+			const footOnRoof = this.level.isOnRoofAt && this.level.isOnRoofAt(fx, fz, fy);
+			if (!footOnRoof && (this.level.isSolidAt(fx, fz) || this.level.isPitAt(fx, fz))) return;
 			this.bus.emit("blood:footprint", {
 				x: fx,
 				y: fy,
@@ -2854,7 +2857,8 @@ var GameWorld = class {
 	}
 	/** Blood on a floor: only where there is solid floor at about the enemy's own level. */
 	_floorDecal(x, z, refY, size) {
-		if (this.level.isSolidAt(x, z) || this.level.isPitAt(x, z)) return;
+		const onRoof = this.level.isOnRoofAt && this.level.isOnRoofAt(x, z, refY + .1);
+		if (!onRoof && (this.level.isSolidAt(x, z) || this.level.isPitAt(x, z))) return;
 		const fy = this.level.floorAtForY(x, z, refY + .1, .6);
 		if (Math.abs(fy - refY) > .9) return;
 		this.bus.emit("blood:splat", { x, y: fy, z, size });

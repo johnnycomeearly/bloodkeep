@@ -110,8 +110,8 @@ var ProjectileSim = class {
 					nx: wall3.nx,
 					nz: wall3.nz
 				};
-				else if (ny <= level.floorAt(nx, nz)) hit = { kind: "floor" };
-				else if (ny >= level.ceilAt(nx, nz)) hit = { kind: "ceil" };
+				else if (ny <= level.floorAtForY(nx, nz, p.y, .05)) hit = { kind: "floor" };
+				else if (ny >= level.ceilAtForY(nx, nz, p.y)) hit = { kind: "ceil" };
 				if (!hit) {
 					const list = world.enemies;
 					for (let k = 0; k < list.length; k++) {

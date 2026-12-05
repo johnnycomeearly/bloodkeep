@@ -366,10 +366,147 @@ var Level = class {
 		return t.roofBase + t.hh * (1 - hu / hs);
 	}
 	/**
-	* Height-aware walkable floor query supporting multi-story overhead catwalks, ramps, stairs, and obstacle tops.
+	* Compute and cache walkable rooftop surfaces + SOLID MASS wall-top heights (shared by physics & visuals).
+	* Includes Castle/stone indoor roofs, SOLID MASS exterior wall tops, and Level 3's Moon Throne pitched wooden roof.
+	* Excludes Hell caverns, Forest canopies, Heaven clouds, round towers, and outer solid void cells.
+	*/
+	ensureRoofGrid() {
+		if (this._roofTop) return this._roofTop;
+		const N = this.size;
+		const cs = this.cell;
+		const total = N * N;
+		const H = new Float32Array(total).fill(NaN);
+		const base = new Float32Array(total).fill(NaN);
+		const keyOf = new Array(total);
+		const skip = new Uint8Array(total);
+		const roofTop = new Float32Array(total).fill(NaN);
+		const roofTheme = new Array(total);
+		const cloudyIds = new Set(this.regions.filter((r) => r.cloudy).map((r) => r.id));
+		this._bridgeIds ||= new Set(this.regions.filter((r) => r.bridge).map((r) => r.id));
+		this._towerCellIds ||= new Set(this.regions.filter((r) => r.noWalls).map((r) => r.id));
+		const towerOpen = (j, x, z) => {
+			if (!this.towers || !this.towers.length) return false;
+			const id = this.regionOf[j];
+			if (this._towerCellIds.has(id) || this._bridgeIds.has(id)) return true;
+			return this.towers.some((T) => Math.hypot(x - T.cx, z - T.cz) < T.ROUT + 3);
+		};
+		const ownScenery = (j, x, z) => this.theme[j] === "forest" || cloudyIds.has(this.regionOf[j]) || this.regionOf[j] === "L3:exit_room" || towerOpen(j, x, z);
+		const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+		for (let cz = 0; cz < N; cz++) for (let cx = 0; cx < N; cx++) {
+			const i = this.idx(cx, cz);
+			if (!this.isSolid(cx, cz)) continue;
+			if (towerOpen(i, (cx + .5) * cs, (cz + .5) * cs)) { skip[i] = 1; continue; }
+			let top = -1e9, lo = 1e9, th = null;
+			for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+				const nx = cx + a, nz = cz + b;
+				if (!this.inBounds(nx, nz) || this.isSolid(nx, nz)) continue;
+				const j = this.idx(nx, nz);
+				if (ownScenery(j, (nx + .5) * cs, (nz + .5) * cs)) { skip[i] = 1; break; }
+				const t = this.wallTopAt(nx, nz);
+				if (t > top) { top = t; th = this.theme[j]; }
+				lo = Math.min(lo, this.floorY[j]);
+			}
+			if (skip[i] || th === null) continue;
+			H[i] = top;
+			base[i] = lo;
+			keyOf[i] = "wall_" + th;
+		}
+		for (let pass = 0; pass < 2; pass++) {
+			const add = [];
+			for (let cz = 0; cz < N; cz++) for (let cx = 0; cx < N; cx++) {
+				const i = this.idx(cx, cz);
+				if (!this.isSolid(cx, cz) || skip[i] || !Number.isNaN(H[i])) continue;
+				let n = 0, top = -1e9, lo = 1e9, key = null;
+				for (const [a, b] of dirs) {
+					const nx = cx + a, nz = cz + b;
+					if (!this.inBounds(nx, nz)) continue;
+					const j = this.idx(nx, nz);
+					if (Number.isNaN(H[j])) continue;
+					n++;
+					if (H[j] > top) { top = H[j]; key = keyOf[j]; }
+					lo = Math.min(lo, base[j]);
+				}
+				if (n >= 2) add.push([i, top, lo, key]);
+			}
+			for (const [i, top, lo, key] of add) { H[i] = top; base[i] = lo; keyOf[i] = key; }
+		}
+		for (let cz = 0; cz < N; cz++) for (let cx = 0; cx < N; cx++) {
+			const i = this.idx(cx, cz);
+			if (this.isSolid(cx, cz)) {
+				if (Number.isNaN(H[i])) continue;
+				const th = keyOf[i] ? keyOf[i].slice(5) : "stone";
+				if (th === "hell" || th === "rock" || th === "forest") continue;
+				roofTop[i] = H[i] + .03;
+				roofTheme[i] = th === "courtyard" ? "stone" : th;
+			} else {
+				if (this.outdoor[i] === 1) continue;
+				const th = this.theme[i];
+				const id = this.regionOf[i];
+				if (th === "forest" || th === "hell" || th === "rock") continue;
+				if (cloudyIds.has(id) || this._towerCellIds.has(id) || this._bridgeIds.has(id)) continue;
+				if (id === "L3:exit_room") continue;
+				const reg = this.regionObjAt(cx, cz);
+				if (reg && reg.level === 5) continue;
+				const midX = (cx + .5) * cs, midZ = (cz + .5) * cs;
+				if (this.towers && this.towers.length && this.towers.some((T) => Math.hypot(midX - T.cx, midZ - T.cz) < T.ROUT + 1)) continue;
+				roofTop[i] = this.wallTopAt(cx, cz) + .03;
+				roofTheme[i] = th === "courtyard" ? "stone" : th;
+			}
+		}
+		const exitRoom = this.regions.find((r) => r.level === 3 && (r.id === "L3:exit_room" || r.id === "exit_room"));
+		if (exitRoom) {
+			const xW = exitRoom.x * cs - .5, xE = (exitRoom.x + exitRoom.w) * cs + .5;
+			const zN = exitRoom.z * cs - .05, zS = (exitRoom.z + exitRoom.h) * cs + .5;
+			const yT = exitRoom.ceil + .3;
+			const o = .9, xM = (xW + xE) * .5, rH = Math.min(9, (xE - xW) * .22);
+			const run = xM - xW, eave = yT - o * rH / run, ridge = yT + rH;
+			this._exitHouse = { xW, xE, zN, zS, yT, rx0: xW - o, rx1: xE + o, rN: zN - o, rS: zS + o, xM, H: rH, run, eave, ridge };
+		} else this._exitHouse = null;
+		this._roofMassH = H;
+		this._roofMassBase = base;
+		this._roofMassKey = keyOf;
+		this._roofMassSkip = skip;
+		this._roofTop = roofTop;
+		this._roofTheme = roofTheme;
+		return roofTop;
+	}
+	/** Walkable grid roof Y at cell (cx, cz), or null if no walkable grid roof exists there. */
+	roofTopAt(cx, cz) {
+		if (!this.inBounds(cx, cz)) return null;
+		const rt = this._roofTop || this.ensureRoofGrid();
+		const v = rt[this.idx(cx, cz)];
+		return Number.isNaN(v) ? null : v;
+	}
+	/** Pitched wooden roof height on Level 3's Moon Throne exit house at (x, z), or null outside it. */
+	exitHouseRoofAt(x, z) {
+		if (this._roofTop === undefined) this.ensureRoofGrid();
+		const eh = this._exitHouse;
+		if (!eh) return null;
+		if (x < eh.rx0 || x > eh.rx1 || z < eh.rN || z > eh.rS) return null;
+		return eh.ridge - Math.abs(x - eh.xM) * (eh.H / eh.run);
+	}
+	/** Walkable roof height at world (x, z), or null if no walkable roof exists there. */
+	roofAt(x, z) {
+		const ehY = this.exitHouseRoofAt(x, z);
+		if (ehY !== null) return ehY;
+		return this.roofTopAt(Math.floor(x / this.cell), Math.floor(z / this.cell));
+	}
+	/** True when feetY is on top of (or flying above) a walkable roof at (x, z). */
+	isOnRoofAt(x, z, feetY) {
+		const ry = this.roofAt(x, z);
+		return ry !== null && feetY >= ry - .45;
+	}
+	/** True when (x, z, feetY) is open to the sky (either an outdoor cell or atop a walkable roof). */
+	isSkyOpenAt(x, z, feetY) {
+		return this.isOutdoorAt(x, z) || this.isOnRoofAt(x, z, feetY);
+	}
+	/**
+	* Height-aware walkable floor query supporting multi-story overhead catwalks, ramps, stairs, obstacle tops, and rooftops.
 	*/
 	floorAtForY(x, z, feetY, stepHeight = .95) {
 		let best = this.floorAt(x, z);
+		const ry = this.roofAt(x, z);
+		if (ry !== null && ry <= feetY + stepHeight && ry > best) best = ry;
 		for (let i = 0; i < this.catwalks.length; i++) {
 			const cw = this.catwalks[i];
 			const topY = this.catwalkTopAt(cw, x, z, .16);
@@ -412,6 +549,19 @@ var Level = class {
 			if (near(surf) && surf > best) {
 				best = surf;
 				theme = "gold";
+			}
+		}
+		const ehY = this.exitHouseRoofAt(x, z);
+		if (near(ehY) && ehY > best) {
+			best = ehY;
+			theme = "wood";
+		} else {
+			const rcx = Math.floor(x / this.cell);
+			const rcz = Math.floor(z / this.cell);
+			const ry = this.roofTopAt(rcx, rcz);
+			if (near(ry) && ry > best) {
+				best = ry;
+				theme = (this._roofTheme && this._roofTheme[this.idx(rcx, rcz)]) || "stone";
 			}
 		}
 		const r = this.regionAt(x, z);
@@ -459,7 +609,8 @@ var Level = class {
 	* Height-aware ceiling query that also checks undersides of overhead catwalks and aerial arch beams above feetY.
 	*/
 	ceilAtForY(x, z, feetY) {
-		let best = this.ceilAt(x, z);
+		const ry = this.roofAt(x, z);
+		let best = ry !== null && feetY >= ry - .45 ? ry + 80 : this.ceilAt(x, z);
 		for (let i = 0; i < this.catwalks.length; i++) {
 			const cw = this.catwalks[i];
 			const topY = this.catwalkTopAt(cw, x, z, .05);
@@ -913,12 +1064,12 @@ var Level = class {
 		dz /= len;
 		if (this.towers.length) {
 			const tw = this.towerRayHit(ox, oz, dx, dz, maxDist, oy, dyh);
-			const gr = this._castGridCells(ox, oz, dx, dz, tw ? tw.t : maxDist);
+			const gr = this._castGridCells(ox, oz, dx, dz, tw ? tw.t : maxDist, oy, dyh);
 			return gr || tw;
 		}
-		return this._castGridCells(ox, oz, dx, dz, maxDist);
+		return this._castGridCells(ox, oz, dx, dz, maxDist, oy, dyh);
 	}
-	_castGridCells(ox, oz, dx, dz, maxDist) {
+	_castGridCells(ox, oz, dx, dz, maxDist, oy, dyh = 0) {
 		const cs = this.cell;
 		let cx = Math.floor(ox / cs);
 		let cz = Math.floor(oz / cs);
@@ -931,7 +1082,10 @@ var Level = class {
 		let t = 0;
 		let nx = 0;
 		let nz = 0;
+		const hasY = oy !== undefined;
 		for (let i = 0; i < 160; i++) {
+			const prevCx = cx;
+			const prevCz = cz;
 			if (tMaxX < tMaxZ) {
 				t = tMaxX;
 				tMaxX += tDeltaX;
@@ -946,15 +1100,39 @@ var Level = class {
 				nz = -stepZ;
 			}
 			if (t > maxDist) return null;
-			if (this.isSolid(cx, cz)) return {
-				t,
-				x: ox + dx * t,
-				z: oz + dz * t,
-				nx,
-				nz,
-				cx,
-				cz
-			};
+			if (this.isSolid(cx, cz)) {
+				if (hasY) {
+					const hy = oy + dyh * t;
+					const ry = this.roofTopAt(cx, cz);
+					if (ry !== null && hy > ry + .05) continue;
+				}
+				return {
+					t,
+					x: ox + dx * t,
+					z: oz + dz * t,
+					nx,
+					nz,
+					cx,
+					cz
+				};
+			}
+			if (hasY && this.inBounds(prevCx, prevCz) && this.inBounds(cx, cz)) {
+				const hy = oy + dyh * t;
+				const pi = this.idx(prevCx, prevCz);
+				const ni = this.idx(cx, cz);
+				const prevSolid = this.isSolid(prevCx, prevCz);
+				// Upper facade wall between a taller open cell and an adjacent lower indoor room (nbrTop .. wallTop)
+				if (!prevSolid) {
+					const pTop = this.wallTopAt(prevCx, prevCz);
+					const nTop = this.wallTopAt(cx, cz);
+					if (this.outdoor[ni] === 0 && nTop < pTop - .05 && hy >= nTop && hy <= pTop + .05) {
+						return { t, x: ox + dx * t, z: oz + dz * t, nx, nz, cx, cz };
+					}
+					if (this.outdoor[pi] === 0 && pTop < nTop - .05 && hy >= pTop && hy <= nTop + .05) {
+						return { t, x: ox + dx * t, z: oz + dz * t, nx, nz, cx, cz };
+					}
+				}
+			}
 		}
 		return null;
 	}
@@ -1142,6 +1320,7 @@ function tryStitch(seed) {
 		W.torches.push({ x: g.x, y: g.y + 2.6, z: g.z - 2.4, nx: 0, nz: 0, color: [.94, 1, 1], intensity: 0, veilGate: g.level, veilMax: 2.6, lantern: true, glow: true, baseY: g.y - .5 });
 	}
 	W._regionById = new Map(W.regions.map((r) => [r.id, r]));
+	W.ensureRoofGrid();
 	W.info = W.subs[1].info;
 	W.playerStart = W.subs[1].start;
 	W.exit = W.subs[1].exit;

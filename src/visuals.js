@@ -481,7 +481,7 @@ var LightRig = class {
 		this.active.push({ x: px, y: py + .15, z: pz, r: 1, g: .82, b: .62, i: 24, range: 26 });
 		if (this._level !== level) this._moonBlend = undefined;
 		this._level = level;
-		const out = level.isOutdoorAt(px, pz) ? 1 : 0;
+		const out = (level.isSkyOpenAt ? level.isSkyOpenAt(px, pz, py) : level.isOutdoorAt(px, pz)) ? 1 : 0;
 		this.outdoor += (out - this.outdoor) * Math.min(1, dt * 3);
 		// With real-time shadows enabled, ceilings & walls physically block the directional moonlight so outdoor
 		// moonlit courtyards/terraces stay fully lit even while the player is indoors looking toward them.
@@ -579,7 +579,7 @@ var LightRig = class {
 			g += s.g * k;
 			b += s.b * k;
 		}
-		const sampleOut = this._level && this._level.isOutdoorAt ? (this._level.isOutdoorAt(x, z) ? 1 : 0) : this.outdoor;
+		const sampleOut = this._level && this._level.isOutdoorAt ? ((this._level.isSkyOpenAt ? this._level.isSkyOpenAt(x, z, y) : this._level.isOutdoorAt(x, z)) ? 1 : 0) : this.outdoor;
 		const m = this.moon.intensity * sampleOut / Math.PI;
 		const mc = this.moon.color;
 		const hs = this.hemi.color, hg = this.hemi.groundColor, hk = this.hemi.intensity / Math.PI;
@@ -10008,10 +10008,11 @@ function buildLevelMesh(level, field) {
 	// shorter block) or runs down to open air. Forest edges, cloud regions and the round towers have their own scenery.
 	{
 		const N = level.size;
-		const H = new Float32Array(N * N).fill(NaN);
-		const base = new Float32Array(N * N).fill(NaN);
-		const keyOf = new Array(N * N);
-		const skip = new Uint8Array(N * N);
+		level.ensureRoofGrid();
+		const H = level._roofMassH;
+		const base = level._roofMassBase;
+		const keyOf = level._roofMassKey;
+		const skip = level._roofMassSkip;
 		level._bridgeIds ||= new Set(level.regions.filter((r) => r.bridge).map((r) => r.id));
 		const towerOpen = (j, x, z) => {
 			if (!level.towers || !level.towers.length) return false;
@@ -10021,45 +10022,6 @@ function buildLevelMesh(level, field) {
 		};
 		// the Moon Throne room has its own outside (buildTowerExitHouse: stone walls + wooden roof)
 		const ownScenery = (j, x, z) => level.theme[j] === "forest" || cloudyIds.has(level.regionOf[j]) || level.regionOf[j] === "L3:exit_room" || towerOpen(j, x, z);
-		for (let cz = 0; cz < N; cz++) for (let cx = 0; cx < N; cx++) {
-			const i = level.idx(cx, cz);
-			if (!level.isSolid(cx, cz)) continue;
-			if (towerOpen(i, (cx + .5) * cs, (cz + .5) * cs)) { skip[i] = 1; continue; }
-			let top = -1e9, lo = 1e9, th = null;
-			for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
-				const nx = cx + a, nz = cz + b;
-				if (!level.inBounds(nx, nz) || level.isSolid(nx, nz)) continue;
-				const j = level.idx(nx, nz);
-				if (ownScenery(j, (nx + .5) * cs, (nz + .5) * cs)) { skip[i] = 1; break; }
-				const t = level.wallTopAt(nx, nz);
-				if (t > top) { top = t; th = level.theme[j]; }
-				lo = Math.min(lo, level.floorY[j]);
-			}
-			if (skip[i] || th === null) continue;
-			H[i] = top;
-			base[i] = lo;
-			keyOf[i] = "wall_" + th;
-		}
-		// fill thin solid gaps (up to ~4 cells) between rooms so no shaft is left open between two roofs
-		for (let pass = 0; pass < 2; pass++) {
-			const add = [];
-			for (let cz = 0; cz < N; cz++) for (let cx = 0; cx < N; cx++) {
-				const i = level.idx(cx, cz);
-				if (!level.isSolid(cx, cz) || skip[i] || !Number.isNaN(H[i])) continue;
-				let n = 0, top = -1e9, lo = 1e9, key = null;
-				for (const [a, b] of dirs) {
-					const nx = cx + a, nz = cz + b;
-					if (!level.inBounds(nx, nz)) continue;
-					const j = level.idx(nx, nz);
-					if (Number.isNaN(H[j])) continue;
-					n++;
-					if (H[j] > top) { top = H[j]; key = keyOf[j]; }
-					lo = Math.min(lo, base[j]);
-				}
-				if (n >= 2) add.push([i, top, lo, key]);
-			}
-			for (const [i, top, lo, key] of add) { H[i] = top; base[i] = lo; keyOf[i] = key; }
-		}
 		const uvWallOf = (nx, nz) => (x, y, z) => [(x * Math.abs(nz) + z * Math.abs(nx)) / uvScale, y / uvScale];
 		// a vertical face on the side of solid cell (cx, cz) that looks out in direction (dx, dz), from y0 up to y1
 		const sideFace = (key, cx, cz, dx, dz, y0, y1) => {
@@ -10472,7 +10434,7 @@ function buildLevelMesh(level, field) {
 		], midX, midZ, uvFlat);
 		// ROOF (Johnny's "graphic cutoff"): the top side of an indoor ceiling, so a room seen from above (title camera,
 		// tower tops, outdoor courtyards) is a solid stone roof instead of an open box with its top sliced off
-		if (!isOut && theme !== "forest" && !(level._towerCellIds && level._towerCellIds.has(level.regionOf[i])) && !(level.regionOf[i] || "").endsWith("exit_room") && !(level.towers && level.towers.length && level.towers.some((T) => Math.hypot(midX - T.cx, midZ - T.cz) < T.ROUT + 1))) emitQuad("wall_" + theme, wx, wallTop + .03, wz, 0, 0, cs, cs, 0, 0, 1, 1, [0, 1, 0], midX, midZ, uvFlat);
+		if (!isOut && theme !== "forest" && !(level._towerCellIds && level._towerCellIds.has(level.regionOf[i])) && level.regionOf[i] !== "L3:exit_room" && !(level.towers && level.towers.length && level.towers.some((T) => Math.hypot(midX - T.cx, midZ - T.cz) < T.ROUT + 1))) emitQuad("wall_" + theme, wx, wallTop + .03, wz, 0, 0, cs, cs, 0, 0, 1, 1, [0, 1, 0], midX, midZ, uvFlat);
 		// level 3: the round tower wall replaces grid walls inside the wall ring
 		// (sky-bridges too: their parapets are drawn as one clean piece by buildBridgeMesh)
 		level._bridgeIds ||= new Set(level.regions.filter((r) => r.bridge).map((r) => r.id));
@@ -10554,8 +10516,11 @@ function buildLevelMesh(level, field) {
 					0,
 					nz
 				], midX, midZ, (x, y, z) => [(x * Math.abs(nz) + z * Math.abs(nx)) / uvScale, y / uvScale]);
-				// battlements on outdoor walls, but not on the towers' low sky-bridge parapets
+				// battlements on outdoor walls, plus solid parapet/back-face so walking on the lower roof sees solid stonework
 				if (isOut && !(level.regionOf[i] || "").includes("tw_bridge_") && theme !== "gold") {
+					const pxBase = dx !== 0 ? edgeX + dx * .31 : wx + cs * .5;
+					const pzBase = dz !== 0 ? edgeZ + dz * .31 : wz + cs * .5;
+					emitBoxBlock(wallKey, pxBase, yStart, pzBase, dx !== 0 ? .62 : cs, h + .03, dz !== 0 ? .62 : cs, midX, midZ);
 					const merlonW = dx !== 0 ? .65 : 1.55;
 					const merlonD = dz !== 0 ? .65 : 1.55;
 					const mxBase = dx !== 0 ? edgeX + dx * .3 : wx + cs * .5;
@@ -10568,6 +10533,13 @@ function buildLevelMesh(level, field) {
 						emitBoxBlock(wallKey, mxBase - offset, wallTop, mzBase, merlonW, 1.35, merlonD, midX, midZ);
 						emitBoxBlock(wallKey, mxBase + offset, wallTop, mzBase, merlonW, 1.35, merlonD, midX, midZ);
 					}
+				} else {
+					// outward-facing exterior face of a taller room rising above an adjacent lower indoor roof
+					emitQuad(wallKey, sx + ux * LIT_SUBDIV + dx * .04, yStart, sz + uz * LIT_SUBDIV + dz * .04, -ux, 0, -uz, 0, h / segY, 0, LIT_SUBDIV, segY, [
+						dx,
+						0,
+						dz
+					], midX + dx * cs * .5, midZ + dz * cs * .5, (x, y, z) => [(x * Math.abs(dz) + z * Math.abs(dx)) / uvScale, y / uvScale]);
 				}
 			}
 			// lava cells: skip square pit walls below shore (the round rock rim replaces them),
@@ -16240,7 +16212,7 @@ var GameRenderer = class {
 	}
 	_applyFogFor(player, blendKey, dt) {
 		const world = this.world;
-		const outTarget = world.level.isOutdoorAt(player.x, player.z) ? 1 : 0;
+		const outTarget = (world.level.isSkyOpenAt ? world.level.isSkyOpenAt(player.x, player.z, player.y) : world.level.isOutdoorAt(player.x, player.z)) ? 1 : 0;
 		this[blendKey] += (outTarget - this[blendKey]) * Math.min(1, dt * 3.5);
 		const fb = this[blendKey];
 		const fog = this.scene.fog;
@@ -16565,7 +16537,9 @@ var GameRenderer = class {
 		this.particles.setLight(p1Light[0] + flashStrength * .38, p1Light[1] + flashStrength * .26, p1Light[2] + flashStrength * .14);
 		this.decals.update(simDt);
 		const p2 = world.player2;
-		const cullRange = world.level.isOutdoorAt(dmViewPl.x, dmViewPl.z) || world.level.inTowerArea(dmViewPl.x, dmViewPl.z) || (isCoop && (world.level.isOutdoorAt(p2.x, p2.z) || world.level.inTowerArea(p2.x, p2.z))) ? 130 : 72;
+		const p1Sky = world.level.isSkyOpenAt ? world.level.isSkyOpenAt(dmViewPl.x, dmViewPl.z, dmViewPl.y) : world.level.isOutdoorAt(dmViewPl.x, dmViewPl.z);
+		const p2Sky = isCoop && (world.level.isSkyOpenAt ? world.level.isSkyOpenAt(p2.x, p2.z, p2.y) : world.level.isOutdoorAt(p2.x, p2.z));
+		const cullRange = p1Sky || world.level.inTowerArea(dmViewPl.x, dmViewPl.z) || (isCoop && (p2Sky || world.level.inTowerArea(p2.x, p2.z))) ? 130 : 72;
 		this.props.update(this.simElapsed, dmViewPl.x, dmViewPl.z, isCoop || isDm ? 220 : cullRange);
 		if (world.state === "won") this.props.open(simDt);
 		for (const [id, view] of this.views) {

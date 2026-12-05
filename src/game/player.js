@@ -290,7 +290,8 @@ var Player = class {
 		const bloodPool = this.level.bloodPoolAt ? this.level.bloodPoolAt(this.x, this.z) : null;
 		const acidPool = this.level.acidPoolAt ? this.level.acidPoolAt(this.x, this.z) : null;
 		const wadePool = bloodPool || acidPool;
-		const inPitNow = this.level.isPitAt(this.x, this.z);
+		const onRoofPre = this.level.isOnRoofAt ? this.level.isOnRoofAt(this.x, this.z, this.y) : false;
+		const inPitNow = !onRoofPre && this.level.isPitAt(this.x, this.z);
 		const inBlood = !!bloodPool && inPitNow && this.y < bloodPool.y + .05;
 		const inAcid = !!acidPool && inPitNow && this.y < acidPool.y + .05;
 		const inLiquid = inBlood || inAcid;
@@ -326,15 +327,23 @@ var Player = class {
 				this.onGround = true;
 			}
 		}
-		// outdoors the wings' height limit counts from the ground below (high sky-bridges are not "too high")
-		const outdoorCap = this.level.isOutdoorAt(this.x, this.z) ? this.level.floorAt(this.x, this.z) + WING_CFG.maxFlightHeight : ceilHere;
+		// outdoors and rooftops: wings' height limit counts from the roof or ground below
+		const onRoofNow = this.level.isOnRoofAt ? this.level.isOnRoofAt(this.x, this.z, this.y) : false;
+		const roofNow = this.level.roofAt ? this.level.roofAt(this.x, this.z) : null;
+		const isOutNow = this.level.isOutdoorAt(this.x, this.z);
+		const baseFlightY = onRoofNow && roofNow !== null
+			? roofNow
+			: isOutNow
+				? Math.max(this.level.floorAt(this.x, this.z), this.level.wallTopAt(Math.floor(this.x / this.level.cell), Math.floor(this.z / this.level.cell)) - 8)
+				: this.level.floorAt(this.x, this.z);
+		const outdoorCap = isOutNow || onRoofNow ? baseFlightY + WING_CFG.maxFlightHeight : ceilHere;
 		const headClearance = PLAYER_CFG.eye - 1.24 * this.crawlBlend + .18;
 		const headMax = Math.min(ceilHere, outdoorCap) - headClearance;
 		if (this.y > headMax) {
 			this.y = headMax;
 			if (this.vy > 0) this.vy = 0;
 		}
-		if (this.onGround && !this.level.isPitAt(this.x, this.z)) {
+		if (this.onGround && (!this.level.isPitAt(this.x, this.z) || onRoofNow)) {
 			this.safeX = this.x;
 			this.safeY = this.y;
 			this.safeZ = this.z;
@@ -350,7 +359,7 @@ var Player = class {
 		const liveEye = this.eyeY;
 		this.bloodDrown = inBlood && liveEye < bloodPool.y - .05;
 		this.acidSubmerged = inAcid && liveEye < acidPool.y - .05;
-		if (!wadePool && this.level.isPitAt(this.x, this.z) && (bloodY !== null ? this.y <= bloodY - .3 : this.y <= floorHere + .45)) {
+		if (!onRoofNow && !wadePool && this.level.isPitAt(this.x, this.z) && (bloodY !== null ? this.y <= bloodY - .3 : this.y <= floorHere + .45)) {
 			const fromX = this.x, fromZ = this.z;
 			this.x = this.safeX;
 			this.y = this.safeY + .1;

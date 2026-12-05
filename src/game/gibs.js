@@ -159,7 +159,7 @@ var GibSim = class {
 			let nz = oz + g.vz * dt;
 			let ny = g.y + g.vy * dt;
 			const moveDist = Math.hypot(nx - ox, nz - oz);
-			let wall = level.castGrid(ox, oz, nx - ox, nz - oz, moveDist + g.radius);
+			let wall = moveDist > 1e-6 ? level.castGrid(ox, oz, nx - ox, nz - oz, moveDist + g.radius, g.y, (ny - g.y) / moveDist) : null;
 			if (this.physics && moveDist > 1e-6) {
 				// platform sides and obstacle boxes, not just the grid walls
 				const r = this.physics.raycast(ox, g.y, oz, (nx - ox) / moveDist, 0, (nz - oz) / moveDist, moveDist + g.radius);
@@ -228,7 +228,7 @@ var GibSim = class {
 							z: nz,
 							power: -g.vy
 						});
-						if (!level.isPitAt(nx, nz)) this.bus.emit("blood:splat", {
+						if (!level.isPitAt(nx, nz) || (level.isOnRoofAt && level.isOnRoofAt(nx, nz, floorH))) this.bus.emit("blood:splat", {
 							x: nx,
 							y: floorH,
 							z: nz,

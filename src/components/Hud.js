@@ -392,7 +392,10 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 		if (bossRef.current) bossRef.current.style.opacity = bossOn ? "1" : "0";
 		if (bossOn && bossFillRef.current) bossFillRef.current.style.width = `${(Math.max(0, boss.parts.torso.hp / boss.parts.torso.max) * 100).toFixed(1)}%`;
 		const region = world.level.regionAt(viewP.x, viewP.z);
-		const chamberName = region?.name ? region.name.toUpperCase() : st.lastChamber || "CASTLE DRAWBRIDGE";
+		const onRoof = world.level.isOnRoofAt && world.level.isOnRoofAt(viewP.x, viewP.z, viewP.y);
+		const chamberName = onRoof
+			? (region?.name ? region.name.toUpperCase() + " ROOF" : "CASTLE ROOFTOPS")
+			: (region?.name ? region.name.toUpperCase() : st.lastChamber || "CASTLE DRAWBRIDGE");
 		if (chamberName !== st.lastChamber) {
 			st.lastChamber = chamberName;
 			if (chamberRef.current) chamberRef.current.textContent = chamberName;
