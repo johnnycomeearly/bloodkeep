@@ -272,11 +272,10 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	const levelsBackIdx = LEVEL_SELECT_LIST.length + 1;
 	const cheatsBackIdx = 6;
 	const onlineCoopIdx = 1;
-	const deathmatchIdx = 2;
-	const coopIdx = isPc ? 3 : -1;
-	const settingsIdx = isPc ? 4 : 3;
-	const exitIdx = showExitBtn ? (isPc ? 5 : 4) : -1;
-	const titleCount = (isPc ? 5 : 4) + (showExitBtn ? 1 : 0);
+	const coopIdx = isPc ? 2 : -1;
+	const settingsIdx = isPc ? 3 : 2;
+	const exitIdx = showExitBtn ? (isPc ? 4 : 3) : -1;
+	const titleCount = (isPc ? 4 : 3) + (showExitBtn ? 1 : 0);
 	(0, import_react.useImperativeHandle)(ref, () => ({
 		nav(dir) {
 			const p = propsRef.current;
@@ -515,7 +514,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			if (p.mode === "title") {
 				if (cur === 0) p.onStart(undefined, false);
 				else if (cur === onlineCoopIdx) p.onOpenOnlineCoop?.();
-				else if (cur === deathmatchIdx) p.onOpenOnlineCoop?.("deathmatch");
 				else if (isPc && cur === coopIdx) p.onStart(undefined, true);
 				else if (cur === settingsIdx) openSettings();
 				else if (showExitBtn && cur === exitIdx) p.onExit();
@@ -1269,20 +1267,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						className: "text-[#96d8ff] text-xs",
 						children: "▸"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Online Match" })]
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-					type: "button",
-					tabIndex: -1,
-					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(deathmatchIdx, true),
-					onClick: () => {
-						onUiSelect?.();
-						onOpenOnlineCoop?.("deathmatch");
-					},
-					className: `cursor-pointer font-display font-bold tracking-[0.2em] uppercase text-sm sm:text-base px-8 py-3.5 active:translate-y-px text-[#f8e1b6] border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === deathmatchIdx ? "bg-[#6d1414] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#3d0f0d]/95 hover:bg-[#5a1613] border-[#a5603f]"}`,
-					children: [focusIdx === deathmatchIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-						className: "text-[#f3cb74] text-xs",
-						children: "▸"
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Deathmatch" })]
 				}), isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,
