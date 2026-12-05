@@ -1282,6 +1282,8 @@ var HARPOON_CFG = {
 	slowMoSplatDur: .3,
 	slowMoEaseIn: 20,
 	slowMoEaseOut: 6,
+	slowMoBubbleRadius: 15,
+	slowMoBubbleFalloff: 5,
 	tetherMax: 8,
 	tetherSpring: 55,
 	tetherDamp: 9,

@@ -47,14 +47,15 @@ var ProjectileSim = class {
 		this.world.bus.emit("shockwave:spawn", sw);
 		return sw;
 	}
-	update(dt) {
+	update(dt, getScaleAt = null) {
 		const world = this.world;
 		const level = world.level;
 		const players = world.players || [world.player];
 		for (let i = this.list.length - 1; i >= 0; i--) {
 			const p = this.list[i];
-			p.life -= dt;
-			if (p.gravity) p.vy -= p.gravity * dt;
+			const pdt = getScaleAt ? dt * getScaleAt(p.x, p.z) : dt;
+			p.life -= pdt;
+			if (p.gravity) p.vy -= p.gravity * pdt;
 			if (p.kind === "fireorb" && p.life > 2.2) {
 				let target = null;
 				let bestD = Infinity;
@@ -70,15 +71,15 @@ var ProjectileSim = class {
 					const tz = target.z - p.z;
 					const tLen = Math.hypot(tx, ty, tz) || 1;
 					const curSpd = Math.hypot(p.vx, p.vy, p.vz) || 1;
-					const pull = 1.65 * dt;
+					const pull = 1.65 * pdt;
 					p.vx += (tx / tLen * curSpd - p.vx) * pull;
 					p.vy += (ty / tLen * curSpd - p.vy) * pull;
 					p.vz += (tz / tLen * curSpd - p.vz) * pull;
 				}
 			}
-			const nx = p.x + p.vx * dt;
-			const ny = p.y + p.vy * dt;
-			const nz = p.z + p.vz * dt;
+			const nx = p.x + p.vx * pdt;
+			const ny = p.y + p.vy * pdt;
+			const nz = p.z + p.vz * pdt;
 			let hit = null;
 			let hitPlayer = null;
 			const hitR = p.kind === "fireorb" ? .68 : .56;
@@ -166,7 +167,8 @@ var ProjectileSim = class {
 		for (let i = this.shockwaves.length - 1; i >= 0; i--) {
 			const sw = this.shockwaves[i];
 			const prevR = sw.radius;
-			sw.radius += sw.speed * dt;
+			const swDt = getScaleAt ? dt * getScaleAt(sw.x, sw.z) : dt;
+			sw.radius += sw.speed * swDt;
 			for (let k = 0; k < players.length; k++) {
 				const pl = players[k];
 				if (!pl.alive || sw.hitPlayers.has(pl)) continue;

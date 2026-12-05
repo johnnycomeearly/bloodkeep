@@ -25,7 +25,7 @@ ShaderChunk.fog_fragment = `
 `;
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Level } from "./game/rng.js";
-import { CELL_SIZE, ENEMY_SCALE, FLYERS, HIP_JOINT, PART_NAMES, PIVOT_Y } from "./game/constants.js";
+import { CELL_SIZE, ENEMY_SCALE, FLYERS, HARPOON_CFG, HIP_JOINT, PART_NAMES, PIVOT_Y } from "./game/constants.js";
 import { getSkeleton, groundedPivotY, localToWorld } from "./game/damage.js";
 import { MAX_PARTICLES } from "./game/particles.js";
 import { ENEMY_MESHES, ENEMY_MESH_Q } from "./enemyMeshes.js";
@@ -16371,7 +16371,8 @@ var GameRenderer = class {
 		this.skybox.uniforms && (this.skybox.uniforms.uDay.value = this.dayBlend);
 		this.lights.day = this.dayBlend;
 		const hellLift = world.levelIndex === 5 ? 1.55 : 1;
-		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : world.level.index === 1 || world.level.index === 3 ? 1.3 : 1.45) * BASE_BRIGHTNESS * hellLift * (1 - .5 * (this.dayBlend || 0)) + world.slowMoStrength * .08) * this.brightness;
+		const localSlow = isDm ? 0 : (isCoop ? (world.allPlayers?.[localIdx]?.slowMoStrength || 0) : world.slowMoStrength);
+		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : world.level.index === 1 || world.level.index === 3 ? 1.3 : 1.45) * BASE_BRIGHTNESS * hellLift * (1 - .5 * (this.dayBlend || 0)) + localSlow * .08) * this.brightness;
 		const poseCam = (targetCam, pl, shakeKey, dipKey) => {
 			this[shakeKey] = Math.max(0, this[shakeKey] - simDt * 1.6);
 			if (world.cutscene) this[shakeKey] = Math.max(this[shakeKey], world.cutscene.shake);
@@ -16385,7 +16386,8 @@ var GameRenderer = class {
 			this[dipKey] *= Math.max(0, 1 - 7 * simDt);
 			targetCam.rotation.order = "YXZ";
 			targetCam.rotation.set(pl.pitch + pl.kickPitch - this[dipKey] - deadDrop * .25 + (Math.random() - .5) * s * .02, pl.yaw, pl.kickRoll + (pl.execRoll || 0) + (pl.limpRoll || 0) + Math.sin(pl.bobPhase) * .004 * pl.bobAmp + deadDrop * .55 + (Math.random() - .5) * s * .02);
-			const targetFov = BASE_FOV - world.slowMoStrength * 6.5;
+			const plSlow = isDm ? 0 : (isCoop ? (pl.slowMoStrength || 0) : world.slowMoStrength);
+			const targetFov = BASE_FOV - plSlow * 6.5;
 			if (Math.abs(targetCam.fov - targetFov) > .05) {
 				targetCam.fov += (targetFov - targetCam.fov) * Math.min(1, dt * 16);
 				targetCam.updateProjectionMatrix();
@@ -16634,6 +16636,7 @@ var GameRenderer = class {
 		}
 		this.projectiles.update(world.projectiles.list);
 		this.shockwaves.update(world.projectiles.shockwaves);
+		this._updateSlowMoBubbles(world, isCoop);
 		this.pickups.update(this.simElapsed, dmViewPl.x, dmViewPl.z, isCoop || isDm ? 220 : cullRange);
 		this.particles.update();
 		this.propViews.update(world.props.list, simDt, world.level);
@@ -16752,8 +16755,91 @@ var GameRenderer = class {
 		// glow on fire, lava and bright edges (whole finished frame, weapon included)
 		if (!GREYBOX_MODE) (this.bloom ||= new BloomPost(this.renderer)).render();
 	}
+	_updateSlowMoBubbles(world, isCoop) {
+		if (!isCoop) {
+			if (this.slowMoBubbles) {
+				for (const b of this.slowMoBubbles) b.group.visible = false;
+			}
+			return;
+		}
+		if (!this.slowMoBubbles) {
+			const R = HARPOON_CFG.slowMoBubbleRadius || 15;
+			const makeBubble = (tint) => {
+				const group = new Group();
+				const outerGeo = new RingGeometry(R - .24, R + .06, 64);
+				outerGeo.rotateX(-Math.PI / 2);
+				const outerMat = new MeshBasicMaterial({
+					color: tint,
+					transparent: true,
+					opacity: 0,
+					depthWrite: false,
+					side: 2
+				});
+				const outerRing = new Mesh(outerGeo, outerMat);
+				outerRing.position.y = .14;
+				const innerGeo = new RingGeometry(R * .62 - .12, R * .62 + .04, 48);
+				innerGeo.rotateX(-Math.PI / 2);
+				const innerMat = new MeshBasicMaterial({
+					color: 0xd94848,
+					transparent: true,
+					opacity: 0,
+					depthWrite: false,
+					side: 2
+				});
+				const innerRing = new Mesh(innerGeo, innerMat);
+				innerRing.position.y = .12;
+				const domeGeo = new SphereGeometry(R, 32, 18, 0, Math.PI * 2, 0, Math.PI * .52);
+				const domeMat = new MeshBasicMaterial({
+					color: tint,
+					transparent: true,
+					opacity: 0,
+					depthWrite: false,
+					side: 2,
+					wireframe: false
+				});
+				const dome = new Mesh(domeGeo, domeMat);
+				group.add(outerRing, innerRing, dome);
+				group.visible = false;
+				this.scene.add(group);
+				return { group, outerRing, innerRing, dome, outerMat, innerMat, domeMat };
+			};
+			this.slowMoBubbles = [makeBubble(0xd96858), makeBubble(0x5fa8e8)];
+		}
+		const players = [world.player, world.player2];
+		for (let i = 0; i < 2; i++) {
+			const pl = players[i];
+			const b = this.slowMoBubbles[i];
+			const amt = pl && pl.alive ? (pl.slowMoBubble || 0) : 0;
+			if (amt <= .02) {
+				b.group.visible = false;
+				continue;
+			}
+			b.group.visible = true;
+			b.group.position.set(pl.x, pl.y, pl.z);
+			const sc = .2 + .8 * amt;
+			b.group.scale.set(sc, sc, sc);
+			const pulse = .85 + .15 * Math.sin(this.simElapsed * 6 + i * 2.1);
+			b.outerRing.rotation.y = this.simElapsed * .35;
+			b.innerRing.rotation.y = -this.simElapsed * .55;
+			b.outerMat.opacity = .42 * amt * pulse;
+			b.innerMat.opacity = .22 * amt * (1.15 - pulse * .25);
+			b.domeMat.opacity = .055 * amt * pulse;
+		}
+	}
 	dispose() {
 		this.veilOverlay?.remove();
+		if (this.slowMoBubbles) {
+			for (const b of this.slowMoBubbles) {
+				this.scene.remove(b.group);
+				b.outerRing.geometry.dispose();
+				b.innerRing.geometry.dispose();
+				b.dome.geometry.dispose();
+				b.outerMat.dispose();
+				b.innerMat.dispose();
+				b.domeMat.dispose();
+			}
+			this.slowMoBubbles = null;
+		}
 		for (const off of this.unsubs) off();
 		this.unsubs.length = 0;
 		for (const v of this.views.values()) v.dispose();

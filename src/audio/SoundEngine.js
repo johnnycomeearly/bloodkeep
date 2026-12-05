@@ -438,7 +438,8 @@ var SoundEngine = class {
 		const buf = this.samples.get(key);
 		if (!buf) return false;
 		const ctx = this.ctx;
-		const slowPitch = .68 + .32 * this.world.timeScale;
+		const audioScale = this.world.getAudioSlowMo ? this.world.getAudioSlowMo().scale : this.world.timeScale;
+		const slowPitch = .68 + .32 * audioScale;
 		const rateBase = (opts.rate ?? 1) * slowPitch;
 		const jitter = opts.jitter ?? .06;
 		const rate = Math.max(.38, Math.min(2.2, rateBase * (1 + (Math.random() * 2 - 1) * jitter)));
@@ -626,7 +627,8 @@ var SoundEngine = class {
 		const ctx = this.ctx, t0 = ctx.currentTime + SCHEDULE_LOOKAHEAD;
 		const src = ctx.createBufferSource();
 		src.buffer = this._crackleBuffer();
-		src.playbackRate.value = (.68 + .32 * this.world.timeScale) * (1.05 + Math.random() * .15);
+		const audioScale = this.world.getAudioSlowMo ? this.world.getAudioSlowMo().scale : this.world.timeScale;
+		src.playbackRate.value = (.68 + .32 * audioScale) * (1.05 + Math.random() * .15);
 		const hp = ctx.createBiquadFilter();
 		hp.type = "highpass";
 		hp.frequency.value = 260;
@@ -660,7 +662,8 @@ var SoundEngine = class {
 		near.sort((a, b) => a.d - b.d);
 		const live = new Set();
 		const now = ctx.currentTime;
-		const slowPitch = .68 + .32 * this.world.timeScale;
+		const audioScale = this.world.getAudioSlowMo ? this.world.getAudioSlowMo().scale : this.world.timeScale;
+		const slowPitch = .68 + .32 * audioScale;
 		for (const { p, d } of near.slice(0, 3)) {
 			let v = this.fireVoices.get(p.id);
 			if (!v) {
@@ -880,7 +883,7 @@ var SoundEngine = class {
 		const ctx = this.ctx;
 		const listener = ctx.listener;
 		if (this.slowMoFilter) {
-			const s = this.world.slowMoStrength;
+			const s = this.world.getAudioSlowMo ? this.world.getAudioSlowMo().strength : this.world.slowMoStrength;
 			const targetFreq = 2e4 * Math.pow(1750 / 2e4, s);
 			this.slowMoFilter.frequency.setTargetAtTime(targetFreq, ctx.currentTime, .045);
 		}
@@ -1056,7 +1059,8 @@ var SoundEngine = class {
 				vol: .56
 			});
 		});
-		on("world:slowmo", () => {
+		on("world:slowmo", (ev) => {
+			if (this.world.onlineRole && ev?.playerIndex != null && ev.playerIndex !== this.world.localSlot) return;
 			const o = this._out(null, .34, .78);
 			this._tone(o, {
 				type: "sine",

@@ -425,6 +425,47 @@ var GameWorld = class {
 		}
 		return best;
 	}
+	/** Localized time scale at world position (x, z): global in solo, spatial slow-mo bubble in co-op. */
+	getLocalTimeScale(x, z) {
+		if (!this.coop || this.deathmatch) return this.timeScale;
+		let best = 1;
+		const r = HARPOON_CFG.slowMoBubbleRadius || 15;
+		const f = HARPOON_CFG.slowMoBubbleFalloff || 5;
+		const maxR = r + f;
+		const players = this.players;
+		for (let i = 0; i < players.length; i++) {
+			const pl = players[i];
+			if (!pl || !pl.alive || !(pl.slowMoBubble > .01)) continue;
+			const d = Math.hypot(x - pl.x, z - pl.z);
+			if (d >= maxR) continue;
+			let falloff = 1;
+			if (d > r && f > 1e-4) {
+				const u = (d - r) / f;
+				falloff = 1 - u * u * (3 - 2 * u);
+			}
+			const sc = 1 - (1 - HARPOON_CFG.slowMoAimScale) * pl.slowMoBubble * falloff;
+			if (sc < best) best = sc;
+		}
+		return best;
+	}
+	/** Audio slow-motion intensity/scale: global in solo, local-only in online co-op, gentle cue in split-screen. */
+	getAudioSlowMo() {
+		if (this.deathmatch) return { strength: 0, scale: 1 };
+		if (!this.coop) return { strength: this.slowMoStrength || 0, scale: this.timeScale || 1 };
+		if (this.onlineRole) {
+			const pl = this.allPlayers[this.localSlot] || this.player;
+			return { strength: pl?.slowMoStrength || 0, scale: pl?.slowMoScale || 1 };
+		}
+		let maxS = 0;
+		let minSc = 1;
+		for (let i = 0; i < this.players.length; i++) {
+			const pl = this.players[i];
+			if (!pl) continue;
+			if ((pl.slowMoStrength || 0) > maxS) maxS = pl.slowMoStrength || 0;
+			if ((pl.slowMoScale || 1) < minSc) minSc = pl.slowMoScale || 1;
+		}
+		return { strength: maxS * .45, scale: 1 - (1 - minSc) * .45 };
+	}
 	_placeDeathmatchSpawns(sub) {
 		const st = sub.start;
 		const active = this.players;
@@ -1045,28 +1086,72 @@ var GameWorld = class {
 			this._withPlayer(pl, () => this._stepHarpoonInput(inp, pl.id));
 		}
 		this.slowMoEnemy = null;
+		const hasInfSlowMo = !this.deathmatch && (this.godMode || this.infSlowMo);
 		if (this.deathmatch) {
 			// NO slow-motion in Deathmatch
 			this.timeScale = 1;
 			this.slowMoStrength = 0;
 			this.slowMoHeld = false;
 			this.slowMoT = 0;
+			for (let i = 0; i < activePlayers.length; i++) {
+				const pl = activePlayers[i];
+				pl.slowMoScale = 1;
+				pl.slowMoStrength = 0;
+				pl.slowMoT = 0;
+				pl.slowMoHeld = false;
+				pl.slowMoBubble = 0;
+			}
+		} else if (this.coop) {
+			// Co-op / Online Co-op: global clock stays at 1.0x; LT projects a localized slow-mo bubble and assassinations stay local to the executing player
+			this.timeScale = 1;
+			this.slowMoStrength = 0;
+			this.slowMoHeld = false;
+			this.slowMoT = 0;
+			for (let i = 0; i < activePlayers.length; i++) {
+				const pl = activePlayers[i];
+				const inp = getInputFor(pl);
+				const plExecActive = !!this.allExecs[pl.id]?.active;
+				const plHarpoon = this.allHarpoons[pl.id];
+				if (inp.slowMo && !hasInfSlowMo) pl.slowMoT = (pl.slowMoT || 0) + dt;
+				else pl.slowMoT = 0;
+				const buttonSlow = !!inp.slowMo && (hasInfSlowMo || pl.slowMoT < HARPOON_CFG.slowMoMaxSeconds);
+				const aimSlow = !!(plHarpoon?.flingHold && !inp.harpoonPad);
+				const wantBubble = pl.alive && this.state === "playing" && (buttonSlow || aimSlow);
+				const wantSlow = pl.alive && this.state === "playing" && (plExecActive || wantBubble);
+				const targetScale = plExecActive ? HARPOON_CFG.slowMoExecScale : HARPOON_CFG.slowMoAimScale;
+				if (wantSlow && !pl.slowMoHeld) {
+					this.bus.emit("world:slowmo", {
+						active: true,
+						scale: targetScale,
+						playerIndex: pl.id
+					});
+				}
+				pl.slowMoHeld = wantSlow;
+				if (wantSlow) pl.slowMoScale += (targetScale - pl.slowMoScale) * Math.min(1, dt * HARPOON_CFG.slowMoEaseIn);
+				else {
+					pl.slowMoScale += (1 - pl.slowMoScale) * Math.min(1, dt * HARPOON_CFG.slowMoEaseOut);
+					if (pl.slowMoScale >= .995) pl.slowMoScale = 1;
+				}
+				pl.slowMoStrength = Math.max(0, Math.min(1, (1 - pl.slowMoScale) / .72));
+				const targetBubble = wantBubble ? 1 : 0;
+				pl.slowMoBubble += (targetBubble - (pl.slowMoBubble || 0)) * Math.min(1, dt * (wantBubble ? HARPOON_CFG.slowMoEaseIn : HARPOON_CFG.slowMoEaseOut));
+				if (pl.slowMoBubble < .005) pl.slowMoBubble = 0;
+			}
 		} else {
-			const inp2 = this.coop && input2 ? input2 : EMPTY_INPUT;
-			const execSlow = !!(this.exec.active || this.exec2.active);
-			const anySlowMo = !!input.slowMo || (this.coop && !!inp2.slowMo);
-			const hasInfSlowMo = this.godMode || this.infSlowMo;
-			// LT slow motion: works at any time, limited to slowMoMaxSeconds per hold unless god mode or infinite slo-mo cheat is enabled
+			// Solo campaign: classic global slow motion
+			const execSlow = !!this.exec.active;
+			const anySlowMo = !!input.slowMo;
 			if (anySlowMo && !hasInfSlowMo) this.slowMoT = (this.slowMoT || 0) + dt;
 			else this.slowMoT = 0;
 			const buttonSlow = anySlowMo && (hasInfSlowMo || this.slowMoT < HARPOON_CFG.slowMoMaxSeconds);
-			const aimSlow = (!!this.harpoon.flingHold && !input.harpoonPad) || (this.coop && !!this.harpoon2.flingHold && !inp2.harpoonPad);
+			const aimSlow = !!this.harpoon.flingHold && !input.harpoonPad;
 			const anyAlive = activePlayers.some((p) => p.alive);
 			const wantSlowMo = anyAlive && this.state === "playing" && (execSlow || buttonSlow || aimSlow);
 			const targetScale = execSlow ? HARPOON_CFG.slowMoExecScale : HARPOON_CFG.slowMoAimScale;
 			if (wantSlowMo && !this.slowMoHeld) this.bus.emit("world:slowmo", {
 				active: true,
-				scale: targetScale
+				scale: targetScale,
+				playerIndex: 0
 			});
 			this.slowMoHeld = wantSlowMo;
 			if (wantSlowMo) this.timeScale += (targetScale - this.timeScale) * Math.min(1, dt * HARPOON_CFG.slowMoEaseIn);
@@ -1075,8 +1160,17 @@ var GameWorld = class {
 				if (this.timeScale >= .995) this.timeScale = 1;
 			}
 			this.slowMoStrength = Math.max(0, Math.min(1, (1 - this.timeScale) / .72));
+			this.player.slowMoScale = this.timeScale;
+			this.player.slowMoStrength = this.slowMoStrength;
+			this.player.slowMoBubble = 0;
 		}
 		const simDt = dt * this.timeScale;
+		const playerDtFor = (pl) => {
+			if (!this.coop || this.deathmatch) return simDt;
+			// Inside their own LT slow-mo bubble, the triggering player moves with snappy bullet-time reflexes while nearby enemies crawl; partner stays at 100% normal speed
+			if ((pl.slowMoBubble || 0) > .01) return dt * (1 - (1 - (pl.slowMoScale || 1)) * .45);
+			return dt;
+		};
 		this.time += simDt;
 		// Cheats are disabled in competitive Deathmatch
 		const hasInfHealth = !this.deathmatch && (this.godMode || this.infHealth);
@@ -1095,7 +1189,7 @@ var GameWorld = class {
 				const pl = activePlayers[i];
 				const rawInp = getInputFor(pl);
 				const eff = this.state === "playing" && !this.allExecs[pl.id]?.active && !this.cutscene ? rawInp : EMPTY_INPUT;
-				pl.update(simDt, eff, hasInfFly);
+				pl.update(playerDtFor(pl), eff, hasInfFly);
 			}
 			// Pairwise soft body separation so players never clip inside each other
 			for (let i = 0; i < activePlayers.length; i++) {
@@ -1123,7 +1217,7 @@ var GameWorld = class {
 				}
 			}
 		}
-		for (const pl of activePlayers) this._updatePlayerHazards(pl, simDt);
+		for (const pl of activePlayers) this._updatePlayerHazards(pl, playerDtFor(pl));
 		// Deathmatch short-match clock & sudden-death bleed after 75s so rounds never drag out
 		if (this.deathmatch && this.state === "playing" && !this.dmMatchOver) {
 			this.dmTimer += simDt;
@@ -1185,10 +1279,12 @@ var GameWorld = class {
 			});
 		}
 		if (!this.deathmatch && this.state === "playing") {
-			this.exec.update(simDt, !!input.execute);
+			const execDt1 = this.coop ? dt * (this.exec.active ? (this.player.slowMoScale || HARPOON_CFG.slowMoExecScale) : 1) : simDt;
+			this.exec.update(execDt1, !!input.execute);
 			if (this.coop) {
 				const inp2 = getInputFor(this.player2);
-				this._withPlayer(this.player2, () => this.exec2.update(simDt, !!inp2.execute));
+				const execDt2 = dt * (this.exec2.active ? (this.player2.slowMoScale || HARPOON_CFG.slowMoExecScale) : 1);
+				this._withPlayer(this.player2, () => this.exec2.update(execDt2, !!inp2.execute));
 			}
 		}
 		this._trackLevel();
@@ -1202,36 +1298,38 @@ var GameWorld = class {
 		this.props.update(simDt);
 		for (let i = 0; i < activePlayers.length; i++) {
 			const pl = activePlayers[i];
+			const plDt = playerDtFor(pl);
 			const rawInp = getInputFor(pl);
 			const plExecActive = !!this.allExecs[pl.id]?.active;
 			const eff = this.state === "playing" && !plExecActive && !this.cutscene ? rawInp : EMPTY_INPUT;
 			this._withPlayer(pl, () => {
 				pl.aimFriction = this._calcAimFriction();
 				if (pl.id === 0) this.aimFriction = pl.aimFriction;
-				this._updateSword(simDt, !!rawInp.sword);
+				this._updateSword(plDt, !!rawInp.sword);
 				// Right arm removed disables shotgun firing completely
 				const wantFire = eff.fire && pl.canUseShotgun;
-				if (this.state === "playing" && !plExecActive && this.weapon.update(simDt, wantFire, this.player, hasInfAmmo)) {
+				if (this.state === "playing" && !plExecActive && this.weapon.update(plDt, wantFire, this.player, hasInfAmmo)) {
 					if (pl.canUseShotgun) this.fireShotgun();
 				}
-				this._updateHarpoon(simDt, dt);
-				this._updateRope(simDt);
+				this._updateHarpoon(plDt, dt);
+				this._updateRope(plDt);
 				this._updateHarpoonAim();
 			});
 		}
 		this.nav.tick(simDt);
 		this.msgCool -= dt;
-		const anyExec = !!(this.exec.active || this.exec2.active);
+		const soloExecFreeze = !this.coop && !!this.exec.active;
 		for (const enemy of this.enemies) {
 			const nearP = this._nearestLivingPlayer(enemy.x, enemy.z);
 			this.ctx.player = nearP;
-			if (enemy.alive && anyExec && this.exec.active?.enemy !== enemy && this.exec2.active?.enemy !== enemy) {
-				// assassination in progress: everyone else is frozen
+			const enemyDt = this.coop ? dt * this.getLocalTimeScale(enemy.x, enemy.z) : simDt;
+			if (enemy.alive && soloExecFreeze && this.exec.active?.enemy !== enemy) {
+				// solo assassination in progress: everyone else is frozen
 			} else if (enemy.alive) {
-				if (enemy.flung) this._updateFlungEnemy(enemy, simDt);
+				if (enemy.flung) this._updateFlungEnemy(enemy, enemyDt);
 				else {
 					if ((enemy.harpoonedT ?? 0) > 0 && !enemy.harpooned) {
-						enemy.harpoonedT = Math.max(0, (enemy.harpoonedT ?? 0) - simDt);
+						enemy.harpoonedT = Math.max(0, (enemy.harpoonedT ?? 0) - enemyDt);
 						if (enemy.harpoonedT <= 0 && !enemy.exec) {
 							enemy.alert = true;
 							enemy.stunned = false;
@@ -1244,18 +1342,18 @@ var GameWorld = class {
 					// enemies far away in other parts of the world sleep until any player comes near
 					const far = this.players.every((pl) => Math.abs(enemy.x - pl.x) + Math.abs(enemy.z - pl.z) > 110);
 					if (!enemy.slumped && canSlump(enemy) && enemy.parts.torso.hp <= enemy.parts.torso.max * SLUMP_CFG.at) this._slumpEnemy(enemy);
-					if (!enemy.exec && !enemy.harpooned && enemy.ai && !far) runEnemyAI(enemy, this.ctx, simDt);
+					if (!enemy.exec && !enemy.harpooned && enemy.ai && !far) runEnemyAI(enemy, this.ctx, enemyDt);
 					if (FLYERS[enemy.type]) {
 						// Wing beat: faster when taking off / landing (low or moving vertically), slower when cruising.
 						const ly = enemy.leapY || 0;
-						const vy = Math.abs(ly - (enemy.prevLeapY ?? ly)) / Math.max(simDt, 1e-4);
+						const vy = Math.abs(ly - (enemy.prevLeapY ?? ly)) / Math.max(enemyDt, 1e-4);
 						enemy.prevLeapY = ly;
 						if (ly > .3) {
 							const busy = ly < 1.6 || vy > .8;
 							const target = busy ? 27 : 14;
-							enemy.flapRate = (enemy.flapRate || 14) + (target - (enemy.flapRate || 14)) * Math.min(1, 6 * simDt);
+							enemy.flapRate = (enemy.flapRate || 14) + (target - (enemy.flapRate || 14)) * Math.min(1, 6 * enemyDt);
 							const before = enemy.flapPhase || 0;
-							enemy.flapPhase = before + enemy.flapRate * simDt;
+							enemy.flapPhase = before + enemy.flapRate * enemyDt;
 							if (Math.floor(enemy.flapPhase / (Math.PI * 2)) > Math.floor(before / (Math.PI * 2))) {
 								this.bus.emit("enemy:wingFlap", { id: enemy.id, x: enemy.x, y: enemy.y + ly, z: enemy.z });
 							}
@@ -1269,16 +1367,20 @@ var GameWorld = class {
 					if (this.harpoon.target === enemy) this.releaseHarpoon();
 					if (this.harpoon2.target === enemy) this._withPlayer(this.player2, () => this.releaseHarpoon());
 				}
-				this._updateCorpse(enemy, simDt);
+				this._updateCorpse(enemy, enemyDt);
 			}
-			enemy.hurtFlash = Math.max(0, enemy.hurtFlash - simDt);
-			enemy.flinch = Math.max(0, enemy.flinch - simDt);
-			this._updateStumps(enemy, simDt);
+			enemy.hurtFlash = Math.max(0, enemy.hurtFlash - enemyDt);
+			enemy.flinch = Math.max(0, enemy.flinch - enemyDt);
+			this._updateStumps(enemy, enemyDt);
 		}
 		this.ctx.player = this._p1;
 		for (let i = this.enemies.length - 1; i >= 0; i--) if (this.enemies[i].removed) this.enemies.splice(i, 1);
 		if (this.slowMoEnemy && (!this.slowMoEnemy.alive || this.slowMoEnemy.removed)) this.slowMoEnemy = null;
-		if (!anyExec) this.projectiles.update(simDt);
+		if (this.coop) {
+			this.projectiles.update(simDt, (x, z) => this.getLocalTimeScale(x, z));
+		} else if (!this.exec.active) {
+			this.projectiles.update(simDt);
+		}
 		this.particles.update(simDt);
 		this.gibs.update(simDt);
 		this._updateStalactites(simDt);
@@ -4113,7 +4215,9 @@ var GameWorld = class {
 			pl.limbMask || 0,
 			r2(pl.crawlBlend || 0),
 			r2(pl.hurtFlash || 0),
-			pl.limbsSevered || 0
+			pl.limbsSevered || 0,
+			r2(pl.slowMoStrength || 0),
+			r2(pl.slowMoBubble || 0)
 		];
 		const p1 = this.player;
 		const p2 = this.player2;
@@ -4253,6 +4357,7 @@ var GameWorld = class {
 			bus.on("exec:start", (ev) => sendEvent("exec:start", { kind: ev?.kind || "stab", playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("exec:hit", (ev) => sendEvent("exec:hit", { kind: ev?.kind || "stab", idx: ev?.idx ?? 0, last: !!ev?.last, x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("exec:end", (ev) => sendEvent("exec:end", { kind: ev?.kind || "stab", playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("world:slowmo", (ev) => sendEvent("world:slowmo", { active: !!ev?.active, scale: r2(ev?.scale || 1), playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("pellet:wall", (ev) => sendEvent("pellet:wall", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), nx: r2(ev?.nx), ny: r2(ev?.ny), nz: r2(ev?.nz) })),
 			bus.on("enemy:die", (ev) => sendEvent("enemy:die", { netId: ev?.enemy?.netId || 0, x: r2(ev?.enemy?.x), y: r2(ev?.enemy?.y), z: r2(ev?.enemy?.z), gibbed: !!ev?.enemy?.gibbed })),
 			bus.on("enemy:gib", (ev) => sendEvent("enemy:gib", { netId: ev?.enemy?.netId || 0, x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
@@ -4328,7 +4433,7 @@ var GameWorld = class {
 			const hp = this.allHarpoons[slot];
 			if (!pl || !wp || !sw || !hp) return null;
 			const isLocal = slot === this.localSlot;
-			const [x, y, z, vx, vy, vz, yaw, pitch, health, shells, alive, hasKey, wingEnergy, wingFlying, burnT, kills, respawnT, wpPhase, wpT, swT, hpPhase, hpX, hpY, hpZ, hpTargetId, hpCd, bloodyBoots, limbMask, crawlBlend, hurtFlash, limbsSevered] = arr;
+			const [x, y, z, vx, vy, vz, yaw, pitch, health, shells, alive, hasKey, wingEnergy, wingFlying, burnT, kills, respawnT, wpPhase, wpT, swT, hpPhase, hpX, hpY, hpZ, hpTargetId, hpCd, bloodyBoots, limbMask, crawlBlend, hurtFlash, limbsSevered, slowMoStrength, slowMoBubble] = arr;
 			const wasAlive = pl.alive;
 			pl.health = health;
 			pl.shells = shells;
@@ -4344,6 +4449,11 @@ var GameWorld = class {
 				pl.vy = vy;
 				pl.vz = vz;
 				if (typeof crawlBlend === "number") pl.crawlBlend = crawlBlend;
+				if (typeof slowMoStrength === "number") {
+					pl.slowMoStrength = slowMoStrength;
+					pl.slowMoScale = Math.max(.2, 1 - slowMoStrength * .72);
+				}
+				if (typeof slowMoBubble === "number") pl.slowMoBubble = slowMoBubble;
 			} else {
 				pl.wingEnergy += (wingEnergy - pl.wingEnergy) * .35;
 				if (pl.isCrawling) pl.wingFlying = false;
@@ -4692,19 +4802,44 @@ var GameWorld = class {
 		this.bus.emit(kind, d);
 	}
 	stepGuest(dt, localInput) {
-		const simDt = dt * (this.deathmatch ? 1 : this.timeScale);
+		const simDt = dt * (this.deathmatch || this.coop ? 1 : this.timeScale);
 		this.time += simDt;
 		const hasInfFly = !this.deathmatch && (this.godMode || this.infFly);
+		const hasInfSlowMo = !this.deathmatch && (this.godMode || this.infSlowMo);
 		const localSlot = this.localSlot;
 		const me = this.allPlayers[localSlot] || this.player2;
 		const myExec = this.allExecs[localSlot]?.active;
+		if (!this.deathmatch && this.coop && me) {
+			if (localInput?.slowMo && !hasInfSlowMo) me.slowMoT = (me.slowMoT || 0) + dt;
+			else me.slowMoT = 0;
+			const buttonSlow = !!localInput?.slowMo && (hasInfSlowMo || me.slowMoT < HARPOON_CFG.slowMoMaxSeconds);
+			const myHp = this.allHarpoons[localSlot];
+			const aimSlow = !!(myHp?.flingHold && !localInput?.harpoonPad);
+			const wantBubble = me.alive && this.state === "playing" && (buttonSlow || aimSlow);
+			const wantSlow = me.alive && this.state === "playing" && (!!myExec || wantBubble);
+			const targetScale = myExec ? HARPOON_CFG.slowMoExecScale : HARPOON_CFG.slowMoAimScale;
+			if (wantSlow) me.slowMoScale += (targetScale - (me.slowMoScale || 1)) * Math.min(1, dt * HARPOON_CFG.slowMoEaseIn);
+			else {
+				me.slowMoScale += (1 - (me.slowMoScale || 1)) * Math.min(1, dt * HARPOON_CFG.slowMoEaseOut);
+				if (me.slowMoScale >= .995) me.slowMoScale = 1;
+			}
+			me.slowMoStrength = Math.max(0, Math.min(1, (1 - (me.slowMoScale || 1)) / .72));
+			const targetBubble = wantBubble ? 1 : 0;
+			me.slowMoBubble += (targetBubble - (me.slowMoBubble || 0)) * Math.min(1, dt * (wantBubble ? HARPOON_CFG.slowMoEaseIn : HARPOON_CFG.slowMoEaseOut));
+			if (me.slowMoBubble < .005) me.slowMoBubble = 0;
+		}
+		const myDt = !this.deathmatch && this.coop && (me?.slowMoBubble || 0) > .01
+			? dt * (1 - (1 - (me.slowMoScale || 1)) * .45)
+			: simDt;
 		const effective = this.state === "playing" && me.alive && !myExec ? localInput : EMPTY_INPUT;
 		// Instant local look + movement prediction for the local guest slot
-		me.update(simDt, effective, hasInfFly);
+		me.update(myDt, effective, hasInfFly);
 		for (let s = 0; s < this.allExecs.length; s++) {
 			const ex = this.allExecs[s].active;
 			if (ex) {
-				ex.t = Math.min(ex.dur, ex.t + simDt);
+				const pl = this.allPlayers[s];
+				const exDt = this.coop ? dt * (pl?.slowMoScale || HARPOON_CFG.slowMoExecScale) : simDt;
+				ex.t = Math.min(ex.dur, ex.t + exDt);
 				if (ex.enemy?.exec) {
 					ex.enemy.exec.sec = ex.t;
 					ex.enemy.exec.t = Math.min(1, ex.t / Math.max(.01, ex.dur));
@@ -4789,12 +4924,13 @@ var GameWorld = class {
 			}
 			e.hurtFlash = Math.max(0, (e.hurtFlash || 0) - simDt);
 		}
-		// Extrapolate projectiles between snapshots
+		// Extrapolate projectiles between snapshots (honoring localized slow-mo bubbles in co-op)
 		for (let i = 0; i < this.projectiles.list.length; i++) {
 			const pr = this.projectiles.list[i];
-			pr.x += pr.vx * simDt;
-			pr.y += pr.vy * simDt;
-			pr.z += pr.vz * simDt;
+			const pDt = this.coop ? dt * this.getLocalTimeScale(pr.x, pr.z) : simDt;
+			pr.x += pr.vx * pDt;
+			pr.y += pr.vy * pDt;
+			pr.z += pr.vz * pDt;
 		}
 		this.particles.update(simDt);
 		this.gibs.update(simDt);

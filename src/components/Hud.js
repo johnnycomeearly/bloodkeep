@@ -505,7 +505,8 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 			}
 			st.pickT = Math.max(0, st.pickT - dt);
 			if (pickupRef.current) pickupRef.current.style.opacity = (st.pickT * 1.8).toFixed(3);
-			if (slowMoRef.current) slowMoRef.current.style.opacity = (world.slowMoStrength * .78).toFixed(3);
+			const smStrength = world.coop ? (p.slowMoStrength || 0) : world.slowMoStrength;
+			if (slowMoRef.current) slowMoRef.current.style.opacity = (smStrength * .78).toFixed(3);
 			if (st.msgT > 0) {
 				st.msgT -= dt;
 				if (msgRef.current) msgRef.current.style.opacity = Math.min(1, Math.max(0, st.msgT * 1.4)).toFixed(3);

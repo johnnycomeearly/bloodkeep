@@ -621,7 +621,8 @@ var MusicDirector = class {
 		const fightMix = 1 - this.bedLevel;
 		this.stepDry.gain.setTargetAtTime(this.bedLevel, now, .05);
 		this.stepWet.gain.setTargetAtTime(this.bedLevel, now, .05);
-		const slowMo = mode === "playing" ? this.world.slowMoStrength : 0;
+		const audioSm = this.world.getAudioSlowMo ? this.world.getAudioSlowMo() : { strength: this.world.slowMoStrength, scale: this.world.timeScale };
+		const slowMo = mode === "playing" ? audioSm.strength : 0;
 		const baseStateVol = this.state === "title" ? .26 : this.state === "defeat" ? .2 : this.state === "victory" ? .34 : .26 + this.intensity * .22;
 		const pauseMult = isPaused ? .42 : 1;
 		const targetGain = this.volume * baseStateVol * pauseMult;
@@ -670,13 +671,13 @@ var MusicDirector = class {
 		// a faded-out track is stopped for good
 		if (this.layersStopAt && now >= this.layersStopAt) this._killLayers();
 		// slow motion slows the track down a little too (both layers together, so they stay in sync)
-		if (this.fightSrcs) for (const src of this.fightSrcs) src.playbackRate.setTargetAtTime(mode === "playing" ? .75 + .25 * this.world.timeScale : 1, now, .08);
+		if (this.fightSrcs) for (const src of this.fightSrcs) src.playbackRate.setTargetAtTime(mode === "playing" ? .75 + .25 * audioSm.scale : 1, now, .08);
 		if (isPaused || this.volume <= .001) {
 			this.nextStepTime = now + .08;
 			return;
 		}
 		if (this.nextStepTime < now - .35) this.nextStepTime = now + .05;
-		const timeWarp = mode === "playing" ? .52 + .48 * this.world.timeScale : 1;
+		const timeWarp = mode === "playing" ? .52 + .48 * audioSm.scale : 1;
 		const stepDur = 60 / Math.max(36, this.bpm * timeWarp) / 4;
 		while (this.nextStepTime < now + LOOKAHEAD_SEC) {
 			this._scheduleStep(this.nextStepTime, stepDur, readout);
