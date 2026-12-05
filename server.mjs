@@ -158,6 +158,25 @@ function ensureFreshBuild() {
   return buildPromise;
 }
 
+const STANDALONE_HTML = path.resolve("bloodkeep.html");
+let standalonePromise = Promise.resolve();
+let standaloneBuiltAtMs = 0;
+
+function ensureFreshStandaloneHtml() {
+  const prev = standalonePromise;
+  standalonePromise = prev.then(async () => {
+    const srcMtime = fs.existsSync(SRC_DIR) ? latestMtimeMs(SRC_DIR) : 0;
+    const exists = fs.existsSync(STANDALONE_HTML);
+    const htmlMtime = exists ? fs.statSync(STANDALONE_HTML).mtimeMs : 0;
+    if (!exists || htmlMtime < srcMtime || standaloneBuiltAtMs < srcMtime) {
+      const { buildStandaloneHtml } = await import("./build.mjs");
+      await buildStandaloneHtml(STANDALONE_HTML, false);
+      standaloneBuiltAtMs = Date.now();
+    }
+  });
+  return standalonePromise;
+}
+
 function lanUrls(port) {
   const found = [];
   try {
@@ -803,6 +822,25 @@ const server = http.createServer(async (req, res) => {
     }
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     res.end('{"ok":true}');
+    return;
+  }
+
+  if (reqPath === "/bloodkeep.html" && req.method === "GET") {
+    try {
+      await ensureFreshStandaloneHtml();
+      const stat = fs.statSync(STANDALONE_HTML);
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="bloodkeep.html"',
+        "Content-Length": stat.size,
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+      });
+      fs.createReadStream(STANDALONE_HTML).pipe(res);
+    } catch (err) {
+      console.error("Standalone HTML build failed:", err);
+      res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Standalone HTML build failed: " + (err?.message || String(err)));
+    }
     return;
   }
 

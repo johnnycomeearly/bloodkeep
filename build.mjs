@@ -57,18 +57,12 @@ export async function buildDist(outDir = "dist") {
   console.log("built dist/ successfully");
 }
 
-async function runCli() {
-  if (process.argv.includes("--dist")) {
-    await buildDist("dist");
-    return;
-  }
-
-  const greybox = process.argv.includes("--greybox");
+export async function buildStandaloneHtml(outName = "bloodkeep.html", greyboxOverride = false, shadows = true, extra = false) {
   const LOADING_HTML = await loadLoadingHtml();
   const BOOT = `(function(){var d=0;function go(){if(d)return;d=1;var c=document.getElementById("bk-code");var s=document.createElement("script");s.src=URL.createObjectURL(new Blob([c.textContent],{type:"text/javascript"}));c.remove();document.body.appendChild(s);}requestAnimationFrame(function(){setTimeout(go,30)});setTimeout(go,400);})();`;
-  const css = buildCss(".tmp-app.css");
-
-  async function make(outName, greyboxOverride, shadows = true, extra = false) {
+  const tmpCss = `.tmp-app-${process.pid}-${Date.now()}.css`;
+  try {
+    const css = buildCss(tmpCss);
     const r = await build({
       entryPoints: ["src/main.js"],
       bundle: true,
@@ -83,12 +77,22 @@ async function runCli() {
     const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Bloodkeep</title><style>${css}</style><style>html,body,#root{margin:0;height:100%;background:#000;overflow:hidden}</style></head><body>${LOADING_HTML}<div id="root"></div><script id="bk-code" type="text/plain">${js}</script><script>${BOOT}</script></body></html>`;
     fs.writeFileSync(outName, html);
     console.log("wrote", outName, (html.length / 1048576).toFixed(2) + " MB");
+    return outName;
+  } finally {
+    fs.rmSync(tmpCss, { force: true });
+  }
+}
+
+async function runCli() {
+  if (process.argv.includes("--dist")) {
+    await buildDist("dist");
+    return;
   }
 
+  const greybox = process.argv.includes("--greybox");
   await buildDist("dist");
-  await make("bloodkeep.html", false);
-  if (greybox) await make("bloodkeep-greybox.html", true);
-  fs.rmSync(".tmp-app.css", { force: true });
+  await buildStandaloneHtml("bloodkeep.html", false);
+  if (greybox) await buildStandaloneHtml("bloodkeep-greybox.html", true);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
