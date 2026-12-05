@@ -111,7 +111,7 @@ var FOOTSTEP_SURFACES = {
 };
 // injury and attack sounds (player and enemies): heard over the fight music
 var COMBAT_SFX_EVENTS = new Set([
-	"player:hurt", "player:die", "player:ignite", "player:scream", "weapon:fire", "sword:swing", "sword:hit", "sword:block", "harpoon:fire", "harpoon:hook", "harpoon:fling",
+	"player:hurt", "player:die", "player:sever", "player:eliminated", "player:ignite", "player:scream", "weapon:fire", "sword:swing", "sword:hit", "sword:block", "harpoon:fire", "harpoon:hook", "harpoon:fling",
 	"enemy:pain", "enemy:attack", "enemy:lunge", "enemy:roar", "enemy:charge", "enemy:crash", "enemy:whiff", "enemy:die", "enemy:sever",
 	"enemy:cast", "enemy:howl", "enemy:spit", "enemy:pound", "enemy:screech", "enemy:splat", "enemy:gib", "enemy:armorBreak",
 	"exec:start", "exec:hit", "pellet:flesh", "projectile:spawn", "projectile:impact", "shockwave:spawn"
@@ -340,6 +340,26 @@ var SoundEngine = class {
 			if (this.ctx === ctx) this.samples.set(key, buf);
 		}).catch(() => {});
 	}
+	_listenerPlayer() {
+		const w = this.world;
+		const local = w.onlineRole === "guest"
+			? (w.localPlayer || w.allPlayers?.[w.localSlot ?? 1] || w.player2 || w.player)
+			: w.player;
+		if (w.deathmatch && local && !local.alive && typeof w.spectateSlot === "number" && w.spectateSlot >= 0) {
+			return w.allPlayers?.[w.spectateSlot] || local;
+		}
+		return local || w.player;
+	}
+	_sourcePosForPlayer(ev) {
+		if (!ev || typeof ev !== "object") return null;
+		const idx = typeof ev.playerIndex === "number" ? ev.playerIndex : (typeof ev.player?.id === "number" ? ev.player.id : null);
+		if (idx === null) return null;
+		const listener = this._listenerPlayer();
+		if (listener && idx === listener.id) return null;
+		const pl = ev.player || this.world.allPlayers?.[idx];
+		if (!pl || !Number.isFinite(pl.x) || !Number.isFinite(pl.z)) return null;
+		return { x: pl.x, y: (pl.y ?? 0) + 1.2, z: pl.z };
+	}
 	_out(pos, wet = .25, gain = 1, holdSec = .8) {
 		const ctx = this.ctx;
 		if (!ctx || !this.dry || !this.verb) return null;
@@ -351,7 +371,7 @@ var SoundEngine = class {
 		let scaledWet = wet;
 		let tail = g;
 		if (pos) {
-			const pl = this.world.player;
+			const pl = this._listenerPlayer();
 			const dist = Math.hypot(pos.x - pl.x, (pos.y ?? 1.2) - pl.eyeY, pos.z - pl.z);
 			scaledGain = gain * Math.max(.14, Math.min(1.58, 1.52 / (1 + dist * .15)));
 			scaledWet = wet * (.42 + .85 * Math.min(1, dist / 14));
@@ -629,7 +649,7 @@ var SoundEngine = class {
 	}
 	/** Each frame: the 3 nearest fireballs each carry a looping crackle, placed in 3D, pitched by how fast it closes in. */
 	_fireLoops() {
-		const ctx = this.ctx, pl = this.world.onlineRole === "guest" ? this.world.player2 : this.world.player;
+		const ctx = this.ctx, pl = this._listenerPlayer();
 		if (!this.fireVoices) this.fireVoices = new Map();
 		const near = [];
 		for (const p of this.world.projectiles.list) {
@@ -764,7 +784,7 @@ var SoundEngine = class {
 	}
 	/** Faint crackle from the two nearest torches / braziers within a few metres. */
 	_torchLoops(dt) {
-		const ctx = this.ctx, pl = this.world.onlineRole === "guest" ? this.world.player2 : this.world.player, now = ctx.currentTime;
+		const ctx = this.ctx, pl = this._listenerPlayer(), now = ctx.currentTime;
 		if (!this.torchVoices) this.torchVoices = new Map();
 		this.torchPick = (this.torchPick || 0) - dt;
 		if (this.torchPick <= 0 || this.torchLevel !== this.world.level) {
@@ -856,7 +876,7 @@ var SoundEngine = class {
 		this._fireLoops();
 		this._torchLoops(dt);
 		this._playerBurnLoop();
-		const p = this.world.onlineRole === "guest" ? this.world.player2 : this.world.player;
+		const p = this._listenerPlayer();
 		const ctx = this.ctx;
 		const listener = ctx.listener;
 		if (this.slowMoFilter) {
@@ -946,8 +966,8 @@ var SoundEngine = class {
 				}
 			}));
 		};
-		on("weapon:fire", () => this.shotgun());
-		on("weapon:pump", () => this.pump());
+		on("weapon:fire", (ev) => this.shotgun(this._sourcePosForPlayer(ev)));
+		on("weapon:pump", (ev) => this.pump(this._sourcePosForPlayer(ev)));
 		on("harpoon:draw", () => {
 			const o = this._out(null, .16, .52);
 			this._play(o, "shotgun_cock", {
@@ -965,8 +985,8 @@ var SoundEngine = class {
 				attack: .04
 			});
 		});
-		on("harpoon:fire", () => {
-			const o = this._out(null, .24, .92);
+		on("harpoon:fire", (ev) => {
+			const o = this._out(this._sourcePosForPlayer(ev), .24, .92);
 			const played = this._play(o, "bolt_fire", {
 				vol: .98,
 				rate: .95,
@@ -1225,8 +1245,8 @@ var SoundEngine = class {
 				attack: .005
 			});
 		});
-		on("weapon:dry", () => {
-			const o = this._out(null, .12, .75);
+		on("weapon:dry", (ev) => {
+			const o = this._out(this._sourcePosForPlayer(ev), .12, .75);
 			if (!this._play(o, "shotgun_dry", {
 				vol: .82,
 				rate: 1.05
@@ -1239,11 +1259,11 @@ var SoundEngine = class {
 		});
 		on("player:step", (ev) => {
 			const pid = ev?.playerIndex || 0;
-			if (!this._ok(pid ? "step2" : "step", .15)) return;
-			const pl = ev?.player || this.world.player, lvl = this.world.level;
+			if (!this._ok("step_" + pid, .15)) return;
+			const pl = ev?.player || this.world.allPlayers?.[pid] || this.world.player, lvl = this.world.level;
 			const surface = lvl && lvl.footSurface ? lvl.footSurface(pl.x, pl.z, pl.y) : "stone";
 			const S = FOOTSTEP_SURFACES[surface] || FOOTSTEP_SURFACES.stone;
-			const o = this._out(pid ? { x: pl.x, y: pl.y, z: pl.z } : null, S.wet, .18);
+			const o = this._out(this._sourcePosForPlayer(ev), S.wet, .18);
 			// Left/right foot gait alternation + non-repeating sample choice + organic per-step variation
 			this.stepFoot = (this.stepFoot || 0) ^ 1;
 			const footPitch = this.stepFoot ? 1.045 : .955;
@@ -1356,12 +1376,13 @@ var SoundEngine = class {
 			this._noise(o, { dur: .2, ftype: "bandpass", f0: 1200, f1: 580, q: 3.2, vol: .16, attack: .015, delay: .04 });
 		});
 		on("player:land", (ev) => {
-			if (!this._ok("land", .09)) return;
+			const pid = ev?.playerIndex || 0;
+			if (!this._ok("land_" + pid, .09)) return;
 			const speed = ev?.speed || 6;
-			const pl = ev?.player || this.world.player, lvl = this.world.level;
+			const pl = ev?.player || this.world.allPlayers?.[pid] || this.world.player, lvl = this.world.level;
 			const surface = lvl && lvl.footSurface ? lvl.footSurface(pl.x, pl.z, pl.y) : "stone";
 			const S = FOOTSTEP_SURFACES[surface] || FOOTSTEP_SURFACES.stone;
-			const o = this._out(null, Math.max(.14, S.wet), .42);
+			const o = this._out(this._sourcePosForPlayer(ev), Math.max(.14, S.wet), .42);
 			const v = Math.max(.22, Math.min(.68, speed * .058));
 			if (!this._play(o, "heavy_stomp", {
 				vol: v * .74 * (surface === "cloud" ? .45 : surface === "carpet" ? .68 : 1),
@@ -1479,15 +1500,17 @@ var SoundEngine = class {
 		on("player:scream", ({ playerIndex }) => {
 			this.playerScream(playerIndex);
 		});
-		on("player:hurt", ({ dmg, kind }) => {
-			if (!this._ok("hurt", .08)) return;
+		on("player:hurt", (ev) => {
+			const { dmg = 0, kind, playerIndex = 0 } = ev || {};
+			if (!this._ok("hurt_" + playerIndex, .08)) return;
+			const srcPos = this._sourcePosForPlayer(ev);
 			if (kind === "fire") {
-				const o = this._out(null, .16, .74);
+				const o = this._out(srcPos, .16, .74);
 				this._crackleBurst(o, .55, .32);
 				this._noise(o, { dur: .24, ftype: "bandpass", f0: 2200, f1: 950, q: 1.8, vol: .24, attack: .01 });
 				return;
 			}
-			const o = this._out(null, .18, .86);
+			const o = this._out(srcPos, .18, .86);
 			const intensity = Math.min(1, .55 + dmg * .02);
 			this._play(o, "flesh_hit1", {
 				vol: .82 * intensity,
@@ -1498,10 +1521,18 @@ var SoundEngine = class {
 				rate: .9,
 				delay: .01
 			});
-			this.playerGrunt(dmg);
+			this.playerGrunt(dmg, srcPos, playerIndex);
 		});
-		on("player:die", () => {
-			const o = this._out(null, .48, .92);
+		on("player:sever", ({ x, y, z }) => {
+			if (this._ok("psever", .06)) this.sever({ x, y, z });
+		});
+		on("player:eliminated", () => {
+			const o = this._out(null, .45, .75);
+			this._tone(o, { type: "sawtooth", f0: 130, f1: 42, dur: .65, vol: .22, shape: true });
+			this._tone(o, { type: "triangle", f0: 260, f1: 110, dur: .5, vol: .16, delay: .04 });
+		});
+		on("player:die", (ev) => {
+			const o = this._out(this._sourcePosForPlayer(ev), .48, .92);
 			this._play(o, "bone_break", {
 				vol: .85,
 				rate: .78
@@ -1970,9 +2001,10 @@ var SoundEngine = class {
 				attack: .02
 			});
 		});
-		on("sword:swing", () => {
-			if (!this._ok("swordSwing", .2)) return;
-			const o = this._out(null, .12, .9);
+		on("sword:swing", (ev) => {
+			const pid = ev?.playerIndex || 0;
+			if (!this._ok("swordSwing_" + pid, .18)) return;
+			const o = this._out(this._sourcePosForPlayer(ev), .12, .9);
 			this._noise(o, { dur: .24, ftype: "bandpass", f0: 500, f1: 2600, q: 1.1, vol: .32, attack: .03 });
 			this._tone(o, { type: "sawtooth", f0: 150, f1: 300, dur: .26, vol: .1, attack: .02 });
 		});
@@ -2069,8 +2101,8 @@ var SoundEngine = class {
 		this.lastShotKey = next;
 		return next;
 	}
-	shotgun() {
-		const o = this._out(null, .52, 1.08);
+	shotgun(pos = null) {
+		const o = this._out(pos, .52, 1.08);
 		const primary = this._nextShotgunKey();
 		const bodyPool = [
 			"shotgun_fire",
@@ -2124,8 +2156,8 @@ var SoundEngine = class {
 			});
 		}
 	}
-	pump() {
-		const o = this._out(null, .24, .82);
+	pump(pos = null) {
+		const o = this._out(pos, .24, .82);
 		const pumpKey = this.pumpFlip++ % 2 === 0 ? "shotgun_pump" : "shotgun_pump2";
 		const played = this._play(o, pumpKey, {
 			vol: .84,
@@ -2160,14 +2192,14 @@ var SoundEngine = class {
 		}
 	}
 	/** The player's own grunt when hit: a random real recording (harder ones for hits of 15+), never the same twice in a row. */
-	playerGrunt(dmg = 0) {
-		if (!this._ok("pgrunt", .22)) return;
+	playerGrunt(dmg = 0, pos = null, playerIndex = 0) {
+		if (!this._ok("pgrunt_" + (playerIndex || 0), .22)) return;
 		const pool = dmg >= 15 ? ["pgrunt_hard1", "pgrunt_hard2", "pgrunt_hard3", "pgrunt_hard4"] : ["pgrunt1", "pgrunt2", "pgrunt3", "pgrunt4", "pgrunt5", "pgrunt6", "pgrunt7", "pgrunt8", "pgrunt9", "pgrunt10"];
 		const choices = pool.filter((k) => k !== this._lastGrunt && this.samples.has(k));
 		if (!choices.length) return;
 		const key = choices[Math.floor(Math.random() * choices.length)];
 		this._lastGrunt = key;
-		const o = this._out(null, .12, .95);
+		const o = this._out(pos, .12, .95);
 		this._play(o, key, {
 			vol: dmg >= 15 ? .95 : .85,
 			jitter: .04

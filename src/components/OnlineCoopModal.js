@@ -73,9 +73,9 @@ function OnlineCoopModal({
 	}, [onlineState.levelIndex]);
 
 	(0, import_react.useEffect)(() => {
-		if (onlineState.role !== "host" || !onlineState.roomCode) return;
+		if (!onlineState.roomCode) return;
 		if (onlineState.mode === "coop" || onlineState.mode === "deathmatch") setHostMode(onlineState.mode);
-	}, [onlineState.mode, onlineState.role, onlineState.roomCode]);
+	}, [onlineState.mode, onlineState.roomCode]);
 
 	(0, import_react.useEffect)(() => {
 		if (onlineState.hostAddress) setJoinAddress(onlineState.hostAddress);
@@ -99,7 +99,8 @@ function OnlineCoopModal({
 	const isGuest = onlineState.role === "guest";
 	const isConnecting = onlineState.status === "connecting";
 	const selectedLevelName = LEVELS.find((l) => l.id === (onlineState.levelIndex || hostLevel))?.name || "Castle";
-	const deathmatch = hostMode === "deathmatch";
+	const activeMode = inRoom && (onlineState.mode === "coop" || onlineState.mode === "deathmatch") ? onlineState.mode : hostMode;
+	const deathmatch = activeMode === "deathmatch";
 	const roster = Array.isArray(onlineState.players) ? onlineState.players : [];
 	const slotCount = deathmatch ? 4 : 2;
 	const filledCount = Math.max(roster.length, inRoom && isHost ? 1 : 0);

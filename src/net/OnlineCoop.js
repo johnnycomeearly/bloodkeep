@@ -452,7 +452,7 @@ var OnlineCoop = class {
 			this._emitStatus();
 			return;
 		}
-		const wanted = rawAddress === undefined ? this.hostAddress : String(rawAddress || "");
+		const wanted = rawAddress === undefined ? (this.isDesktop ? this.hostAddress : "") : String(rawAddress || "");
 		const address = normalizeHostAddress(wanted);
 		if (wanted.trim() && !address) {
 			this.error = "Enter the host address like 192.168.1.5:3000.";

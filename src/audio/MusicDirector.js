@@ -164,30 +164,49 @@ function midiToFreq(midi) {
 * airborne wing flight, and recent combat event spikes.
 */
 function evaluateWorldIntensity(world, eventHeat) {
-	const p = world.player;
+	const p = (world.onlineRole === "guest" ? world.localPlayer : world.player) || world.player;
 	let alertCount = 0;
 	let nearAlertCount = 0;
 	let unawareNearCount = 0;
 	let eliteEngaged = false;
 	let alertThreat = 0;
 	let stealthThreat = 0;
-	if (p.alive && world.state === "playing") for (let i = 0; i < world.enemies.length; i++) {
-		const e = world.enemies[i];
-		if (!e.alive || e.removed) continue;
-		const dist = Math.hypot(e.x - p.x, e.z - p.z);
-		if (dist > 34) continue;
-		const isElite = e.type === "fiend" || e.type === "juggernaut" || e.type === "warlock" || e.type === "knight";
-		if (e.alert || e.flung || e.harpooned) {
-			alertCount++;
-			const prox = Math.max(.18, 1 - dist / 30);
-			alertThreat += (isElite ? .34 : .22) * (.45 + .85 * prox);
-			if (dist < 15) {
-				nearAlertCount++;
-				if (isElite) eliteEngaged = true;
+	if (p.alive && world.state === "playing") {
+		if (world.deathmatch) {
+			const players = world.players || [];
+			for (let i = 0; i < players.length; i++) {
+				const other = players[i];
+				if (!other || !other.alive || other.id === p.id) continue;
+				const dist = Math.hypot(other.x - p.x, other.z - p.z);
+				if (dist > 44) continue;
+				alertCount++;
+				const prox = Math.max(.22, 1 - dist / 40);
+				alertThreat += .36 * (.5 + .9 * prox);
+				if (dist < 18) {
+					nearAlertCount++;
+					eliteEngaged = true;
+				}
 			}
-		} else if (dist < 18) {
-			unawareNearCount++;
-			stealthThreat += (1 - dist / 18) * .22;
+		} else {
+			for (let i = 0; i < world.enemies.length; i++) {
+				const e = world.enemies[i];
+				if (!e.alive || e.removed) continue;
+				const dist = Math.hypot(e.x - p.x, e.z - p.z);
+				if (dist > 34) continue;
+				const isElite = e.type === "fiend" || e.type === "juggernaut" || e.type === "warlock" || e.type === "knight";
+				if (e.alert || e.flung || e.harpooned) {
+					alertCount++;
+					const prox = Math.max(.18, 1 - dist / 30);
+					alertThreat += (isElite ? .34 : .22) * (.45 + .85 * prox);
+					if (dist < 15) {
+						nearAlertCount++;
+						if (isElite) eliteEngaged = true;
+					}
+				} else if (dist < 18) {
+					unawareNearCount++;
+					stealthThreat += (1 - dist / 18) * .22;
+				}
+			}
 		}
 	}
 	const lowHealth = p.alive && p.health <= 35;
@@ -195,6 +214,10 @@ function evaluateWorldIntensity(world, eventHeat) {
 	const execActive = world.exec.active !== null;
 	const aimingHarpoon = world.harpoon.phase === "aiming" || world.harpoon.phase === "pulling";
 	let target = Math.min(.82, alertThreat + Math.min(.38, stealthThreat));
+	if (world.deathmatch && world.state === "playing") {
+		if (world.dmSuddenDeath) target = Math.max(target, .84);
+		else if (alertCount > 0) target = Math.max(target, .5);
+	}
 	if (eliteEngaged) target += .16;
 	if (lowHealth) target += .14;
 	if (execActive) target += .22;
@@ -209,7 +232,7 @@ function evaluateWorldIntensity(world, eventHeat) {
 		eliteEngaged,
 		lowHealth,
 		flying,
-		inCombat: alertCount > 0 || eventHeat >= .32 || execActive
+		inCombat: alertCount > 0 || eventHeat >= .32 || execActive || !!(world.deathmatch && world.dmSuddenDeath)
 	};
 }
 function classifyMusicState(mode, worldState, intensity, combatTail) {
@@ -327,7 +350,13 @@ var MusicDirector = class {
 		}), bus.on("enemy:gib", () => spike(.18, true)), bus.on("enemy:splat", () => {
 			spike(.22, true);
 			this._triggerAccentStinger("brass");
-		}), bus.on("enemy:die", () => spike(.14, true)), bus.on("pickup:take", (item) => {
+		}), bus.on("enemy:die", () => spike(.14, true)), bus.on("player:sever", () => {
+			spike(.28, true);
+			this._triggerAccentStinger("brass");
+		}), bus.on("player:eliminated", () => {
+			spike(.24, true);
+			this._triggerAccentStinger("choir");
+		}), bus.on("pickup:take", (item) => {
 			if (item?.kind === "key") this._triggerKeyDiscoveryChord();
 		}));
 	}

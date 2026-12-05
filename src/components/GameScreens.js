@@ -19,8 +19,9 @@ var LEVEL_SELECT_LIST = [
 	{ id: 4, name: "Heaven", sub: "Level 4 · Golden Clouds" },
 	{ id: 5, name: "Hell", sub: "Level 5 · River of Fire" }
 ];
-var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialMode = "coop", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialMode = "coop", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnLobby, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
 	const isPc = !isMobileDevice();
+	const showExitBtn = !!(onlineState?.isDesktop || (typeof navigator !== "undefined" && /Electron\//i.test(navigator.userAgent || "")));
 	const [pauseCopied, setPauseCopied] = (0, import_react.useState)(false);
 	const settingsScrollRef = (0, import_react.useRef)(null);
 	const [settingsOpen, setSettingsOpen] = (0, import_react.useState)(false);
@@ -103,12 +104,15 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		}
 		if ((mode === "dead" || mode === "won") && !showEndModal) return;
 		if (settingsOpenRef.current) closeSettings();
-		focusRef.current = 0;
-		setFocusIdx(0);
+		const isGuestEnd = (mode === "dead" || mode === "won") && onlineState?.role === "guest";
+		const initialFocus = isGuestEnd ? 2 : 0;
+		focusRef.current = initialFocus;
+		setFocusIdx(initialFocus);
 		document.activeElement?.blur?.();
 	}, [
 		mode,
 		showEndModal,
+		onlineState?.role,
 		closeSettings
 	]);
 	(0, import_react.useEffect)(() => {
@@ -227,12 +231,14 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	propsRef.current = {
 		mode,
 		showEndModal,
+		onlineState,
 		onlineModalOpen,
 		onOpenOnlineCoop,
 		onCloseOnlineCoop,
 		onStart,
 		onResume,
 		onRestart,
+		onReturnLobby,
 		onReturnTitle,
 		onExit,
 		onSetAudioVolume,
@@ -269,8 +275,8 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	const deathmatchIdx = 2;
 	const coopIdx = isPc ? 3 : -1;
 	const settingsIdx = isPc ? 4 : 3;
-	const exitIdx = isPc ? 5 : 4;
-	const titleCount = isPc ? 6 : 5;
+	const exitIdx = showExitBtn ? (isPc ? 5 : 4) : -1;
+	const titleCount = (isPc ? 5 : 4) + (showExitBtn ? 1 : 0);
 	(0, import_react.useImperativeHandle)(ref, () => ({
 		nav(dir) {
 			const p = propsRef.current;
@@ -387,22 +393,38 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				return;
 			}
 			if (p.mode === "paused") {
+				const isOnlinePause = !!p.onlineState?.role;
+				const isGuestPause = p.onlineState?.role === "guest";
+				const hasLobbyBtn = isOnlinePause && !isGuestPause && !!p.onReturnLobby;
+				const bottomRow = isGuestPause ? [4] : hasLobbyBtn ? [2, 3, 4] : [2, 4];
 				if (dir === "left" || dir === "right") {
-					if (cur === 2) setFocus(3, true);
-					else if (cur === 3) setFocus(2, true);
+					const bi = bottomRow.indexOf(cur);
+					if (bi >= 0 && bottomRow.length > 1) {
+						const nextBi = (bi + (dir === "right" ? 1 : -1) + bottomRow.length) % bottomRow.length;
+						setFocus(bottomRow[nextBi], true);
+					}
 					return;
 				}
 				if (dir === "up") {
-					if (cur === 0) setFocus(2, true);
-					else if (cur === 3) setFocus(1, true);
+					if (cur === 0) setFocus(bottomRow[0], true);
+					else if (bottomRow.includes(cur)) setFocus(1, true);
 					else setFocus(cur - 1, true);
 					return;
 				}
-				if (cur === 2 || cur === 3) setFocus(0, true);
+				if (bottomRow.includes(cur)) setFocus(0, true);
+				else if (cur === 1) setFocus(bottomRow[0], true);
 				else setFocus(cur + 1, true);
 				return;
 			}
-			setFocus(cur === 0 ? 1 : 0, true);
+			{
+				const isOnlineEnd = !!p.onlineState?.role;
+				const isGuestEnd = p.onlineState?.role === "guest";
+				const endOrder = isGuestEnd ? [2] : (isOnlineEnd && p.onReturnLobby) ? [0, 1, 2] : [0, 2];
+				const idx = endOrder.indexOf(cur);
+				const step = dir === "up" || dir === "left" ? -1 : 1;
+				const next = idx < 0 ? endOrder[0] : endOrder[(idx + step + endOrder.length) % endOrder.length];
+				setFocus(next, true);
+			}
 		},
 		confirm() {
 			const p = propsRef.current;
@@ -496,17 +518,23 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				else if (cur === deathmatchIdx) p.onOpenOnlineCoop?.("deathmatch");
 				else if (isPc && cur === coopIdx) p.onStart(undefined, true);
 				else if (cur === settingsIdx) openSettings();
-				else if (cur === exitIdx) p.onExit();
+				else if (showExitBtn && cur === exitIdx) p.onExit();
 				return;
 			}
 			if (p.mode === "paused") {
+				const isGuestPause = p.onlineState?.role === "guest";
+				const hasLobbyBtn = !!p.onlineState?.role && !isGuestPause && !!p.onReturnLobby;
 				if (cur === 0) p.onResume();
 				else if (cur === 1) openSettings();
-				else if (cur === 2) p.onRestart();
+				else if (cur === 2 && !isGuestPause) p.onRestart();
+				else if (cur === 3 && hasLobbyBtn) p.onReturnLobby();
 				else p.onReturnTitle();
 				return;
 			}
-			if (cur === 0) p.onRestart();
+			const isGuestEnd = p.onlineState?.role === "guest";
+			const hasLobbyEnd = !!p.onlineState?.role && !isGuestEnd && !!p.onReturnLobby;
+			if (cur === 0 && !isGuestEnd) p.onRestart();
+			else if (cur === 1 && hasLobbyEnd) p.onReturnLobby();
 			else p.onReturnTitle();
 		},
 		back() {
@@ -1284,7 +1312,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						children: "▸"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Settings" })]
 				})]
-			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+			}), showExitBtn && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				className: "mt-4",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
@@ -1307,6 +1335,8 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	if (mode === "paused") {
 		const isOnline = !!(onlineState && onlineState.role);
 		const isGuest = onlineState?.role === "guest";
+		const isDmPause = onlineState?.mode === "deathmatch" || !!summary?.deathmatch;
+		const showPauseLobby = isOnline && !isGuest && !!onReturnLobby;
 		return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "fixed inset-0 z-20 menu-scroll flex justify-center bg-[#060403]/72 px-4 py-6 select-none",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -1379,7 +1409,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Settings" })]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: isGuest ? "grid grid-cols-1 gap-2.5" : "grid grid-cols-2 gap-2.5",
+						className: isGuest ? "grid grid-cols-1 gap-2.5" : showPauseLobby ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-2.5",
 						children: [!isGuest && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
 							tabIndex: -1,
@@ -1389,25 +1419,39 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 								onUiSelect?.();
 								onRestart();
 							},
-							className: `cursor-pointer py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 2 ? "bg-[#31221a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1f1612] hover:bg-[#2d201a] text-[#d9bc8c] border-[#4e3a2c]"}`,
+							className: `cursor-pointer py-2.5 font-display font-bold text-xs tracking-[0.16em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 2 ? "bg-[#31221a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1f1612] hover:bg-[#2d201a] text-[#d9bc8c] border-[#4e3a2c]"}`,
 							children: [focusIdx === 2 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 								className: "text-[#e6b368]",
 								children: "▸"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Restart" })]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						}), showPauseLobby && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
 							tabIndex: -1,
 							onMouseDown: preventNativeFocus,
 							onMouseEnter: () => setFocus(3, true),
 							onClick: () => {
 								onUiSelect?.();
+								onReturnLobby();
+							},
+							className: `cursor-pointer py-2.5 font-display font-bold text-xs tracking-[0.16em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 3 ? "bg-[#224c68] text-[#f8e1b6] border-[#96d8ff] ring-2 ring-[#96d8ff]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#152836] hover:bg-[#1d394c] text-[#9ed5f5] border-[#446f8c]"}`,
+							children: [focusIdx === 3 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[#96d8ff]",
+								children: "▸"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Lobby" })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onMouseEnter: () => setFocus(4, true),
+							onClick: () => {
+								onUiSelect?.();
 								onReturnTitle();
 							},
-							className: `cursor-pointer py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 3 ? "bg-[#31221a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1f1612] hover:bg-[#2d201a] text-[#b89b74] border-[#4e3a2c]"}`,
-							children: [focusIdx === 3 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: `cursor-pointer py-2.5 font-display font-bold text-xs tracking-[0.16em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 4 ? "bg-[#31221a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1f1612] hover:bg-[#2d201a] text-[#b89b74] border-[#4e3a2c]"}`,
+							children: [focusIdx === 4 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 								className: "text-[#e6b368]",
 								children: "▸"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isOnline ? "Leave Co-op" : "Title" })]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isOnline ? (isDmPause ? "Leave" : "Leave Co-op") : "Title" })]
 						})]
 					})
 				]
@@ -1418,6 +1462,8 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	if (!showEndModal) return null;
 	const isOnlineGuestEnd = onlineState?.role === "guest";
 	const isOnlineActiveEnd = !!onlineState?.role;
+	const isDmEnd = onlineState?.mode === "deathmatch" || !!summary?.deathmatch;
+	const showEndLobby = isOnlineActiveEnd && !isOnlineGuestEnd && !!onReturnLobby;
 	if (mode === "dead") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "fixed inset-0 z-20 menu-scroll flex justify-center bg-[#180404]/78 px-4 py-6 select-none",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -1472,20 +1518,34 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							className: "text-[#f3cb74] text-xs",
 							children: "▸"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Rise Again" })]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					}), showEndLobby && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 						type: "button",
 						tabIndex: -1,
 						onMouseDown: preventNativeFocus,
 						onMouseEnter: () => setFocus(1, true),
 						onClick: () => {
 							onUiSelect?.();
+							onReturnLobby();
+						},
+						className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 1 ? "bg-[#224c68] text-[#f8e1b6] border-[#96d8ff] ring-2 ring-[#96d8ff]/75 ring-offset-2 ring-offset-[#120909]" : "bg-[#152836] hover:bg-[#1d394c] text-[#9ed5f5] border-[#446f8c]"}`,
+						children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[#96d8ff]",
+							children: "▸"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Return to Lobby" })]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						tabIndex: -1,
+						onMouseDown: preventNativeFocus,
+						onMouseEnter: () => setFocus(2, true),
+						onClick: () => {
+							onUiSelect?.();
 							onReturnTitle();
 						},
-						className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 1 ? "bg-[#2e1e1a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#120909]" : "bg-[#1b1210] hover:bg-[#2a1c19] text-[#b89b74] border-[#4a3428]"}`,
-						children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 2 ? "bg-[#2e1e1a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#120909]" : "bg-[#1b1210] hover:bg-[#2a1c19] text-[#b89b74] border-[#4a3428]"}`,
+						children: [focusIdx === 2 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							className: "text-[#e6b368]",
 							children: "▸"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isOnlineActiveEnd ? "Leave Co-op" : "Title" })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isOnlineActiveEnd ? (isDmEnd ? "Leave Deathmatch" : "Leave Co-op") : "Title" })]
 					})]
 				})
 			]
@@ -1571,17 +1631,31 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 								className: "text-[#f3cb74] text-xs",
 								children: "▸"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Rematch" })]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						}), showEndLobby && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
 							tabIndex: -1,
 							onMouseDown: preventNativeFocus,
 							onMouseEnter: () => setFocus(1, true),
 							onClick: () => {
 								onUiSelect?.();
+								onReturnLobby();
+							},
+							className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 1 ? "bg-[#224c68] text-[#f8e1b6] border-[#96d8ff] ring-2 ring-[#96d8ff]/75 ring-offset-2 ring-offset-[#140f0b]" : "bg-[#152836] hover:bg-[#1d394c] text-[#9ed5f5] border-[#446f8c]"}`,
+							children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[#96d8ff]",
+								children: "▸"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Return to Lobby" })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onMouseEnter: () => setFocus(2, true),
+							onClick: () => {
+								onUiSelect?.();
 								onReturnTitle();
 							},
-							className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 1 ? "bg-[#312319] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#140f0b]" : "bg-[#1c140f] hover:bg-[#2c2017] text-[#c2a47a] border-[#543f2d]"}`,
-							children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 2 ? "bg-[#312319] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#140f0b]" : "bg-[#1c140f] hover:bg-[#2c2017] text-[#c2a47a] border-[#543f2d]"}`,
+							children: [focusIdx === 2 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 								className: "text-[#e6b368]",
 								children: "▸"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isOnlineActiveEnd ? "Leave Deathmatch" : "Title" })]
@@ -1655,17 +1729,31 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							className: "text-[#f3cb74] text-xs",
 							children: "▸"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Play Again" })]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					}), showEndLobby && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 						type: "button",
 						tabIndex: -1,
 						onMouseDown: preventNativeFocus,
 						onMouseEnter: () => setFocus(1, true),
 						onClick: () => {
 							onUiSelect?.();
+							onReturnLobby();
+						},
+						className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 1 ? "bg-[#224c68] text-[#f8e1b6] border-[#96d8ff] ring-2 ring-[#96d8ff]/75 ring-offset-2 ring-offset-[#140f0b]" : "bg-[#152836] hover:bg-[#1d394c] text-[#9ed5f5] border-[#446f8c]"}`,
+						children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[#96d8ff]",
+							children: "▸"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Return to Lobby" })]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						tabIndex: -1,
+						onMouseDown: preventNativeFocus,
+						onMouseEnter: () => setFocus(2, true),
+						onClick: () => {
+							onUiSelect?.();
 							onReturnTitle();
 						},
-						className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 1 ? "bg-[#312319] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#140f0b]" : "bg-[#1c140f] hover:bg-[#2c2017] text-[#c2a47a] border-[#543f2d]"}`,
-						children: [focusIdx === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.2em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusIdx === 2 ? "bg-[#312319] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#140f0b]" : "bg-[#1c140f] hover:bg-[#2c2017] text-[#c2a47a] border-[#543f2d]"}`,
+						children: [focusIdx === 2 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							className: "text-[#e6b368]",
 							children: "▸"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isOnlineActiveEnd ? "Leave Co-op" : "Title" })]

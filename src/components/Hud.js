@@ -98,6 +98,15 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 	const wingLabelRef = (0, import_react.useRef)(null);
 	const wingIconRef = (0, import_react.useRef)(null);
 	const keyIconRef = (0, import_react.useRef)(null);
+	const killsLabelRef = (0, import_react.useRef)(null);
+	const levelKillsLabelRef = (0, import_react.useRef)(null);
+	const spectateRef = (0, import_react.useRef)(null);
+	const spectateTextRef = (0, import_react.useRef)(null);
+	const limbsWrapRef = (0, import_react.useRef)(null);
+	const limbArmLRef = (0, import_react.useRef)(null);
+	const limbArmRRef = (0, import_react.useRef)(null);
+	const limbLegLRef = (0, import_react.useRef)(null);
+	const limbLegRRef = (0, import_react.useRef)(null);
 	const respawnRef = (0, import_react.useRef)(null);
 	const respawnTextRef = (0, import_react.useRef)(null);
 	const padHintRef = (0, import_react.useRef)(null);
@@ -115,21 +124,29 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 		hitCrit: false,
 		bigMap: false,
 		lastHp: -1,
-		lastShells: -1,
+		lastShells: "",
 		lastHarpoonKey: "",
-		lastKills: -1,
+		lastKills: "",
 		lastTotal: -1,
 		lastLevelKills: "",
 		lastChamber: "",
 		lastHarpoonLock: false,
 		lastWingPct: -1,
 		lastWingState: "",
+		lastLimbMask: -1,
 		keyShown: null
 	});
 
 	const getPlayer = (world) => {
 		if (isOnline) return world.localPlayer || world.player;
 		return playerIndex === 1 ? world.player2 : world.player;
+	};
+	const getViewPlayer = (world) => {
+		const p = getPlayer(world);
+		if (isOnline && world.deathmatch && p && !p.alive && typeof world.spectateSlot === "number" && world.spectateSlot >= 0) {
+			return world.allPlayers?.[world.spectateSlot] || p;
+		}
+		return p;
 	};
 	const getHarpoon = (world) => {
 		if (isOnline) return world.allHarpoons?.[world.localSlot || 0] || world.harpoon;
@@ -168,7 +185,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 		const cell = lvl.cell;
 		const span = big ? 60 : 34;
 		const px = Math.min(W, H) / span;
-		const p = getPlayer(world);
+		const p = getViewPlayer(world);
 		if (!p) return;
 		const pcx = p.x / cell;
 		const pcz = p.z / cell;
@@ -258,7 +275,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 			ctx.restore();
 		}
 		// co-op partner dot on minimap
-		if (coop && world.coop) {
+		if (coop && world.coop && !world.deathmatch) {
 			const other = playerIndex === 0 ? world.player2 : world.player;
 			if (other && other.alive) {
 				const ox = (other.x / cell - pcx) * px;
@@ -270,7 +287,9 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 			}
 		}
 		ctx.restore();
-		ctx.fillStyle = playerIndex === 1 ? "#5ad4ff" : "#ff6a4a";
+		const slotColors = ["#ff6a4a", "#5ad4ff", "#6be888", "#d48aff"];
+		const arrowIdx = typeof p.id === "number" ? p.id : playerIndex;
+		ctx.fillStyle = slotColors[arrowIdx] || "#ff6a4a";
 		const ms = big ? 1.8 : 1;
 		ctx.beginPath();
 		ctx.moveTo(W / 2, H / 2 - 7 * ms);
@@ -287,6 +306,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 		const p = getPlayer(world);
 		const h = getHarpoon(world);
 		if (!p || !h) return;
+		const viewP = getViewPlayer(world) || p;
 		const hp = Math.max(0, Math.ceil(p.health));
 		if (hp !== st.lastHp) {
 			st.lastHp = hp;
@@ -296,21 +316,23 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 				hpValRef.current.style.color = hp <= 30 ? "#e3483b" : "#f1d4a4";
 			}
 		}
-		if (p.shells !== st.lastShells) {
-			st.lastShells = p.shells;
+		const armRLost = !!p.armRSevered;
+		const shellsKey = armRLost ? "LOST" : `${p.shells}`;
+		if (shellsKey !== st.lastShells) {
+			st.lastShells = shellsKey;
 			if (ammoValRef.current) {
-				ammoValRef.current.textContent = `${p.shells}`;
-				ammoValRef.current.classList.toggle("animate-low-blink", p.shells <= 3);
-				ammoValRef.current.style.color = p.shells <= 3 ? "#e3483b" : "#f1d4a4";
+				ammoValRef.current.textContent = shellsKey;
+				ammoValRef.current.classList.toggle("animate-low-blink", !armRLost && p.shells <= 3);
+				ammoValRef.current.style.color = armRLost ? "#a8332b" : p.shells <= 3 ? "#e3483b" : "#f1d4a4";
 			}
 		}
 		const cdMax = Math.max(.01, h.cooldownMax);
-		const cdRatio = h.cooldown > 0 ? Math.max(0, Math.min(1, 1 - h.cooldown / cdMax)) : 1;
-		const harpoonStatus = h.phase === "aiming" ? "AIMING" : h.phase !== "idle" ? "ACTIVE" : h.carry ? "LIMB LOADED" : h.cooldown > 0 ? `${h.cooldown.toFixed(1)}s` : "READY";
+		const cdRatio = armRLost ? 0 : (h.cooldown > 0 ? Math.max(0, Math.min(1, 1 - h.cooldown / cdMax)) : 1);
+		const harpoonStatus = armRLost ? "ARM LOST" : h.phase === "aiming" ? "AIMING" : h.phase !== "idle" ? "ACTIVE" : h.carry ? "LIMB LOADED" : h.cooldown > 0 ? `${h.cooldown.toFixed(1)}s` : "READY";
 		const harpoonKey = `${harpoonStatus}:${Math.round(cdRatio * 100)}`;
 		if (harpoonKey !== st.lastHarpoonKey) {
 			st.lastHarpoonKey = harpoonKey;
-			const hCol = h.phase === "aiming" ? "#f6c343" : h.phase !== "idle" ? "#e6a84c" : h.cooldown > 0 ? "#c97848" : "#d8b473";
+			const hCol = armRLost ? "#a8332b" : h.phase === "aiming" ? "#f6c343" : h.phase !== "idle" ? "#e6a84c" : h.cooldown > 0 ? "#c97848" : "#d8b473";
 			if (harpoonValRef.current) {
 				harpoonValRef.current.textContent = harpoonStatus;
 				harpoonValRef.current.style.color = hCol;
@@ -318,36 +340,58 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 			if (harpoonFillRef.current) {
 				harpoonFillRef.current.style.width = `${(cdRatio * 100).toFixed(1)}%`;
 				harpoonFillRef.current.style.backgroundColor = hCol;
-				harpoonFillRef.current.style.boxShadow = h.phase === "aiming" ? "0 0 8px rgba(246, 195, 67, 0.7)" : "none";
+				harpoonFillRef.current.style.boxShadow = !armRLost && h.phase === "aiming" ? "0 0 8px rgba(246, 195, 67, 0.7)" : "none";
 			}
 		}
 		const totalKills = world.deathmatch
 			? (p.kills || 0)
 			: world.coop ? world.player.kills + world.player2.kills : world.player.kills;
-		if (totalKills !== st.lastKills || world.totalEnemies !== st.lastTotal || world.deathmatch) {
-			st.lastKills = totalKills;
+		const killsText = world.deathmatch ? `${totalKills}` : `${totalKills} / ${world.totalEnemies}`;
+		const killsKey = `${world.deathmatch ? "dm" : "pve"}:${killsText}`;
+		if (killsKey !== st.lastKills) {
+			st.lastKills = killsKey;
 			st.lastTotal = world.totalEnemies;
-			if (killsRef.current) {
-				killsRef.current.textContent = world.deathmatch ? `${totalKills} KILLS` : `${totalKills} / ${world.totalEnemies}`;
-			}
+			if (killsLabelRef.current) killsLabelRef.current.textContent = world.deathmatch ? "KILLS" : "SLAIN";
+			if (killsRef.current) killsRef.current.textContent = killsText;
 		}
 		const lvl = world.levelIndex;
 		const lvlTotal = world.levelTotals?.[lvl] || 0;
 		const lvlKills = Math.min(lvlTotal, world.levelKills?.[lvl] || 0);
-		const lvlKey = world.deathmatch ? `dm:${totalKills}` : `${lvl}:${lvlKills}:${lvlTotal}`;
+		const dmAlive = world.deathmatch ? world.players.filter((pl) => pl.alive).length : 0;
+		const dmTotal = world.deathmatch ? Math.max(1, world.players.length) : 0;
+		const lvlKey = world.deathmatch ? `dm:${dmAlive}:${dmTotal}` : `${lvl}:${lvlKills}:${lvlTotal}`;
 		if (lvlKey !== st.lastLevelKills) {
 			st.lastLevelKills = lvlKey;
+			if (levelKillsLabelRef.current) levelKillsLabelRef.current.textContent = world.deathmatch ? "ARENA" : "THIS LEVEL";
 			if (levelKillsRef.current) {
 				levelKillsRef.current.textContent = world.deathmatch
-					? `${Math.max(1, world.players.length)} FIGHTERS`
+					? `${dmAlive} / ${dmTotal} ALIVE`
 					: `${lvlKills} / ${lvlTotal}`;
 			}
+		}
+		const limbMask = p.limbMask || 0;
+		const showLimbs = !!(world.deathmatch || limbMask > 0);
+		const limbStateKey = showLimbs ? limbMask : -2;
+		if (limbStateKey !== st.lastLimbMask) {
+			st.lastLimbMask = limbStateKey;
+			if (limbsWrapRef.current) limbsWrapRef.current.style.opacity = showLimbs ? "1" : "0";
+			const styleBadge = (el, lost) => {
+				if (!el) return;
+				el.style.borderColor = lost ? "#7e1d18" : "#4f3b2d";
+				el.style.background = lost ? "rgba(56, 12, 10, 0.9)" : "rgba(18, 12, 10, 0.82)";
+				el.style.color = lost ? "#e3483b" : "#cbb08b";
+				el.style.textDecoration = lost ? "line-through" : "none";
+			};
+			styleBadge(limbArmLRef.current, !!(limbMask & 1));
+			styleBadge(limbArmRRef.current, !!(limbMask & 2));
+			styleBadge(limbLegLRef.current, !!(limbMask & 4));
+			styleBadge(limbLegRRef.current, !!(limbMask & 8));
 		}
 		const boss = world.boss;
 		const bossOn = !!(boss && boss.alive && boss.state !== "dormant");
 		if (bossRef.current) bossRef.current.style.opacity = bossOn ? "1" : "0";
 		if (bossOn && bossFillRef.current) bossFillRef.current.style.width = `${(Math.max(0, boss.parts.torso.hp / boss.parts.torso.max) * 100).toFixed(1)}%`;
-		const region = world.level.regionAt(p.x, p.z);
+		const region = world.level.regionAt(viewP.x, viewP.z);
 		const chamberName = region?.name ? region.name.toUpperCase() : st.lastChamber || "CASTLE DRAWBRIDGE";
 		if (chamberName !== st.lastChamber) {
 			st.lastChamber = chamberName;
@@ -372,14 +416,15 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 			st.msgT = 0;
 			st.hitT = 0;
 			st.lastHp = -1;
-			st.lastShells = -1;
+			st.lastShells = "";
 			st.lastHarpoonKey = "";
-			st.lastKills = -1;
+			st.lastKills = "";
 			st.lastLevelKills = "";
 			st.lastChamber = "";
 			st.lastHarpoonLock = false;
 			st.lastWingPct = -1;
 			st.lastWingState = "";
+			st.lastLimbMask = -1;
 			if (damageRef.current) damageRef.current.style.opacity = "0";
 			if (fireRef.current) fireRef.current.style.opacity = "0";
 			if (hurtDirRef.current) hurtDirRef.current.style.opacity = "0";
@@ -417,10 +462,11 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 		reset(world) {
 			const st = stateRef.current;
 			st.lastHp = -1;
-			st.lastShells = -1;
+			st.lastShells = "";
 			st.lastHarpoonKey = "";
-			st.lastKills = -1;
+			st.lastKills = "";
 			st.lastLevelKills = "";
+			st.lastLimbMask = -1;
 			st.keyShown = null;
 			toggleBigMap(false);
 			syncStaticStats(world);
@@ -492,23 +538,24 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 					if (crossDotRef.current) crossDotRef.current.style.backgroundColor = harpoonLock ? "#ff4030" : "#e2573d";
 				}
 			}
-			const wingPct = Math.round(p.wingPct * 100);
-			const wingState = p.wingFlying ? "flying" : p.wingExhausted ? "exhausted" : wingPct < 100 ? "recharging" : "ready";
+			const crawling = !!p.isCrawling;
+			const wingPct = crawling ? 0 : Math.round(p.wingPct * 100);
+			const wingState = crawling ? "crawling" : p.wingFlying ? "flying" : p.wingExhausted ? "exhausted" : wingPct < 100 ? "recharging" : "ready";
 			if (wingPct !== st.lastWingPct || wingState !== st.lastWingState) {
 				st.lastWingPct = wingPct;
 				st.lastWingState = wingState;
-				const color = wingState === "flying" ? "#f8dfa6" : wingState === "exhausted" ? "#e3483b" : wingState === "recharging" ? "#cf9246" : "#d8b473";
+				const color = wingState === "crawling" ? "#a8332b" : wingState === "flying" ? "#f8dfa6" : wingState === "exhausted" ? "#e3483b" : wingState === "recharging" ? "#cf9246" : "#d8b473";
 				if (wingFillRef.current) {
-					wingFillRef.current.style.width = `${(p.wingPct * 100).toFixed(1)}%`;
+					wingFillRef.current.style.width = crawling ? "0%" : `${(p.wingPct * 100).toFixed(1)}%`;
 					wingFillRef.current.style.backgroundColor = color;
 					wingFillRef.current.style.boxShadow = wingState === "flying" ? "0 0 10px rgba(248, 223, 166, 0.72)" : wingState === "exhausted" ? "0 0 8px rgba(227, 72, 59, 0.65)" : "none";
 				}
 				if (wingValRef.current) {
-					wingValRef.current.textContent = `${wingPct}%`;
+					wingValRef.current.textContent = crawling ? "DISABLED" : `${wingPct}%`;
 					wingValRef.current.style.color = color;
 					wingValRef.current.classList.toggle("animate-low-blink", wingState === "exhausted");
 				}
-				if (wingLabelRef.current) wingLabelRef.current.textContent = wingState === "flying" ? "FLYING" : wingState === "exhausted" ? "RECHARGING" : "WINGS";
+				if (wingLabelRef.current) wingLabelRef.current.textContent = crawling ? "CRAWLING" : wingState === "flying" ? "FLYING" : wingState === "exhausted" ? "RECHARGING" : "WINGS";
 				if (wingIconRef.current) wingIconRef.current.style.color = color;
 			}
 			if (respawnRef.current) {
@@ -516,6 +563,16 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 				respawnRef.current.style.opacity = showRespawn ? "1" : "0";
 				if (showRespawn && respawnTextRef.current) {
 					respawnTextRef.current.textContent = `FALLEN · RESPAWNING IN ${Math.max(1, Math.ceil(p.respawnT || 0))}S`;
+				}
+			}
+			if (spectateRef.current) {
+				const showSpectate = !!(world.deathmatch && !p.alive && world.state === "playing" && !world.dmMatchOver);
+				spectateRef.current.style.opacity = showSpectate ? "1" : "0";
+				if (showSpectate && spectateTextRef.current) {
+					const specSlot = typeof world.spectateSlot === "number" && world.spectateSlot >= 0 ? world.spectateSlot : -1;
+					spectateTextRef.current.textContent = specSlot >= 0
+						? `ELIMINATED · SPECTATING P${specSlot + 1}`
+						: "ELIMINATED";
 				}
 			}
 			if (padHintRef.current) {
@@ -675,7 +732,11 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 								className: "px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-[0.16em] border",
 								style: playerIndex === 1
 									? { background: "rgba(14,24,38,0.88)", borderColor: "#488ab8", color: "#8ad9ff" }
-									: { background: "rgba(38,14,12,0.88)", borderColor: "#9e2b22", color: "#f6c78d" },
+									: playerIndex === 2
+										? { background: "rgba(14,34,20,0.88)", borderColor: "#3f9c58", color: "#9fe6a0" }
+										: playerIndex === 3
+											? { background: "rgba(30,16,38,0.88)", borderColor: "#8c4bb8", color: "#e0b3ff" }
+											: { background: "rgba(38,14,12,0.88)", borderColor: "#9e2b22", color: "#f6c78d" },
 								children: isOnline
 									? (onlineInfo?.role === "guest" ? `P${(onlineInfo?.slot ?? 1) + 1} · GUEST` : "P1 · HOST")
 									: (playerIndex === 1 ? "P2" : "P1")
@@ -735,24 +796,26 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 						className: "px-2 py-0.5 bg-[#120d0b]/85 border border-[#49372a] text-[11px] font-mono tracking-[0.12em] text-[#d9bc8c] flex items-center gap-1.5",
 						style: { textShadow: "0 1px 2px #000" },
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							ref: killsLabelRef,
 							className: "text-[#8e735c] text-[9px]",
-							children: "SLAIN"
+							children: onlineInfo?.mode === "deathmatch" ? "KILLS" : "SLAIN"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							ref: killsRef,
 							className: "tabular-nums font-bold text-[#f2d6a6]",
-							children: "0 / 29"
+							children: onlineInfo?.mode === "deathmatch" ? "0" : "0 / 29"
 						})]
 					}),
 					!compact && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "px-2.5 py-1 bg-[#120d0b]/85 border border-[#49372a] text-xs font-mono tracking-[0.12em] text-[#d9bc8c] flex items-center gap-2",
 						style: { textShadow: "0 1px 2px #000" },
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							ref: levelKillsLabelRef,
 							className: "text-[#8e735c] text-[10px]",
-							children: "THIS LEVEL"
+							children: onlineInfo?.mode === "deathmatch" ? "ARENA" : "THIS LEVEL"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							ref: levelKillsRef,
 							className: "tabular-nums font-bold text-[#f2d6a6]",
-							children: "0 / 0"
+							children: onlineInfo?.mode === "deathmatch" ? "2 / 2 ALIVE" : "0 / 0"
 						})]
 					})
 				]
@@ -777,6 +840,22 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 					className: "px-5 py-2.5 bg-[#140908]/92 border border-[#7c2a22] font-display text-sm sm:text-base font-bold tracking-[0.2em] text-[#f2c98a] uppercase",
 					children: "FALLEN · RESPAWNING IN 5S"
 				})
+			}),
+			isOnline && onlineInfo?.mode === "deathmatch" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				ref: spectateRef,
+				className: "absolute bottom-20 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 px-4 py-2 bg-[#140908]/90 border border-[#7c2a22] opacity-0 transition-opacity duration-200",
+				style: { textShadow: "0 2px 6px rgba(0,0,0,0.98)" },
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						ref: spectateTextRef,
+						className: "font-display text-xs sm:text-sm font-bold tracking-[0.2em] text-[#f2c98a] uppercase",
+						children: "ELIMINATED · SPECTATING P1"
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "font-mono text-[9px] tracking-[0.16em] text-[#b49678] uppercase",
+						children: "Click or ◀ ▶ to switch camera"
+					})
+				]
 			}),
 			coop && playerIndex === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				ref: padHintRef,
@@ -806,6 +885,15 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 							style: { width: "100%" }
 						})
 					})]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					ref: limbsWrapRef,
+					className: "flex items-center gap-1 font-mono text-[9px] font-bold tracking-[0.12em] uppercase opacity-0 transition-opacity duration-200",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { ref: limbArmLRef, className: "px-1.5 py-0.5 border border-[#4f3b2d] bg-[#120c0a]/82 text-[#cbb08b]", children: "L-ARM" }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { ref: limbArmRRef, className: "px-1.5 py-0.5 border border-[#4f3b2d] bg-[#120c0a]/82 text-[#cbb08b]", children: "R-ARM" }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { ref: limbLegLRef, className: "px-1.5 py-0.5 border border-[#4f3b2d] bg-[#120c0a]/82 text-[#cbb08b]", children: "L-LEG" }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { ref: limbLegRRef, className: "px-1.5 py-0.5 border border-[#4f3b2d] bg-[#120c0a]/82 text-[#cbb08b]", children: "R-LEG" })
+					]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex flex-col items-start",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
@@ -892,11 +980,14 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 	const p2Ref = (0, import_react.useRef)(null);
 	const onlineRoleRef = (0, import_react.useRef)(onlineRole);
 	onlineRoleRef.current = onlineRole;
+	const onlineInfoRef = (0, import_react.useRef)(onlineInfo);
+	onlineInfoRef.current = onlineInfo;
 
 	const getLocalRef = (playerIndex) => {
 		const role = onlineRoleRef.current;
 		if (role) {
-			const localSlot = typeof onlineInfo?.slot === "number" ? onlineInfo.slot : role === "guest" ? 1 : 0;
+			const info = onlineInfoRef.current;
+			const localSlot = typeof info?.slot === "number" ? info.slot : role === "guest" ? 1 : 0;
 			return playerIndex === localSlot ? p1Ref.current : null;
 		}
 		return playerIndex === 1 ? p2Ref.current : p1Ref.current;
@@ -976,7 +1067,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(PlayerHudPane, {
 				ref: p1Ref,
-				playerIndex: onlineRole === "guest" ? 1 : 0,
+				playerIndex: isOnline ? (typeof onlineInfo?.slot === "number" ? onlineInfo.slot : onlineRole === "guest" ? 1 : 0) : 0,
 				coop: coop || isOnline,
 				compact: isSplit,
 				isOnline,

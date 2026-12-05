@@ -16,6 +16,7 @@ const MAX_ROOMS = 200;
 const ROOM_IDLE_TTL_MS = 10 * 60 * 1000;
 const MAX_WS_PAYLOAD = 65536;
 const MAX_MSGS_PER_SEC = 260;
+const MAX_HOST_MSGS_PER_SEC = 1200;
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_CODE_RE = /^[A-Z2-9]{4,8}$/;
 const ALLOWED_DEVICES = new Set(["PC", "Mobile"]);
@@ -404,7 +405,8 @@ wss.on("connection", (ws) => {
       meta.msgCount = 0;
     }
     meta.msgCount++;
-    if (meta.msgCount > MAX_MSGS_PER_SEC) {
+    const msgLimit = meta.role === "host" ? MAX_HOST_MSGS_PER_SEC : MAX_MSGS_PER_SEC;
+    if (meta.msgCount > msgLimit) {
       sendJson(ws, { type: "error", code: "RATE_LIMIT", message: "Too many messages" });
       ws.close(1008, "Rate limit exceeded");
       return;

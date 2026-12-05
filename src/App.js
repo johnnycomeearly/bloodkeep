@@ -252,7 +252,8 @@ function App() {
 		const eng = engineRef.current;
 		if (!eng || modeRef.current === "loading") return;
 		if (onlineRoleRef.current === "host" && onlineCoopRef.current?.roomCode) {
-			const nextLvl = typeof lvl === "number" ? lvl : eng.world.state === "won" ? 1 : eng.world.levelIndex;
+			const isDmRoom = (onlineCoopRef.current.mode || "coop") === "deathmatch" || eng.world.deathmatch;
+			const nextLvl = typeof lvl === "number" ? lvl : (eng.world.state === "won" && !isDmRoom) ? 1 : eng.world.levelIndex;
 			const nextSeed = 1 + Math.floor(Math.random() * 2147483646);
 			startOnlineMatch(
 				"host",
@@ -368,6 +369,52 @@ function App() {
 			applyMode("title");
 		});
 	}, [applyMode, loadWorld, resetRemoteGuestInput]);
+	const enterOnlineLobby = (0, import_react.useCallback)((role, roomMode) => {
+		const eng = engineRef.current;
+		if (!eng || modeRef.current === "loading") return;
+		if (endTimerRef.current !== null) {
+			window.clearTimeout(endTimerRef.current);
+			endTimerRef.current = null;
+		}
+		if (netUnbindEventsRef.current) {
+			netUnbindEventsRef.current();
+			netUnbindEventsRef.current = null;
+		}
+		resetRemoteGuestInput();
+		onlineRoleRef.current = null;
+		setShowEndModal(false);
+		coopRef.current = false;
+		setCoop(false);
+		eng.input.coopMode = false;
+		eng.world.setCoop(false);
+		eng.world.setDeathmatch(false);
+		eng.world.setOnlineRole(null);
+		eng.world.spectateSlot = -1;
+		eng.renderer.setCoop(false, splitLayoutRef.current, { splitScreen: true, viewPlayerIdx: 0 });
+		eng.input.clearInputs();
+		eng.input.releaseLock();
+		setOnlineInitialTab(role === "guest" ? "join" : "host");
+		setOnlineInitialMode(roomMode === "deathmatch" ? "deathmatch" : "coop");
+		setOnlineModalOpen(true);
+		applyMode("loading");
+		loadWorld(eng, () => {
+			eng.world.newRun(1);
+			hudRef.current?.reset(eng.world);
+		}).then(() => {
+			if (engineRef.current !== eng) return;
+			eng.input.clearInputs();
+			applyMode("title");
+		});
+	}, [applyMode, loadWorld, resetRemoteGuestInput]);
+	const handleReturnToLobby = (0, import_react.useCallback)(() => {
+		const online = onlineCoopRef.current;
+		if (!online || online.role !== "host" || !online.roomCode) {
+			returnToTitle(false);
+			return;
+		}
+		online.returnToLobby();
+		enterOnlineLobby("host", online.mode);
+	}, [enterOnlineLobby, returnToTitle]);
 	const handleOpenOnlineCoop = (0, import_react.useCallback)((mode) => {
 		setOnlineInitialMode(mode === "deathmatch" ? "deathmatch" : "coop");
 		setOnlineModalOpen(true);
@@ -772,6 +819,11 @@ function App() {
 				returnToTitle(true);
 			}
 		};
+		online.onReturnLobby = ({ mode: lobbyMode }) => {
+			if (online.roomCode && modeRef.current !== "title") {
+				enterOnlineLobby(online.role, lobbyMode || online.mode);
+			}
+		};
 		engineRef.current = {
 			world,
 			renderer,
@@ -861,6 +913,7 @@ function App() {
 		};
 		// big words at the top when a level starts: the tower has its own line, levels with a key to find get theirs
 		const showLevelBanner = (index) => {
+			if (world.deathmatch) return hideTowerBanner();
 			const hasKey = world.pickups.some((pk) => pk.kind === "key" && pk.level === index && !pk.taken);
 			if (index === 3) towerBanner.textContent = "Forget about a key! Just get to the top!";
 			else if (hasKey) towerBanner.textContent = "Get the key and get out alive!";
@@ -1056,6 +1109,8 @@ function App() {
 		let hostStateAcc = 0;
 		let guestInputAcc = 0;
 		let prevGuestButtons = "";
+		let prevSpecFire = false;
+		let prevSpecAlt = false;
 		const tickBody = () => {
 			const now = performance.now();
 			const rawDt = Math.min(.05, Math.max(.001, (now - lastTime) / 1e3));
@@ -1135,6 +1190,20 @@ function App() {
 					return;
 				}
 			}
+			if (curMode === "playing" && world.deathmatch && world.state === "playing" && !world.localPlayer?.alive) {
+				const fireEdge = polled.fire && !prevSpecFire;
+				const altEdge = (polled.harpoon || polled.harpoonPad) && !prevSpecAlt;
+				let specDir = 0;
+				if (polled.edges.navRight || fireEdge) specDir = 1;
+				else if (polled.edges.navLeft || altEdge || polled.edges.sword) specDir = -1;
+				if (specDir !== 0) {
+					const before = renderer.spectateSlot;
+					const after = renderer.cycleSpectate(specDir);
+					if (after >= 0 && after !== before) audio.uiMove();
+				}
+			}
+			prevSpecFire = !!polled.fire;
+			prevSpecAlt = !!(polled.harpoon || polled.harpoonPad);
 			acc += rawDt;
 			let steps = 0;
 			let lookYaw = polled.lookYaw;
@@ -1359,6 +1428,7 @@ function App() {
 		applyMode,
 		beginGame,
 		captureSummary,
+		enterOnlineLobby,
 		handleToggleInvertY,
 		handleToggleMute,
 		pauseGame,
@@ -1430,6 +1500,7 @@ function App() {
 				onStart: beginGame,
 				onResume: resumeGame,
 				onRestart: () => beginGame(undefined, coopRef.current),
+				onReturnLobby: handleReturnToLobby,
 				onReturnTitle: () => returnToTitle(false),
 				onExit: exitToDesktop,
 				onSetAudioVolume: handleSetAudioVolume,

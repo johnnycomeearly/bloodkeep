@@ -51,6 +51,7 @@
     "asar": false,
     "npmRebuild": false,
     "win": {
+      "icon": "electron/icon.png",
       "target": [
         "nsis",
         "portable"

@@ -16039,6 +16039,7 @@ var GameRenderer = class {
 			}
 		}
 		this.currentSpectateSlot = isSpectating ? dmViewIdx : -1;
+		world.spectateSlot = this.currentSpectateSlot;
 		const dayT = world.levelIndex === 4 ? 1 : 0;
 		this.dayBlend = (this.dayBlend ?? 0) + (dayT - (this.dayBlend ?? 0)) * Math.min(1, dt * 1.5);
 		this.skybox.uniforms && (this.skybox.uniforms.uDay.value = this.dayBlend);
@@ -16260,13 +16261,15 @@ var GameRenderer = class {
 				}
 			}
 			this.viewmodel.setLight(p1Light);
+			const dmLookYaw = localIdx > 0 ? lookYaw2 : lookYaw;
+			const dmLookPitch = localIdx > 0 ? lookPitch2 : lookPitch;
 			this.viewmodel.update(
 				simDt,
 				world.allWeapons[dmViewIdx],
 				dmViewPl,
 				this.simElapsed,
-				isSpectating ? 0 : lookYaw,
-				isSpectating ? 0 : lookPitch,
+				isSpectating ? 0 : dmLookYaw,
+				isSpectating ? 0 : dmLookPitch,
 				{ active: null },
 				world.allHarpoons[dmViewIdx],
 				world.allSwords[dmViewIdx]

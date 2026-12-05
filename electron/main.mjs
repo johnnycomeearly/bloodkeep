@@ -26,6 +26,7 @@ function createWindow(url) {
 		autoHideMenuBar: true,
 		show: false,
 		title: "Bloodkeep",
+		icon: path.join(here, "icon.png"),
 		webPreferences: {
 			contextIsolation: true,
 			nodeIntegration: false,
