@@ -232,6 +232,9 @@ var TORCH_RANGE = 36;
 // the nearest wall torches/moon windows/grates (first SHADOW_SPOTS spot lights) and the outdoor moon/sun cast shadows.
 var SHADOW_POINTS = 4;
 var SHADOW_SPOTS = 6;
+// the tower level is the heaviest: fewer of its lights are allowed to cast shadows so it can hold 60 fps
+var TOWER_SHADOW_POINTS = 2;
+var TOWER_SHADOW_SPOTS = 2;
 var MOON_SHADOW_SIZE = 2048;
 var MOON_SHADOW_HALF = 72;
 // Fixed world-space moon/sun direction (aligned with SKY_MOON_DIR azimuth, lower elevation for longer static shadows)
@@ -325,6 +328,21 @@ var LightRig = class {
 			this.moon.userData.shDark = true;
 			this.moon.shadow.autoUpdate = false;
 			this.moon.shadow.needsUpdate = true;
+		}
+		this._towerShadowOn = void 0;
+	}
+	/** Tower level only: let just TOWER_SHADOW_POINTS / TOWER_SHADOW_SPOTS lights cast shadows (all still light the room). */
+	setTowerShadowMode(tower) {
+		if (!this.shadowsEnabled) return;
+		const np = tower ? TOWER_SHADOW_POINTS : SHADOW_POINTS;
+		const ns = tower ? TOWER_SHADOW_SPOTS : SHADOW_SPOTS;
+		for (let i = 0; i < SHADOW_POINTS; i++) {
+			const want = i < np;
+			if (this.points[i].castShadow !== want) this.points[i].castShadow = want;
+		}
+		for (let i = 0; i < SHADOW_SPOTS; i++) {
+			const want = i < ns;
+			if (this.spots[i].castShadow !== want) this.spots[i].castShadow = want;
 		}
 	}
 	/** A short burst of light (gunshot, impact, spike eruption). */
@@ -430,7 +448,8 @@ var LightRig = class {
 				continue;
 			}
 			const fl = t.moon ? 1 : torchFlicker(time, t.x * .37 + t.z * .71);
-			const it = (t.moon ? 190 : 52) * t.intensity * fl * fadeAt(wall, ns, k);
+			// tower level: half the real-time light from its wall torches (moon windows keep their full light)
+			const it = (t.moon ? 190 : 52) * t.intensity * fl * fadeAt(wall, ns, k) * (t.level === 3 ? .5 : 1);
 			const sx = t.x + t.nx * .45, sy = t.y + .35, sz = t.z + t.nz * .45;
 			l.position.set(sx, sy, sz);
 			// moonlight falls in a narrower, longer beam angled down into the tower
@@ -494,7 +513,14 @@ var LightRig = class {
 		// by day: a blazing warm-white sun overhead lighting everything
 		this.moon.color.setRGB(COOL_MOON[0] + (1 - COOL_MOON[0]) * day, COOL_MOON[1] + (.96 - COOL_MOON[1]) * day, 1 - .12 * day);
 		this.moon.intensity = (2.8 + day * 3) * moonVis;
-		if (this.shadowsEnabled) this._scheduleShadows();
+		if (this.shadowsEnabled) {
+			const tower = !!level && level.index === 3;
+			if (this._towerShadowOn !== tower) {
+				this._towerShadowOn = tower;
+				this.setTowerShadowMode(tower);
+			}
+			this._scheduleShadows();
+		}
 	}
 	/**
 	 * Shadow builds: redrawing shadow maps is the expensive part (a lamp's shadow = 6 drawings of the room).
@@ -505,6 +531,7 @@ var LightRig = class {
 	_scheduleShadows() {
 		const f = this._shadowFrame = (this._shadowFrame || 0) + 1;
 		const job = (l, k, alwaysMoves) => {
+			if (!l.castShadow) return; // tower mode: these lights still illuminate, they just don't pay for shadows
 			const sh = l.shadow;
 			sh.autoUpdate = false;
 			const u = l.userData;
@@ -15409,6 +15436,19 @@ var GameRenderer = class {
 			await r.compileAsync(this.viewmodel.scene, this.viewmodel.camera);
 		} catch (err) {}
 		tick();
+		// tower performance mode uses fewer shadow-casting lights: compile that variant here too, so walking
+		// into the tower never rebuilds shaders mid-game
+		if (this.shadowsEnabled) {
+			this.lights.setTowerShadowMode(true);
+			try {
+				await r.compileAsync(this.scene, cam);
+			} catch (err) {
+				console.warn("[bloodkeep] tower shader warm-up failed:", err);
+			}
+			this.lights.setTowerShadowMode(false);
+			tick();
+			await yieldFrame();
+		}
 		// upload every texture now (otherwise each one is sent to the graphics card the first time it is seen)
 		const seen = /* @__PURE__ */ new Set();
 		const addTex = (t) => {

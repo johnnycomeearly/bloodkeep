@@ -111,7 +111,7 @@ var IDB_STORE = "settings";
 var IDB_KEY = "player";
 /**
  * Internal resolution choices (how many pixel rows the 3D view is drawn with, then stretched to the screen).
- * "auto" = the old behaviour: 240 rows with the PS1 look on, 400 with it off. "native" = the screen's own pixels.
+ * "auto" = 270 rows with the PS1 look on, 400 with it off. "native" = the screen's own pixels.
  */
 var RES_OPTIONS = [
 	{ id: "auto", label: "AUTO" },

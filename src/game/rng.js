@@ -351,6 +351,20 @@ var Level = class {
 		if (cw.slope === 4) return cw.y0 + (cw.y1 - cw.y0) * (1 - fx);
 		return cw.y0;
 	}
+	/** Height of the solid decorative temple roof (dome or pediment) at (x, z), or null outside it. */
+	templeSurfaceAt(t, x, z) {
+		if (!t || !t.roofType) return null;
+		if (t.roofType === "dome") {
+			const dx = x - t.cx, dz = z - t.cz, R2 = t.domeR * t.domeR, d2 = dx * dx + dz * dz;
+			if (d2 > R2) return null;
+			return t.domeBase + Math.sqrt(Math.max(0, R2 - d2));
+		}
+		const u = t.alongX ? z - t.cz : x - t.cx;
+		const v = t.alongX ? x - t.cx : z - t.cz;
+		const hu = Math.abs(u), hv = Math.abs(v), hs = t.span * .5;
+		if (hu > hs || hv > t.len * .5) return null;
+		return t.roofBase + t.hh * (1 - hu / hs);
+	}
 	/**
 	* Height-aware walkable floor query supporting multi-story overhead catwalks, ramps, stairs, and obstacle tops.
 	*/
@@ -366,6 +380,10 @@ var Level = class {
 			if (x >= ob.x0 - .15 && x <= ob.x1 + .15 && z >= ob.z0 - .15 && z <= ob.z1 + .15) {
 				if (ob.maxY <= feetY + stepHeight && ob.maxY > best) best = ob.maxY;
 			}
+		}
+		for (let i = 0; i < this.temples.length; i++) {
+			const surf = this.templeSurfaceAt(this.temples[i], x, z);
+			if (surf !== null && surf <= feetY + stepHeight && surf > best) best = surf;
 		}
 		return best;
 	}
@@ -388,6 +406,13 @@ var Level = class {
 			if (x < ob.x0 - .1 || x > ob.x1 + .1 || z < ob.z0 - .1 || z > ob.z1 + .1 || !near(ob.maxY) || ob.maxY <= best) continue;
 			best = ob.maxY;
 			theme = ob.kind === "crate" || ob.kind === "rack" ? "wood" : ob.kind === "barrel" ? "metal" : ob.theme;
+		}
+		for (const t of this.temples) {
+			const surf = this.templeSurfaceAt(t, x, z);
+			if (near(surf) && surf > best) {
+				best = surf;
+				theme = "gold";
+			}
 		}
 		const r = this.regionAt(x, z);
 		if (theme === null) {

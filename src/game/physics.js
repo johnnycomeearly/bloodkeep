@@ -200,6 +200,11 @@ var Physics = class {
 				rx = out.x;
 				rz = out.z;
 			}
+			for (let i = 0; i < this.level.temples.length; i++) {
+				const out = this._templePush(rx, rz, radius, feetY, headY, stepHeight, this.level.temples[i]);
+				rx = out.x;
+				rz = out.z;
+			}
 			for (const T of this.level.towers) {
 				const out = this._towerPush(rx, rz, radius, feetY, T);
 				rx = out.x;
@@ -246,6 +251,56 @@ var Physics = class {
 			return { x: T.cx + dx * k, z: T.cz + dz * k };
 		}
 		return { x, z };
+	}
+	/** Keep a body out of the solid decorative dome / pediment on top of a Heaven temple roof. */
+	_templePush(x, z, radius, feetY, headY, stepHeight, t) {
+		if (!t || !t.roofType || headY <= t.roofBase) return { x, z };
+		let nx = x, nz = z;
+		if (t.roofType === "dome") {
+			// below the dome peak: the drum side, then the shrinking dome cross-section
+			if (feetY + stepHeight < t.peakY) {
+				const dx = nx - t.cx, dz = nz - t.cz;
+				const r = Math.hypot(dx, dz) || 1e-6;
+				const R = t.domeR;
+				let rLimit;
+				if (feetY + stepHeight <= t.domeBase) rLimit = R;
+				else {
+					const dy = Math.min(R, feetY + stepHeight - t.domeBase);
+					rLimit = Math.sqrt(Math.max(0, R * R - dy * dy));
+				}
+				if (r < rLimit + radius) {
+					const k = (rLimit + radius) / r;
+					nx = t.cx + dx * k;
+					nz = t.cz + dz * k;
+				}
+			}
+			// the thin spire above the peak is solid too
+			if (t.spireTop && headY > t.peakY && feetY < t.spireTop) {
+				const dx = nx - t.cx, dz = nz - t.cz, r = Math.hypot(dx, dz) || 1e-6, lim = .35 + radius;
+				if (r < lim) {
+					const k = lim / r;
+					nx = t.cx + dx * k;
+					nz = t.cz + dz * k;
+				}
+			}
+			return { x: nx, z: nz };
+		}
+		if (feetY + stepHeight >= t.peakY) return { x, z };
+		const u = t.alongX ? nz - t.cz : nx - t.cx;
+		const v = t.alongX ? nx - t.cx : nz - t.cz;
+		const hu = Math.abs(u), hv = Math.abs(v), hs = t.span * .5, hl = t.len * .5;
+		if (hu > hs || hv > hl) return { x, z };
+		// solid where the sloped roof is above what one step can climb
+		const uLimit = feetY + stepHeight <= t.roofBase ? hs
+			: Math.max(0, hs * (1 - (feetY + stepHeight - t.roofBase) / t.hh));
+		if (hu >= uLimit + radius) return { x, z };
+		const uPush = uLimit + radius - hu, vPush = hl + radius - hv;
+		if (uPush <= vPush) {
+			const s = u >= 0 ? 1 : -1, nu = s * (hu + uPush);
+			return t.alongX ? { x: nx, z: t.cz + nu } : { x: t.cx + nu, z: nz };
+		}
+		const s = v >= 0 ? 1 : -1, nv = s * (hv + vPush);
+		return t.alongX ? { x: t.cx + nv, z: nz } : { x: nx, z: t.cz + nv };
 	}
 	moveCircle(x, z, dx, dz, radius, feetY = 0, stepHeight = .95, avoidPits = false) {
 		const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (radius * .5)));

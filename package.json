@@ -1,20 +1,26 @@
 {
-  "name": "proj",
+  "name": "bloodkeep",
   "version": "1.0.0",
   "description": "Bloodkeep — a browser-first first-person shooter.",
+  "private": true,
   "main": "electron/main.mjs",
   "scripts": {
     "dev": "node server.mjs",
-    "build": "node build.mjs --dist",
+    "build": "node build.mjs",
     "start": "node server.mjs",
     "desktop": "electron .",
     "pack": "node build.mjs --dist && electron-builder --dir",
     "package": "node build.mjs --dist && electron-builder",
     "lint": "node --check server.mjs && node --check build.mjs && node --check electron/main.mjs",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "npm run lint"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "fps",
+    "three.js",
+    "browser-game",
+    "electron"
+  ],
+  "author": "Johnny",
   "license": "ISC",
   "dependencies": {
     "esbuild": "^0.28.2",

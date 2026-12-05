@@ -1,5 +1,5 @@
 // Builds the game into ONE double-clickable HTML file, or into dist/ for web serving.
-//   node build.mjs            -> bloodkeep.html + bloodkeep-textured.html (the full-looking game)
+//   node build.mjs            -> bloodkeep.html (the full-looking game)
 //   node build.mjs --greybox  -> also bloodkeep-greybox.html (test-only: enemies as plain hitbox boxes)
 //   node build.mjs --dist     -> dist/index.html + dist/app.js + dist/styles.css
 import { build } from "esbuild";
@@ -86,7 +86,6 @@ async function runCli() {
   }
 
   await make("bloodkeep.html", false);
-  await make("bloodkeep-textured.html", false);
   if (greybox) await make("bloodkeep-greybox.html", true);
   fs.rmSync(".tmp-app.css", { force: true });
 }

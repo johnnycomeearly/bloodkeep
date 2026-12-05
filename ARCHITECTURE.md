@@ -3,7 +3,7 @@
 ## The one rule
 - **Gameplay** (`src/game/*`, `src/input`, `src/audio`, `src/components`) only manages positions, rotations, hitboxes and states.
 - **Visuals** (`src/visuals.js`) is the ONLY file with textures, materials, shaders, lighting, sky, meshes and effects.
-- `src/config.js` has `export const GREYBOX_MODE = true;`
+- `src/config.js` has `export const GREYBOX_MODE = false;`
   - `true`  = no textures, flat-coloured boxes/capsules/points, simple lights (best for working on mechanics)
   - `false` = the full detailed look, exactly as before.
 
@@ -41,8 +41,9 @@ removeVisual("trap1");
 Other exports: `createVisuals(canvas, world, opts)`, `disposeVisuals()`, `GREYBOX_MODE`.
 
 ## Build
-`npm install`, then `node build.mjs` (one file: `bloodkeep.html`) or `node build.mjs --both`
-(also `bloodkeep-greybox.html` and `bloodkeep-textured.html`).
+`npm install`, then `node build.mjs` (one file: `bloodkeep.html`) or `node build.mjs --greybox`
+(also writes the test-only `bloodkeep-greybox.html`). `node build.mjs --dist` builds the
+served `dist/` version used by the desktop app and `npm run dev`.
 
 ## Notes
 - This project was rebuilt into real ES modules from the compiled files; three.js now comes from npm.

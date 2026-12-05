@@ -1019,8 +1019,20 @@ function generateHeaven(rng) {
 			if (Math.abs(x - (ix0 + ix1) / 2) > 1.8) col(x, iz1);
 		}
 		for (let k = 1; k < nz; k++) { const z = iz0 + (iz1 - iz0) * k / nz; col(ix0, z); col(ix1, z); }
-		ob({ kind: "temple_roof", x0: x0 + inset * .5, z0: z0 + inset * .5, x1: x1 - inset * .5, z1: z1 - inset * .5, minY: roofY, maxY: roofY + .8 });
-		g.temples.push({ x0, z0, x1, z1, floorY: H + s2, roofY: roofY + .8, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2 });
+		// the flat cornice top is the walkable roof terrace; the dome/pediment on top is solid too (see Level.templeSurfaceAt)
+		const tRoofY = roofY + .8, walkY = tRoofY + .3;
+		ob({ kind: "temple_roof", x0: x0 + inset * .5, z0: z0 + inset * .5, x1: x1 - inset * .5, z1: z1 - inset * .5, minY: roofY, maxY: walkY });
+		let deco;
+		if (Math.min(w, d) > 12) {
+			// big temples: a round drum and a golden dome with a spire
+			const R = Math.min(w, d) * .3, domeBase = walkY + 1.6;
+			deco = { roofType: "dome", roofBase: walkY, domeR: R, domeBase, peakY: domeBase + R, spireTop: domeBase + R + 2.3 };
+		} else {
+			// smaller temples: a triangular pediment roof along the long side
+			const alongX = w >= d, span = (alongX ? d : w) - .4, len = (alongX ? w : d) - .4, hh = span * .28;
+			deco = { roofType: "pediment", roofBase: walkY, alongX, span, len, hh, peakY: walkY + hh };
+		}
+		g.temples.push({ x0, z0, x1, z1, floorY: H + s2, roofY: tRoofY, walkY, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, ...deco });
 	}
 	// the large golden key: on the highest cloud, or inside one of the temples
 	const top = route[route.length - 1];
