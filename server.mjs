@@ -66,7 +66,12 @@ const ALLOWED_EVENT_KINDS = new Set([
   "level:complete",
   "game:won",
   "world:slowmo",
+  "exec:start",
   "exec:hit",
+  "exec:end",
+  "cutscene:start",
+  "cutscene:fire",
+  "cutscene:end",
 ]);
 
 const MIME_TYPES = {
@@ -717,13 +722,26 @@ function handleClientMessage(client, rawOrObj) {
   }
 }
 
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
+
 const server = http.createServer(async (req, res) => {
   const reqPath = (req.url || "/").split("?")[0];
+
+  if (req.method === "OPTIONS" && (reqPath === "/api/host-info" || reqPath.startsWith("/api/relay/"))) {
+    res.writeHead(204, CORS_HEADERS);
+    res.end();
+    return;
+  }
 
   if (reqPath === "/api/host-info") {
     const addr = server.address();
     const port = addr && typeof addr === "object" ? addr.port : PORT;
     res.writeHead(200, {
+      ...CORS_HEADERS,
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
     });
@@ -741,6 +759,7 @@ const server = http.createServer(async (req, res) => {
     const clientId = crypto.randomBytes(12).toString("hex");
     let closed = false;
     res.writeHead(200, {
+      ...CORS_HEADERS,
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-store, no-cache, no-transform",
       "Connection": "keep-alive",
@@ -791,18 +810,18 @@ const server = http.createServer(async (req, res) => {
       const clientId = typeof body?.clientId === "string" ? body.clientId : "";
       const client = sseClients.get(clientId);
       if (!client || !client.isOpen()) {
-        res.writeHead(410, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.writeHead(410, { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         res.end(JSON.stringify({ ok: false, error: "Session closed" }));
         return;
       }
       if (body && body.msg && typeof body.msg === "object") {
         handleClientMessage(client, body.msg);
       }
-      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.writeHead(200, { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
       res.end('{"ok":true}');
     } catch (err) {
       const status = err?.message === "PAYLOAD_TOO_LARGE" ? 413 : 400;
-      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.writeHead(status, { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
       res.end(JSON.stringify({ ok: false, error: err?.message || "Bad request" }));
     }
     return;
@@ -820,7 +839,7 @@ const server = http.createServer(async (req, res) => {
     } catch {
       // ignore
     }
-    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.writeHead(200, { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     res.end('{"ok":true}');
     return;
   }

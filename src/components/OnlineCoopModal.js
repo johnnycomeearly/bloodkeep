@@ -234,7 +234,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		e?.preventDefault?.();
 		if (isConnecting || joinCode.length < 4) return;
 		onUiSelect?.();
-		onJoinRoom(joinCode, isDesktop ? joinAddress : undefined);
+		onJoinRoom(joinCode, showHostAddressInput ? joinAddress : undefined);
 	};
 
 	const stateRef = (0, import_react.useRef)(null);
@@ -318,7 +318,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 					s.onUiMove?.();
 					return;
 				}
-				if (cur === "copy" && s.isHost) {
+				if (cur === "copy" && s.isHost && s.onlineState.inviteUrl) {
 					const nc = copyColRef.current === 0 ? 1 : 0;
 					copyColRef.current = nc;
 					setCopyCol(nc);
@@ -378,7 +378,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 			}
 			if (cur === "copy" && s.isHost) {
 				s.onUiSelect?.();
-				if (copyColRef.current === 0) copyText(s.onlineState.roomCode).then(() => s.flashCopied("code"));
+				if (copyColRef.current === 0 || !s.onlineState.inviteUrl) copyText(s.onlineState.roomCode).then(() => s.flashCopied("code"));
 				else copyText(s.onlineState.inviteUrl).then(() => s.flashCopied("link"));
 				return;
 			}
@@ -777,7 +777,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 														copiedTag === "code" ? "Code Copied" : "Copy Code"
 													]
 												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+												onlineState.inviteUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 													type: "button",
 													tabIndex: -1,
 													onMouseDown: preventNativeFocus,
@@ -929,7 +929,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 															className: focusRow === "address" && !keypad ? "text-[#e6b368]" : "opacity-0",
 															children: "▸"
 														}),
-														"Host Address"
+														"Host Address (Optional · LAN)"
 													]
 												}),
 												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
@@ -948,7 +948,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 											value: joinAddress,
 											autoComplete: "off",
 											spellCheck: false,
-											placeholder: "192.168.1.5:3000",
+											placeholder: "Leave blank for online room code",
 											onFocus: () => {
 												setFocusRow("address", false);
 												setKeypad(null);
@@ -967,7 +967,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 										keypad === "address" && renderKeypad("address"),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 											className: "text-[10px] leading-relaxed text-[#8f7760] text-center",
-											children: "The address shown on the host's screen (same Wi-Fi usually works)."
+											children: "Leave blank to join any room code online. Only fill this in for a local LAN server."
 										})
 									]
 								}),
