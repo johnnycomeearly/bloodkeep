@@ -995,7 +995,9 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 			const localSlot = typeof info?.slot === "number" ? info.slot : role === "guest" ? 1 : 0;
 			return playerIndex === localSlot ? p1Ref.current : null;
 		}
-		return playerIndex === 1 ? p2Ref.current : p1Ref.current;
+		if (playerIndex === 0) return p1Ref.current;
+		if (playerIndex === 1) return p2Ref.current;
+		return null;
 	};
 
 	(0, import_react.useImperativeHandle)(ref, () => ({
@@ -1017,7 +1019,8 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 					getLocalRef(typeof playerIndex === "number" ? playerIndex : 0)?.onHurt(dmg, rel);
 				}),
 				bus.on("player:hitconfirm", ({ critical, playerIndex }) => {
-					getLocalRef(typeof playerIndex === "number" ? playerIndex : 0)?.onHitConfirm(critical);
+					if (typeof playerIndex !== "number") return;
+					getLocalRef(playerIndex)?.onHitConfirm(critical);
 				}),
 				bus.on("pickup:take", (item) => {
 					if (item.kind === "key") {

@@ -1293,7 +1293,20 @@ var GameWorld = class {
 		this._trackLevel();
 		// the Throne of Heaven: come close to God and Satan drags you down to hell (campaign/co-op only)
 		const th = this.level.subs && this.level.subs[4] && this.level.subs[4].throne;
-		if (!this.deathmatch && !this.cutscene && !this.draggedToHell && this.state === "playing" && this.levelIndex === 4 && th && activePlayers.some((pl) => pl.alive && Math.hypot(pl.x - th.x, pl.z - th.z) < 11)) this._startHellDrag(th);
+		if (!this.deathmatch && !this.cutscene && !this.draggedToHell && this.state === "playing" && this.levelIndex === 4 && th) {
+			let triggerPl = null;
+			let bestD = 11;
+			for (let i = 0; i < activePlayers.length; i++) {
+				const pl = activePlayers[i];
+				if (!pl.alive) continue;
+				const d = Math.hypot(pl.x - th.x, pl.z - th.z);
+				if (d < bestD) {
+					bestD = d;
+					triggerPl = pl;
+				}
+			}
+			if (triggerPl) this._startHellDrag(th, triggerPl);
+		}
 		if (this.cutscene) this._updateCutscene(simDt);
 		if (!this.deathmatch) this._updateWin(simDt);
 		for (const pl of activePlayers) this._withPlayer(pl, () => this._markExplored());
@@ -2009,7 +2022,7 @@ var GameWorld = class {
 							if (out.part === "armL" || out.part === "armR") {
 								// Ripping an arm off with the harpoon reloads the shotgun completely.
 								this.player.shells = PLAYER_CFG.maxShells;
-								this.bus.emit("hud:message", { text: "Arm torn off! Shotgun fully loaded.", time: 2.2 });
+								this.bus.emit("hud:message", { text: "Arm torn off! Shotgun fully loaded.", time: 2.2, playerIndex: player.id });
 							}
 						} else if (out.kind === "die") this.killEnemy(bestEnemy, out.cause, dir);
 					}
@@ -2396,7 +2409,7 @@ var GameWorld = class {
 		h.phase = "retracting";
 	}
 	/** A stalactite (falling, or thrown with the harpoon) runs an enemy through: dead, with the spike left in them. */
-	_stalactiteImpale(st, e, hx, hy, hz, dx = 0, dz = 0) {
+	_stalactiteImpale(st, e, hx, hy, hz, dx = 0, dz = 0, playerIndex = this.player?.id) {
 		if (e.type === "satan") {
 			e.parts.torso.hp -= HARPOON_CFG.throwDmg * 2;
 			e.hurtFlash = .2;
@@ -2413,7 +2426,7 @@ var GameWorld = class {
 		this.particles.blood(hx, hy, hz, dx * .5, .8, dz * .5, 26, 5, 2.2);
 		this.particles.bloodMist(hx, hy, hz, 0, .8, 0, 5, 2, 1.4);
 		this.bus.emit("enemy:splat", { x: hx, y: hy, z: hz, enemy: e });
-		this.bus.emit("player:hitconfirm", { critical: true });
+		if (typeof playerIndex === "number") this.bus.emit("player:hitconfirm", { critical: true, playerIndex });
 		this.addHitstop(.05);
 	}
 	/** Pick a loose head up off the ground with the harpoon: it is reeled back, ready to hurl. */
@@ -2470,7 +2483,7 @@ var GameWorld = class {
 		this.particles.dust(h.x, h.y, h.z, -h.dx, .4, -h.dz, 5);
 		this.particles.sparks(h.x, h.y, h.z, -h.dx, .35, -h.dz, 4);
 		this.bus.emit("prop:grab", { x: h.x, y: h.y, z: h.z });
-		this.bus.emit("player:hitconfirm", { critical: false });
+		this.bus.emit("player:hitconfirm", { critical: false, playerIndex: this.player.id });
 		this.slowMoEnemy = null;
 		h.phase = "retracting";
 	}
@@ -2525,7 +2538,7 @@ var GameWorld = class {
 			const st = this.stalactites.find((q) => q.id === thrown.stal);
 			h.thrown = null;
 			if (st) {
-				if (enemy.type === "satan") this._stalactiteImpale(st, enemy, hit.px, hit.py, hit.pz, h.dx, h.dz);
+				if (enemy.type === "satan") this._stalactiteImpale(st, enemy, hit.px, hit.py, hit.pz, h.dx, h.dz, this.player.id);
 				else {
 					// near-level throws carry the body straight across the room; steep ones (up at the ceiling) keep their angle
 					const ddy = Math.abs(h.dy) < .35 ? 0 : h.dy;
@@ -2537,7 +2550,7 @@ var GameWorld = class {
 					enemy.flung = false;
 					this.particles.blood(hit.px, hit.py, hit.pz, h.dx * .6, .6, h.dz * .6, 26, 5, 2.2);
 					this.bus.emit("enemy:splat", { x: hit.px, y: hit.py, z: hit.pz, enemy });
-					this.bus.emit("player:hitconfirm", { critical: true });
+					this.bus.emit("player:hitconfirm", { critical: true, playerIndex: this.player.id });
 					this.addHitstop(.05);
 				}
 			}
@@ -2567,7 +2580,7 @@ var GameWorld = class {
 		enemy.stagger = Math.max(enemy.stagger || 0, .45);
 		this.particles.blood(hit.px, hit.py, hit.pz, h.dx * .4, .6, h.dz * .4, 16, 5, 2);
 		this.addHitstop(.03);
-		this.bus.emit("player:hitconfirm", { critical: true });
+		this.bus.emit("player:hitconfirm", { critical: true, playerIndex: this.player.id });
 		this._dropThrown(hit.px, hit.py, hit.pz, -h.dx, 0, -h.dz, thrown);
 		this.slowMoEnemy = null;
 		h.phase = "retracting";
@@ -2586,6 +2599,7 @@ var GameWorld = class {
 				st.top = y + st.len * .5;
 				st.dy = 0;
 				st.vy = 0;
+				st.triggeredBy = this.player ? this.player.id : null;
 				st.state = 2;
 			}
 			return;
@@ -2704,7 +2718,7 @@ var GameWorld = class {
 		this.particles.bloodMist(hit.px, hit.py, hit.pz, fx * .3, .5, fz * .3, 8, 2.8, 1.5);
 		this.particles.sparks(hit.px, hit.py, hit.pz, -h.dx, .4, -h.dz, 10);
 		this.addHitstop(.024);
-		this.bus.emit("player:hitconfirm", { critical: true });
+		this.bus.emit("player:hitconfirm", { critical: true, playerIndex: player.id });
 		this.bus.emit("harpoon:hook", {
 			enemy,
 			x: hit.px,
@@ -3616,8 +3630,8 @@ var GameWorld = class {
 		});
 	}
 	/** Story scene: a huge Satan rises out of the throne room floor, seizes the player and drags them down to hell. */
-	_startHellDrag(th) {
-		const p = this.player;
+	_startHellDrag(th, victim = this.player) {
+		const p = victim || this.player;
 		const dx = th.x - p.x, dz = th.z - p.z, d = Math.hypot(dx, dz) || 1;
 		const sx = p.x + dx / d * 6.5, sz = p.z + dz / d * 6.5;
 		const s = createEnemy("satan", sx, sz, yawToward(p.x - sx, p.z - sz));
@@ -3628,11 +3642,11 @@ var GameWorld = class {
 		s.y = p.y - 12;
 		this.enemies.push(s);
 		this.bus.emit("enemy:spawn", s);
-		this.cutscene = { kind: "hell", t: 0, satan: s, floorY: p.y, fade: 0, red: 0, shake: 0, roared: false, grabbed: false, landed: false };
-		this.bus.emit("cutscene:start", { kind: "hell" });
+		this.cutscene = { kind: "hell", t: 0, satan: s, victim: p, victimIndex: p.id, floorY: p.y, fade: 0, red: 0, shake: 0, roared: false, grabbed: false, landed: false };
+		this.bus.emit("cutscene:start", { kind: "hell", playerIndex: p.id });
 	}
 	_updateCutscene(dt) {
-		const c = this.cutscene, p = this.player, s = c.satan;
+		const c = this.cutscene, p = c.victim || this.player, s = c.satan;
 		c.t += dt;
 		const t = c.t;
 		const smooth = (a, b, x) => {
@@ -3671,7 +3685,7 @@ var GameWorld = class {
 			if (t > 2.1 && !c.grabbed) {
 				c.grabbed = true;
 				c.p0 = { x: p.x, y: p.y, z: p.z };
-				this.bus.emit("player:hurt", { dmg: 40, rel: 0, health: p.health, x: s.x, z: s.z, scene: true });
+				this.bus.emit("player:hurt", { dmg: 40, rel: 0, health: p.health, x: s.x, z: s.z, scene: true, playerIndex: p.id, player: p });
 			}
 			// where his hands are: in front of him at chest height (his scale is 3.1)
 			const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw);
@@ -3693,6 +3707,17 @@ var GameWorld = class {
 			// look up into his face, with his hands gripping you in the bottom of the view
 			if (c.grabbed) lookAt(s.x - Math.sin(s.yaw) * 1.2, s.y + 5.0, s.z - Math.cos(s.yaw) * 1.2);
 			else lookAt(s.x, Math.max(headY, p.eyeY + .5), s.z);
+			if (this.coop) {
+				const other = p === this._p1 ? this.player2 : this._p1;
+				if (other && other.alive) {
+					const odx = s.x - other.x, odz = s.z - other.z;
+					const targetYaw = Math.atan2(-odx, -odz);
+					const targetPitch = Math.atan2(Math.max(s.y + 4.5, other.eyeY) - other.eyeY, Math.hypot(odx, odz) || .01);
+					const lk = Math.min(1, dt * 6);
+					other.yaw += angleDiff(other.yaw, targetYaw) * lk;
+					other.pitch += (targetPitch - other.pitch) * lk;
+				}
+			}
 			if (t > 4.3) {
 				// 4) wake up in hell
 				const st = this.level.subs[5].start;
@@ -3702,10 +3727,11 @@ var GameWorld = class {
 				p.vy = -6;
 				p.onGround = false;
 				if (this.coop) {
-					this._placeNear(this.player2, p);
-					this.player2.y = p.y;
-					this.player2.vy = -6;
-					this.player2.onGround = false;
+					const other = p === this._p1 ? this.player2 : this._p1;
+					this._placeNear(other, p);
+					other.y = p.y;
+					other.vy = -6;
+					other.onGround = false;
 				}
 				s.alive = false;
 				s.removed = true;
@@ -3719,7 +3745,7 @@ var GameWorld = class {
 			c.shake = Math.max(0, .5 - lt * .4);
 			c.fade = 1 - smooth(.3, 2.2, lt);
 			c.red = .9 * (1 - smooth(.5, 3, lt));
-			this.player.update(dt, EMPTY_INPUT);
+			for (const pl of this.players) pl.update(dt, EMPTY_INPUT);
 			if (lt > 2.4) {
 				this.cutscene = null;
 				this.bus.emit("cutscene:end", { kind: "hell" });
@@ -4012,6 +4038,7 @@ var GameWorld = class {
 					if (st.drops && d < 2.4 && head < tipY) {
 						st.state = 1;
 						st.t = 0;
+						st.triggeredBy = p.id;
 						this.particles.dust(st.x, st.top - .2, st.z, 0, -1, 0, 6);
 						this.bus.emit("stalactite:crack", { x: st.x, y: st.top, z: st.z });
 						break;
@@ -4044,7 +4071,7 @@ var GameWorld = class {
 					if (Math.hypot(e.x - st.x, e.z - st.z) < e.radius + st.r * .6 && tipY < e.y + (e.leapY || 0) + 1.9 * sc && tipY > e.y - .2) { victim = e; break; }
 				}
 				if (victim && !hitPlayer) {
-					this._stalactiteImpale(st, victim, st.x, tipY, st.z);
+					this._stalactiteImpale(st, victim, st.x, tipY, st.z, 0, 0, typeof st.triggeredBy === "number" ? st.triggeredBy : null);
 					continue;
 				}
 				if (!hitPlayer && !lava && tipY <= floor) {
@@ -4326,6 +4353,22 @@ var GameWorld = class {
 			pk: takenPickups,
 			g: gates,
 			ch: [this.godMode ? 1 : 0, this.infAmmo ? 1 : 0, this.infHealth ? 1 : 0, this.infFly ? 1 : 0, this.infSlowMo ? 1 : 0],
+			cs: this.cutscene ? {
+				k: this.cutscene.kind,
+				r: r2(this.cutscene.red),
+				f: r2(this.cutscene.fade),
+				sh: r2(this.cutscene.shake),
+				v: this.cutscene.victimIndex ?? 0,
+				l: this.cutscene.landed ? 1 : 0,
+				s: this.cutscene.satan && !this.cutscene.satan.removed ? [
+					r2(this.cutscene.satan.x),
+					r2(this.cutscene.satan.y),
+					r2(this.cutscene.satan.z),
+					r2(this.cutscene.satan.yaw),
+					this.cutscene.satan.attackKind || "",
+					r2(this.cutscene.satan.attackT || 0)
+				] : null
+			} : null,
 			ex: this.deathmatch ? null : this.allExecs.map((sys) => {
 				const a = sys.active;
 				if (!a || !a.enemy?.netId) return null;
@@ -4369,7 +4412,9 @@ var GameWorld = class {
 			bus.on("enemy:crash", (ev) => sendEvent("enemy:crash", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("enemy:charge", (ev) => sendEvent("enemy:charge", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("player:hurt", (ev) => sendEvent("player:hurt", { dmg: r2(ev?.dmg), rel: r2(ev?.rel), health: r2(ev?.health), kind: ev?.kind || "melee", playerIndex: ev?.playerIndex ?? 0 })),
-			bus.on("player:hitconfirm", (ev) => sendEvent("player:hitconfirm", { critical: !!ev?.critical, playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("player:hitconfirm", (ev) => {
+				if (typeof ev?.playerIndex === "number") sendEvent("player:hitconfirm", { critical: !!ev?.critical, playerIndex: ev.playerIndex });
+			}),
 			bus.on("player:sever", (ev) => sendEvent("player:sever", { playerIndex: ev?.playerIndex ?? 0, attackerIndex: ev?.attackerIndex ?? -1, part: ev?.part || "armL", x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("player:eliminated", (ev) => sendEvent("player:eliminated", { playerIndex: ev?.playerIndex ?? 0, killerIndex: ev?.killerIndex ?? -1, aliveCount: ev?.aliveCount ?? 0, disconnected: !!ev?.disconnected })),
 			bus.on("dm:gameover", (ev) => sendEvent("dm:gameover", { winner: ev?.winner ?? -1, standings: ev?.standings || [], duration: r2(ev?.duration || 0) })),
@@ -4382,6 +4427,9 @@ var GameWorld = class {
 			bus.on("lava:burn", (ev) => sendEvent("lava:burn", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("acid:sizzle", (ev) => sendEvent("acid:sizzle", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("projectile:impact", (ev) => sendEvent("projectile:impact", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), nx: r2(ev?.nx), ny: r2(ev?.ny), nz: r2(ev?.nz), kind: ev?.kind || "arrow" })),
+			bus.on("cutscene:start", (ev) => sendEvent("cutscene:start", { kind: ev?.kind || "hell", playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("cutscene:fire", (ev) => sendEvent("cutscene:fire", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("cutscene:end", (ev) => sendEvent("cutscene:end", { kind: ev?.kind || "hell" })),
 			bus.on("hud:message", (ev) => {
 				if (ev?.text && (ev.playerIndex == null || ev.playerIndex >= 1)) {
 					sendEvent("hud:message", { text: String(ev.text).slice(0, 120), time: r2(ev.time || 2.5), playerIndex: ev.playerIndex ?? null });
@@ -4725,6 +4773,45 @@ var GameWorld = class {
 				};
 			}
 		}
+
+		// Sync Heaven->Hell cutscene state for online co-op guests
+		if (snap.cs && typeof snap.cs === "object") {
+			if (!this.cutscene) {
+				this.cutscene = { kind: snap.cs.k || "hell", t: 0, satan: null, victimIndex: snap.cs.v ?? 0, red: 0, fade: 0, shake: 0, landed: false };
+			}
+			this.cutscene.red = snap.cs.r || 0;
+			this.cutscene.fade = snap.cs.f || 0;
+			this.cutscene.shake = snap.cs.sh || 0;
+			this.cutscene.victimIndex = snap.cs.v ?? 0;
+			this.cutscene.landed = !!snap.cs.l;
+			if (Array.isArray(snap.cs.s) && snap.cs.s.length >= 6) {
+				const [sx, sy, sz, syaw, ak, at] = snap.cs.s;
+				let s = this.cutscene.satan;
+				if (!s || s.removed) {
+					s = createEnemy("satan", sx, sz, syaw);
+					s.homeLevel = 4;
+					s.ai = null;
+					s.cutscene = true;
+					s.leapY = 0;
+					s.y = sy;
+					this.enemies.push(s);
+					this.bus.emit("enemy:spawn", s);
+					this.cutscene.satan = s;
+				}
+				s._netTgt = { x: sx, y: sy, z: sz, yaw: syaw, pitch: 0, leapY: 0 };
+				s.attackKind = ak || null;
+				s.attackT = at || 0;
+			} else if (this.cutscene.satan && !this.cutscene.satan.removed) {
+				this.cutscene.satan.alive = false;
+				this.cutscene.satan.removed = true;
+			}
+		} else if (this.cutscene) {
+			if (this.cutscene.satan && !this.cutscene.satan.removed) {
+				this.cutscene.satan.alive = false;
+				this.cutscene.satan.removed = true;
+			}
+			this.cutscene = null;
+		}
 	}
 	applyNetEvent(kind, data) {
 		if (this.onlineRole !== "guest" || !kind) return;
@@ -4835,9 +4922,10 @@ var GameWorld = class {
 		const myDt = !this.deathmatch && this.coop && (me?.slowMoBubble || 0) > .01
 			? dt * (1 - (1 - (me.slowMoScale || 1)) * .45)
 			: simDt;
-		const effective = this.state === "playing" && me.alive && !myExec ? localInput : EMPTY_INPUT;
+		const inCutscene = !!this.cutscene;
+		const effective = this.state === "playing" && me.alive && !myExec && !inCutscene ? localInput : EMPTY_INPUT;
 		// Instant local look + movement prediction for the local guest slot
-		me.update(myDt, effective, hasInfFly);
+		if (!inCutscene) me.update(myDt, effective, hasInfFly);
 		for (let s = 0; s < this.allExecs.length; s++) {
 			const ex = this.allExecs[s].active;
 			if (ex) {
@@ -4856,13 +4944,21 @@ var GameWorld = class {
 			const dy = myTgt.y - me.y;
 			const dz = myTgt.z - me.z;
 			const err = Math.hypot(dx, dy, dz);
-			if (myExec) {
-				const ek = Math.min(1, dt * 18);
-				me.x += dx * ek;
-				me.y += dy * ek;
-				me.z += dz * ek;
-				me.yaw += angleDiff(me.yaw, myTgt.yaw) * ek;
-				me.pitch += (myTgt.pitch - me.pitch) * ek;
+			if (myExec || inCutscene) {
+				if (err > 12) {
+					me.x = myTgt.x;
+					me.y = myTgt.y;
+					me.z = myTgt.z;
+					me.yaw = myTgt.yaw;
+					me.pitch = myTgt.pitch;
+				} else {
+					const ek = Math.min(1, dt * 18);
+					me.x += dx * ek;
+					me.y += dy * ek;
+					me.z += dz * ek;
+					me.yaw += angleDiff(me.yaw, myTgt.yaw) * ek;
+					me.pitch += (myTgt.pitch - me.pitch) * ek;
+				}
 			} else if (err > 2.8) {
 				me.x = myTgt.x;
 				me.y = myTgt.y;
