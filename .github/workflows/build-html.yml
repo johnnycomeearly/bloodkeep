@@ -2,12 +2,12 @@ name: Build Standalone HTML
 
 on:
   push:
-    branches: [main, master]
     paths:
       - "src/**"
       - "build.mjs"
       - "package.json"
       - "tailwind.config.js"
+      - ".github/workflows/build-html.yml"
   workflow_dispatch:
 
 permissions:
@@ -26,16 +26,24 @@ jobs:
           node-version: 20
 
       - name: Install dependencies
-        run: npm install
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: npm install --no-audit --no-fund
 
       - name: Build bloodkeep.html
         run: npm run build
+
+      - name: Upload bloodkeep.html artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bloodkeep-html
+          path: bloodkeep.html
 
       - name: Commit updated bloodkeep.html
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add bloodkeep.html
+          git add -f bloodkeep.html
           if ! git diff --cached --quiet; then
             git commit -m "Build updated bloodkeep.html [skip ci]"
             git push
