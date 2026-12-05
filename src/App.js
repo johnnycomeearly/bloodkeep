@@ -190,7 +190,8 @@ function App() {
 			netUnbindEventsRef.current();
 			netUnbindEventsRef.current = null;
 		}
-		eng.input.coopMode = !dm;
+		// Online matches have one local player per device; never route a single controller to local split-screen pad2.
+		eng.input.coopMode = false;
 		eng.world.setCoop(!dm);
 		eng.world.setDeathmatch(dm, slots);
 		eng.world.setOnlineRole(role, mySlot);

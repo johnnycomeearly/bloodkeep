@@ -56,6 +56,7 @@ var InputManager = class {
 		this.invertY = false;
 		this.bindings = { ...DEFAULT_BINDINGS };
 		this.padIndex = -1;
+		this.activePadIndex = -1;
 		this.prevPadAct = {};
 		this.prevPad2Act = {};
 		this.lastDevice = "kbm";
@@ -234,6 +235,7 @@ var InputManager = class {
 		});
 		this._on(window, "gamepaddisconnected", (ev) => {
 			const e = ev;
+			if (e.gamepad.index === this.activePadIndex) this.activePadIndex = -1;
 			if (e.gamepad.index === this.padIndex) {
 				this.padIndex = -1;
 				this.onPadChange?.(false, e.gamepad.id);
@@ -356,13 +358,52 @@ var InputManager = class {
 	}
 	getRealPads() {
 		const raw = navigator.getGamepads ? navigator.getGamepads() : [];
-		const out = [];
-		for (const p of raw) if (isRealPad(p)) out.push(p);
-		return out;
+		const standard = [];
+		const other = [];
+		for (const p of raw) {
+			if (!isRealPad(p)) continue;
+			if (p.mapping === "standard") standard.push(p);
+			else other.push(p);
+		}
+		return standard.length && other.length ? standard.concat(other) : (standard.length ? standard : other);
+	}
+	_hasPadActivity(p) {
+		if (!p) return false;
+		const [lx, ly] = deadzone(p.axes[0] || 0, p.axes[1] || 0);
+		const [rx, ry] = deadzone(p.axes[2] || 0, p.axes[3] || 0);
+		if (lx || ly || rx || ry) return true;
+		if (p.buttons) {
+			for (let i = 0; i < p.buttons.length; i++) {
+				const b = p.buttons[i];
+				if (b && (b.pressed || b.value > .3)) return true;
+			}
+		}
+		return false;
+	}
+	_detectActivePad(pads) {
+		if (!pads.length) {
+			this.activePadIndex = -1;
+			return;
+		}
+		for (const p of pads) {
+			if (this._hasPadActivity(p)) {
+				this.activePadIndex = p.index;
+				return;
+			}
+		}
+		if (this.activePadIndex >= 0 && !pads.some((p) => p.index === this.activePadIndex)) {
+			this.activePadIndex = -1;
+		}
 	}
 	getAssignedPads() {
 		const pads = this.getRealPads();
-		if (!this.coopMode) return { pad1: pads[0] || null, pad2: null };
+		if (!this.coopMode) {
+			if (this.activePadIndex >= 0) {
+				const active = pads.find((p) => p.index === this.activePadIndex);
+				if (active) return { pad1: active, pad2: null };
+			}
+			return { pad1: pads[0] || null, pad2: null };
+		}
 		if (pads.length >= 2) return { pad1: pads[0], pad2: pads[1] };
 		if (pads.length === 1) return { pad1: null, pad2: pads[0] };
 		return { pad1: null, pad2: null };
@@ -397,6 +438,8 @@ var InputManager = class {
 		let fire = this._isCodeHeld(b.fire);
 		let slowMo = this._isCodeHeld(b.slowMo);
 		let harpoonPad = false;
+		const realPads = this.getRealPads();
+		if (!this.coopMode && !this.capturingBinding) this._detectActivePad(realPads);
 		const { pad1, pad2 } = this.getAssignedPads();
 		const pad = pad1;
 		// no controller assigned to P1: P1 uses keyboard + mouse
@@ -630,32 +673,49 @@ var InputManager = class {
 };
 function bindRumble(world, input) {
 	const bus = world.bus;
+	const rumbleFor = (strong, weak, dur, playerIndex = 0) => {
+		const idx = typeof playerIndex === "number" ? playerIndex : 0;
+		if (world.onlineRole) {
+			if (idx !== (world.localSlot || 0)) return;
+			input.rumble(strong, weak, dur, 0);
+			return;
+		}
+		input.rumble(strong, weak, dur, idx);
+	};
 	const rumbleNear = (x, z, maxD, strong, weak, dur) => {
-		const players = world.players || [world.player];
+		const players = world.onlineRole
+			? [world.localPlayer || world.player]
+			: (world.players || [world.player]);
 		for (const pl of players) {
+			if (!pl) continue;
 			const k = Math.max(0, 1 - Math.hypot(pl.x - x, pl.z - z) / maxD);
-			if (k > 0) input.rumble(strong * k, weak * k, dur, pl.id || 0);
+			if (k > 0) rumbleFor(strong * k, weak * k, dur, pl.id || 0);
 		}
 	};
 	const unsubs = [
-		bus.on("weapon:fire", (ev) => input.rumble(.9, .7, 140, ev?.playerIndex || 0)),
-		bus.on("harpoon:fire", (ev) => input.rumble(.32, .55, 85, ev?.playerIndex || 0)),
-		bus.on("harpoon:hook", (ev) => input.rumble(.65, .8, 140, ev?.playerIndex || 0)),
+		bus.on("weapon:fire", (ev) => rumbleFor(.9, .7, 140, ev?.playerIndex || 0)),
+		bus.on("harpoon:fire", (ev) => rumbleFor(.32, .55, 85, ev?.playerIndex || 0)),
+		bus.on("harpoon:hook", (ev) => rumbleFor(.65, .8, 140, ev?.playerIndex || 0)),
 		bus.on("enemy:armorBreak", ({ x, z }) => rumbleNear(x, z, 12, .45, .65, 110)),
-		bus.on("player:hurt", ({ dmg, playerIndex }) => input.rumble(Math.min(1, .3 + dmg * .03), Math.min(1, .4 + dmg * .03), 160 + dmg * 6, playerIndex || 0)),
-		bus.on("player:ignite", ({ playerIndex }) => input.rumble(.85, .7, 360, playerIndex || 0)),
-		bus.on("player:wingStart", (ev) => input.rumble(.22, .36, 150, ev?.playerIndex || 0)),
-		bus.on("player:wingFlap", (ev) => input.rumble(.18, .28, 170, ev?.playerIndex || 0)),
-		bus.on("player:die", () => {
-			input.rumble(1, 1, 900, 0);
-			if (world.coop) input.rumble(1, 1, 900, 1);
+		bus.on("player:hurt", ({ dmg, playerIndex }) => rumbleFor(Math.min(1, .3 + dmg * .03), Math.min(1, .4 + dmg * .03), 160 + dmg * 6, playerIndex || 0)),
+		bus.on("player:ignite", ({ playerIndex }) => rumbleFor(.85, .7, 360, playerIndex || 0)),
+		bus.on("player:wingStart", (ev) => rumbleFor(.22, .36, 150, ev?.playerIndex || 0)),
+		bus.on("player:wingFlap", (ev) => rumbleFor(.18, .28, 170, ev?.playerIndex || 0)),
+		bus.on("player:die", (ev) => {
+			if (world.onlineRole) {
+				if (ev && typeof ev.playerIndex === "number") rumbleFor(1, 1, 900, ev.playerIndex);
+				else input.rumble(1, 1, 900, 0);
+			} else {
+				input.rumble(1, 1, 900, 0);
+				if (world.coop) input.rumble(1, 1, 900, 1);
+			}
 		}),
 		bus.on("enemy:gib", ({ x, z }) => rumbleNear(x, z, 14, .8, .5, 260)),
 		bus.on("enemy:crash", (e) => rumbleNear(e.x, e.z, 16, .9, .3, 320)),
 		bus.on("enemy:charge", (e) => rumbleNear(e.x, e.z, 12, .4, .2, 500)),
 		bus.on("enemy:sever", ({ x, z }) => rumbleNear(x, z, 8, .35, .5, 110)),
-		bus.on("exec:hit", ({ kind, last, playerIndex }) => input.rumble(kind === "stomp" ? last ? 1 : .8 : .55, kind === "stomp" ? .6 : .8, kind === "stomp" ? 260 : 120, playerIndex || 0)),
-		bus.on("player:land", ({ speed, playerIndex }) => input.rumble(Math.min(.6, speed * .04), .1, 90, playerIndex || 0))
+		bus.on("exec:hit", ({ kind, last, playerIndex }) => rumbleFor(kind === "stomp" ? last ? 1 : .8 : .55, kind === "stomp" ? .6 : .8, kind === "stomp" ? 260 : 120, playerIndex || 0)),
+		bus.on("player:land", ({ speed, playerIndex }) => rumbleFor(Math.min(.6, speed * .04), .1, 90, playerIndex || 0))
 	];
 	return () => {
 		for (const u of unsubs) u();
