@@ -19,7 +19,7 @@ var LEVEL_SELECT_LIST = [
 	{ id: 4, name: "Heaven", sub: "Level 4 · Golden Clouds" },
 	{ id: 5, name: "Hell", sub: "Level 5 · River of Fire" }
 ];
-var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialMode = "coop", onlineInitialCode = "", onOpenOnlineCoop, onOpenModelPreview, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnLobby, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onTextInputFocusChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialMode = "coop", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnLobby, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onTextInputFocusChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
 	const isPc = !isMobileDevice();
 	const showExitBtn = !!(onlineState?.isDesktop || (typeof navigator !== "undefined" && /Electron\//i.test(navigator.userAgent || "")));
 	const [pauseCopied, setPauseCopied] = (0, import_react.useState)(false);
@@ -235,7 +235,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onlineState,
 		onlineModalOpen,
 		onOpenOnlineCoop,
-		onOpenModelPreview,
 		onCloseOnlineCoop,
 		onStart,
 		onResume,
@@ -275,10 +274,9 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	const cheatsBackIdx = 6;
 	const onlineCoopIdx = 1;
 	const coopIdx = isPc ? 2 : -1;
-	const modelIdx = isPc ? 3 : 2;
-	const settingsIdx = isPc ? 4 : 3;
-	const exitIdx = showExitBtn ? (isPc ? 5 : 4) : -1;
-	const titleCount = (isPc ? 5 : 4) + (showExitBtn ? 1 : 0);
+	const settingsIdx = isPc ? 3 : 2;
+	const exitIdx = showExitBtn ? (isPc ? 4 : 3) : -1;
+	const titleCount = (isPc ? 4 : 3) + (showExitBtn ? 1 : 0);
 	(0, import_react.useImperativeHandle)(ref, () => ({
 		nav(dir) {
 			const p = propsRef.current;
@@ -529,7 +527,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				if (cur === 0) p.onStart(undefined, false);
 				else if (cur === onlineCoopIdx) p.onOpenOnlineCoop?.();
 				else if (isPc && cur === coopIdx) p.onStart(undefined, true);
-				else if (cur === modelIdx) p.onOpenModelPreview?.();
 				else if (cur === settingsIdx) openSettings();
 				else if (showExitBtn && cur === exitIdx) p.onExit();
 				return;
@@ -1328,20 +1325,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						className: "text-[#f3cb74] text-xs",
 						children: "▸"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Split-Screen Co-op" })]
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-					type: "button",
-					tabIndex: -1,
-					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(modelIdx, true),
-					onClick: () => {
-						onUiSelect?.();
-						onOpenModelPreview?.();
-					},
-					className: `cursor-pointer font-display font-bold tracking-[0.2em] uppercase text-sm sm:text-base px-8 py-3.5 active:translate-y-px border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === modelIdx ? "bg-[#3c1518] text-[#f8e1b6] border-[#e86a52] ring-2 ring-[#e86a52]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#1e0d10]/92 hover:bg-[#311317] text-[#e8c6a6] border-[#783430]"}`,
-					children: [focusIdx === modelIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-						className: "text-[#e86a52] text-xs",
-						children: "▸"
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Player Model" })]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,
