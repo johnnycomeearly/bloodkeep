@@ -28,7 +28,9 @@ var emptyEdges = () => ({
 	navDown: false,
 	navLeft: false,
 	navRight: false,
-	back: false
+	back: false,
+	tabPrev: false,
+	tabNext: false
 });
 var InputManager = class {
 	constructor(canvas) {
@@ -39,6 +41,7 @@ var InputManager = class {
 		this.locked = false;
 		this.everLocked = false;
 		this.capturingBinding = false;
+		this.typingText = false;
 		this.sens = .0021;
 		this.sensX = 1;
 		this.sensY = 1;
@@ -61,6 +64,8 @@ var InputManager = class {
 			a: false,
 			b: false,
 			y: false,
+			lb: false,
+			rb: false,
 			back: false,
 			r3: false
 		};
@@ -69,6 +74,8 @@ var InputManager = class {
 			a: false,
 			b: false,
 			y: false,
+			lb: false,
+			rb: false,
 			back: false,
 			r3: false
 		};
@@ -77,6 +84,11 @@ var InputManager = class {
 			y: 0
 		};
 		this.padNavTimer = 0;
+		this.pad2NavDir = {
+			x: 0,
+			y: 0
+		};
+		this.pad2NavTimer = 0;
 		this.edges = emptyEdges();
 		this.edges2 = emptyEdges();
 		this.onLockChange = null;
@@ -129,7 +141,7 @@ var InputManager = class {
 		};
 		this._on(window, "keydown", (ev) => {
 			const e = ev;
-			if (this.capturingBinding) return;
+			if (this.capturingBinding || this.typingText) return;
 			const code = normalizeCode(e);
 			if (!code) return;
 			if ([
@@ -237,6 +249,11 @@ var InputManager = class {
 			y: 0
 		};
 		this.padNavTimer = 0;
+		this.pad2NavDir = {
+			x: 0,
+			y: 0
+		};
+		this.pad2NavTimer = 0;
 	}
 	setInvertY(invert) {
 		this.invertY = invert;
@@ -423,6 +440,10 @@ var InputManager = class {
 			const bBtn = btn(1);
 			if (bBtn && !this.prevPad.b) this.edges.back = true;
 			this.prevPad.b = bBtn;
+			if (lb && !this.prevPad.lb) this.edges.tabPrev = true;
+			if (rb && !this.prevPad.rb) this.edges.tabNext = true;
+			this.prevPad.lb = lb;
+			this.prevPad.rb = rb;
 			const dUp = btn(12) || ly < -.55;
 			const dDown = btn(13) || ly > .55;
 			const dLeft = btn(14) || lx < -.55;
@@ -453,7 +474,7 @@ var InputManager = class {
 				this.padNavDir.y = 0;
 				this.padNavTimer = 0;
 			}
-			if (rt || slowMoPad || aBtn || bBtn || yBtn || start || lx || ly || rx || ry) this.lastDevice = "pad";
+			if (rt || slowMoPad || aBtn || bBtn || yBtn || lb || rb || start || lx || ly || rx || ry) this.lastDevice = "pad";
 			if (start && !this.prevPad.start || aBtn && !this.prevPad.a || rt) this.edges.anyPad = true;
 			this.prevPad.start = start;
 			this.prevPad.a = aBtn;
@@ -463,45 +484,97 @@ var InputManager = class {
 			moveX /= len;
 			moveZ /= len;
 		}
-		// Player 2 controller polling (using pad2_* bindings)
+		// Player 2 controller polling (using pad2_* bindings) + menu navigation for 2nd/split-screen controller
 		let p2MoveX = 0, p2MoveZ = 0, p2LookYaw = 0, p2LookPitch = 0;
 		let p2Fire = false, p2Harpoon = false, p2Fly = false, p2SlowMo = false;
 		const p2Edges = this.edges2;
 		this.edges2 = emptyEdges();
-		if (pad2 && !this.capturingBinding) {
-			const btn2 = (idx) => !!(pad2.buttons[idx] && (pad2.buttons[idx].pressed || pad2.buttons[idx].value > .3));
-			const [lx2, ly2] = deadzone(pad2.axes[0] || 0, pad2.axes[1] || 0);
-			const [rx2, ry2] = deadzone(pad2.axes[2] || 0, pad2.axes[3] || 0);
-			const curve2 = (v) => Math.sign(v) * Math.pow(Math.abs(v), 1.7);
-			if (lx2 || ly2) {
-				p2MoveX = lx2;
-				p2MoveZ = -ly2;
+		const allPads = this.getRealPads();
+		const navPad2 = pad2 || (!this.coopMode && allPads.length >= 2 ? allPads[1] : null);
+		if (navPad2 && !this.capturingBinding) {
+			const btn2 = (idx) => !!(navPad2.buttons[idx] && (navPad2.buttons[idx].pressed || navPad2.buttons[idx].value > .3));
+			const [lx2, ly2] = deadzone(navPad2.axes[0] || 0, navPad2.axes[1] || 0);
+			const [rx2, ry2] = deadzone(navPad2.axes[2] || 0, navPad2.axes[3] || 0);
+			if (pad2) {
+				const curve2 = (v) => Math.sign(v) * Math.pow(Math.abs(v), 1.7);
+				if (lx2 || ly2) {
+					p2MoveX = lx2;
+					p2MoveZ = -ly2;
+				}
+				if (rx2 || ry2) {
+					p2LookYaw = -curve2(rx2) * this.padSens.yaw * this.padSensMult * this.pad2Friction * this.sensX * dt;
+					p2LookPitch = (this.invertY ? 1 : -1) * curve2(ry2) * this.padSens.pitch * this.padSensMult * this.pad2Friction * this.sensY * dt;
+				}
+				const pb2 = (a) => btn2(padIndexOf(b["pad2_" + a]));
+				const pad2Edge = (a) => {
+					const now = pb2(a);
+					const was = this.prevPad2Act[a];
+					this.prevPad2Act[a] = now;
+					return now && !was;
+				};
+				p2Fire = pb2("fire");
+				p2Harpoon = pb2("harpoon");
+				p2Fly = pb2("fly");
+				p2SlowMo = pb2("slowMo");
+				if (pad2Edge("execute")) p2Edges.execute = true;
+				if (pad2Edge("sword")) p2Edges.sword = true;
+				if (pad2Edge("disengage")) p2Edges.disengage = true;
+				if (pad2Edge("pause")) {
+					p2Edges.pause = true;
+					this.edges.pause = true;
+				}
+				const back2 = pb2("map");
+				if (back2 && !this.prevPad2.back) p2Edges.map = true;
+				this.prevPad2.back = back2;
 			}
-			if (rx2 || ry2) {
-				p2LookYaw = -curve2(rx2) * this.padSens.yaw * this.padSensMult * this.pad2Friction * this.sensX * dt;
-				p2LookPitch = (this.invertY ? 1 : -1) * curve2(ry2) * this.padSens.pitch * this.padSensMult * this.pad2Friction * this.sensY * dt;
+			const start2 = btn2(9);
+			const aBtn2 = btn2(0);
+			const bBtn2 = btn2(1);
+			const yBtn2 = btn2(3);
+			const lb2 = btn2(4);
+			const rb2 = btn2(5);
+			const rt2 = btn2(7);
+			if (start2 && !this.prevPad2.start) p2Edges.confirm = true;
+			if (aBtn2 && !this.prevPad2.a) p2Edges.confirm = true;
+			if (bBtn2 && !this.prevPad2.b) p2Edges.back = true;
+			if (lb2 && !this.prevPad2.lb) p2Edges.tabPrev = true;
+			if (rb2 && !this.prevPad2.rb) p2Edges.tabNext = true;
+			if (start2 && !this.prevPad2.start || aBtn2 && !this.prevPad2.a || rt2) p2Edges.anyPad = true;
+			this.prevPad2.start = start2;
+			this.prevPad2.a = aBtn2;
+			this.prevPad2.b = bBtn2;
+			this.prevPad2.y = yBtn2;
+			this.prevPad2.lb = lb2;
+			this.prevPad2.rb = rb2;
+			const dUp2 = btn2(12) || ly2 < -.55;
+			const dDown2 = btn2(13) || ly2 > .55;
+			const dLeft2 = btn2(14) || lx2 < -.55;
+			const nx2 = (btn2(15) || lx2 > .55 ? 1 : 0) - (dLeft2 ? 1 : 0);
+			const ny2 = (dDown2 ? 1 : 0) - (dUp2 ? 1 : 0);
+			if (nx2 !== 0 || ny2 !== 0) {
+				if (nx2 !== this.pad2NavDir.x || ny2 !== this.pad2NavDir.y) {
+					this.pad2NavDir.x = nx2;
+					this.pad2NavDir.y = ny2;
+					this.pad2NavTimer = .34;
+					if (ny2 < 0) p2Edges.navUp = true;
+					if (ny2 > 0) p2Edges.navDown = true;
+					if (nx2 < 0) p2Edges.navLeft = true;
+					if (nx2 > 0) p2Edges.navRight = true;
+				} else {
+					this.pad2NavTimer -= dt;
+					if (this.pad2NavTimer <= 0) {
+						this.pad2NavTimer = .14;
+						if (ny2 < 0) p2Edges.navUp = true;
+						if (ny2 > 0) p2Edges.navDown = true;
+						if (nx2 < 0) p2Edges.navLeft = true;
+						if (nx2 > 0) p2Edges.navRight = true;
+					}
+				}
+			} else {
+				this.pad2NavDir.x = 0;
+				this.pad2NavDir.y = 0;
+				this.pad2NavTimer = 0;
 			}
-			const pb2 = (a) => btn2(padIndexOf(b["pad2_" + a]));
-			const pad2Edge = (a) => {
-				const now = pb2(a);
-				const was = this.prevPad2Act[a];
-				this.prevPad2Act[a] = now;
-				return now && !was;
-			};
-			p2Fire = pb2("fire");
-			p2Harpoon = pb2("harpoon");
-			p2Fly = pb2("fly");
-			p2SlowMo = pb2("slowMo");
-			if (pad2Edge("execute")) p2Edges.execute = true;
-			if (pad2Edge("sword")) p2Edges.sword = true;
-			if (pad2Edge("disengage")) p2Edges.disengage = true;
-			if (pad2Edge("pause")) {
-				p2Edges.pause = true;
-				this.edges.pause = true;
-			}
-			const back2 = pb2("map");
-			if (back2 && !this.prevPad2.back) p2Edges.map = true;
-			this.prevPad2.back = back2;
 		}
 		const len2 = Math.hypot(p2MoveX, p2MoveZ);
 		if (len2 > 1) {

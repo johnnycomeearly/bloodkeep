@@ -571,6 +571,11 @@ function App() {
 		eng.input.capturingBinding = capturing;
 		if (!capturing) eng.input.clearInputs();
 	}, []);
+	const handleTextInputFocusChange = (0, import_react.useCallback)((typing) => {
+		const eng = engineRef.current;
+		if (!eng) return;
+		eng.input.typingText = typing;
+	}, []);
 	const handleToggleFullscreen = (0, import_react.useCallback)(() => {
 		const eng = engineRef.current;
 		if (!eng) return;
@@ -1132,14 +1137,26 @@ function App() {
 				scheduleNext();
 				return;
 			}
+			const p2e = polled.p2?.edges;
+			const menuBack = polled.edges.back || !!p2e?.back;
+			const menuPause = polled.edges.pause || !!p2e?.pause;
+			const menuUp = polled.edges.navUp || !!p2e?.navUp;
+			const menuDown = polled.edges.navDown || !!p2e?.navDown;
+			const menuLeft = polled.edges.navLeft || !!p2e?.navLeft;
+			const menuRight = polled.edges.navRight || !!p2e?.navRight;
+			const menuConfirm = polled.edges.confirm || !!p2e?.confirm;
+			const menuTabPrev = polled.edges.tabPrev || !!p2e?.tabPrev;
+			const menuTabNext = polled.edges.tabNext || !!p2e?.tabNext;
 			if (curMode === "title") {
-				if (polled.edges.back) screensRef.current?.back();
+				if (menuBack) screensRef.current?.back();
 				else {
-					if (polled.edges.navUp) screensRef.current?.nav("up");
-					if (polled.edges.navDown) screensRef.current?.nav("down");
-					if (polled.edges.navLeft) screensRef.current?.nav("left");
-					if (polled.edges.navRight) screensRef.current?.nav("right");
-					if (polled.edges.confirm) {
+					if (menuTabPrev) screensRef.current?.tab?.(-1);
+					if (menuTabNext) screensRef.current?.tab?.(1);
+					if (menuUp) screensRef.current?.nav("up");
+					if (menuDown) screensRef.current?.nav("down");
+					if (menuLeft) screensRef.current?.nav("left");
+					if (menuRight) screensRef.current?.nav("right");
+					if (menuConfirm) {
 						audio.resume();
 						screensRef.current?.confirm();
 					}
@@ -1150,17 +1167,19 @@ function App() {
 				return;
 			}
 			if (curMode === "paused") {
-				if (polled.edges.pause || polled.edges.back) {
+				if (menuPause || menuBack) {
 					if (!screensRef.current?.back()) {
 						audio.uiSelect();
 						resumeGame();
 					}
 				} else {
-					if (polled.edges.navUp) screensRef.current?.nav("up");
-					if (polled.edges.navDown) screensRef.current?.nav("down");
-					if (polled.edges.navLeft) screensRef.current?.nav("left");
-					if (polled.edges.navRight) screensRef.current?.nav("right");
-					if (polled.edges.confirm) screensRef.current?.confirm();
+					if (menuTabPrev) screensRef.current?.tab?.(-1);
+					if (menuTabNext) screensRef.current?.tab?.(1);
+					if (menuUp) screensRef.current?.nav("up");
+					if (menuDown) screensRef.current?.nav("down");
+					if (menuLeft) screensRef.current?.nav("left");
+					if (menuRight) screensRef.current?.nav("right");
+					if (menuConfirm) screensRef.current?.confirm();
 				}
 				audio.update(rawDt, "paused");
 				renderer.render(0, elapsed, 0, 0, false);
@@ -1174,17 +1193,17 @@ function App() {
 				return;
 			}
 			if ((curMode === "dead" || curMode === "won") && endTimerRef.current === null) {
-				if (polled.edges.back) {
+				if (menuBack) {
 					audio.uiSelect();
 					returnToTitle();
 					scheduleNext();
 					return;
 				}
-				if (polled.edges.navUp) screensRef.current?.nav("up");
-				if (polled.edges.navDown) screensRef.current?.nav("down");
-				if (polled.edges.navLeft) screensRef.current?.nav("left");
-				if (polled.edges.navRight) screensRef.current?.nav("right");
-				if (polled.edges.confirm) {
+				if (menuUp) screensRef.current?.nav("up");
+				if (menuDown) screensRef.current?.nav("down");
+				if (menuLeft) screensRef.current?.nav("left");
+				if (menuRight) screensRef.current?.nav("right");
+				if (menuConfirm) {
 					screensRef.current?.confirm();
 					scheduleNext();
 					return;
@@ -1194,8 +1213,8 @@ function App() {
 				const fireEdge = polled.fire && !prevSpecFire;
 				const altEdge = (polled.harpoon || polled.harpoonPad) && !prevSpecAlt;
 				let specDir = 0;
-				if (polled.edges.navRight || fireEdge) specDir = 1;
-				else if (polled.edges.navLeft || altEdge || polled.edges.sword) specDir = -1;
+				if (polled.edges.navRight || polled.edges.tabNext || fireEdge) specDir = 1;
+				else if (polled.edges.navLeft || polled.edges.tabPrev || altEdge || polled.edges.sword) specDir = -1;
 				if (specDir !== 0) {
 					const before = renderer.spectateSlot;
 					const after = renderer.cycleSpectate(specDir);
@@ -1519,6 +1538,7 @@ function App() {
 				onSetBinding: handleSetBinding,
 				onResetBindings: handleResetBindings,
 				onCapturingChange: handleCapturingChange,
+				onTextInputFocusChange: handleTextInputFocusChange,
 				onToggleFullscreen: handleToggleFullscreen,
 				onToggleGodMode: handleToggleGodMode,
 				onToggleInfAmmo: handleToggleInfAmmo,

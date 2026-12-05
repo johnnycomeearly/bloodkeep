@@ -19,11 +19,12 @@ var LEVEL_SELECT_LIST = [
 	{ id: 4, name: "Heaven", sub: "Level 4 · Golden Clouds" },
 	{ id: 5, name: "Hell", sub: "Level 5 · River of Fire" }
 ];
-var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialMode = "coop", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnLobby, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialMode = "coop", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnLobby, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onTextInputFocusChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
 	const isPc = !isMobileDevice();
 	const showExitBtn = !!(onlineState?.isDesktop || (typeof navigator !== "undefined" && /Electron\//i.test(navigator.userAgent || "")));
 	const [pauseCopied, setPauseCopied] = (0, import_react.useState)(false);
 	const settingsScrollRef = (0, import_react.useRef)(null);
+	const onlineModalRef = (0, import_react.useRef)(null);
 	const [settingsOpen, setSettingsOpen] = (0, import_react.useState)(false);
 	const [settingsTab, setSettingsTab] = (0, import_react.useState)("general");
 	const [capturingAction, setCapturingAction] = (0, import_react.useState)(null);
@@ -281,7 +282,11 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			const p = propsRef.current;
 			if (p.mode === "playing") return;
 			if ((p.mode === "dead" || p.mode === "won") && !p.showEndModal) return;
-			if (capturingRef.current || p.onlineModalOpen) return;
+			if (capturingRef.current) return;
+			if (p.onlineModalOpen && p.mode === "title") {
+				onlineModalRef.current?.nav(dir);
+				return;
+			}
 			const cur = focusRef.current;
 			if (settingsOpenRef.current) {
 				const tab = settingsTabRef.current;
@@ -394,6 +399,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			if (p.mode === "paused") {
 				const isOnlinePause = !!p.onlineState?.role;
 				const isGuestPause = p.onlineState?.role === "guest";
+				const hasInviteBtn = isOnlinePause && !!p.onlineState?.roomCode;
 				const hasLobbyBtn = isOnlinePause && !isGuestPause && !!p.onReturnLobby;
 				const bottomRow = isGuestPause ? [4] : hasLobbyBtn ? [2, 3, 4] : [2, 4];
 				if (dir === "left" || dir === "right") {
@@ -405,12 +411,14 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					return;
 				}
 				if (dir === "up") {
-					if (cur === 0) setFocus(bottomRow[0], true);
+					if (cur === 5) setFocus(bottomRow[0], true);
+					else if (cur === 0) setFocus(hasInviteBtn ? 5 : bottomRow[0], true);
 					else if (bottomRow.includes(cur)) setFocus(1, true);
 					else setFocus(cur - 1, true);
 					return;
 				}
-				if (bottomRow.includes(cur)) setFocus(0, true);
+				if (cur === 5) setFocus(0, true);
+				else if (bottomRow.includes(cur)) setFocus(hasInviteBtn ? 5 : 0, true);
 				else if (cur === 1) setFocus(bottomRow[0], true);
 				else setFocus(cur + 1, true);
 				return;
@@ -429,7 +437,11 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			const p = propsRef.current;
 			if (p.mode === "playing") return;
 			if ((p.mode === "dead" || p.mode === "won") && !p.showEndModal) return;
-			if (capturingRef.current || p.onlineModalOpen) return;
+			if (capturingRef.current) return;
+			if (p.onlineModalOpen && p.mode === "title") {
+				onlineModalRef.current?.confirm();
+				return;
+			}
 			const cur = focusRef.current;
 			p.onUiSelect?.();
 			if (settingsOpenRef.current) {
@@ -522,6 +534,13 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			if (p.mode === "paused") {
 				const isGuestPause = p.onlineState?.role === "guest";
 				const hasLobbyBtn = !!p.onlineState?.role && !isGuestPause && !!p.onReturnLobby;
+				if (cur === 5 && p.onlineState?.roomCode) {
+					copyText(p.onlineState.inviteUrl || p.onlineState.roomCode).then(() => {
+						setPauseCopied(true);
+						window.setTimeout(() => setPauseCopied(false), 1600);
+					});
+					return;
+				}
 				if (cur === 0) p.onResume();
 				else if (cur === 1) openSettings();
 				else if (cur === 2 && !isGuestPause) p.onRestart();
@@ -535,12 +554,35 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 			else if (cur === 1 && hasLobbyEnd) p.onReturnLobby();
 			else p.onReturnTitle();
 		},
+		tab(dir) {
+			const p = propsRef.current;
+			if (p.mode === "playing" || capturingRef.current) return;
+			if (p.onlineModalOpen && p.mode === "title") {
+				onlineModalRef.current?.tab(dir);
+				return;
+			}
+			if (settingsOpenRef.current) {
+				const curTab = settingsTabRef.current;
+				const nextTab = SETTINGS_TABS[(SETTINGS_TABS.indexOf(curTab) + (dir > 0 ? 1 : -1) + SETTINGS_TABS.length) % SETTINGS_TABS.length];
+				setSettingsTab(nextTab);
+				settingsTabRef.current = nextTab;
+				padColRef.current = 0;
+				setPadColState(0);
+				const nextMax = nextTab === "general" ? generalBackIdx : nextTab === "video" ? videoBackIdx : nextTab === "levels" ? levelsBackIdx : nextTab === "cheats" ? cheatsBackIdx : controlsBackIdx;
+				if (focusRef.current > nextMax) {
+					focusRef.current = 1;
+					setFocusIdx(1);
+				}
+				p.onUiMove?.();
+			}
+		},
 		back() {
 			if (capturingRef.current) {
 				endCapture();
 				return true;
 			}
 			if (propsRef.current.onlineModalOpen) {
+				if (onlineModalRef.current?.back()) return true;
 				propsRef.current.onUiSelect?.();
 				propsRef.current.onCloseOnlineCoop?.();
 				return true;
@@ -1209,7 +1251,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Back" })]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 							className: "mt-3 font-mono text-[10px] tracking-[0.12em] text-[#8d745d] text-center uppercase",
-							children: capturingAction ? capturingAction.startsWith("pad2_") ? "Press a button on Controller 2 · Esc or wait 8s to cancel" : capturingAction.startsWith("pad_") ? "Press a gamepad button · Esc or wait 8s to cancel" : "Press any key or mouse button · Esc to cancel" : "Arrows / WASD Navigate · Left/Right Adjust · Enter Select · Esc Back"
+							children: capturingAction ? capturingAction.startsWith("pad2_") ? "Press a button on Controller 2 · Esc or wait 8s to cancel" : capturingAction.startsWith("pad_") ? "Press a gamepad button · Esc or wait 8s to cancel" : "Press any key or mouse button · Esc to cancel" : "Arrows / D-Pad Navigate · Left/Right Adjust · LB/RB Tabs · Enter / A Select · Esc / B Back"
 						})]
 					})
 				]
@@ -1217,6 +1259,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		});
 	}
 	if (onlineModalOpen && mode === "title") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(OnlineCoopModal, {
+		ref: onlineModalRef,
 		onlineState: onlineState || {},
 		initialTab: onlineInitialTab,
 		initialMode: onlineInitialMode,
@@ -1228,7 +1271,8 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onJoinRoom,
 		onLeaveRoom,
 		onClose: onCloseOnlineCoop,
-		onInputFocusChange: onCapturingChange,
+		onInputFocusChange: onTextInputFocusChange || onCapturingChange,
+		onUiMove,
 		onUiSelect
 	});
 	if (mode === "title") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -1344,10 +1388,11 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#f6d99c] font-bold tracking-[0.2em]", children: onlineState.roomCode })
 						]
 					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 						type: "button",
 						tabIndex: -1,
 						onMouseDown: preventNativeFocus,
+						onMouseEnter: () => setFocus(5, true),
 						onClick: () => {
 							onUiSelect?.();
 							copyText(onlineState.inviteUrl || onlineState.roomCode).then(() => {
@@ -1355,8 +1400,11 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 								window.setTimeout(() => setPauseCopied(false), 1600);
 							});
 						},
-						className: "cursor-pointer px-2.5 py-1 bg-[#211713] hover:bg-[#32231c] border border-[#543e2f] text-[10px] font-bold tracking-[0.12em] uppercase text-[#f2d6a6]",
-						children: pauseCopied ? "Copied!" : "Copy Invite"
+						className: `cursor-pointer px-2.5 py-1 border text-[10px] font-bold tracking-[0.12em] uppercase transition-all flex items-center gap-1 ${focusIdx === 5 ? "bg-[#38251c] border-[#f3cb74] text-[#fff1cf] ring-2 ring-[#f3cb74]/80 ring-offset-1 ring-offset-[#0d0807]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`,
+						children: [
+							focusIdx === 5 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#f3cb74]", children: "▸" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: pauseCopied ? "Copied!" : "Copy Invite" })
+						]
 					})
 				]
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {

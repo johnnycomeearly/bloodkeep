@@ -9,6 +9,10 @@ var LEVELS = [
 	{ id: 5, name: "Hell" }
 ];
 
+var CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".split("");
+var ADDR_CHARS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", ":"];
+var KEYPAD_ACTIONS = ["DEL", "CLEAR", "DONE"];
+
 function copyText(text) {
 	if (!text) return Promise.resolve(false);
 	if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -33,7 +37,7 @@ function fallbackCopy(text) {
 	}
 }
 
-function OnlineCoopModal({
+var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 	onlineState,
 	initialTab = "host",
 	initialMode = "coop",
@@ -46,8 +50,9 @@ function OnlineCoopModal({
 	onLeaveRoom,
 	onClose,
 	onInputFocusChange,
+	onUiMove,
 	onUiSelect
-}) {
+}, ref) {
 	const [tab, setTab] = (0, import_react.useState)(onlineState.role === "guest" ? "join" : initialTab);
 	const [joinCode, setJoinCode] = (0, import_react.useState)(initialCode || "");
 	const [joinAddress, setJoinAddress] = (0, import_react.useState)(onlineState.hostAddress || "");
@@ -55,6 +60,45 @@ function OnlineCoopModal({
 	const [hostMode, setHostMode] = (0, import_react.useState)(initialMode === "deathmatch" ? "deathmatch" : "coop");
 	const [copiedTag, setCopiedTag] = (0, import_react.useState)("");
 	const copyTimerRef = (0, import_react.useRef)(0);
+	const scrollRef = (0, import_react.useRef)(null);
+
+	const inRoom = !!onlineState.roomCode;
+	const isHost = onlineState.role === "host";
+	const isGuest = onlineState.role === "guest";
+	const isConnecting = onlineState.status === "connecting";
+	const isDesktop = !!onlineState.isDesktop;
+
+	const getRows = () => {
+		if (inRoom && isHost) return ["copy", "mode", "level", "launch", "leave", "close"];
+		if (inRoom && isGuest) return ["leave", "close"];
+		if (tab === "host") return ["tabs", "mode", "level", "create", "close"];
+		return isDesktop ? ["tabs", "code", "address", "join", "close"] : ["tabs", "code", "join", "close"];
+	};
+
+	const [focusRow, setFocusRowState] = (0, import_react.useState)(() => {
+		if (inRoom && isHost) return "launch";
+		if (inRoom && isGuest) return "leave";
+		return tab === "join" ? "code" : "mode";
+	});
+	const [copyCol, setCopyCol] = (0, import_react.useState)(0);
+	const [keypad, setKeypad] = (0, import_react.useState)(null);
+	const [keyIdx, setKeyIdx] = (0, import_react.useState)(0);
+
+	const focusRowRef = (0, import_react.useRef)(focusRow);
+	focusRowRef.current = focusRow;
+	const copyColRef = (0, import_react.useRef)(copyCol);
+	copyColRef.current = copyCol;
+	const keypadRef = (0, import_react.useRef)(keypad);
+	keypadRef.current = keypad;
+	const keyIdxRef = (0, import_react.useRef)(keyIdx);
+	keyIdxRef.current = keyIdx;
+
+	const setFocusRow = (0, import_react.useCallback)((next, playSound = false) => {
+		if (next === focusRowRef.current) return;
+		focusRowRef.current = next;
+		setFocusRowState(next);
+		if (playSound) onUiMove?.();
+	}, [onUiMove]);
 
 	(0, import_react.useEffect)(() => {
 		if (initialCode) {
@@ -88,16 +132,29 @@ function OnlineCoopModal({
 		};
 	}, [onInputFocusChange]);
 
+	(0, import_react.useEffect)(() => {
+		if (inRoom) setKeypad(null);
+		const rows = getRows();
+		if (!rows.includes(focusRowRef.current)) {
+			const fallback = inRoom && isHost ? "launch" : inRoom && isGuest ? "leave" : rows[0];
+			focusRowRef.current = fallback;
+			setFocusRowState(fallback);
+		}
+	}, [inRoom, isHost, isGuest, tab, isDesktop]);
+
+	(0, import_react.useEffect)(() => {
+		const container = scrollRef.current;
+		if (!container) return;
+		const el = container.querySelector(`[data-online-row="${keypad || focusRow}"]`);
+		if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+	}, [focusRow, keypad, tab, inRoom]);
+
 	const flashCopied = (tag) => {
 		setCopiedTag(tag);
 		if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
 		copyTimerRef.current = window.setTimeout(() => setCopiedTag(""), 1800);
 	};
 
-	const inRoom = !!onlineState.roomCode;
-	const isHost = onlineState.role === "host";
-	const isGuest = onlineState.role === "guest";
-	const isConnecting = onlineState.status === "connecting";
 	const selectedLevelName = LEVELS.find((l) => l.id === (onlineState.levelIndex || hostLevel))?.name || "Castle";
 	const activeMode = inRoom && (onlineState.mode === "coop" || onlineState.mode === "deathmatch") ? onlineState.mode : hostMode;
 	const deathmatch = activeMode === "deathmatch";
@@ -112,28 +169,418 @@ function OnlineCoopModal({
 		if (isHost) onHostSetMode?.(next);
 	};
 
+	const chooseLevel = (id) => {
+		onUiSelect?.();
+		setHostLevel(id);
+		if (isHost) onHostSetLevel?.(id);
+	};
+
+	const openKeypad = (kind) => {
+		document.activeElement?.blur?.();
+		onInputFocusChange?.(false);
+		setKeypad(kind);
+		keypadRef.current = kind;
+		setKeyIdx(0);
+		keyIdxRef.current = 0;
+		onUiSelect?.();
+	};
+
+	const closeKeypad = (advanceToJoin = false) => {
+		setKeypad(null);
+		keypadRef.current = null;
+		if (advanceToJoin) {
+			focusRowRef.current = "join";
+			setFocusRowState("join");
+		}
+	};
+
+	const applyKeypadKey = (kind, key) => {
+		if (key === "DEL") {
+			onUiMove?.();
+			if (kind === "code") setJoinCode((prev) => prev.slice(0, -1));
+			else setJoinAddress((prev) => prev.slice(0, -1));
+			return;
+		}
+		if (key === "CLEAR") {
+			onUiMove?.();
+			if (kind === "code") setJoinCode("");
+			else setJoinAddress("");
+			return;
+		}
+		if (key === "DONE") {
+			onUiSelect?.();
+			closeKeypad(kind === "code" && stateRef.current.joinCode.length >= 4);
+			return;
+		}
+		onUiSelect?.();
+		if (kind === "code") {
+			setJoinCode((prev) => {
+				if (prev.length >= 8) return prev;
+				const next = prev + key;
+				if (next.length === 6) {
+					const doneIdx = CODE_CHARS.length + 2;
+					keyIdxRef.current = doneIdx;
+					setKeyIdx(doneIdx);
+				}
+				return next;
+			});
+		} else {
+			setJoinAddress((prev) => prev.length >= 48 ? prev : prev + key);
+		}
+	};
+
+	const handleJoinSubmit = (e) => {
+		e?.preventDefault?.();
+		if (isConnecting || joinCode.length < 4) return;
+		onUiSelect?.();
+		onJoinRoom(joinCode, isDesktop ? joinAddress : undefined);
+	};
+
+	const stateRef = (0, import_react.useRef)(null);
+	stateRef.current = {
+		tab,
+		joinCode,
+		joinAddress,
+		hostLevel,
+		hostMode,
+		inRoom,
+		isHost,
+		isGuest,
+		isConnecting,
+		isDesktop,
+		canLaunch,
+		onlineState,
+		getRows,
+		chooseMode,
+		chooseLevel,
+		openKeypad,
+		closeKeypad,
+		applyKeypadKey,
+		flashCopied,
+		onHostCreate,
+		onHostLaunch,
+		onJoinRoom,
+		onLeaveRoom,
+		onClose,
+		onUiMove,
+		onUiSelect,
+		onInputFocusChange
+	};
+
+	const blurIfInput = () => {
+		const ae = document.activeElement;
+		if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) {
+			ae.blur();
+			stateRef.current.onInputFocusChange?.(false);
+		}
+	};
+
+	(0, import_react.useImperativeHandle)(ref, () => ({
+		nav(dir) {
+			blurIfInput();
+			const s = stateRef.current;
+			const kp = keypadRef.current;
+			if (kp) {
+				const chars = kp === "code" ? CODE_CHARS : ADDR_CHARS;
+				const cols = kp === "code" ? 8 : 6;
+				const charCount = chars.length;
+				const charRows = Math.ceil(charCount / cols);
+				const cur = keyIdxRef.current;
+				let next = cur;
+				if (cur < charCount) {
+					const r = Math.floor(cur / cols);
+					const c = cur % cols;
+					if (dir === "left") next = r * cols + (c - 1 + cols) % cols;
+					else if (dir === "right") next = r * cols + (c + 1) % cols;
+					else if (dir === "up") next = r === 0 ? charCount + Math.min(2, Math.floor(c * 3 / cols)) : (r - 1) * cols + c;
+					else if (dir === "down") next = r === charRows - 1 ? charCount + Math.min(2, Math.floor(c * 3 / cols)) : (r + 1) * cols + c;
+				} else {
+					const ac = cur - charCount;
+					if (dir === "left") next = charCount + (ac + 2) % 3;
+					else if (dir === "right") next = charCount + (ac + 1) % 3;
+					else if (dir === "up") next = (charRows - 1) * cols + Math.min(cols - 1, Math.round((ac + .5) * cols / 3 - .5));
+					else if (dir === "down") next = Math.min(cols - 1, Math.round((ac + .5) * cols / 3 - .5));
+				}
+				keyIdxRef.current = next;
+				setKeyIdx(next);
+				s.onUiMove?.();
+				return;
+			}
+			const rows = s.getRows();
+			const cur = focusRowRef.current;
+			if (dir === "left" || dir === "right") {
+				const step = dir === "right" ? 1 : -1;
+				if (cur === "tabs" && !s.inRoom) {
+					const nextTab = s.tab === "host" ? "join" : "host";
+					setTab(nextTab);
+					s.onUiMove?.();
+					return;
+				}
+				if (cur === "copy" && s.isHost) {
+					const nc = copyColRef.current === 0 ? 1 : 0;
+					copyColRef.current = nc;
+					setCopyCol(nc);
+					s.onUiMove?.();
+					return;
+				}
+				if (cur === "mode") {
+					s.chooseMode(s.hostMode === "coop" ? "deathmatch" : "coop");
+					return;
+				}
+				if (cur === "level") {
+					const idx = Math.max(0, LEVELS.findIndex((l) => l.id === s.hostLevel));
+					const nextLvl = LEVELS[(idx + step + LEVELS.length) % LEVELS.length];
+					s.chooseLevel(nextLvl.id);
+					return;
+				}
+				return;
+			}
+			const idx = rows.indexOf(cur);
+			const step = dir === "down" ? 1 : -1;
+			const nextRow = idx < 0 ? rows[0] : rows[(idx + step + rows.length) % rows.length];
+			setFocusRow(nextRow, true);
+		},
+		confirm() {
+			blurIfInput();
+			const s = stateRef.current;
+			const kp = keypadRef.current;
+			if (kp) {
+				const chars = kp === "code" ? CODE_CHARS : ADDR_CHARS;
+				const items = [...chars, ...KEYPAD_ACTIONS];
+				const key = items[keyIdxRef.current] || "DONE";
+				s.applyKeypadKey(kp, key);
+				return;
+			}
+			const cur = focusRowRef.current;
+			if (cur === "tabs" && !s.inRoom) {
+				s.onUiSelect?.();
+				setTab(s.tab === "host" ? "join" : "host");
+				return;
+			}
+			if (cur === "mode") {
+				s.chooseMode(s.hostMode === "coop" ? "deathmatch" : "coop");
+				return;
+			}
+			if (cur === "level") {
+				const idx = Math.max(0, LEVELS.findIndex((l) => l.id === s.hostLevel));
+				const nextLvl = LEVELS[(idx + 1) % LEVELS.length];
+				s.chooseLevel(nextLvl.id);
+				return;
+			}
+			if (cur === "create") {
+				if (!s.isConnecting) {
+					s.onUiSelect?.();
+					s.onHostCreate(s.hostLevel, s.hostMode);
+				}
+				return;
+			}
+			if (cur === "copy" && s.isHost) {
+				s.onUiSelect?.();
+				if (copyColRef.current === 0) copyText(s.onlineState.roomCode).then(() => s.flashCopied("code"));
+				else copyText(s.onlineState.inviteUrl).then(() => s.flashCopied("link"));
+				return;
+			}
+			if (cur === "launch" && s.isHost) {
+				if (s.canLaunch) {
+					s.onUiSelect?.();
+					s.onHostLaunch(s.hostLevel, s.hostMode);
+				} else s.onUiMove?.();
+				return;
+			}
+			if (cur === "leave") {
+				s.onUiSelect?.();
+				s.onLeaveRoom();
+				return;
+			}
+			if (cur === "code" && !s.inRoom) {
+				s.openKeypad("code");
+				return;
+			}
+			if (cur === "address" && !s.inRoom && s.isDesktop) {
+				s.openKeypad("address");
+				return;
+			}
+			if (cur === "join" && !s.inRoom) {
+				if (!s.isConnecting && s.joinCode.length >= 4) {
+					s.onUiSelect?.();
+					s.onJoinRoom(s.joinCode, s.isDesktop ? s.joinAddress : undefined);
+				} else if (!s.isConnecting) {
+					s.openKeypad("code");
+				}
+				return;
+			}
+			if (cur === "close") {
+				s.onUiSelect?.();
+				s.onClose();
+			}
+		},
+		tab(dir) {
+			blurIfInput();
+			const s = stateRef.current;
+			const kp = keypadRef.current;
+			if (kp) {
+				if (dir < 0) s.applyKeypadKey(kp, "DEL");
+				else s.applyKeypadKey(kp, "DONE");
+				return;
+			}
+			if (!s.inRoom) {
+				setTab((prev) => prev === "host" ? "join" : "host");
+				s.onUiMove?.();
+			}
+		},
+		back() {
+			blurIfInput();
+			if (keypadRef.current) {
+				stateRef.current.onUiSelect?.();
+				stateRef.current.closeKeypad(false);
+				return true;
+			}
+			return false;
+		}
+	}), [setFocusRow]);
+
+	const preventNativeFocus = (e) => e.preventDefault();
+	const sectionRing = (row) => focusRow === row && !keypad ? "border-[#e6b368] bg-[#1e1511]" : "border-transparent bg-transparent";
+
+	const renderKeypad = (kind) => {
+		const chars = kind === "code" ? CODE_CHARS : ADDR_CHARS;
+		const cols = kind === "code" ? 8 : 6;
+		return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			"data-online-row": kind,
+			className: "mt-2 p-2.5 bg-[#0b0706] border-2 border-[#e6b368] space-y-2 shadow-[0_10px_28px_rgba(0,0,0,0.85)]",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center justify-between text-[10px] tracking-[0.14em] uppercase text-[#e6b368]",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							children: kind === "code" ? "Controller Code Pad" : "Controller Address Pad"
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[#9b8068]",
+							children: "LB Del · RB / B Done"
+						})
+					]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: cols === 8 ? "grid grid-cols-8 gap-1" : "grid grid-cols-6 gap-1",
+					children: chars.map((ch, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						tabIndex: -1,
+						onMouseDown: preventNativeFocus,
+						onMouseEnter: () => {
+							keyIdxRef.current = idx;
+							setKeyIdx(idx);
+						},
+						onClick: () => applyKeypadKey(kind, ch),
+						className: `cursor-pointer py-1.5 font-mono text-xs font-bold border transition-colors ${keyIdx === idx ? "bg-[#991d17] border-[#f3cb74] text-[#fff1cf] ring-1 ring-[#f3cb74]" : "bg-[#1c1410] hover:bg-[#2a1e18] border-[#4a3629] text-[#e7cda0]"}`,
+						children: ch
+					}, ch))
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "grid grid-cols-3 gap-1.5 pt-0.5",
+					children: KEYPAD_ACTIONS.map((act, i) => {
+						const idx = chars.length + i;
+						const label = act === "DEL" ? "⌫ Del" : act === "CLEAR" ? "Clear" : "✓ Done";
+						return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onMouseEnter: () => {
+								keyIdxRef.current = idx;
+								setKeyIdx(idx);
+							},
+							onClick: () => applyKeypadKey(kind, act),
+							className: `cursor-pointer py-1.5 font-mono text-[11px] font-bold tracking-[0.12em] uppercase border transition-colors ${keyIdx === idx ? (act === "DONE" ? "bg-[#991d17] border-[#f3cb74] text-[#fff1cf] ring-1 ring-[#f3cb74]" : "bg-[#35241b] border-[#f3cb74] text-[#fff1cf] ring-1 ring-[#f3cb74]") : (act === "DONE" ? "bg-[#7a1612] border-[#c68f56] text-[#f8e1b6]" : "bg-[#1c1410] hover:bg-[#2a1e18] border-[#4a3629] text-[#cbb08b]")}`,
+							children: label
+						}, act);
+					})
+				})
+			]
+		});
+	};
+
 	const modeSelector = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-online-row": "mode",
+		onMouseEnter: () => !keypad && setFocusRow("mode", true),
+		className: `p-2 -mx-2 border transition-colors ${sectionRing("mode")}`,
 		children: [
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "text-[10px] tracking-[0.16em] text-[#9b8068] uppercase mb-2",
-				children: "Game Mode"
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex items-center justify-between text-[10px] tracking-[0.16em] text-[#9b8068] uppercase mb-2",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+						className: "flex items-center gap-1.5",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: focusRow === "mode" && !keypad ? "text-[#e6b368]" : "opacity-0",
+								children: "▸"
+							}),
+							"Game Mode"
+						]
+					}),
+					focusRow === "mode" && !keypad && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-[#e6b368]",
+						children: "◀ ▶ Switch"
+					})
+				]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "grid grid-cols-2 gap-1.5",
 				children: [
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 						type: "button",
+						tabIndex: -1,
+						onMouseDown: preventNativeFocus,
 						onClick: () => chooseMode("coop"),
 						className: `cursor-pointer py-2 px-1 text-[10px] sm:text-[11px] font-bold tracking-[0.08em] uppercase border transition-colors ${hostMode === "coop" ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
 						children: "Co-op · 2P"
 					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 						type: "button",
+						tabIndex: -1,
+						onMouseDown: preventNativeFocus,
 						onClick: () => chooseMode("deathmatch"),
 						className: `cursor-pointer py-2 px-1 text-[10px] sm:text-[11px] font-bold tracking-[0.08em] uppercase border transition-colors ${hostMode === "deathmatch" ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
 						children: "Deathmatch · 4P"
 					})
 				]
+			})
+		]
+	});
+
+	const renderLevelSelector = (title) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-online-row": "level",
+		onMouseEnter: () => !keypad && setFocusRow("level", true),
+		className: `p-2 -mx-2 border transition-colors ${sectionRing("level")}`,
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex items-center justify-between text-[10px] tracking-[0.16em] text-[#9b8068] uppercase mb-2",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+						className: "flex items-center gap-1.5",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: focusRow === "level" && !keypad ? "text-[#e6b368]" : "opacity-0",
+								children: "▸"
+							}),
+							title
+						]
+					}),
+					focusRow === "level" && !keypad && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-[#e6b368]",
+						children: "◀ ▶ Cycle"
+					})
+				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "grid grid-cols-5 gap-1.5",
+				children: LEVELS.map((lvl) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					tabIndex: -1,
+					onMouseDown: preventNativeFocus,
+					onClick: () => chooseLevel(lvl.id),
+					className: `cursor-pointer py-2 px-1 text-[10px] sm:text-[11px] font-bold tracking-[0.08em] uppercase border transition-colors ${hostLevel === lvl.id ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
+					children: lvl.name
+				}, lvl.id))
 			})
 		]
 	});
@@ -175,7 +622,7 @@ function OnlineCoopModal({
 		]
 	});
 
-	const hostAddressPanel = onlineState.isDesktop && onlineState.hostInfo?.urls?.length > 0
+	const hostAddressPanel = isDesktop && onlineState.hostInfo?.urls?.length > 0
 		? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 			className: "p-3 bg-[#101a12] border border-[#3f5a3d] text-center space-y-1",
 			children: [
@@ -194,12 +641,6 @@ function OnlineCoopModal({
 			]
 		})
 		: null;
-
-	const handleJoinSubmit = (e) => {
-		e?.preventDefault?.();
-		onUiSelect?.();
-		onJoinRoom(joinCode, onlineState.isDesktop ? joinAddress : undefined);
-	};
 
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "fixed inset-0 z-30 menu-scroll flex items-start sm:items-center justify-center bg-[#060403]/84 px-3 py-4 sm:px-4 sm:py-6 select-none",
@@ -220,12 +661,17 @@ function OnlineCoopModal({
 					]
 				}),
 				!inRoom && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "shrink-0 grid grid-cols-2 gap-1.5 mb-4 p-1 border border-[#33241c] bg-[#0e0908]",
+					"data-online-row": "tabs",
+					onMouseEnter: () => !keypad && setFocusRow("tabs", true),
+					className: `shrink-0 grid grid-cols-2 gap-1.5 mb-4 p-1 border transition-colors ${focusRow === "tabs" && !keypad ? "border-[#e6b368] bg-[#1e1511]" : "border-[#33241c] bg-[#0e0908]"}`,
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
 							onClick: () => {
 								onUiSelect?.();
+								setKeypad(null);
 								setTab("host");
 							},
 							className: `cursor-pointer py-2 font-mono text-xs font-bold tracking-[0.14em] uppercase transition-colors ${tab === "host" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
@@ -233,8 +679,11 @@ function OnlineCoopModal({
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
 							onClick: () => {
 								onUiSelect?.();
+								setKeypad(null);
 								setTab("join");
 							},
 							className: `cursor-pointer py-2 font-mono text-xs font-bold tracking-[0.14em] uppercase transition-colors ${tab === "join" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
@@ -247,7 +696,8 @@ function OnlineCoopModal({
 					children: onlineState.error
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-					className: "min-h-0 flex-1 overflow-y-auto pr-0.5 space-y-4 font-mono text-xs text-[#cbb08b]",
+					ref: scrollRef,
+					className: "min-h-0 flex-1 overflow-y-auto px-2 -mx-2 space-y-4 font-mono text-xs text-[#cbb08b]",
 					children: tab === "host" ? (
 						!isHost ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "space-y-4",
@@ -259,43 +709,35 @@ function OnlineCoopModal({
 										: "Host a 2-player online co-op run from this PC or Mobile device. Your partner joins full-screen from any PC or Mobile browser using the room code or invite link."
 								}),
 								modeSelector,
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-											className: "text-[10px] tracking-[0.16em] text-[#9b8068] uppercase mb-2",
-											children: "Starting Level"
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-											className: "grid grid-cols-5 gap-1.5",
-											children: LEVELS.map((lvl) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												onClick: () => {
-													onUiSelect?.();
-													setHostLevel(lvl.id);
-												},
-												className: `cursor-pointer py-2 px-1 text-[10px] sm:text-[11px] font-bold tracking-[0.08em] uppercase border transition-colors ${hostLevel === lvl.id ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
-												children: lvl.name
-											}, lvl.id))
-										})
-									]
-								}),
+								renderLevelSelector("Starting Level"),
 								hostAddressPanel,
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									"data-online-row": "create",
 									type: "button",
+									tabIndex: -1,
 									disabled: isConnecting,
+									onMouseDown: preventNativeFocus,
+									onMouseEnter: () => setFocusRow("create", true),
 									onClick: () => {
 										onUiSelect?.();
 										onHostCreate(hostLevel, hostMode);
 									},
-									className: "cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase bg-[#7a1612] hover:bg-[#991d17] disabled:opacity-60 text-[#f8e1b6] border-2 border-[#c68f56] transition-colors",
-									children: isConnecting ? "Creating Room..." : deathmatch ? "Create Deathmatch Room" : "Create Co-op Room"
+									className: `cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase disabled:opacity-60 text-[#f8e1b6] border-2 transition-all flex items-center justify-center gap-2 ${focusRow === "create" ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#c68f56]"}`,
+									children: [
+										focusRow === "create" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#f3cb74] text-xs", children: "▸" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											children: isConnecting ? "Creating Room..." : deathmatch ? "Create Deathmatch Room" : "Create Co-op Room"
+										})
+									]
 								})
 							]
 						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "space-y-4",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "p-4 bg-[#0d0807] border border-[#5c4331] text-center space-y-2.5",
+									"data-online-row": "copy",
+									onMouseEnter: () => setFocusRow("copy", true),
+									className: `p-4 bg-[#0d0807] border text-center space-y-2.5 transition-colors ${focusRow === "copy" ? "border-[#e6b368]" : "border-[#5c4331]"}`,
 									children: [
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 											className: "text-[10px] tracking-[0.22em] text-[#9b8068] uppercase",
@@ -308,23 +750,43 @@ function OnlineCoopModal({
 										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 											className: "flex flex-wrap justify-center gap-2 pt-1",
 											children: [
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 													type: "button",
+													tabIndex: -1,
+													onMouseDown: preventNativeFocus,
+													onMouseEnter: () => {
+														setFocusRow("copy", true);
+														copyColRef.current = 0;
+														setCopyCol(0);
+													},
 													onClick: () => {
 														onUiSelect?.();
 														copyText(onlineState.roomCode).then(() => flashCopied("code"));
 													},
-													className: "cursor-pointer px-3 py-1.5 bg-[#211713] hover:bg-[#32231c] border border-[#543e2f] text-[11px] font-bold tracking-[0.14em] uppercase text-[#f2d6a6]",
-													children: copiedTag === "code" ? "Code Copied" : "Copy Code"
+													className: `cursor-pointer px-3 py-1.5 border text-[11px] font-bold tracking-[0.14em] uppercase transition-colors flex items-center gap-1 ${focusRow === "copy" && copyCol === 0 ? "bg-[#38251c] border-[#f3cb74] text-[#fff1cf] ring-1 ring-[#f3cb74]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`,
+													children: [
+														focusRow === "copy" && copyCol === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#f3cb74]", children: "▸" }),
+														copiedTag === "code" ? "Code Copied" : "Copy Code"
+													]
 												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 													type: "button",
+													tabIndex: -1,
+													onMouseDown: preventNativeFocus,
+													onMouseEnter: () => {
+														setFocusRow("copy", true);
+														copyColRef.current = 1;
+														setCopyCol(1);
+													},
 													onClick: () => {
 														onUiSelect?.();
 														copyText(onlineState.inviteUrl).then(() => flashCopied("link"));
 													},
-													className: "cursor-pointer px-3 py-1.5 bg-[#211713] hover:bg-[#32231c] border border-[#543e2f] text-[11px] font-bold tracking-[0.14em] uppercase text-[#f2d6a6]",
-													children: copiedTag === "link" ? "Invite Link Copied" : "Copy Invite Link"
+													className: `cursor-pointer px-3 py-1.5 border text-[11px] font-bold tracking-[0.14em] uppercase transition-colors flex items-center gap-1 ${focusRow === "copy" && copyCol === 1 ? "bg-[#38251c] border-[#f3cb74] text-[#fff1cf] ring-1 ring-[#f3cb74]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`,
+													children: [
+														focusRow === "copy" && copyCol === 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#f3cb74]", children: "▸" }),
+														copiedTag === "link" ? "Invite Link Copied" : "Copy Invite Link"
+													]
 												})
 											]
 										})
@@ -333,50 +795,46 @@ function OnlineCoopModal({
 								hostAddressPanel,
 								modeSelector,
 								rosterPanel,
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-											className: "text-[10px] tracking-[0.16em] text-[#9b8068] uppercase mb-2",
-											children: "Select Level"
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-											className: "grid grid-cols-5 gap-1.5",
-											children: LEVELS.map((lvl) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												onClick: () => {
-													onUiSelect?.();
-													setHostLevel(lvl.id);
-													onHostSetLevel(lvl.id);
-												},
-												className: `cursor-pointer py-2 px-1 text-[10px] sm:text-[11px] font-bold tracking-[0.08em] uppercase border transition-colors ${hostLevel === lvl.id ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
-												children: lvl.name
-											}, lvl.id))
-										})
-									]
-								}),
+								renderLevelSelector("Select Level"),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "flex flex-col gap-2 pt-1",
 									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											"data-online-row": "launch",
 											type: "button",
+											tabIndex: -1,
 											disabled: !canLaunch,
+											onMouseDown: preventNativeFocus,
+											onMouseEnter: () => setFocusRow("launch", true),
 											onClick: () => {
 												onUiSelect?.();
 												onHostLaunch(hostLevel, hostMode);
 											},
-											className: "cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase bg-[#7a1612] hover:bg-[#991d17] disabled:opacity-50 disabled:cursor-not-allowed text-[#f8e1b6] border-2 border-[#f3cb74] transition-colors",
-											children: deathmatch
-												? (canLaunch ? "Launch Deathmatch" : "Waiting for a Second Player...")
-												: (onlineState.partnerConnected ? "Launch Co-op Match" : "Start Now (Partner Can Join Mid-Game)")
+											className: `cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase disabled:opacity-50 disabled:cursor-not-allowed text-[#f8e1b6] border-2 transition-all flex items-center justify-center gap-2 ${focusRow === "launch" ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#f3cb74]"}`,
+											children: [
+												focusRow === "launch" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#f3cb74] text-xs", children: "▸" }),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													children: deathmatch
+														? (canLaunch ? "Launch Deathmatch" : "Waiting for a Second Player...")
+														: (onlineState.partnerConnected ? "Launch Co-op Match" : "Start Now (Partner Can Join Mid-Game)")
+												})
+											]
 										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											"data-online-row": "leave",
 											type: "button",
+											tabIndex: -1,
+											onMouseDown: preventNativeFocus,
+											onMouseEnter: () => setFocusRow("leave", true),
 											onClick: () => {
 												onUiSelect?.();
 												onLeaveRoom();
 											},
-											className: "cursor-pointer w-full py-2 font-mono text-[11px] font-bold tracking-[0.16em] uppercase bg-[#1c1410] hover:bg-[#2a1e18] border border-[#4e3a2c] text-[#cbb08b]",
-											children: "Close Room"
+											className: `cursor-pointer w-full py-2 font-mono text-[11px] font-bold tracking-[0.16em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusRow === "leave" ? "bg-[#31221a] border-[#e6b368] text-[#f8e1b6] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1c1410] hover:bg-[#2a1e18] border-[#4e3a2c] text-[#cbb08b]"}`,
+											children: [
+												focusRow === "leave" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#e6b368]", children: "▸" }),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Close Room" })
+											]
 										})
 									]
 								})
@@ -392,12 +850,33 @@ function OnlineCoopModal({
 									children: "Enter the 6-character room code shown on the host PC or Mobile device to join their run full-screen."
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "space-y-2",
+									"data-online-row": "code",
+									onMouseEnter: () => !keypad && setFocusRow("code", true),
+									className: `space-y-2 p-2 -mx-2 border transition-colors ${sectionRing("code")}`,
 									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-											htmlFor: "coop-room-code",
-											className: "block text-[10px] tracking-[0.16em] text-[#9b8068] uppercase",
-											children: "Room Code"
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center justify-between text-[10px] tracking-[0.16em] text-[#9b8068] uppercase",
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+													htmlFor: "coop-room-code",
+													className: "flex items-center gap-1.5",
+													children: [
+														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+															className: focusRow === "code" && !keypad ? "text-[#e6b368]" : "opacity-0",
+															children: "▸"
+														}),
+														"Room Code"
+													]
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													tabIndex: -1,
+													onMouseDown: preventNativeFocus,
+													onClick: () => keypad === "code" ? closeKeypad(false) : openKeypad("code"),
+													className: "cursor-pointer text-[10px] tracking-[0.12em] uppercase text-[#e6b368] hover:text-[#fff1cf]",
+													children: keypad === "code" ? "Hide Pad" : "A · Pad Entry"
+												})
+											]
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 											id: "coop-room-code",
@@ -408,20 +887,52 @@ function OnlineCoopModal({
 											autoCapitalize: "characters",
 											spellCheck: false,
 											placeholder: "E.G. A7K9P2",
-											onFocus: () => onInputFocusChange?.(true),
+											onFocus: () => {
+												setFocusRow("code", false);
+												setKeypad(null);
+												onInputFocusChange?.(true);
+											},
 											onBlur: () => onInputFocusChange?.(false),
+											onKeyDown: (e) => {
+												if (e.code === "Escape") {
+													e.preventDefault();
+													e.currentTarget.blur();
+												}
+											},
 											onChange: (e) => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z2-9]/g, "")),
-											className: "w-full px-4 py-3 bg-[#0d0807] border-2 border-[#594232] focus:border-[#f3cb74] outline-none font-display text-2xl font-bold tracking-[0.3em] text-center text-[#f6d99c] uppercase placeholder:text-[#5c4839]"
-										})
+											className: `w-full px-4 py-3 bg-[#0d0807] border-2 outline-none font-display text-2xl font-bold tracking-[0.3em] text-center text-[#f6d99c] uppercase placeholder:text-[#5c4839] transition-colors ${focusRow === "code" ? "border-[#f3cb74]" : "border-[#594232] focus:border-[#f3cb74]"}`
+										}),
+										keypad === "code" && renderKeypad("code")
 									]
 								}),
-								onlineState.isDesktop && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "space-y-2",
+								isDesktop && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									"data-online-row": "address",
+									onMouseEnter: () => !keypad && setFocusRow("address", true),
+									className: `space-y-2 p-2 -mx-2 border transition-colors ${sectionRing("address")}`,
 									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-											htmlFor: "coop-host-address",
-											className: "block text-[10px] tracking-[0.16em] text-[#9b8068] uppercase",
-											children: "Host Address"
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center justify-between text-[10px] tracking-[0.16em] text-[#9b8068] uppercase",
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+													htmlFor: "coop-host-address",
+													className: "flex items-center gap-1.5",
+													children: [
+														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+															className: focusRow === "address" && !keypad ? "text-[#e6b368]" : "opacity-0",
+															children: "▸"
+														}),
+														"Host Address"
+													]
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													tabIndex: -1,
+													onMouseDown: preventNativeFocus,
+													onClick: () => keypad === "address" ? closeKeypad(false) : openKeypad("address"),
+													className: "cursor-pointer text-[10px] tracking-[0.12em] uppercase text-[#e6b368] hover:text-[#fff1cf]",
+													children: keypad === "address" ? "Hide Pad" : "A · Pad Entry"
+												})
+											]
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 											id: "coop-host-address",
@@ -430,22 +941,42 @@ function OnlineCoopModal({
 											autoComplete: "off",
 											spellCheck: false,
 											placeholder: "192.168.1.5:3000",
-											onFocus: () => onInputFocusChange?.(true),
+											onFocus: () => {
+												setFocusRow("address", false);
+												setKeypad(null);
+												onInputFocusChange?.(true);
+											},
 											onBlur: () => onInputFocusChange?.(false),
+											onKeyDown: (e) => {
+												if (e.code === "Escape") {
+													e.preventDefault();
+													e.currentTarget.blur();
+												}
+											},
 											onChange: (e) => setJoinAddress(e.target.value),
-											className: "w-full px-3 py-2.5 bg-[#0d0807] border-2 border-[#594232] focus:border-[#f3cb74] outline-none font-mono text-sm text-center text-[#f6d99c] placeholder:text-[#5c4839]"
+											className: `w-full px-3 py-2.5 bg-[#0d0807] border-2 outline-none font-mono text-sm text-center text-[#f6d99c] placeholder:text-[#5c4839] transition-colors ${focusRow === "address" ? "border-[#f3cb74]" : "border-[#594232] focus:border-[#f3cb74]"}`
 										}),
+										keypad === "address" && renderKeypad("address"),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 											className: "text-[10px] leading-relaxed text-[#8f7760] text-center",
 											children: "The address shown on the host's screen (same Wi-Fi usually works)."
 										})
 									]
 								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									"data-online-row": "join",
 									type: "submit",
+									tabIndex: -1,
 									disabled: isConnecting || joinCode.length < 4,
-									className: "cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase bg-[#7a1612] hover:bg-[#991d17] disabled:opacity-50 text-[#f8e1b6] border-2 border-[#c68f56] transition-colors",
-									children: isConnecting ? "Connecting..." : "Join Room"
+									onMouseDown: preventNativeFocus,
+									onMouseEnter: () => !keypad && setFocusRow("join", true),
+									className: `cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase disabled:opacity-50 text-[#f8e1b6] border-2 transition-all flex items-center justify-center gap-2 ${focusRow === "join" && !keypad ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#c68f56]"}`,
+									children: [
+										focusRow === "join" && !keypad && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#f3cb74] text-xs", children: "▸" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											children: isConnecting ? "Connecting..." : "Join Room"
+										})
+									]
 								})
 							]
 						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -483,34 +1014,58 @@ function OnlineCoopModal({
 										})
 									]
 								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									"data-online-row": "leave",
 									type: "button",
+									tabIndex: -1,
+									onMouseDown: preventNativeFocus,
+									onMouseEnter: () => setFocusRow("leave", true),
 									onClick: () => {
 										onUiSelect?.();
 										onLeaveRoom();
 									},
-									className: "cursor-pointer w-full py-2.5 font-mono text-xs font-bold tracking-[0.16em] uppercase bg-[#1c1410] hover:bg-[#2a1e18] border border-[#4e3a2c] text-[#cbb08b]",
-									children: "Leave Room"
+									className: `cursor-pointer w-full py-2.5 font-mono text-xs font-bold tracking-[0.16em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusRow === "leave" ? "bg-[#31221a] border-[#e6b368] text-[#f8e1b6] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1c1410] hover:bg-[#2a1e18] border-[#4e3a2c] text-[#cbb08b]"}`,
+									children: [
+										focusRow === "leave" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#e6b368]", children: "▸" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Leave Room" })
+									]
 								})
 							]
 						})
 					)
 				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "shrink-0 mt-4 pt-3 border-t border-[#34251c]",
-					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => {
-							onUiSelect?.();
-							onClose();
-						},
-						className: "cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.22em] uppercase bg-[#1f1612] hover:bg-[#2d201a] text-[#d9bc8c] border border-[#4e3a2c] transition-colors",
-						children: inRoom ? "Back to Title" : "Close"
-					})
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							"data-online-row": "close",
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onMouseEnter: () => !keypad && setFocusRow("close", true),
+							onClick: () => {
+								onUiSelect?.();
+								onClose();
+							},
+							className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.22em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusRow === "close" && !keypad ? "bg-[#31221a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1f1612] hover:bg-[#2d201a] text-[#d9bc8c] border-[#4e3a2c]"}`,
+							children: [
+								focusRow === "close" && !keypad && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#e6b368]", children: "▸" }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: inRoom ? "Back to Title" : "Close" })
+							]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "mt-2.5 font-mono text-[10px] tracking-[0.11em] text-[#8d745d] text-center uppercase",
+							children: keypad
+								? "D-Pad / Stick Pick · A Enter Key · LB Del · RB / B Done"
+								: inRoom
+									? "D-Pad / Stick Navigate · Left/Right Change · A Select · B Back"
+									: "D-Pad / Stick Navigate · Left/Right Change · LB/RB Tab · A Select · B Back"
+						})
+					]
 				})
 			]
 		})
 	});
-}
+});
 
 export { OnlineCoopModal, copyText };
