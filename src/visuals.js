@@ -250,6 +250,7 @@ function setupShadow(l, size, far, near = .5) {
 	l.shadow.bias = -.0003;
 	l.shadow.normalBias = .025;
 }
+var VM_LAYER = 1;
 var LightRig = class {
 	constructor() {
 		this.group = new Group();
@@ -258,22 +259,27 @@ var LightRig = class {
 		this.spots = [];
 		for (let i = 0; i < POINT_POOL; i++) {
 			const l = new PointLight(16777215, 0, TORCH_RANGE, 2);
+			l.layers.enable(VM_LAYER);
 			this.group.add(l);
 			this.points.push(l);
 		}
 		for (let i = 0; i < SPOT_POOL; i++) {
 			const l = new SpotLight(16777215, 0, TORCH_RANGE, 1.05, .6, 2);
+			l.layers.enable(VM_LAYER);
 			l.target = new Object3D();
 			this.group.add(l, l.target);
 			this.spots.push(l);
 		}
 		// the player's own lantern glow, so the area right around you is never pitch black
 		this.lantern = new PointLight(new Color(1, .82, .62), 0, 24, 2);
+		this.lantern.layers.enable(VM_LAYER);
 		// subtle sky/ground fill: cool from above, warm from below, so no corner is ever pure black (Quake-style gloom)
 		this.hemi = new HemisphereLight(new Color(.26, .29, .4), new Color(.16, .11, .08), 1);
+		this.hemi.layers.enable(VM_LAYER);
 		this.group.add(this.hemi);
 		// moonlight / sunlight: parallel directional rays so outdoor shadows never rotate or slide as the player moves
 		this.moon = new DirectionalLight(new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]), 0);
+		this.moon.layers.enable(VM_LAYER);
 		this.moon.target = new Object3D();
 		this.group.add(this.lantern, this.moon, this.moon.target);
 		this.shadowsEnabled = false;
@@ -12929,8 +12935,12 @@ function buildBlackBatWing(mats, side, scale = 1) {
 }
 var Viewmodel = class {
 	constructor() {
-		this.scene = new Scene();
+		this.root = new Group();
+		this.root.name = "viewmodel_root";
+		this.root.visible = false;
+		this.scene = this.root;
 		this.camera = new PerspectiveCamera(58, 1, .01, 10);
+		this.camera.layers.set(VM_LAYER);
 		this.gun = new Group();
 		this.pump = new Group();
 		this.wingLeft = new Group();
@@ -12942,10 +12952,6 @@ var Viewmodel = class {
 		this.swayX = 0;
 		this.swayY = 0;
 		this.restPos = new Vector3(.21, -.2, -.37);
-		// lit only by a point light beside the gun, coloured by the live lights where the player stands
-		this.light = new PointLight(16777215, 0, 4, 2);
-		this.light.position.set(.15, .35, .1);
-		this.scene.add(this.light);
 		const atlas = getTextures();
 		const makeMat = (texKey, tint, roughness, metalness, bumpScale = .015) => {
 			return createRetroMaterial({
@@ -13174,7 +13180,7 @@ var Viewmodel = class {
 		idleSwordHand.scale.setScalar(.96);
 		this.swordIdle.add(idleSwordHand);
 		this.swordIdle.visible = false;
-		this.scene.add(this.swordIdle);
+		this.root.add(this.swordIdle);
 		// Free left hand for finishers: sculpted gray human hand with pointy black nails + black hoodie sleeve
 		this.leftHand = hiddenGroup(buildHumanGrayHand(this.mats, { side: -1, pose: "open", withSleeve: true }));
 		this.leftHand.scale.setScalar(1.25);
@@ -13218,9 +13224,19 @@ var Viewmodel = class {
 		this._buildGothicWings();
 		this.wingLeft.visible = false;
 		this.wingRight.visible = false;
-		this.scene.add(this.dagger, this.leftHand, this.boot, this.wingLeft, this.wingRight);
+		this.root.add(this.dagger, this.leftHand, this.boot, this.wingLeft, this.wingRight);
 		this.rig.add(this.gun);
-		this.scene.add(this.rig);
+		this.root.add(this.rig);
+		this._prepareTree(this.root);
+	}
+	_prepareTree(obj) {
+		obj.traverse((o) => {
+			o.layers.set(VM_LAYER);
+			if (o.isMesh && o.material?.isMeshStandardMaterial) {
+				o.receiveShadow = true;
+				o.castShadow = false;
+			}
+		});
 	}
 	_buildGothicWings() {
 		this.wingLeft.add(buildBlackBatWing(this.mats, -1, .84));
@@ -13298,11 +13314,7 @@ var Viewmodel = class {
 		this.camera.updateProjectionMatrix();
 	}
 	setLight(rgb) {
-		// light sits ~0.5 m from the gun: intensity chosen so the gun shows the same brightness as the world there
-		const m = Math.max(rgb[0], rgb[1], rgb[2], .001);
-		this.light.color.setRGB(rgb[0] / m, rgb[1] / m, rgb[2] / m);
-		this.light.intensity = m * Math.PI * .3 * 2.2;
-		// the held limb/head uses the enemy's own (self-lit retro) materials: give them the same light
+		// World lights & real-time shadows illuminate the viewmodel directly; keep carryLight synced for carried parts
 		this.carryLight = rgb;
 		for (const mt of this.carryMats || []) mt.retroUniforms?.uLight.value.setRGB(rgb[0], rgb[1], rgb[2]);
 	}
@@ -13783,16 +13795,18 @@ function showCarryLimb(vm, carry) {
 	const built = buildCarriedPart(carry, fit);
 	vm.carryMats = built.mats;
 	h.add(built.group);
+	vm._prepareTree?.(built.group);
 	if (vm.carryLight) for (const m of built.mats) m.retroUniforms?.uLight.value.setRGB(vm.carryLight[0], vm.carryLight[1], vm.carryLight[2]);
 }
 var GreyViewmodel = class {
 	/** A plain box "shotgun" and box "harpoon launcher" with simple bob and recoil. */
 	constructor() {
-		this.scene = new Scene();
+		this.root = new Group();
+		this.root.name = "viewmodel_root";
+		this.root.visible = false;
+		this.scene = this.root;
 		this.camera = new PerspectiveCamera(58, 1, .01, 10);
-		this.light = new PointLight(16777215, 0, 4, 2);
-		this.light.position.set(.15, .35, .1);
-		this.scene.add(this.light);
+		this.camera.layers.set(VM_LAYER);
 		this.gun = new Group();
 		const bodyMat = new VertexLitMaterial({ color: 5921370 });
 		const woodMat = new VertexLitMaterial({ color: 7351338 });
@@ -13821,16 +13835,24 @@ var GreyViewmodel = class {
 		this.swayY = 0;
 		this.swordIdle = makeSteelSword();
 		this.swordIdle.visible = false;
-		this.scene.add(this.gun, this.swordIdle);
+		this.root.add(this.gun, this.swordIdle);
+		this._prepareTree(this.root);
+	}
+	_prepareTree(obj) {
+		obj.traverse((o) => {
+			o.layers.set(VM_LAYER);
+			if (o.isMesh && o.material?.isMeshStandardMaterial) {
+				o.receiveShadow = true;
+				o.castShadow = false;
+			}
+		});
 	}
 	resize(aspect) {
 		this.camera.aspect = aspect;
 		this.camera.updateProjectionMatrix();
 	}
 	setLight(rgb) {
-		const m = Math.max(rgb[0], rgb[1], rgb[2], .001);
-		this.light.color.setRGB(rgb[0] / m, rgb[1] / m, rgb[2] / m);
-		this.light.intensity = m * Math.PI * .3 * 2.2;
+		this.carryLight = rgb;
 	}
 	update(dt, weapon, player, time, lookYaw, lookPitch, exec, harpoon, sword = null) {
 		const k = Math.min(1, 9 * dt);
@@ -15340,6 +15362,7 @@ var GameRenderer = class {
 			this.props.group, this.enemyGroup, this.gibs.group,
 			this.harpoons[0].group, this.harpoons[1].group, this.harpoons[2].group, this.harpoons[3].group,
 			this.avatars[0].root, this.avatars[1].root, this.avatars[2].root, this.avatars[3].root,
+			this.viewmodel.root, this.viewmodel2.root,
 			this.projectiles.group, this.propViews.group, this.shockwaves.group, this.pickups.group, this.decals.group, this.particles.group
 		);
 		this._applyShadowFlags();
@@ -15405,7 +15428,7 @@ var GameRenderer = class {
 		if (kit) this.scene.add(kit);
 		const leaves = [];
 		this.scene.traverse((o) => {
-			if (o.material && (o.isMesh || o.isPoints || o.isLine || o.isSprite)) leaves.push(o);
+			if (o.material && (o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.layers.test(cam.layers)) leaves.push(o);
 		});
 		const BATCHES = 14;
 		const per = Math.max(1, Math.ceil(leaves.length / BATCHES));
@@ -15431,10 +15454,13 @@ var GameRenderer = class {
 			tick();
 			await yieldFrame();
 		}
-		// first-person weapons are drawn as their own little scene
+		// first-person viewmodel renders on VM_LAYER inside this.scene so it uses real-time world lights & shadows
+		this.viewmodel.root.visible = true;
 		try {
-			await r.compileAsync(this.viewmodel.scene, this.viewmodel.camera);
-		} catch (err) {}
+			await r.compileAsync(this.viewmodel.root, this.viewmodel.camera, this.scene);
+		} catch (err) {} finally {
+			this.viewmodel.root.visible = false;
+		}
 		tick();
 		// tower performance mode uses fewer shadow-casting lights: compile that variant here too, so walking
 		// into the tower never rebuilds shaders mid-game
@@ -15442,8 +15468,12 @@ var GameRenderer = class {
 			this.lights.setTowerShadowMode(true);
 			try {
 				await r.compileAsync(this.scene, cam);
+				this.viewmodel.root.visible = true;
+				await r.compileAsync(this.viewmodel.root, this.viewmodel.camera, this.scene);
 			} catch (err) {
 				console.warn("[bloodkeep] tower shader warm-up failed:", err);
+			} finally {
+				this.viewmodel.root.visible = false;
 			}
 			this.lights.setTowerShadowMode(false);
 			tick();
@@ -15465,7 +15495,6 @@ var GameRenderer = class {
 			else scanMat(o.material);
 		};
 		this.scene.traverse(scanObj);
-		this.viewmodel.scene.traverse(scanObj);
 		if (!GREYBOX_MODE) for (const k in getTextures()) addTex(getTextures()[k]);
 		let n = 0;
 		for (const t of seen) {
@@ -15484,8 +15513,7 @@ var GameRenderer = class {
 			r.compile(this._fadeScene, this._fadeCam);
 			r.clear();
 			r.render(this.scene, cam);
-			r.clearDepth();
-			r.render(this.viewmodel.scene, this.viewmodel.camera);
+			this._renderViewmodel(this.viewmodel, cam);
 			this._applyAA();
 			if (!GREYBOX_MODE) (this.bloom ||= new BloomPost(r)).render();
 		} catch (err) {
@@ -15579,7 +15607,30 @@ var GameRenderer = class {
 		if (this.enemyGroup) this.enemyGroup.traverse((o) => {
 			if (lit(o) && !o.material.transparent) o.castShadow = o.receiveShadow = true;
 		});
+		if (this.viewmodel?.root) this.viewmodel._prepareTree?.(this.viewmodel.root);
+		if (this.viewmodel2?.root) this.viewmodel2._prepareTree?.(this.viewmodel2.root);
 		if (SHADOW_EXTRA && this.shadowsEnabled) this._extraShadowSweep(true);
+	}
+	/** Draw first-person viewmodel in world space on VM_LAYER, reusing the already-rendered world lights & shadow maps. */
+	_renderViewmodel(vm, worldCam) {
+		if (!vm || !vm.root) return;
+		vm.root.position.copy(worldCam.position);
+		vm.root.quaternion.copy(worldCam.quaternion);
+		vm.camera.position.copy(worldCam.position);
+		vm.camera.quaternion.copy(worldCam.quaternion);
+		vm.root.visible = true;
+		vm.root.updateMatrixWorld(true);
+		vm.camera.updateMatrixWorld(true);
+		const sm = this.renderer.shadowMap;
+		const prevAuto = sm.autoUpdate;
+		const prevNeeds = sm.needsUpdate;
+		sm.autoUpdate = false;
+		sm.needsUpdate = false;
+		this.renderer.clearDepth();
+		this.renderer.render(this.scene, vm.camera);
+		sm.autoUpdate = prevAuto;
+		sm.needsUpdate = prevNeeds;
+		vm.root.visible = false;
 	}
 	/** SHADOW_EXTRA build: everything solid in these groups blocks light (temples, God, outer forest, pickups, thrown props, harpoon, stalactites...). */
 	_extraShadowSweep(all) {
@@ -16368,10 +16419,7 @@ var GameRenderer = class {
 			}
 			this.renderer.clear();
 			this.renderer.render(this.scene, primaryCam);
-			if (!hideVm) {
-				this.renderer.clearDepth();
-				this.renderer.render(primaryVm.scene, primaryVm.camera);
-			}
+			if (!hideVm) this._renderViewmodel(primaryVm, primaryCam);
 			this._renderViewportOverlay(primaryCam);
 		} else {
 			const W = this.pxW;
@@ -16409,10 +16457,7 @@ var GameRenderer = class {
 				this.renderer.setScissor(vp.x, vp.y, vp.w, vp.h);
 				this.renderer.clearDepth();
 				this.renderer.render(this.scene, vp.cam);
-				if (!hideVm) {
-					this.renderer.clearDepth();
-					this.renderer.render(vp.vm.scene, vp.vm.camera);
-				}
+				if (!hideVm) this._renderViewmodel(vp.vm, vp.cam);
 				this._renderViewportOverlay(vp.cam);
 			}
 			this.avatars[0].root.visible = false;
