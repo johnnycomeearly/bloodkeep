@@ -328,12 +328,6 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 								p.onUiMove?.();
 							}
 						}
-					} else if (tab === "levels" && isPc && cur >= 1 && cur <= LEVEL_SELECT_LIST.length) {
-						const want = Math.max(0, Math.min(1, padColRef.current + (dir === "right" ? 1 : -1)));
-						if (want !== padColRef.current) {
-							setPadCol(want);
-							p.onUiMove?.();
-						}
 					} else if (tab === "general") {
 						const stepDir = dir === "right" ? 1 : -1;
 						if (cur === 1) {
@@ -472,9 +466,8 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				if (tab === "levels") {
 					if (cur >= 1 && cur <= LEVEL_SELECT_LIST.length) {
 						const lvl = LEVEL_SELECT_LIST[cur - 1];
-						const wantCoop = isPc && padColRef.current === 1;
 						closeSettings();
-						p.onStart(lvl.id, wantCoop);
+						p.onStart(lvl.id, false);
 						return;
 					}
 					closeSettings();
@@ -1079,33 +1072,20 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 											children: lvl.sub
 										})]
 									})]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 									className: "flex items-center gap-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 										type: "button",
 										tabIndex: -1,
 										onMouseDown: preventNativeFocus,
 										onClick: () => {
 											onUiSelect?.();
-											setPadCol(0);
 											closeSettings();
 											onStart(lvl.id, false);
 										},
-										className: `cursor-pointer px-3.5 py-1.5 border font-bold tracking-[0.14em] uppercase transition-colors ${focusIdx === rowIndex && (!isPc || padCol === 0) ? "bg-[#8d1b16] border-[#f3cb74] text-[#fff1cf]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`,
-										children: isPc ? "Solo" : "Play"
-									}), isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-										type: "button",
-										tabIndex: -1,
-										onMouseDown: preventNativeFocus,
-										onClick: () => {
-											onUiSelect?.();
-											setPadCol(1);
-											closeSettings();
-											onStart(lvl.id, true);
-										},
-										className: `cursor-pointer px-3.5 py-1.5 border font-bold tracking-[0.14em] uppercase transition-colors ${focusIdx === rowIndex && padCol === 1 ? "bg-[#8a2e14] border-[#f3cb74] text-[#fff1cf]" : "bg-[#1c1410] hover:bg-[#32231c] border-[#543e2f] text-[#d6ba91]"}`,
-										children: "Co-op"
-									})]
+										className: `cursor-pointer px-3.5 py-1.5 border font-bold tracking-[0.14em] uppercase transition-colors ${focusIdx === rowIndex ? "bg-[#8d1b16] border-[#f3cb74] text-[#fff1cf]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`,
+										children: "Play"
+									})
 								})]
 							}, lvl.id);
 						})]
