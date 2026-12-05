@@ -252,7 +252,9 @@ var GameWorld = class {
 		this._w1 = this.weapon;
 		this._s1 = this.sword;
 		this._h1 = this.harpoon;
-		this.exec = new ExecutionSystem(this);
+		this.allExecs = [new ExecutionSystem(this, 0), new ExecutionSystem(this, 1)];
+		this.exec = this.allExecs[0];
+		this.exec2 = this.allExecs[1];
 		this.ctx = {
 			level: this.level,
 			physics: this.physics,
@@ -830,6 +832,7 @@ var GameWorld = class {
 		}
 		this._enterLevel(this.startIndex || 1, true);
 		this.exec.reset();
+		this.exec2.reset();
 		for (let i = 0; i < this.allPlayers.length; i++) {
 			this._withPlayer(this.allPlayers[i], () => {
 				this.releaseHarpoon();
@@ -991,7 +994,7 @@ var GameWorld = class {
 	}
 	_stepHarpoonInput(inp, prevHeldSlot = 0) {
 		const idx = typeof prevHeldSlot === "number" ? prevHeldSlot : prevHeldSlot === "_hpPrevHeld2" ? 1 : 0;
-		const canAimHarpoon = this.state === "playing" && !this.exec.active && this.player.alive && this.player.canUseShotgun;
+		const canAimHarpoon = this.state === "playing" && !this.allExecs[idx]?.active && this.player.alive && this.player.canUseShotgun;
 		const rawHeld = !!inp.harpoon;
 		const harpoonHeld = canAimHarpoon && rawHeld;
 		const harpoonPressed = harpoonHeld && !this._hpPrevHelds[idx];
@@ -1050,7 +1053,7 @@ var GameWorld = class {
 			this.slowMoT = 0;
 		} else {
 			const inp2 = this.coop && input2 ? input2 : EMPTY_INPUT;
-			const execSlow = !!this.exec.active;
+			const execSlow = !!(this.exec.active || this.exec2.active);
 			const anySlowMo = !!input.slowMo || (this.coop && !!inp2.slowMo);
 			const hasInfSlowMo = this.godMode || this.infSlowMo;
 			// LT slow motion: works at any time, limited to slowMoMaxSeconds per hold unless god mode or infinite slo-mo cheat is enabled
@@ -1091,7 +1094,7 @@ var GameWorld = class {
 			for (let i = 0; i < activePlayers.length; i++) {
 				const pl = activePlayers[i];
 				const rawInp = getInputFor(pl);
-				const eff = this.state === "playing" && !this.exec.active && !this.cutscene ? rawInp : EMPTY_INPUT;
+				const eff = this.state === "playing" && !this.allExecs[pl.id]?.active && !this.cutscene ? rawInp : EMPTY_INPUT;
 				pl.update(simDt, eff, hasInfFly);
 			}
 			// Pairwise soft body separation so players never clip inside each other
@@ -1181,7 +1184,13 @@ var GameWorld = class {
 				else if (pl.bloodyBoots > 0) pl.bloodyBoots = Math.max(0, pl.bloodyBoots - simDt * .032);
 			});
 		}
-		if (!this.deathmatch && this.state === "playing") this.exec.update(simDt, !!input.execute);
+		if (!this.deathmatch && this.state === "playing") {
+			this.exec.update(simDt, !!input.execute);
+			if (this.coop) {
+				const inp2 = getInputFor(this.player2);
+				this._withPlayer(this.player2, () => this.exec2.update(simDt, !!inp2.execute));
+			}
+		}
 		this._trackLevel();
 		// the Throne of Heaven: come close to God and Satan drags you down to hell (campaign/co-op only)
 		const th = this.level.subs && this.level.subs[4] && this.level.subs[4].throne;
@@ -1194,14 +1203,15 @@ var GameWorld = class {
 		for (let i = 0; i < activePlayers.length; i++) {
 			const pl = activePlayers[i];
 			const rawInp = getInputFor(pl);
-			const eff = this.state === "playing" && !this.exec.active && !this.cutscene ? rawInp : EMPTY_INPUT;
+			const plExecActive = !!this.allExecs[pl.id]?.active;
+			const eff = this.state === "playing" && !plExecActive && !this.cutscene ? rawInp : EMPTY_INPUT;
 			this._withPlayer(pl, () => {
 				pl.aimFriction = this._calcAimFriction();
 				if (pl.id === 0) this.aimFriction = pl.aimFriction;
 				this._updateSword(simDt, !!rawInp.sword);
 				// Right arm removed disables shotgun firing completely
 				const wantFire = eff.fire && pl.canUseShotgun;
-				if (this.state === "playing" && !this.exec.active && this.weapon.update(simDt, wantFire, this.player, hasInfAmmo)) {
+				if (this.state === "playing" && !plExecActive && this.weapon.update(simDt, wantFire, this.player, hasInfAmmo)) {
 					if (pl.canUseShotgun) this.fireShotgun();
 				}
 				this._updateHarpoon(simDt, dt);
@@ -1211,10 +1221,11 @@ var GameWorld = class {
 		}
 		this.nav.tick(simDt);
 		this.msgCool -= dt;
+		const anyExec = !!(this.exec.active || this.exec2.active);
 		for (const enemy of this.enemies) {
 			const nearP = this._nearestLivingPlayer(enemy.x, enemy.z);
 			this.ctx.player = nearP;
-			if (enemy.alive && this.exec.active && this.exec.active.enemy !== enemy) {
+			if (enemy.alive && anyExec && this.exec.active?.enemy !== enemy && this.exec2.active?.enemy !== enemy) {
 				// assassination in progress: everyone else is frozen
 			} else if (enemy.alive) {
 				if (enemy.flung) this._updateFlungEnemy(enemy, simDt);
@@ -1267,7 +1278,7 @@ var GameWorld = class {
 		this.ctx.player = this._p1;
 		for (let i = this.enemies.length - 1; i >= 0; i--) if (this.enemies[i].removed) this.enemies.splice(i, 1);
 		if (this.slowMoEnemy && (!this.slowMoEnemy.alive || this.slowMoEnemy.removed)) this.slowMoEnemy = null;
-		if (!this.exec.active) this.projectiles.update(simDt);
+		if (!anyExec) this.projectiles.update(simDt);
 		this.particles.update(simDt);
 		this.gibs.update(simDt);
 		this._updateStalactites(simDt);
@@ -1347,7 +1358,7 @@ var GameWorld = class {
 		const player = this.player;
 		if (s.cool > 0) s.cool -= dt;
 		// Left arm removed disables sword use completely
-		if (this.state !== "playing" || this.exec.active || !player.alive || !player.canUseSword) {
+		if (this.state !== "playing" || this.allExecs[player.id]?.active || !player.alive || !player.canUseSword) {
 			s.t = -1;
 			return;
 		}
@@ -3954,7 +3965,7 @@ var GameWorld = class {
 	hurtPlayer(dmg, sx, sz, knock = 0, src = null, kind = "melee", targetPlayer = null) {
 		const player = targetPlayer || this.ctx.player || this.player;
 		if (!player || !player.alive || this.state !== "playing" || this.cutscene) return;
-		if (this.exec.active) return;
+		if (this.allExecs[player.id]?.active) return;
 		const dx = player.x - sx;
 		const dz = player.z - sz;
 		const dist = Math.hypot(dx, dz) || 1;
@@ -4206,7 +4217,23 @@ var GameWorld = class {
 			sw: shockwaves,
 			pk: takenPickups,
 			g: gates,
-			ch: [this.godMode ? 1 : 0, this.infAmmo ? 1 : 0, this.infHealth ? 1 : 0, this.infFly ? 1 : 0, this.infSlowMo ? 1 : 0]
+			ch: [this.godMode ? 1 : 0, this.infAmmo ? 1 : 0, this.infHealth ? 1 : 0, this.infFly ? 1 : 0, this.infSlowMo ? 1 : 0],
+			ex: this.deathmatch ? null : this.allExecs.map((sys) => {
+				const a = sys.active;
+				if (!a || !a.enemy?.netId) return null;
+				return [
+					a.enemy.netId,
+					a.kind,
+					r2(a.t),
+					r2(a.dur),
+					a.isThirdPerson ? 1 : 0,
+					r2(a.standD || 1),
+					r2(a.enemyScale || 1),
+					a.enemy.exec?.lastHit ?? -1,
+					r2(a.enemy.exec?.hitSec ?? -1),
+					a.enemy.exec?.hits ?? 0
+				];
+			})
 		};
 	}
 	bindNetEvents(sendEvent) {
@@ -4223,6 +4250,9 @@ var GameWorld = class {
 			bus.on("harpoon:wall", (ev) => sendEvent("harpoon:wall", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("harpoon:deflect", (ev) => sendEvent("harpoon:deflect", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("harpoon:fling", (ev) => sendEvent("harpoon:fling", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("exec:start", (ev) => sendEvent("exec:start", { kind: ev?.kind || "stab", playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("exec:hit", (ev) => sendEvent("exec:hit", { kind: ev?.kind || "stab", idx: ev?.idx ?? 0, last: !!ev?.last, x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("exec:end", (ev) => sendEvent("exec:end", { kind: ev?.kind || "stab", playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("pellet:wall", (ev) => sendEvent("pellet:wall", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), nx: r2(ev?.nx), ny: r2(ev?.ny), nz: r2(ev?.nz) })),
 			bus.on("enemy:die", (ev) => sendEvent("enemy:die", { netId: ev?.enemy?.netId || 0, x: r2(ev?.enemy?.x), y: r2(ev?.enemy?.y), z: r2(ev?.enemy?.z), gibbed: !!ev?.enemy?.gibbed })),
 			bus.on("enemy:gib", (ev) => sendEvent("enemy:gib", { netId: ev?.enemy?.netId || 0, x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
@@ -4533,6 +4563,54 @@ var GameWorld = class {
 				}
 			}
 		}
+
+		// Sync active assassinations for both players in online co-op
+		if (!this.deathmatch && Array.isArray(snap.ex)) {
+			for (let i = 0; i < this.enemies.length; i++) {
+				if (this.enemies[i].exec) this.enemies[i].exec = null;
+			}
+			for (let s = 0; s < this.allExecs.length; s++) {
+				const row = snap.ex[s];
+				const sys = this.allExecs[s];
+				if (!Array.isArray(row) || row.length < 5) {
+					sys.active = null;
+					continue;
+				}
+				const [eNetId, kind, t, dur, isTp, standD, enemyScale, lastHit, hitSec, hits] = row;
+				const enemy = this._enemyByNetId.get(eNetId) || null;
+				if (!enemy) {
+					sys.active = null;
+					continue;
+				}
+				const prev = sys.active;
+				if (prev && prev.enemy === enemy && prev.kind === kind) {
+					prev.t = t;
+					prev.dur = dur || prev.dur;
+					prev.isThirdPerson = !!isTp;
+					prev.standD = standD || prev.standD;
+					prev.enemyScale = enemyScale || prev.enemyScale;
+				} else {
+					sys.active = {
+						enemy,
+						kind,
+						isThirdPerson: !!isTp,
+						t,
+						dur: dur || 1.2,
+						standD: standD || 1,
+						enemyScale: enemyScale || 1
+					};
+				}
+				const p = Math.min(1, t / Math.max(.01, dur || 1.2));
+				enemy.exec = {
+					kind,
+					t: p,
+					sec: t,
+					lastHit: lastHit ?? -1,
+					hitSec: hitSec ?? -1,
+					hits: hits ?? 0
+				};
+			}
+		}
 	}
 	applyNetEvent(kind, data) {
 		if (this.onlineRole !== "guest" || !kind) return;
@@ -4619,16 +4697,34 @@ var GameWorld = class {
 		const hasInfFly = !this.deathmatch && (this.godMode || this.infFly);
 		const localSlot = this.localSlot;
 		const me = this.allPlayers[localSlot] || this.player2;
-		const effective = this.state === "playing" && me.alive ? localInput : EMPTY_INPUT;
+		const myExec = this.allExecs[localSlot]?.active;
+		const effective = this.state === "playing" && me.alive && !myExec ? localInput : EMPTY_INPUT;
 		// Instant local look + movement prediction for the local guest slot
 		me.update(simDt, effective, hasInfFly);
+		for (let s = 0; s < this.allExecs.length; s++) {
+			const ex = this.allExecs[s].active;
+			if (ex) {
+				ex.t = Math.min(ex.dur, ex.t + simDt);
+				if (ex.enemy?.exec) {
+					ex.enemy.exec.sec = ex.t;
+					ex.enemy.exec.t = Math.min(1, ex.t / Math.max(.01, ex.dur));
+				}
+			}
+		}
 		const myTgt = this._netTgts[localSlot];
 		if (myTgt) {
 			const dx = myTgt.x - me.x;
 			const dy = myTgt.y - me.y;
 			const dz = myTgt.z - me.z;
 			const err = Math.hypot(dx, dy, dz);
-			if (err > 2.8) {
+			if (myExec) {
+				const ek = Math.min(1, dt * 18);
+				me.x += dx * ek;
+				me.y += dy * ek;
+				me.z += dz * ek;
+				me.yaw += angleDiff(me.yaw, myTgt.yaw) * ek;
+				me.pitch += (myTgt.pitch - me.pitch) * ek;
+			} else if (err > 2.8) {
 				me.x = myTgt.x;
 				me.y = myTgt.y;
 				me.z = myTgt.z;

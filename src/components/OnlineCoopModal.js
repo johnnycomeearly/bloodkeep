@@ -67,12 +67,13 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 	const isGuest = onlineState.role === "guest";
 	const isConnecting = onlineState.status === "connecting";
 	const isDesktop = !!onlineState.isDesktop;
+	const showHostAddressInput = isDesktop || (typeof window !== "undefined" && window.location.protocol === "file:");
 
 	const getRows = () => {
 		if (inRoom && isHost) return ["copy", "mode", "level", "launch", "leave", "close"];
 		if (inRoom && isGuest) return ["leave", "close"];
 		if (tab === "host") return ["tabs", "mode", "level", "create", "close"];
-		return isDesktop ? ["tabs", "code", "address", "join", "close"] : ["tabs", "code", "join", "close"];
+		return showHostAddressInput ? ["tabs", "code", "address", "join", "close"] : ["tabs", "code", "join", "close"];
 	};
 
 	const [focusRow, setFocusRowState] = (0, import_react.useState)(() => {
@@ -140,7 +141,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 			focusRowRef.current = fallback;
 			setFocusRowState(fallback);
 		}
-	}, [inRoom, isHost, isGuest, tab, isDesktop]);
+	}, [inRoom, isHost, isGuest, tab, showHostAddressInput]);
 
 	(0, import_react.useEffect)(() => {
 		const container = scrollRef.current;
@@ -248,6 +249,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		isGuest,
 		isConnecting,
 		isDesktop,
+		showHostAddressInput,
 		canLaunch,
 		onlineState,
 		getRows,
@@ -358,13 +360,13 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 				return;
 			}
 			if (cur === "mode") {
-				s.chooseMode(s.hostMode === "coop" ? "deathmatch" : "coop");
+				s.onUiSelect?.();
+				setFocusRow("level", false);
 				return;
 			}
 			if (cur === "level") {
-				const idx = Math.max(0, LEVELS.findIndex((l) => l.id === s.hostLevel));
-				const nextLvl = LEVELS[(idx + 1) % LEVELS.length];
-				s.chooseLevel(nextLvl.id);
+				s.onUiSelect?.();
+				setFocusRow(s.inRoom && s.isHost ? "launch" : "create", false);
 				return;
 			}
 			if (cur === "create") {
@@ -396,14 +398,14 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 				s.openKeypad("code");
 				return;
 			}
-			if (cur === "address" && !s.inRoom && s.isDesktop) {
+			if (cur === "address" && !s.inRoom && s.showHostAddressInput) {
 				s.openKeypad("address");
 				return;
 			}
 			if (cur === "join" && !s.inRoom) {
 				if (!s.isConnecting && s.joinCode.length >= 4) {
 					s.onUiSelect?.();
-					s.onJoinRoom(s.joinCode, s.isDesktop ? s.joinAddress : undefined);
+					s.onJoinRoom(s.joinCode, s.showHostAddressInput ? s.joinAddress : undefined);
 				} else if (!s.isConnecting) {
 					s.openKeypad("code");
 				}
@@ -440,7 +442,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 	}), [setFocusRow]);
 
 	const preventNativeFocus = (e) => e.preventDefault();
-	const sectionRing = (row) => focusRow === row && !keypad ? "border-[#e6b368] bg-[#1e1511]" : "border-transparent bg-transparent";
+	const sectionRing = (row) => focusRow === row && !keypad ? "border-[#f3cb74] bg-[#241813] ring-1 ring-[#f3cb74]/60" : "border-transparent bg-transparent";
 
 	const renderKeypad = (kind) => {
 		const chars = kind === "code" ? CODE_CHARS : ADDR_CHARS;
@@ -524,23 +526,29 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 				]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "grid grid-cols-2 gap-1.5",
+				className: "grid grid-cols-2 gap-2",
 				children: [
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 						type: "button",
 						tabIndex: -1,
 						onMouseDown: preventNativeFocus,
 						onClick: () => chooseMode("coop"),
-						className: `cursor-pointer py-2 px-1 text-[10px] sm:text-[11px] font-bold tracking-[0.08em] uppercase border transition-colors ${hostMode === "coop" ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
-						children: "Co-op · 2P"
+						className: `cursor-pointer py-2.5 px-2 text-xs font-display font-bold tracking-[0.14em] uppercase border-2 transition-all flex items-center justify-center gap-1.5 ${hostMode === "coop" ? (focusRow === "mode" && !keypad ? "bg-[#991d17] border-[#f3cb74] text-[#fff1cf] ring-2 ring-[#f3cb74]/80" : "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]") : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
+						children: [
+							hostMode === "coop" && focusRow === "mode" && !keypad && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#f3cb74]", children: "▸" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Co-op · 2P" })
+						]
 					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 						type: "button",
 						tabIndex: -1,
 						onMouseDown: preventNativeFocus,
 						onClick: () => chooseMode("deathmatch"),
-						className: `cursor-pointer py-2 px-1 text-[10px] sm:text-[11px] font-bold tracking-[0.08em] uppercase border transition-colors ${hostMode === "deathmatch" ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
-						children: "Deathmatch · 4P"
+						className: `cursor-pointer py-2.5 px-2 text-xs font-display font-bold tracking-[0.14em] uppercase border-2 transition-all flex items-center justify-center gap-1.5 ${hostMode === "deathmatch" ? (focusRow === "mode" && !keypad ? "bg-[#991d17] border-[#f3cb74] text-[#fff1cf] ring-2 ring-[#f3cb74]/80" : "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]") : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
+						children: [
+							hostMode === "deathmatch" && focusRow === "mode" && !keypad && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#f3cb74]", children: "▸" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Deathmatch · 4P" })
+						]
 					})
 				]
 			})
@@ -652,7 +660,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
 							className: "font-display text-xl sm:text-2xl font-bold tracking-[0.2em] text-[#f2d6a6]",
-							children: deathmatch ? "ONLINE DEATHMATCH" : "ONLINE CO-OP"
+							children: "ONLINE"
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 							className: "px-2 py-0.5 bg-[#1d1410] border border-[#4e3a2c] font-mono text-[10px] tracking-[0.16em] text-[#cbb08b] uppercase",
@@ -702,13 +710,13 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 						!isHost ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "space-y-4",
 							children: [
+								modeSelector,
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 									className: "text-[11px] leading-relaxed text-[#a88e74]",
 									children: deathmatch
-										? "Host a 4-player online deathmatch. Last player standing wins — limbs can be severed, and there are no respawns. Friends join full-screen from any PC or Mobile browser using the room code or invite link."
-										: "Host a 2-player online co-op run from this PC or Mobile device. Your partner joins full-screen from any PC or Mobile browser using the room code or invite link."
+										? "Host a 4-player online deathmatch. Last player standing wins — limbs can be severed, and there are no respawns."
+										: "Host a 2-player online co-op run. Your partner joins full-screen from any PC or Mobile browser using the room code or invite link."
 								}),
-								modeSelector,
 								renderLevelSelector("Starting Level"),
 								hostAddressPanel,
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
@@ -905,7 +913,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 										keypad === "code" && renderKeypad("code")
 									]
 								}),
-								isDesktop && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								showHostAddressInput && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									"data-online-row": "address",
 									onMouseEnter: () => !keypad && setFocusRow("address", true),
 									className: `space-y-2 p-2 -mx-2 border transition-colors ${sectionRing("address")}`,

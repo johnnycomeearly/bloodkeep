@@ -211,7 +211,7 @@ function evaluateWorldIntensity(world, eventHeat) {
 	}
 	const lowHealth = p.alive && p.health <= 35;
 	const flying = p.alive && p.wingFlying;
-	const execActive = world.exec.active !== null;
+	const execActive = world.exec.active !== null || !!world.exec2?.active;
 	const aimingHarpoon = world.harpoon.phase === "aiming" || world.harpoon.phase === "pulling";
 	let target = Math.min(.82, alertThreat + Math.min(.38, stealthThreat));
 	if (world.deathmatch && world.state === "playing") {

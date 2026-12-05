@@ -518,7 +518,8 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 				}
 			}
 			if (crosshairRef.current) {
-				const execBlock = playerIndex === 0 && world.exec.active;
+				const execSys = playerIndex === 1 ? world.exec2 : world.exec;
+				const execBlock = !!execSys?.active;
 				const op = p.alive && !execBlock ? 1 : 0;
 				crosshairRef.current.style.opacity = op.toFixed(3);
 				const harpoonLock = (h.phase === "aiming" || h.phase === "idle" && h.cooldown <= 0) && h.aimedUnaware;

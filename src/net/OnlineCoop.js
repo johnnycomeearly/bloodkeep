@@ -3,6 +3,7 @@ import { hostAddressToWsUrl, normalizeHostAddress } from "./hostAddress.js";
 
 var ROOM_CODE_CLEAN_RE = /[^A-Z2-9]/g;
 var HOST_ADDRESS_KEY = "bloodkeep.hostAddress";
+var preferHttpRelay = false;
 
 function isDesktopApp() {
 	try {
@@ -33,6 +34,14 @@ function getWsUrl(address = "") {
 	if (address) return hostAddressToWsUrl(address);
 	const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
 	return `${proto}//${window.location.host}/ws`;
+}
+
+function getHttpBase(address = "") {
+	if (address) {
+		const wsUrl = hostAddressToWsUrl(address);
+		return wsUrl.replace(/^ws/i, "http").replace(/\/ws$/i, "");
+	}
+	return "";
 }
 
 function buildInviteUrl(code) {
@@ -70,6 +79,11 @@ function clearJoinCodeFromUrl() {
 var OnlineCoop = class {
 	constructor() {
 		this.ws = null;
+		this._sse = null;
+		this._sseClientId = "";
+		this._sseOpen = false;
+		this._sseStateInFlight = false;
+		this._wsConnectTimer = 0;
 		this.role = null; // null | "host" | "guest"
 		this.slot = 0; // 0 = host, 1..3 = guests
 		this.mode = "coop"; // "coop" | "deathmatch"
@@ -140,15 +154,19 @@ var OnlineCoop = class {
 		this.onStatusChange?.(this.getSnapshot());
 	}
 
-	_connect(onOpen) {
-		this._closedManually = false;
-		this.error = "";
-		if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-			onOpen();
-			return;
+	_isConnected() {
+		return (this.ws && this.ws.readyState === WebSocket.OPEN) || (this._sse && this._sseOpen && !!this._sseClientId);
+	}
+
+	_teardownTransport(notifyServer = false) {
+		if (this._wsConnectTimer) {
+			window.clearTimeout(this._wsConnectTimer);
+			this._wsConnectTimer = 0;
 		}
+		this._stopPing();
 		if (this.ws) {
 			try {
+				this.ws.onopen = null;
 				this.ws.onclose = null;
 				this.ws.onerror = null;
 				this.ws.onmessage = null;
@@ -156,23 +174,115 @@ var OnlineCoop = class {
 			} catch {}
 			this.ws = null;
 		}
+		const prevClientId = this._sseClientId;
+		this._sseClientId = "";
+		this._sseOpen = false;
+		this._sseStateInFlight = false;
+		if (this._sse) {
+			try {
+				this._sse.onopen = null;
+				this._sse.onerror = null;
+				this._sse.onmessage = null;
+				this._sse.close();
+			} catch {}
+			this._sse = null;
+		}
+		if (notifyServer && prevClientId) {
+			try {
+				const base = getHttpBase(this.hostAddress);
+				fetch(`${base}/api/relay/close`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ clientId: prevClientId }),
+					keepalive: true
+				}).catch(() => {});
+			} catch {}
+		}
+	}
+
+	_handleDisconnect(message = "Connection to online server lost.") {
+		this._teardownTransport(false);
+		if (this._closedManually) return;
+		const wasInRoom = !!this.roomCode;
+		const prevRole = this.role;
+		this.role = null;
+		this.slot = 0;
+		this.roomCode = "";
+		this.players = [];
+		this.partnerConnected = false;
+		this.partnerDevice = "";
+		this.status = "error";
+		this.error = message;
+		this._emitStatus();
+		if (wasInRoom) this.onRoomClosed?.("connection_lost", prevRole);
+	}
+
+	_connect(onOpen) {
+		this._closedManually = false;
+		this.error = "";
+		if (window.location.protocol === "file:" && !this.hostAddress) {
+			this.status = "error";
+			this.error = "Open the game via the Bloodkeep server (or enter a Host Address) to play Online.";
+			this._emitStatus();
+			return;
+		}
+		if (this._isConnected()) {
+			onOpen();
+			return;
+		}
+		this._teardownTransport(false);
 		this.status = "connecting";
 		this._pendingAction = onOpen;
 		this._emitStatus();
 
+		if (preferHttpRelay || typeof WebSocket === "undefined") {
+			this._connectHttp();
+			return;
+		}
+		this._connectWebSocket();
+	}
+
+	_connectWebSocket() {
 		let ws;
 		try {
 			ws = new WebSocket(getWsUrl(this.hostAddress));
 		} catch {
-			this.status = "error";
-			this.error = "Unable to connect to multiplayer server.";
-			this._emitStatus();
+			preferHttpRelay = true;
+			this._connectHttp();
 			return;
 		}
 		this.ws = ws;
+		let opened = false;
+		let fellBack = false;
+
+		const fallbackToHttp = () => {
+			if (fellBack || opened || this._closedManually || this.ws !== ws) return;
+			fellBack = true;
+			if (this._wsConnectTimer) {
+				window.clearTimeout(this._wsConnectTimer);
+				this._wsConnectTimer = 0;
+			}
+			try {
+				ws.onopen = null;
+				ws.onclose = null;
+				ws.onerror = null;
+				ws.onmessage = null;
+				ws.close();
+			} catch {}
+			this.ws = null;
+			preferHttpRelay = true;
+			this._connectHttp();
+		};
+
+		this._wsConnectTimer = window.setTimeout(fallbackToHttp, 2500);
 
 		ws.onopen = () => {
 			if (this.ws !== ws) return;
+			opened = true;
+			if (this._wsConnectTimer) {
+				window.clearTimeout(this._wsConnectTimer);
+				this._wsConnectTimer = 0;
+			}
 			this._startPing();
 			const act = this._pendingAction;
 			this._pendingAction = null;
@@ -193,30 +303,69 @@ var OnlineCoop = class {
 
 		ws.onerror = () => {
 			if (this.ws !== ws) return;
-			if (this.status === "connecting") {
-				this.status = "error";
-				this.error = "Could not reach the multiplayer server.";
-				this._emitStatus();
-			}
+			if (!opened) fallbackToHttp();
 		};
 
 		ws.onclose = () => {
 			if (this.ws !== ws) return;
-			this._stopPing();
-			this.ws = null;
-			if (this._closedManually) return;
-			const wasInRoom = !!this.roomCode;
-			const prevRole = this.role;
-			this.role = null;
-			this.slot = 0;
-			this.roomCode = "";
-			this.players = [];
-			this.partnerConnected = false;
-			this.partnerDevice = "";
-			this.status = "error";
-			this.error = "Connection to multiplayer server lost.";
-			this._emitStatus();
-			if (wasInRoom) this.onRoomClosed?.("connection_lost", prevRole);
+			if (!opened) {
+				fallbackToHttp();
+				return;
+			}
+			this._handleDisconnect("Connection to online server lost.");
+		};
+	}
+
+	_connectHttp() {
+		if (typeof EventSource === "undefined") {
+			this._handleDisconnect("Could not reach the online server.");
+			return;
+		}
+		const base = getHttpBase(this.hostAddress);
+		let es;
+		try {
+			es = new EventSource(`${base}/api/relay/stream`);
+		} catch {
+			this._handleDisconnect("Could not reach the online server.");
+			return;
+		}
+		this._sse = es;
+		this._sseOpen = false;
+		this._sseClientId = "";
+
+		const connectTimeout = window.setTimeout(() => {
+			if (this._sse === es && !this._sseOpen) {
+				this._handleDisconnect("Could not reach the online server.");
+			}
+		}, 6000);
+
+		es.onmessage = (ev) => {
+			if (this._sse !== es) return;
+			let msg;
+			try {
+				msg = JSON.parse(ev.data);
+			} catch {
+				return;
+			}
+			if (!msg || typeof msg.type !== "string") return;
+			if (msg.type === "keepalive") return;
+			if (msg.type === "relay:ready" && msg.clientId) {
+				window.clearTimeout(connectTimeout);
+				this._sseClientId = msg.clientId;
+				this._sseOpen = true;
+				this._startPing();
+				const act = this._pendingAction;
+				this._pendingAction = null;
+				if (act) act();
+				return;
+			}
+			this._handleMessage(msg);
+		};
+
+		es.onerror = () => {
+			if (this._sse !== es) return;
+			window.clearTimeout(connectTimeout);
+			this._handleDisconnect(this._sseOpen ? "Connection to online server lost." : "Could not reach the online server.");
 		};
 	}
 
@@ -235,13 +384,36 @@ var OnlineCoop = class {
 	}
 
 	_send(obj) {
-		if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
-		try {
-			this.ws.send(JSON.stringify(obj));
-			return true;
-		} catch {
-			return false;
+		if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+			try {
+				this.ws.send(JSON.stringify(obj));
+				return true;
+			} catch {
+				return false;
+			}
 		}
+		if (this._sse && this._sseOpen && this._sseClientId) {
+			const isVolatile = obj.type === "game:state" || obj.type === "guest:input";
+			if (isVolatile && this._sseStateInFlight) return true;
+			if (isVolatile) this._sseStateInFlight = true;
+			const base = getHttpBase(this.hostAddress);
+			const cid = this._sseClientId;
+			fetch(`${base}/api/relay/send`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ clientId: cid, msg: obj })
+			}).then((res) => {
+				if (res.status === 410 && this._sseClientId === cid && !this._closedManually) {
+					this._handleDisconnect("Connection to online server lost.");
+				}
+			}).catch(() => {
+				// transient network drop handled by SSE onerror if fatal
+			}).finally(() => {
+				if (isVolatile) this._sseStateInFlight = false;
+			});
+			return true;
+		}
+		return false;
 	}
 
 	_handleMessage(msg) {
@@ -254,7 +426,7 @@ var OnlineCoop = class {
 				return;
 			}
 			case "error": {
-				this.error = msg.message || "Multiplayer error";
+				this.error = msg.message || "Online error";
 				if (!this.roomCode) this.status = "error";
 				this._emitStatus();
 				return;
@@ -452,7 +624,8 @@ var OnlineCoop = class {
 			this._emitStatus();
 			return;
 		}
-		const wanted = rawAddress === undefined ? (this.isDesktop ? this.hostAddress : "") : String(rawAddress || "");
+		const isFile = typeof window !== "undefined" && window.location.protocol === "file:";
+		const wanted = rawAddress === undefined ? ((this.isDesktop || isFile) ? this.hostAddress : "") : String(rawAddress || "");
 		const address = normalizeHostAddress(wanted);
 		if (wanted.trim() && !address) {
 			this.error = "Enter the host address like 192.168.1.5:3000.";
@@ -460,7 +633,7 @@ var OnlineCoop = class {
 			this._emitStatus();
 			return;
 		}
-		if (this.isDesktop && !address) {
+		if ((this.isDesktop || isFile) && !address) {
 			this.error = "Enter the host's address shown in their game, like 192.168.1.5:3000.";
 			this.status = "error";
 			this._emitStatus();
@@ -547,17 +720,10 @@ var OnlineCoop = class {
 
 	leaveRoom() {
 		this._closedManually = true;
-		if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+		if (this._isConnected()) {
 			this._send({ type: "room:leave" });
 		}
-		this._stopPing();
-		if (this.ws) {
-			try {
-				this.ws.onclose = null;
-				this.ws.close();
-			} catch {}
-			this.ws = null;
-		}
+		this._teardownTransport(true);
 		this.role = null;
 		this.slot = 0;
 		this.roomCode = "";

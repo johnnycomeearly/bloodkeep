@@ -11,6 +11,7 @@ import { Level } from "./game/rng.js";
 import { LEVEL_INFO } from "./game/constants.js";
 import { Hud } from "./components/Hud.js";
 import { GameScreens } from "./components/GameScreens.js";
+import { PlayerModelPreview } from "./components/PlayerModelPreview.js";
 import { LoadingScreen, nextFrame } from "./components/LoadingScreen.js";
 import { OnlineCoop, readJoinCodeFromUrl, clearJoinCodeFromUrl } from "./net/OnlineCoop.js";
 // src/App.tsx
@@ -88,6 +89,9 @@ function App() {
 		inviteUrl: ""
 	});
 	const [onlineModalOpen, setOnlineModalOpen] = (0, import_react.useState)(false);
+	const [modelPreviewOpen, setModelPreviewOpen] = (0, import_react.useState)(false);
+	const modelPreviewOpenRef = (0, import_react.useRef)(false);
+	modelPreviewOpenRef.current = modelPreviewOpen;
 	const [onlineInitialTab, setOnlineInitialTab] = (0, import_react.useState)("host");
 	const [onlineInitialMode, setOnlineInitialMode] = (0, import_react.useState)("coop");
 	const [onlineInitialCode, setOnlineInitialCode] = (0, import_react.useState)("");
@@ -418,11 +422,18 @@ function App() {
 	const handleOpenOnlineCoop = (0, import_react.useCallback)((mode) => {
 		setOnlineInitialMode(mode === "deathmatch" ? "deathmatch" : "coop");
 		setOnlineModalOpen(true);
+		if (engineRef.current) {
+			engineRef.current.input.capturingBinding = false;
+			engineRef.current.input.typingText = false;
+		}
 		onlineCoopRef.current?.loadHostInfo?.();
 	}, []);
 	const handleCloseOnlineCoop = (0, import_react.useCallback)(() => {
 		setOnlineModalOpen(false);
-		if (engineRef.current) engineRef.current.input.capturingBinding = false;
+		if (engineRef.current) {
+			engineRef.current.input.capturingBinding = false;
+			engineRef.current.input.typingText = false;
+		}
 	}, []);
 	const handleHostCreate = (0, import_react.useCallback)((levelIndex, mode) => {
 		onlineCoopRef.current?.hostRoom(levelIndex, mode || "coop");
@@ -1148,6 +1159,11 @@ function App() {
 			const menuTabPrev = polled.edges.tabPrev || !!p2e?.tabPrev;
 			const menuTabNext = polled.edges.tabNext || !!p2e?.tabNext;
 			if (curMode === "title") {
+				if (modelPreviewOpenRef.current) {
+					audio.update(rawDt, "title");
+					scheduleNext();
+					return;
+				}
 				if (menuBack) screensRef.current?.back();
 				else {
 					if (menuTabPrev) screensRef.current?.tab?.(-1);
@@ -1393,6 +1409,8 @@ function App() {
 			setOnlineInitialCode(urlJoinCode);
 			setOnlineModalOpen(true);
 			online.joinRoom(urlJoinCode);
+		} else if (firstMode === "title" && !autostart) {
+			setModelPreviewOpen(true);
 		}
 		lastTime = performance.now();
 		scheduleNext();
@@ -1509,6 +1527,7 @@ function App() {
 				onlineInitialMode,
 				onlineInitialCode,
 				onOpenOnlineCoop: handleOpenOnlineCoop,
+				onOpenModelPreview: () => setModelPreviewOpen(true),
 				onCloseOnlineCoop: handleCloseOnlineCoop,
 				onHostCreate: handleHostCreate,
 				onHostSetLevel: handleHostSetLevel,
@@ -1551,6 +1570,11 @@ function App() {
 				onSetBrightness: handleSetBrightness,
 				onAdjustBrightness: handleAdjustBrightness,
 				onToggleSplitLayout: handleToggleSplitLayout,
+				onUiMove: handleUiMove,
+				onUiSelect: handleUiSelect
+			}),
+			modelPreviewOpen && mode === "title" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PlayerModelPreview, {
+				onClose: () => setModelPreviewOpen(false),
 				onUiMove: handleUiMove,
 				onUiSelect: handleUiSelect
 			})

@@ -85,6 +85,7 @@ async function runCli() {
     console.log("wrote", outName, (html.length / 1048576).toFixed(2) + " MB");
   }
 
+  await buildDist("dist");
   await make("bloodkeep.html", false);
   if (greybox) await make("bloodkeep-greybox.html", true);
   fs.rmSync(".tmp-app.css", { force: true });

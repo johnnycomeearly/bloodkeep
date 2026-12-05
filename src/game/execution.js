@@ -59,18 +59,23 @@ function camSpline(keys, p) {
 	return out;
 }
 var ExecutionSystem = class {
-	constructor(world) {
+	constructor(world, playerIndex = 0) {
 		this.active = null;
 		this.prompt = null;
 		this.cycleIdx = 0;
 		this.world = world;
+		this.playerIndex = playerIndex;
+	}
+	getPlayer() {
+		return this.world.allPlayers?.[this.playerIndex] || (this.playerIndex === 1 ? this.world.player2 : this.world.player);
 	}
 	reset() {
 		this.active = null;
 		this.prompt = null;
-		if (this.world.player) {
-			this.world.player.execRoll = 0;
-			this.world.player.execPush = 0;
+		const player = this.getPlayer();
+		if (player) {
+			player.execRoll = 0;
+			player.execPush = 0;
 		}
 	}
 	_pickVariation(enemy, context) {
@@ -80,13 +85,13 @@ var ExecutionSystem = class {
 	}
 	findTarget() {
 		const world = this.world;
-		const player = world.player;
-		if (!player.alive || this.active) return null;
+		const player = this.getPlayer();
+		if (!player || !player.alive || this.active) return null;
 		const pf = forwardXZ(player.yaw);
 		let best = null;
 		let bestD = Infinity;
 		for (const enemy of world.enemies) {
-			if (!enemy.alive || enemy.gibbed || (enemy.leapY || 0) > 1.2) continue;
+			if (!enemy.alive || enemy.gibbed || enemy.exec || (enemy.leapY || 0) > 1.2) continue;
 			if (Math.abs(enemy.y - player.y) > 1.65) continue;
 			const dx = enemy.x - player.x;
 			const dz = enemy.z - player.z;
@@ -142,7 +147,8 @@ var ExecutionSystem = class {
 	}
 	start(enemy, kind) {
 		const world = this.world;
-		const player = world.player;
+		const player = this.getPlayer();
+		if (!player) return;
 		this.cycleIdx++;
 		const cfg = EXEC_CFG[kind];
 		const isCrawler = kind === "stomp" || kind === "curbstomp";
@@ -154,7 +160,15 @@ var ExecutionSystem = class {
 		if (wasHarpooned) {
 			enemy.harpooned = false;
 			enemy.harpoonedT = 0;
-			world.releaseHarpoon();
+			if (world.allHarpoons && world.allPlayers && world._withPlayer) {
+				for (let i = 0; i < world.allHarpoons.length; i++) {
+					if (world.allHarpoons[i]?.target === enemy) {
+						world._withPlayer(world.allPlayers[i], () => world.releaseHarpoon());
+					}
+				}
+			} else {
+				world.releaseHarpoon();
+			}
 		}
 		const ef = forwardXZ(enemy.yaw);
 		let tx;
@@ -237,12 +251,14 @@ var ExecutionSystem = class {
 		player.y = world.level.floorAtForY(tx, tz, player.y + .1, .5);
 		world.bus.emit("exec:start", {
 			enemy,
-			kind
+			kind,
+			playerIndex: this.playerIndex
 		});
 	}
 	update(dt, pressed) {
 		const world = this.world;
-		const player = world.player;
+		const player = this.getPlayer();
+		if (!player) return;
 		if (!this.active) {
 			this.prompt = this.findTarget();
 			if (pressed && this.prompt) {
@@ -278,7 +294,8 @@ var ExecutionSystem = class {
 	}
 	_strike(ex, idx) {
 		const world = this.world;
-		const player = world.player;
+		const player = this.getPlayer();
+		if (!player) return;
 		const enemy = ex.enemy;
 		const kind = ex.kind;
 		const last = idx === ex.hits.length - 1;
@@ -346,7 +363,8 @@ var ExecutionSystem = class {
 			last,
 			x: hitPos.x,
 			y: hitPos.y,
-			z: hitPos.z
+			z: hitPos.z,
+			playerIndex: this.playerIndex
 		});
 		if (last && isGiantKind(kind)) this._giantFinish(enemy, kind, pf, hitPos);
 		else if (last) {
@@ -385,7 +403,8 @@ var ExecutionSystem = class {
 			player.health += healed;
 			if (healed > 0) world.bus.emit("hud:message", {
 				text: "+" + Math.round(healed) + " health",
-				time: 1.2
+				time: 1.2,
+				playerIndex: this.playerIndex
 			});
 			world.addHitstop(.045);
 		}
@@ -394,7 +413,8 @@ var ExecutionSystem = class {
 			player.health += healed;
 			if (healed > 0) world.bus.emit("hud:message", {
 				text: "+" + Math.round(healed) + " health",
-				time: 1.2
+				time: 1.2,
+				playerIndex: this.playerIndex
 			});
 			world.addHitstop(.08);
 		}
@@ -428,12 +448,16 @@ var ExecutionSystem = class {
 	_finish(ex) {
 		const enemy = ex.enemy;
 		enemy.exec = null;
-		this.world.player.execRoll = 0;
-		this.world.player.execPush = 0;
+		const player = this.getPlayer();
+		if (player) {
+			player.execRoll = 0;
+			player.execPush = 0;
+		}
 		this.active = null;
 		this.world.bus.emit("exec:end", {
 			enemy,
-			kind: ex.kind
+			kind: ex.kind,
+			playerIndex: this.playerIndex
 		});
 	}
 };
