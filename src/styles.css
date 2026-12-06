@@ -9,3 +9,95 @@
   scrollbar-width: thin;
   scrollbar-color: #594232 transparent;
 }
+
+/* Satan's Angel title bat-wing animations (compositor-only transforms) */
+@keyframes saWingFlapL {
+  0%, 100% {
+    transform: rotate(-4deg) scaleX(1) scaleY(1) translateY(0px);
+  }
+  28% {
+    transform: rotate(15deg) scaleX(0.91) scaleY(1.04) translateY(-4px);
+  }
+  56% {
+    transform: rotate(-16deg) scaleX(1.03) scaleY(0.95) translateY(5px);
+  }
+  78% {
+    transform: rotate(-8deg) scaleX(0.98) scaleY(0.99) translateY(2px);
+  }
+}
+
+@keyframes saWingFlapR {
+  0%, 100% {
+    transform: rotate(4deg) scaleX(1) scaleY(1) translateY(0px);
+  }
+  28% {
+    transform: rotate(-15deg) scaleX(0.91) scaleY(1.04) translateY(-4px);
+  }
+  56% {
+    transform: rotate(16deg) scaleX(1.03) scaleY(0.95) translateY(5px);
+  }
+  78% {
+    transform: rotate(8deg) scaleX(0.98) scaleY(0.99) translateY(2px);
+  }
+}
+
+@keyframes saWingTip {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  36% {
+    transform: rotate(-11deg);
+  }
+  66% {
+    transform: rotate(9deg);
+  }
+}
+
+@keyframes saGlowPulse {
+  0%, 100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 0.96;
+  }
+}
+
+.sa-wing-l {
+  transform-box: view-box;
+  transform-origin: 260px 206px;
+  animation: saWingFlapL 2.55s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: transform;
+}
+
+.sa-wing-r {
+  transform-box: view-box;
+  transform-origin: 960px 206px;
+  animation: saWingFlapR 2.55s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: transform;
+}
+
+.sa-wing-tip {
+  transform-box: view-box;
+  transform-origin: 142px 92px;
+  animation: saWingTip 2.55s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: transform;
+}
+
+.sa-title-svg {
+  width: min(96vw, calc(68vh * 3.588));
+  height: auto;
+  overflow: visible;
+}
+
+.sa-title-glow {
+  animation: saGlowPulse 3.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sa-wing-l,
+  .sa-wing-r,
+  .sa-wing-tip,
+  .sa-title-glow {
+    animation: none;
+  }
+}

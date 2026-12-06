@@ -1273,12 +1273,12 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onUiSelect
 	});
 	if (mode === "title") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-		className: "fixed inset-0 z-20 menu-scroll flex flex-col items-center px-6 py-8 select-none",
+		className: "fixed inset-0 z-20 menu-scroll flex flex-col items-center px-2 sm:px-4 py-4 select-none",
 		style: { background: "radial-gradient(ellipse at 50% 46%, rgba(8, 5, 4, 0.06) 0%, rgba(7, 4, 3, 0.44) 68%, rgba(4, 2, 2, 0.78) 100%)" },
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "my-auto flex flex-col items-center",
+			className: "my-auto w-full flex flex-col items-center",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TitleLogo, {}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "mt-10 flex flex-wrap items-center justify-center gap-3.5",
+				className: "mt-4 sm:mt-6 flex flex-wrap items-center justify-center gap-3.5",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,

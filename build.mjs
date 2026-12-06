@@ -52,7 +52,7 @@ export async function buildDist(outDir = "dist") {
     logLevel: "error",
   });
 
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Bloodkeep</title><meta name="description" content="Bloodkeep — a browser first-person shooter built with Three.js."><meta property="og:title" content="Bloodkeep"><meta property="og:description" content="Bloodkeep — a browser first-person shooter built with Three.js."><link rel="stylesheet" href="/styles.css"><style>html,body,#root{margin:0;height:100%;background:#000;overflow:hidden}</style></head><body>${LOADING_HTML}<div id="root"></div><script src="/app.js" defer></script></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Satan's Angel</title><meta name="description" content="Satan's Angel — a dark gothic first-person shooter built with Three.js."><meta property="og:title" content="Satan's Angel"><meta property="og:description" content="Satan's Angel — a dark gothic first-person shooter built with Three.js."><link rel="stylesheet" href="/styles.css"><style>html,body,#root{margin:0;height:100%;background:#000;overflow:hidden}</style></head><body>${LOADING_HTML}<div id="root"></div><script src="/app.js" defer></script></body></html>`;
   fs.writeFileSync(path.join(outDir, "index.html"), html);
   console.log("built dist/ successfully");
 }
@@ -74,7 +74,7 @@ export async function buildStandaloneHtml(outName = "bloodkeep.html", greyboxOve
       logLevel: "error",
     });
     const js = r.outputFiles[0].text.replace(/<\/script/g, "<\\/script");
-    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Bloodkeep</title><style>${css}</style><style>html,body,#root{margin:0;height:100%;background:#000;overflow:hidden}</style></head><body>${LOADING_HTML}<div id="root"></div><script id="bk-code" type="text/plain">${js}</script><script>${BOOT}</script></body></html>`;
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Satan's Angel</title><meta name="description" content="Satan's Angel — a dark gothic first-person shooter built with Three.js."><meta property="og:title" content="Satan's Angel"><meta property="og:description" content="Satan's Angel — a dark gothic first-person shooter built with Three.js."><style>${css}</style><style>html,body,#root{margin:0;height:100%;background:#000;overflow:hidden}</style></head><body>${LOADING_HTML}<div id="root"></div><script id="bk-code" type="text/plain">${js}</script><script>${BOOT}</script></body></html>`;
     fs.writeFileSync(outName, html);
     console.log("wrote", outName, (html.length / 1048576).toFixed(2) + " MB");
     return outName;

@@ -25,7 +25,7 @@ function createWindow(url) {
 		backgroundColor: "#000000",
 		autoHideMenuBar: true,
 		show: false,
-		title: "Bloodkeep",
+		title: "Satan's Angel",
 		icon: path.join(here, "icon.png"),
 		webPreferences: {
 			contextIsolation: true,
@@ -77,7 +77,7 @@ if (!gotLock) {
 		} catch (err) {
 			const { dialog } = await import("electron");
 			dialog.showErrorBox(
-				"Bloodkeep could not start",
+				"Satan's Angel could not start",
 				"The local game server failed to start.\n\n" + (err?.message || String(err))
 			);
 			app.quit();

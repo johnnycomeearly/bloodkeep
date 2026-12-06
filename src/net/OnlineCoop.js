@@ -383,7 +383,7 @@ var OnlineCoop = class {
 		this._emitStatus();
 
 		if (typeof RTCPeerConnection === "undefined") {
-			this._handleDisconnect("WebRTC is unavailable in this browser. Open via a Bloodkeep server to play Online.");
+			this._handleDisconnect("WebRTC is unavailable in this browser. Open via a Satan's Angel server to play Online.");
 			return;
 		}
 
