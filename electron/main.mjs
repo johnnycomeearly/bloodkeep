@@ -1,7 +1,7 @@
 // Bloodkeep desktop wrapper.
 // One player's PC runs the small game server in the background, so their
 // machine is the host. Friends join with the address shown in the lobby.
-import { app, BrowserWindow, shell } from "electron";
+import { app, BrowserWindow, ipcMain, shell } from "electron";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -16,18 +16,26 @@ if (!process.env.PORT) process.env.PORT = "3000";
 let mainWindow = null;
 let serverReady = null;
 
+function notifyFullscreen(win) {
+	if (!win || win.isDestroyed()) return;
+	win.webContents.send("desktop:fullscreen-changed", win.isFullScreen());
+}
+
 function createWindow(url) {
 	const win = new BrowserWindow({
 		width: 1280,
 		height: 800,
 		minWidth: 800,
 		minHeight: 600,
+		fullscreen: true,
+		fullscreenable: true,
 		backgroundColor: "#000000",
 		autoHideMenuBar: true,
 		show: false,
 		title: "Satan's Angel",
 		icon: path.join(here, "icon.png"),
 		webPreferences: {
+			preload: path.join(here, "preload.cjs"),
 			contextIsolation: true,
 			nodeIntegration: false,
 			sandbox: true,
@@ -35,7 +43,21 @@ function createWindow(url) {
 		},
 	});
 
-	win.once("ready-to-show", () => win.show());
+	win.setMenuBarVisibility(false);
+	win.once("ready-to-show", () => {
+		if (!win.isFullScreen()) win.setFullScreen(true);
+		win.show();
+		notifyFullscreen(win);
+	});
+	win.on("enter-full-screen", () => notifyFullscreen(win));
+	win.on("leave-full-screen", () => notifyFullscreen(win));
+	win.webContents.on("before-input-event", (event, input) => {
+		if (input.type !== "keyDown") return;
+		if (input.key === "F11" || (input.alt && input.key === "Enter")) {
+			event.preventDefault();
+			win.setFullScreen(!win.isFullScreen());
+		}
+	});
 	win.webContents.setWindowOpenHandler(({ url: target }) => {
 		if (/^https?:/i.test(target)) shell.openExternal(target);
 		return { action: "deny" };
@@ -51,6 +73,25 @@ function createWindow(url) {
 	win.loadURL(url);
 	return win;
 }
+
+ipcMain.handle("desktop:get-fullscreen", (event) => {
+	const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+	return win && !win.isDestroyed() ? win.isFullScreen() : false;
+});
+
+ipcMain.handle("desktop:set-fullscreen", (event, on) => {
+	const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+	if (!win || win.isDestroyed()) return false;
+	win.setFullScreen(Boolean(on));
+	return win.isFullScreen();
+});
+
+ipcMain.handle("desktop:toggle-fullscreen", (event) => {
+	const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+	if (!win || win.isDestroyed()) return false;
+	win.setFullScreen(!win.isFullScreen());
+	return win.isFullScreen();
+});
 
 async function start() {
 	serverReady = import(pathToFileURL(path.join(appRoot, "server.mjs")).href);

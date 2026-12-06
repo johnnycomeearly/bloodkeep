@@ -869,6 +869,28 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if ((reqPath === "/Satans-Angel.exe" || reqPath === "/download/exe") && (req.method === "GET" || req.method === "HEAD")) {
+    const exePath = path.resolve("release/Satans-Angel.exe");
+    if (!fs.existsSync(exePath)) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Windows exe build not found. Run npm run build:exe first.");
+      return;
+    }
+    const stat = fs.statSync(exePath);
+    res.writeHead(200, {
+      "Content-Type": "application/vnd.microsoft.portable-executable",
+      "Content-Disposition": 'attachment; filename="Satans-Angel.exe"',
+      "Content-Length": stat.size,
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    });
+    if (req.method === "HEAD") {
+      res.end();
+    } else {
+      fs.createReadStream(exePath).pipe(res);
+    }
+    return;
+  }
+
   try {
     if (reqPath === "/" || reqPath === "/index.html" || reqPath === "/app.js" || reqPath === "/styles.css") {
       await ensureFreshBuild();

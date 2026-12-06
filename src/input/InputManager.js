@@ -309,6 +309,9 @@ var InputManager = class {
 		return { ...this.bindings };
 	}
 	get isFullscreen() {
+		if (typeof window !== "undefined" && window.bloodkeepDesktop?.isFullscreen) {
+			return Boolean(window.bloodkeepDesktop.isFullscreen());
+		}
 		const doc = document;
 		return !!(document.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement);
 	}
@@ -319,6 +322,13 @@ var InputManager = class {
 		return false;
 	}
 	async enterFullscreen() {
+		if (typeof window !== "undefined" && window.bloodkeepDesktop?.setFullscreen) {
+			try {
+				return Boolean(await window.bloodkeepDesktop.setFullscreen(true));
+			} catch {
+				return this.isFullscreen;
+			}
+		}
 		if (this.isFullscreen) return true;
 		const el = document.documentElement;
 		const fn = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;
@@ -339,6 +349,12 @@ var InputManager = class {
 		}
 	}
 	toggleFullscreen() {
+		if (typeof window !== "undefined" && window.bloodkeepDesktop?.toggleFullscreen) {
+			try {
+				window.bloodkeepDesktop.toggleFullscreen().catch?.(() => {});
+			} catch {}
+			return;
+		}
 		const doc = document;
 		if (this.isFullscreen) {
 			const exitFn = document.exitFullscreen || doc.webkitExitFullscreen || doc.mozCancelFullScreen || doc.msExitFullscreen;

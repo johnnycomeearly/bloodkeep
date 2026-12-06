@@ -8,14 +8,17 @@ Owner: Johnny. **He has no coding experience.** Give complete working code, make
 - Keep it lean: do NOT add features, menus or abstractions that were not asked for.
 - Never break working controls, movement, shooting, enemies, physics or level layout.
 - Make a backup copy of `src/` before any big change.
-- Final output is ONE double-clickable HTML file (no server needed).
+- Final output is ONE double-clickable HTML file (`bloodkeep.html`, no server needed) AND the standalone Windows desktop executable (`release/Satans-Angel.exe`, which launches in full screen by default).
+- **ALWAYS rebuild the Windows `.exe` (`npm run build:exe`) every time after making changes**, alongside `node build.mjs` (`bloodkeep.html`).
 
 ## Build
 ```
 npm install              # once
-node build.mjs           # writes bloodkeep.html (the full-look game)
+node build.mjs           # writes dist/ and bloodkeep.html (the full-look game)
+npm run build:exe        # builds release/Satans-Angel.exe (Windows portable exe, launches fullscreen by default)
 ```
-Test by opening the HTML in Chrome.
+Run both `node build.mjs` and `npm run build:exe` on every build so `bloodkeep.html` and `release/Satans-Angel.exe` always stay up to date.
+Test by opening the HTML in Chrome or launching `release/Satans-Angel.exe` on Windows.
 - GREYBOX is TEST-ONLY now (Johnny never opens it): `node build.mjs --greybox` also writes bloodkeep-greybox.html (enemies as flat hitbox boxes) for checking hitboxes. Keep `GREYBOX_MODE = false` in src/config.js. New features do NOT need a greybox version; only keep greybox from crashing.
 
 ## Architecture (see ARCHITECTURE.md)

@@ -10,8 +10,9 @@
     "start": "node server.mjs",
     "desktop": "electron .",
     "pack": "node build.mjs --dist && electron-builder --dir",
-    "package": "node build.mjs --dist && electron-builder",
-    "lint": "node --check server.mjs && node --check build.mjs && node --check electron/main.mjs",
+    "package": "node build.mjs --dist && electron-builder --win portable --x64",
+    "build:exe": "node build.mjs --dist && electron-builder --win portable --x64",
+    "lint": "node --check server.mjs && node --check build.mjs && node --check electron/main.mjs && node --check electron/preload.cjs",
     "test": "npm run lint"
   },
   "keywords": [
@@ -36,32 +37,41 @@
     "tailwindcss": "^3.4.19"
   },
   "build": {
-    "appId": "com.bloodkeep.game",
-    "productName": "Bloodkeep",
+    "appId": "com.satansangel.game",
+    "productName": "Satans Angel",
     "directories": {
       "output": "release"
     },
     "files": [
       "electron/**/*",
       "server.mjs",
-      "build.mjs",
       "dist/**/*",
-      "node_modules/**/*",
-      "package.json"
+      "package.json",
+      "node_modules/ws/**/*",
+      "!node_modules/esbuild/**/*",
+      "!node_modules/@esbuild/**/*",
+      "!node_modules/three/**/*",
+      "!node_modules/react/**/*",
+      "!node_modules/react-dom/**/*",
+      "!node_modules/scheduler/**/*",
+      "!node_modules/peerjs/**/*"
     ],
     "asar": false,
     "npmRebuild": false,
     "win": {
       "icon": "electron/icon.png",
+      "signAndEditExecutable": false,
       "target": [
-        "nsis",
-        "portable"
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true
+    "portable": {
+      "artifactName": "Satans-Angel.exe"
     }
   }
 }

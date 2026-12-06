@@ -706,7 +706,7 @@ function App() {
 		// FULLSCREEN BY DEFAULT: only outside embedded iframes so preview keystrokes aren't hijacked
 		const inIframe = window.self !== window.top;
 		const fsEl = document.documentElement;
-		const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+		const isFs = () => Boolean(window.bloodkeepDesktop?.isFullscreen?.() || document.fullscreenElement || document.webkitFullscreenElement);
 		const tryFs = () => {
 			if (inIframe || isFs()) return;
 			try {
@@ -971,6 +971,8 @@ function App() {
 		};
 		document.addEventListener("fullscreenchange", onFsChange);
 		document.addEventListener("webkitfullscreenchange", onFsChange);
+		const offDesktopFs = window.bloodkeepDesktop?.onFullscreenChange?.(onFsChange) || null;
+		setIsFullscreen(input.isFullscreen);
 		const detachAutoFs = () => {
 			window.removeEventListener("click", onFirstGesture, true);
 			window.removeEventListener("keydown", onFirstGesture, true);
@@ -1426,6 +1428,7 @@ function App() {
 			canvas.removeEventListener("webglcontextrestored", onContextRestored);
 			document.removeEventListener("fullscreenchange", onFsChange);
 			document.removeEventListener("webkitfullscreenchange", onFsChange);
+			offDesktopFs?.();
 			offDie();
 			offWon();
 			offClear();
