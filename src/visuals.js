@@ -8868,12 +8868,24 @@ var ExteriorWorld = class {
 			return { minX: (a - 1.2) * level.cell, maxX: (b + 1.2) * level.cell, minZ: (c - 1.2) * level.cell, maxZ: (d + 1.2) * level.cell };
 		};
 		this.rects = [];
+		this.forestPitBoxes = [];
+		for (const r of level.regions) {
+			if (r.pit && r.theme === "forest") {
+				this.forestPitBoxes.push({
+					minX: r.x * level.cell,
+					maxX: (r.x + r.w) * level.cell,
+					minZ: r.z * level.cell,
+					maxZ: (r.z + r.h) * level.cell
+				});
+			}
+		}
 		let castleRect = null;
 		if (level.subs) {
 			for (const sub of level.subs) {
 				if (!sub) continue;
 				const rc = sub.tower && level.tower ? towerRect() : regionRect(level.regions.filter((r) => r.level === sub.index && !r.id.startsWith("passage")));
 				rc.strip = true;
+				rc.forest = !!sub.forest;
 				this.rects.push(rc);
 				if (sub.index === 1) castleRect = rc;
 			}
@@ -8886,6 +8898,7 @@ var ExteriorWorld = class {
 		} else {
 			const rc = level.tower ? towerRect() : { minX: castleMinX, maxX: castleMaxX, minZ: castleMinZ, maxZ: castleMaxZ };
 			rc.strip = true;
+			rc.forest = !!level.forest;
 			this.rects.push(rc);
 			if (!level.tower) castleRect = rc;
 		}
@@ -8908,20 +8921,26 @@ var ExteriorWorld = class {
 		return false;
 	}
 	_terrainHeightAt(x, z, centerX, centerZ, minX, maxX, minZ, maxZ) {
-		let outDist = 1e9;
+		let nonForestDist = 1e9;
+		let forestDist = 1e9;
 		for (const r of this.rects) {
 			const dx = Math.max(r.minX - x, 0, x - r.maxX);
 			const dz = Math.max(r.minZ - z, 0, z - r.maxZ);
-			outDist = Math.min(outDist, Math.hypot(dx, dz));
+			const d = Math.hypot(dx, dz);
+			if (r.forest) forestDist = Math.min(forestDist, d);
+			else nonForestDist = Math.min(nonForestDist, d);
 		}
-		if (outDist <= .1) return -16;
-		const ramp = Math.min(1, outDist / 22);
+		if (nonForestDist <= .1) return -16;
+		const outDist = Math.min(nonForestDist, forestDist);
+		const fBlend = forestDist < 1e8 ? Math.max(0, Math.min(1, (nonForestDist - forestDist + 24) / 48)) : 0;
+		const ramp = Math.min(1, Math.max(0, outDist - 12 * fBlend) / (22 + 8 * fBlend));
 		const hills = (fbm(x * .011 + 3.1, z * .011 + 7.4, 3) - .35) * 14 * ramp;
 		// foothills rise with the distance from the NEAREST level, not from the world centre: the joined world is
 		// long, so measuring from its centre raised 100 m hills right behind the castle walls that hid the
 		// mountains and sky (Johnny: "large gray patches" over the castle)
 		const foothillLift = Math.min(28, Math.max(0, (outDist - 140) * .1));
-		return -1.4 + hills + foothillLift;
+		const baseY = -1.4 + 1.34 * fBlend;
+		return baseY + hills + foothillLift;
 	}
 	_buildValleyTerrain(centerX, centerZ, minX, maxX, minZ, maxZ) {
 		const wb = this._worldBox();
@@ -8931,29 +8950,54 @@ var ExteriorWorld = class {
 		const geo = new PlaneGeometry(size, size, segs, segs);
 		geo.rotateX(-Math.PI / 2);
 		const pos = geo.attributes.position;
+		const uv = geo.attributes.uv;
 		const colors = new Float32Array(pos.count * 3);
 		for (let i = 0; i < pos.count; i++) {
 			const wx = pos.getX(i) + centerX;
 			const wz = pos.getZ(i) + centerZ;
 			const wy = this._terrainHeightAt(wx, wz, centerX, centerZ, minX, maxX, minZ, maxZ);
 			pos.setXYZ(i, wx, wy, wz);
+			// world-space UVs matching buildLevelMesh's floor_forest (3.2 m tile) so the forest floor carries on seamlessly
+			uv.setXY(i, wx / 3.2, wz / 3.2);
 			const n = fbm(wx * .025, wz * .025, 2);
-			const rocky = Math.max(0, Math.min(1, (wy - 6) / 22));
-			// dim moonlit grass + rock: bright enough that the land clearly carries on past the castle edge
-			// (it was ~7% grey and read as a black void / "cut-off" world next to the lit castle stone)
-			colors[i * 3] = .15 + n * .06 + rocky * .08;
-			colors[i * 3 + 1] = .2 + n * .08 + rocky * .05;
-			colors[i * 3 + 2] = .17 + n * .05 + rocky * .1;
+			const rocky = Math.max(0, Math.min(1, (wy - 8) / 24));
+			const shade = .92 + n * .14;
+			colors[i * 3] = shade * (1 - rocky * .22);
+			colors[i * 3 + 1] = shade * (1 - rocky * .16);
+			colors[i * 3 + 2] = shade * (1 - rocky * .06);
+		}
+		// Skip triangles overlapping forest pits (Black Ravine) so valley terrain never bridges over the acid chasm
+		if (this.forestPitBoxes.length && geo.index) {
+			const src = geo.index.array;
+			const keep = [];
+			for (let i = 0; i < src.length; i += 3) {
+				const a = src[i], b = src[i + 1], c = src[i + 2];
+				const tMinX = Math.min(pos.getX(a), pos.getX(b), pos.getX(c));
+				const tMaxX = Math.max(pos.getX(a), pos.getX(b), pos.getX(c));
+				const tMinZ = Math.min(pos.getZ(a), pos.getZ(b), pos.getZ(c));
+				const tMaxZ = Math.max(pos.getZ(a), pos.getZ(b), pos.getZ(c));
+				let hitsPit = false;
+				for (const p of this.forestPitBoxes) {
+					if (tMaxX > p.minX && tMinX < p.maxX && tMaxZ > p.minZ && tMinZ < p.maxZ) {
+						hitsPit = true;
+						break;
+					}
+				}
+				if (!hitsPit) keep.push(a, b, c);
+			}
+			geo.setIndex(keep);
 		}
 		geo.setAttribute("color", new BufferAttribute(colors, 3));
 		geo.computeVertexNormals();
-		const mat = new VertexLitMaterial({
-			vertexColors: true,
-			roughness: .96,
-			metalness: .02,
-			flatShading: true,
-			fog: false // keeps its moonlit colour far away (FAR FADE turned the hills into flat grey patches)
+		geo.computeBoundingSphere();
+		const mat = createRetroMaterial({
+			map: getTextures().floor_forest,
+			roughness: .78,
+			metalness: .08,
+			bumpScale: .035,
+			noFog: true // keeps the forest floor texture visible out to the distant trees (FAR FADE skips it)
 		});
+		mat.vertexColors = true;
 		const mesh = new Mesh(geo, mat);
 		mesh.receiveShadow = true;
 		mesh.name = "valley_terrain";
@@ -10614,6 +10658,10 @@ function buildLevelMesh(level, field) {
 		emitQuad("floor_forest", wx, b.floor, wz + cs, fStep, 0, 0, 0, 0, -fStep, FS, FS, [0, 1, 0], wx + cs / 2, wz + cs / 2, uvFlat);
 		emitQuad("ceil_forest", wx, b.top, wz, fStep, 0, 0, 0, 0, fStep, FS, FS, [0, -1, 0], wx + cs / 2, wz + cs / 2, uvFlat);
 	}
+	for (const [bx, bz, fy] of forest.outerFloor) {
+		const wx = bx * cs, wz = bz * cs;
+		emitQuad("floor_forest", wx, fy, wz + cs, cs, 0, 0, 0, 0, -cs, 1, 1, [0, 1, 0], wx + cs / 2, wz + cs / 2, uvFlat);
+	}
 	const group = new Group();
 	group.name = "level";
 	const levelMats = /* @__PURE__ */ new Map();
@@ -10770,7 +10818,7 @@ function buildForestDebris(level) {
 * Collision is unchanged: the trees stand behind the line the player already can't cross.
 */
 function prepareForestEdges(level) {
-	const S = level.size, out = { edges: [], islands: [], islandOf: new Map(), band: new Map() };
+	const S = level.size, out = { edges: [], islands: [], islandOf: new Map(), band: new Map(), outerFloor: [] };
 	const isForestOpen = (cx, cz) => level.inBounds(cx, cz) && !level.isSolid(cx, cz) && level.theme[level.idx(cx, cz)] === "forest";
 	const checked = new Uint8Array(S * S);
 	const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -10819,8 +10867,13 @@ function prepareForestEdges(level) {
 		}
 	}
 	// the band: solid ground up to two cells deep around every clearing gets forest floor + canopy
+	let minFx = S, maxFx = -1, minFz = S, maxFz = -1;
 	for (let cz = 0; cz < S; cz++) for (let cx = 0; cx < S; cx++) {
 		if (!isForestOpen(cx, cz)) continue;
+		if (cx < minFx) minFx = cx;
+		if (cx > maxFx) maxFx = cx;
+		if (cz < minFz) minFz = cz;
+		if (cz > maxFz) maxFz = cz;
 		const fl = level.floorAtCell(cx, cz), top = level.wallTopAt(cx, cz);
 		for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
 			const bx = cx + dx, bz = cz + dz;
@@ -10830,6 +10883,46 @@ function prepareForestEdges(level) {
 			if (!b) out.band.set(k, b = { floor: fl, top });
 			b.floor = Math.min(b.floor, fl);
 			b.top = Math.max(b.top, top);
+		}
+	}
+	// Fill all remaining solid cells across the Forest footprint (plus a 6-cell collar around any forest pit)
+	// with the exact same floor_forest texture so looking through the trees shows continuous ground out to valley_terrain.
+	if (minFx <= maxFx) {
+		const otherBoxes = [];
+		if (level.subs) {
+			for (const sub of level.subs) {
+				if (!sub || sub.forest) continue;
+				let ox0 = S, ox1 = -1, oz0 = S, oz1 = -1;
+				for (const r of level.regions) {
+					if (r.level !== sub.index || r.id.startsWith("passage")) continue;
+					ox0 = Math.min(ox0, r.x); ox1 = Math.max(ox1, r.x + r.w);
+					oz0 = Math.min(oz0, r.z); oz1 = Math.max(oz1, r.z + r.h);
+				}
+				if (ox0 <= ox1) otherBoxes.push({ x0: ox0 - 1, x1: ox1 + 1, z0: oz0 - 1, z1: oz1 + 1 });
+			}
+		}
+		const nearOther = (bx, bz) => {
+			for (const ob of otherBoxes) if (bx >= ob.x0 && bx < ob.x1 && bz >= ob.z0 && bz < ob.z1) return true;
+			for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+				const nx = bx + dx, nz = bz + dz;
+				if (!level.inBounds(nx, nz) || level.isSolid(nx, nz)) continue;
+				if (level.theme[level.idx(nx, nz)] !== "forest") return true;
+			}
+			return false;
+		};
+		const outerSeen = new Set();
+		const addOuter = (bx, bz) => {
+			const key = bx + "," + bz;
+			if (outerSeen.has(key)) return;
+			if (level.inBounds(bx, bz) && (!level.isSolid(bx, bz) || out.band.has(bz * S + bx))) return;
+			if (nearOther(bx, bz)) return;
+			outerSeen.add(key);
+			out.outerFloor.push([bx, bz, 0]);
+		};
+		for (let bz = minFz - 3; bz <= maxFz + 3; bz++) for (let bx = minFx - 3; bx <= maxFx + 3; bx++) addOuter(bx, bz);
+		for (const r of level.regions) {
+			if (!r.pit || r.theme !== "forest") continue;
+			for (let bz = r.z - 6; bz <= r.z + r.h + 5; bz++) for (let bx = r.x - 6; bx <= r.x + r.w + 5; bx++) addOuter(bx, bz);
 		}
 	}
 	return out;
