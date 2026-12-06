@@ -734,7 +734,8 @@ function makeWoodCanvas(seed, opts) {
 		const plank = Math.floor(y / 16);
 		const py = y % 16;
 		const h = hash2D(plank, 1, seed);
-		const grain = fbm$1(x * .3, y * 2.2, 128, seed + plank, 4, 3);
+		// integer-period noise frequencies so wood tiles seamlessly with no edge seams
+		const grain = fbm$1(x, y * 2, 128, seed + plank, 2, 3);
 		let c = scaleRgb(opts.base, .6 + h * .35 + (grain - .5) * .9);
 		if (py < 1) c = scaleRgb(c, .35);
 		const band = x % 64;
@@ -752,9 +753,9 @@ function makeWoodCanvas(seed, opts) {
 }
 function makeBarkCanvas(seed, base) {
 	return makeCanvas(128, 128, (x, y) => {
-		// tall vertical ridges of bark with dark cracks
-		const ridge = fbm$1(x * 1.6, y * .16, 128, seed, 4, 3);
-		const crack = fbm$1(x * 3.2 + 7, y * .22, 128, seed + 5, 3, 3);
+		// tall vertical ridges of bark with dark cracks (integer periods wrap cleanly around trunks)
+		const ridge = valueNoise(x / 128 * 8, y / 128 * 2, seed, 8, 2) * .6 + valueNoise(x / 128 * 16, y / 128 * 4, seed + 31, 16, 4) * .4;
+		const crack = valueNoise(x / 128 * 12, y / 128 * 2, seed + 5, 12, 2) * .65 + valueNoise(x / 128 * 24, y / 128 * 4, seed + 36, 24, 4) * .35;
 		let c = scaleRgb(base, .5 + ridge * .9);
 		if (crack > .62) c = scaleRgb(c, .42);
 		if (hash2D(x, y, seed + 3) > .96) c = scaleRgb(c, .75);
@@ -987,9 +988,9 @@ function makeGoldCanvas(seed, panels) {
 /** Hell rock: black basalt with glowing orange cracks (the cracks glow through the material's emissive term). */
 function makeHellRockCanvas(seed, crackAmt) {
 	return makeCanvas(128, 128, (x, y) => {
-		const n = fbm$1(x, y, 128, seed, 5, 4), v = fbm$1(x * .6, y * .6, 128, seed + 3, 3, 3);
-		// only a few cracks: a crack line exists only where a second, sparse mask allows it
-		const mask = fbm$1(x * .5 + 40, y * .5 + 9, 128, seed + 5, 2, 2) > .58;
+		const n = fbm$1(x, y, 128, seed, 5, 4), v = fbm$1(x, y, 128, seed + 3, 2, 3);
+		// only a few cracks: integer period wraps seamlessly across tile edges
+		const mask = fbm$1(x + 40, y + 9, 128, seed + 5, 2, 2) > .58;
 		const crack = mask && Math.abs(v - .5) < .012 * crackAmt;
 		if (crack) return [235, 64 + n * 40, 12];
 		const near = mask && Math.abs(v - .5) < .035 * crackAmt;
@@ -1000,7 +1001,7 @@ function makeHellRockCanvas(seed, crackAmt) {
 /** Lava: bright molten orange with darker crusted rafts. */
 function makeLavaCanvas(seed) {
 	return makeCanvas(128, 128, (x, y) => {
-		const n = fbm$1(x, y, 128, seed, 4, 4), c = fbm$1(x * 1.6, y * 1.6, 128, seed + 7, 6, 3);
+		const n = fbm$1(x, y, 128, seed, 4, 4), c = fbm$1(x, y, 128, seed + 7, 8, 3);
 		const crust = c > .62 ? Math.min(1, (c - .62) * 5) : 0;
 		const hot = [255, 80 + n * 90, 10 + n * 25];
 		return [hot[0] * (1 - crust * .8) + 40 * crust, hot[1] * (1 - crust * .85) + 18 * crust, hot[2] * (1 - crust) + 10 * crust];
@@ -2802,30 +2803,38 @@ void main() {
 			// gold cornice band round the roof slab
 			add(new BoxGeometry(w - .3, .3, d - .3), gold, t.cx, ry + .15, t.cz);
 			if (Math.min(w, d) > 12) {
-				// big temples: a round drum and a golden dome with a spire
+				// big temples: a round drum (embedded slightly into cornice to avoid coplanar bottom flicker) and golden dome
 				const R = Math.min(w, d) * .3;
-				add(new CylinderGeometry(R, R, 1.6, 24), marble, t.cx, ry + 1.1, t.cz);
-				add(new SphereGeometry(R, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), gold, t.cx, ry + 1.9, t.cz);
-				add(new ConeGeometry(.35, 2.4, 8), gold, t.cx, ry + 1.9 + R + 1.1, t.cz);
+				add(new CylinderGeometry(R, R, 1.68, 24), marble, t.cx, ry + 1.08, t.cz);
+				add(new SphereGeometry(R, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), gold, t.cx, ry + 1.88, t.cz);
+				add(new ConeGeometry(.35, 2.4, 8), gold, t.cx, ry + 1.88 + R + 1.1, t.cz);
 			} else {
-				// smaller temples: a triangular pediment roof along the long side
+				// smaller temples: solid closed triangular pediment roof with outward-wound faces (no coplanar base or side:2)
 				const alongX = w >= d, span = (alongX ? d : w) - .4, len = (alongX ? w : d) - .4, hh = span * .28;
-				// triangular prism: ridge along the long axis
-				const hx = alongX ? len / 2 : span / 2, hz = alongX ? span / 2 : len / 2, y0 = ry + .3;
+				const hx = alongX ? len / 2 : span / 2, hz = alongX ? span / 2 : len / 2, y0 = ry + .28;
 				const P = alongX
 					? [[-hx, 0, -hz], [-hx, 0, hz], [-hx, hh, 0], [hx, 0, -hz], [hx, 0, hz], [hx, hh, 0]]
 					: [[-hx, 0, -hz], [hx, 0, -hz], [0, hh, -hz], [-hx, 0, hz], [hx, 0, hz], [0, hh, hz]];
-				const tri = [[0, 2, 1], [3, 4, 5], [0, 3, 5], [0, 5, 2], [1, 2, 5], [1, 5, 4], [0, 1, 4], [0, 4, 3]];
+				// orient every exterior face outward from prism centroid (0, hh/3, 0)
+				const rawTris = [[0, 2, 1], [3, 4, 5], [0, 3, 5], [0, 5, 2], [1, 2, 5], [1, 5, 4]];
 				const pos = [];
-				for (const [a1, b1, c1] of tri) for (const k of [a1, b1, c1]) pos.push(P[k][0], P[k][1], P[k][2]);
+				const cyC = hh / 3;
+				for (const [a1, b1, c1] of rawTris) {
+					const A = P[a1], B = P[b1], C = P[c1];
+					const ux = B[0] - A[0], uy = B[1] - A[1], uz = B[2] - A[2];
+					const vx = C[0] - A[0], vy = C[1] - A[1], vz = C[2] - A[2];
+					const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+					const mx = (A[0] + B[0] + C[0]) / 3, my = (A[1] + B[1] + C[1]) / 3 - cyC, mz = (A[2] + B[2] + C[2]) / 3;
+					const order = nx * mx + ny * my + nz * mz >= 0 ? [A, B, C] : [A, C, B];
+					for (const pt of order) pos.push(pt[0], pt[1], pt[2]);
+				}
 				const pg = new BufferGeometry();
 				pg.setAttribute("position", new Float32BufferAttribute(pos, 3));
 				pg.computeVertexNormals();
 				const uv = new Float32Array(pos.length / 3 * 2);
 				for (let i = 0; i < pos.length / 3; i++) { uv[i * 2] = (pos[i * 3] + pos[i * 3 + 2]) / 3.2; uv[i * 2 + 1] = pos[i * 3 + 1] / 3.2; }
 				pg.setAttribute("uv", new BufferAttribute(uv, 2));
-				const pm = add(pg, gold, t.cx, y0, t.cz);
-				pm.material.side = 2;
+				add(pg, gold, t.cx, y0, t.cz);
 			}
 			// the temple holding the key glows softly from inside
 			if (t.hasKey) {
@@ -3135,7 +3144,13 @@ function buildCeilingGrates(level) {
 	// the grate itself: a glowing cool "sky" square behind a lit iron frame and bars
 	const atlas = getTextures();
 	const ironMat = createRetroMaterial({ map: atlas.iron, roughness: .4, metalness: .7, bumpScale: .02 });
-	const skyMat = new MeshBasicMaterial({ color: new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]).multiplyScalar(1.7), toneMapped: true });
+	const skyMat = new MeshBasicMaterial({
+		color: new Color(COOL_MOON[0], COOL_MOON[1], COOL_MOON[2]).multiplyScalar(1.7),
+		toneMapped: true,
+		polygonOffset: true,
+		polygonOffsetFactor: -1,
+		polygonOffsetUnits: -2
+	});
 	const parts = [];
 	const box = (w, h, d, x, y, z) => {
 		const g = new BoxGeometry(w, h, d);
@@ -3143,13 +3158,14 @@ function buildCeilingGrates(level) {
 		parts.push(g);
 	};
 	const S = 1.5;
-	box(S + .16, .1, .12, 0, 0, -S / 2);
-	box(S + .16, .1, .12, 0, 0, S / 2);
-	box(.12, .1, S, -S / 2, 0, 0);
-	box(.12, .1, S, S / 2, 0, 0);
+	// non-overlapping frame corners and stepped crossbars (eliminates all coplanar grate z-fighting)
+	box(S + .12, .1, .12, 0, 0, -S / 2);
+	box(S + .12, .1, .12, 0, 0, S / 2);
+	box(.12, .1, S - .12, -S / 2, 0, 0);
+	box(.12, .1, S - .12, S / 2, 0, 0);
 	for (let k = 1; k < 5; k++) {
-		box(.05, .07, S, -S / 2 + k * S / 5, -.01, 0);
-		box(S, .07, .05, 0, -.01, -S / 2 + k * S / 5);
+		box(.05, .07, S - .12, -S / 2 + k * S / 5, -.006, 0);
+		box(S - .12, .056, .05, 0, -.018, -S / 2 + k * S / 5);
 	}
 	const barGeo = mergeGeometries(parts.map((g) => g.toNonIndexed()));
 	parts.forEach((g) => g.dispose());
@@ -3159,7 +3175,7 @@ function buildCeilingGrates(level) {
 		const bars = new Mesh(barGeo, ironMat);
 		bars.position.set(g.x, g.y + .02, g.z);
 		const sky = new Mesh(skyGeo, skyMat);
-		sky.position.set(g.x, g.y + .07, g.z);
+		sky.position.set(g.x, g.y + .055, g.z);
 		group.add(sky, bars);
 	}
 	return { group, grates, shafts };
@@ -7819,8 +7835,8 @@ function buildPropMesh(kind) {
 		const slat = addPart(new Mesh(new BoxGeometry(.64, .08, .64), PROP_MATS.plank));
 		slat.position.y = y;
 	}
-	addPart(new Mesh(new BoxGeometry(.04, .62, .62), PROP_MATS.band));
-	addPart(new Mesh(new BoxGeometry(.62, .62, .04), PROP_MATS.band));
+	addPart(new Mesh(new BoxGeometry(.04, .618, .622), PROP_MATS.band));
+	addPart(new Mesh(new BoxGeometry(.622, .626, .04), PROP_MATS.band));
 	return g;
 }
 /** Loose crates / barrels lying around (and the one an enemy is holding over its head or being harpooned). */
@@ -9608,7 +9624,7 @@ function buildLevelMesh(level, field) {
 		const thick = cw.thickness;
 		// each walkway's surface sits a few mm higher than the last, so two that overlap at the same height never
 		// fight over the same pixels (that flickered at the tower decks)
-		const zLift = (level.catwalks.indexOf(cw) % 5 + 1) * .006;
+		const zLift = (level.catwalks.indexOf(cw) % 13 + 1) * .004;
 		const topAt = (x, z) => (level.catwalkTopAt(cw, x, z, 0) ?? cw.y0) + zLift;
 		if (cw.slope === 0) {
 			const yTop = cw.y0 + zLift;
@@ -9723,8 +9739,8 @@ function buildLevelMesh(level, field) {
 						emitBoxBlock(wallKey, px, yTop, cw.z0 + .16, .36, postH, .32, midX, midZ);
 						emitBoxBlock(wallKey, px, yTop, cw.z1 - .16, .36, postH, .32, midX, midZ);
 					}
-					emitBoxBlock(wallKey, midX, yTop, cw.z0 + .14, w, curbH, .24, midX, midZ);
-					emitBoxBlock(wallKey, midX, yTop, cw.z1 - .14, w, curbH, .24, midX, midZ);
+					emitBoxBlock(wallKey, midX, yTop, cw.z0 + .14, Math.max(.2, w - .02), curbH, .24, midX, midZ);
+					emitBoxBlock(wallKey, midX, yTop, cw.z1 - .14, Math.max(.2, w - .02), curbH, .24, midX, midZ);
 				} else {
 					const spans = Math.max(2, Math.floor(d / 6.5));
 					for (let k = 0; k <= spans; k++) {
@@ -9732,8 +9748,8 @@ function buildLevelMesh(level, field) {
 						emitBoxBlock(wallKey, cw.x0 + .16, yTop, pz, .32, postH, .36, midX, midZ);
 						emitBoxBlock(wallKey, cw.x1 - .16, yTop, pz, .32, postH, .36, midX, midZ);
 					}
-					emitBoxBlock(wallKey, cw.x0 + .14, yTop, midZ, .24, curbH, d, midX, midZ);
-					emitBoxBlock(wallKey, cw.x1 - .14, yTop, midZ, .24, curbH, d, midX, midZ);
+					emitBoxBlock(wallKey, cw.x0 + .14, yTop, midZ, .24, curbH, Math.max(.2, d - .02), midX, midZ);
+					emitBoxBlock(wallKey, cw.x1 - .14, yTop, midZ, .24, curbH, Math.max(.2, d - .02), midX, midZ);
 				}
 			}
 			if (cw.pillars) {
@@ -9756,8 +9772,10 @@ function buildLevelMesh(level, field) {
 					const groundY = level.floorAt(px, pz);
 					const colH = yBot - groundY;
 					if (colH > .4) {
-						emitBoxBlock(wallKey, px, groundY, pz, .95, colH, .95, midX, midZ);
-						emitBoxBlock(wallKey, px, yBot - .65, pz, 1.55, .65, 1.55, midX, midZ, true);
+						const capH = Math.min(.64, Math.max(.12, colH - .02));
+						const shaftH = colH - capH - .01;
+						if (shaftH > .05) emitBoxBlock(wallKey, px, groundY, pz, .95, shaftH, .95, midX, midZ);
+						emitBoxBlock(wallKey, px, yBot - .01 - capH, pz, 1.55, capH, 1.55, midX, midZ, true);
 					}
 				}
 			}
@@ -9767,15 +9785,16 @@ function buildLevelMesh(level, field) {
 		const ySE = topAt(cw.x1, cw.z1);
 		const yNE = topAt(cw.x1, cw.z0);
 		const yNW = topAt(cw.x0, cw.z0);
-		if (cw.stairs && (cw.slope === 1 || cw.slope === 2)) {
+		const isCatwalkStairs = !!(cw.stairs && (cw.slope === 1 || cw.slope === 2));
+		if (isCatwalkStairs) {
 			const totalRise = Math.abs(cw.y1 - cw.y0);
 			const steps = Math.max(8, Math.round(totalRise * 3.2));
 			const dzStep = (cw.z1 - cw.z0) / steps;
 			const dyStep = (cw.y1 - cw.y0) / steps;
 			const rising = cw.y1 >= cw.y0;
 			for (let st = 0; st < steps; st++) {
-				const yA = cw.y0 + dyStep * st;
-				const yB = cw.y0 + dyStep * (st + 1);
+				const yA = cw.y0 + zLift + dyStep * st;
+				const yB = cw.y0 + zLift + dyStep * (st + 1);
 				const treadY = rising ? yB : yA;
 				const riserBot = Math.min(yA, yB);
 				const riserTop = Math.max(yA, yB);
@@ -9783,6 +9802,8 @@ function buildLevelMesh(level, field) {
 				const zFar = cw.slope === 1 ? zNear - dzStep : zNear + dzStep;
 				const zMin = Math.min(zNear, zFar);
 				const zMax = Math.max(zNear, zFar);
+				const yBotMin = topAt(midX, zMin) - thick;
+				const yBotMax = topAt(midX, zMax) - thick;
 				emitArbitraryQuad(floorKey, [
 					cw.x0,
 					treadY,
@@ -9804,6 +9825,49 @@ function buildLevelMesh(level, field) {
 					1,
 					0
 				], midX, midZ, uvFlat);
+				// wrapped side cheeks from sloped underside up to each step tread (closes sawtooth gaps)
+				emitArbitraryQuad(wallKey, [
+					cw.x0,
+					yBotMin,
+					zMin
+				], [
+					cw.x0,
+					yBotMax,
+					zMax
+				], [
+					cw.x0,
+					treadY,
+					zMax
+				], [
+					cw.x0,
+					treadY,
+					zMin
+				], [
+					-1,
+					0,
+					0
+				], midX, midZ, uvWall);
+				emitArbitraryQuad(wallKey, [
+					cw.x1,
+					yBotMax,
+					zMax
+				], [
+					cw.x1,
+					yBotMin,
+					zMin
+				], [
+					cw.x1,
+					treadY,
+					zMin
+				], [
+					cw.x1,
+					treadY,
+					zMax
+				], [
+					1,
+					0,
+					0
+				], midX, midZ, uvWall);
 				if (cw.slope === 1) emitArbitraryQuad(wallKey, [
 					cw.x0,
 					riserBot,
@@ -9924,48 +9988,50 @@ function buildLevelMesh(level, field) {
 			-1,
 			0
 		], midX, midZ, uvFlat);
-		emitArbitraryQuad(wallKey, [
-			cw.x0,
-			yNW - thick,
-			cw.z0
-		], [
-			cw.x0,
-			ySW - thick,
-			cw.z1
-		], [
-			cw.x0,
-			ySW,
-			cw.z1
-		], [
-			cw.x0,
-			yNW,
-			cw.z0
-		], [
-			-1,
-			0,
-			0
-		], midX, midZ, uvWall);
-		emitArbitraryQuad(wallKey, [
-			cw.x1,
-			ySE - thick,
-			cw.z1
-		], [
-			cw.x1,
-			yNE - thick,
-			cw.z0
-		], [
-			cw.x1,
-			yNE,
-			cw.z0
-		], [
-			cw.x1,
-			ySE,
-			cw.z1
-		], [
-			1,
-			0,
-			0
-		], midX, midZ, uvWall);
+		if (!isCatwalkStairs) {
+			emitArbitraryQuad(wallKey, [
+				cw.x0,
+				yNW - thick,
+				cw.z0
+			], [
+				cw.x0,
+				ySW - thick,
+				cw.z1
+			], [
+				cw.x0,
+				ySW,
+				cw.z1
+			], [
+				cw.x0,
+				yNW,
+				cw.z0
+			], [
+				-1,
+				0,
+				0
+			], midX, midZ, uvWall);
+			emitArbitraryQuad(wallKey, [
+				cw.x1,
+				ySE - thick,
+				cw.z1
+			], [
+				cw.x1,
+				yNE - thick,
+				cw.z0
+			], [
+				cw.x1,
+				yNE,
+				cw.z0
+			], [
+				cw.x1,
+				ySE,
+				cw.z1
+			], [
+				1,
+				0,
+				0
+			], midX, midZ, uvWall);
+		}
 		emitArbitraryQuad(wallKey, [
 			cw.x1,
 			yNE - thick,
@@ -10012,10 +10078,10 @@ function buildLevelMesh(level, field) {
 			const highZ = cw.slope === 1 ? cw.z0 + 1 : cw.z1 - 1;
 			const highY = topAt(midX, highZ) - thick;
 			const gY = level.floorAt(midX, highZ);
-			if (highY - gY > .5) emitBoxBlock(wallKey, midX, gY, highZ, 1.05, highY - gY, 1.05, midX, midZ);
+			if (highY - gY > .5) emitBoxBlock(wallKey, midX, gY, highZ, 1.05, highY - gY - .01, 1.05, midX, midZ);
 			const midY = topAt(midX, midZ) - thick;
 			const gMid = level.floorAt(midX, midZ);
-			if (midY - gMid > 1.2) emitBoxBlock(wallKey, midX, gMid, midZ, .85, midY - gMid, .85, midX, midZ);
+			if (midY - gMid > 1.2) emitBoxBlock(wallKey, midX, gMid, midZ, .85, midY - gMid - .01, .85, midX, midZ);
 		}
 	};
 	const emitObstacle = (ob) => {
@@ -10041,27 +10107,27 @@ function buildLevelMesh(level, field) {
 		if (ob.kind === "arch_beam") {
 			const haunchW = Math.min(w * .14, 4.2);
 			const haunchH = 2.4;
-			emitBoxBlock(wallKey, ob.x0 + haunchW * .5, ob.minY - haunchH, cz, haunchW, haunchH, d * 1.08, cx, cz, true);
-			emitBoxBlock(wallKey, ob.x1 - haunchW * .5, ob.minY - haunchH, cz, haunchW, haunchH, d * 1.08, cx, cz, true);
-			emitBoxBlock(wallKey, cx, ob.maxY, cz, Math.min(3.2, w * .12), 1.4, d * 1.15, cx, cz, false);
+			emitBoxBlock(wallKey, ob.x0 + haunchW * .5 - .02, ob.minY - haunchH, cz, haunchW + .04, haunchH + .04, d * 1.08, cx, cz, true);
+			emitBoxBlock(wallKey, ob.x1 - haunchW * .5 + .02, ob.minY - haunchH, cz, haunchW + .04, haunchH + .04, d * 1.08, cx, cz, true);
+			emitBoxBlock(wallKey, cx, ob.maxY - .02, cz, Math.min(3.2, w * .12), 1.42, d * 1.15, cx, cz, false);
 		} else if (ob.kind === "stump") {
-			emitBoxBlock(wallKey, cx, ob.minY, cz, w * 1.22, 1.1, d * 1.22, cx, cz, false);
+			emitBoxBlock(wallKey, cx, ob.minY, cz, w * 1.22, Math.min(1.1, Math.max(.2, h - .08)), d * 1.22, cx, cz, false);
 			emitBoxBlock(wallKey, cx, ob.maxY - .15, cz, w * 1.06, .3, d * 1.06, cx, cz, false);
 		} else if (ob.kind === "log") {
-			emitBoxBlock(wallKey, cx, ob.minY, cz, w * 1.04, .7, d * 1.18, cx, cz, false);
-			emitBoxBlock(wallKey, cx, ob.maxY - .5, cz, w * .96, .5, d * 1.06, cx, cz, false);
+			emitBoxBlock(wallKey, cx, ob.minY, cz, w * 1.04, Math.min(.7, Math.max(.2, h - .08)), d * 1.18, cx, cz, false);
+			emitBoxBlock(wallKey, cx, ob.maxY - .46, cz, w * .96, .52, d * 1.06, cx, cz, false);
 		} else if (ob.kind === "rubble") {
-			emitBoxBlock(wallKey, cx, ob.minY, cz, w * 1.1, .9, d * 1.5, cx, cz, false);
+			emitBoxBlock(wallKey, cx, ob.minY, cz, w * 1.1, Math.min(.9, Math.max(.2, h - .08)), d * 1.5, cx, cz, false);
 			emitBoxBlock(wallKey, cx + w * .22, ob.maxY - .35, cz, w * .5, .7, d * 1.12, cx, cz, false);
 		} else if (ob.kind === "monolith") {
-			emitBoxBlock(wallKey, cx, ob.minY, cz, w * 1.25, .9, d * 1.25, cx, cz, false);
-			emitBoxBlock(wallKey, cx, ob.maxY, cz, w * .62, 1.35, d * .62, cx, cz, false);
+			emitBoxBlock(wallKey, cx, ob.minY, cz, w * 1.25, Math.min(.9, Math.max(.2, h - .08)), d * 1.25, cx, cz, false);
+			emitBoxBlock(wallKey, cx, ob.maxY - .02, cz, w * .62, 1.37, d * .62, cx, cz, false);
 		} else if (ob.kind === "iron_truss") {
 			const spikes = Math.max(3, Math.floor(w / 8));
 			for (let k = 0; k < spikes; k++) {
 				const px = ob.x0 + (k + .5) * w / spikes;
-				emitBoxBlock("iron", px, ob.minY - 1.5, cz, .38, 1.5, .38, cx, cz, true);
-				emitBoxBlock("iron", px, ob.minY - 1.8, cz, 1.35, .28, 1.35, cx, cz, true);
+				emitBoxBlock("iron", px, ob.minY - 1.52, cz, .38, 1.56, .38, cx, cz, true);
+				emitBoxBlock("iron", px, ob.minY - 1.78, cz, 1.35, .3, 1.35, cx, cz, true);
 			}
 		}
 	};
@@ -10186,6 +10252,25 @@ function buildLevelMesh(level, field) {
 			const dyStep = (y1 - y0) / steps;
 			const stepLen = cs / steps;
 			const rising = y1 >= y0;
+			const emitCheekTri = (a, b, c, n, uvFn) => {
+				const ux2 = b[0] - a[0], uy2 = b[1] - a[1], uz2 = b[2] - a[2];
+				const vx2 = c[0] - a[0], vy2 = c[1] - a[1], vz2 = c[2] - a[2];
+				const dot = (uy2 * vz2 - uz2 * vy2) * n[0] + (uz2 * vx2 - ux2 * vz2) * n[1] + (ux2 * vy2 - uy2 * vx2) * n[2];
+				if (dot < 0) emitArbitraryQuad(wallKey, a, c, b, b, n, midX, midZ, uvFn);
+				else emitArbitraryQuad(wallKey, a, b, c, c, n, midX, midZ, uvFn);
+			};
+			const needsStairCheek = (sdx, sdz) => {
+				const nxC = cx + sdx, nzC = cz + sdz;
+				if (!level.inBounds(nxC, nzC) || level.isSolid(nxC, nzC)) return false;
+				const ni2 = level.idx(nxC, nzC);
+				if (level.isStairsCell[ni2] === 1 && level.slopeDir[ni2] === sDir && Math.abs(level.floorStartY[ni2] - y0) < .02 && Math.abs(level.floorEndY[ni2] - y1) < .02) return false;
+				const [eA, eB] = cellEdgeHeights(level, nxC, nzC, -sdx, -sdz);
+				return Math.min(eA, eB) < Math.max(y0, y1) - .02;
+			};
+			const cheekLeft = sDir === 1 || sDir === 2 ? needsStairCheek(-1, 0) : needsStairCheek(0, -1);
+			const cheekRight = sDir === 1 || sDir === 2 ? needsStairCheek(1, 0) : needsStairCheek(0, 1);
+			const uvCheekZ = (_x, y, z) => [z / uvScale, y / uvScale];
+			const uvCheekX = (x, y) => [x / uvScale, y / uvScale];
 			for (let st = 0; st < steps; st++) {
 				const yLow = y0 + dyStep * st;
 				const yHigh = y0 + dyStep * (st + 1);
@@ -10259,6 +10344,10 @@ function buildLevelMesh(level, field) {
 						0,
 						-1
 					], midX, midZ, (x, y) => [x / uvScale, y / uvScale]);
+					const zBot = rising ? zNear : zFar;
+					const zTop = rising ? zFar : zNear;
+					if (cheekLeft) emitCheekTri([wx, riserBot, zBot], [wx, riserTop, zBot], [wx, riserTop, zTop], [-1, 0, 0], uvCheekZ);
+					if (cheekRight) emitCheekTri([wx + cs, riserBot, zBot], [wx + cs, riserTop, zBot], [wx + cs, riserTop, zTop], [1, 0, 0], uvCheekZ);
 				} else if (sDir === 2) {
 					const zNear = wz + st * stepLen;
 					const zFar = zNear + stepLen;
@@ -10326,6 +10415,10 @@ function buildLevelMesh(level, field) {
 						0,
 						1
 					], midX, midZ, (x, y) => [x / uvScale, y / uvScale]);
+					const zBot = rising ? zNear : zFar;
+					const zTop = rising ? zFar : zNear;
+					if (cheekLeft) emitCheekTri([wx, riserBot, zBot], [wx, riserTop, zBot], [wx, riserTop, zTop], [-1, 0, 0], uvCheekZ);
+					if (cheekRight) emitCheekTri([wx + cs, riserBot, zBot], [wx + cs, riserTop, zBot], [wx + cs, riserTop, zTop], [1, 0, 0], uvCheekZ);
 				} else if (sDir === 3) {
 					const xNear = wx + st * stepLen;
 					const xFar = xNear + stepLen;
@@ -10393,6 +10486,10 @@ function buildLevelMesh(level, field) {
 						0,
 						0
 					], midX, midZ, (_x, y, z) => [z / uvScale, y / uvScale]);
+					const xBot = rising ? xNear : xFar;
+					const xTop = rising ? xFar : xNear;
+					if (cheekLeft) emitCheekTri([xBot, riserBot, wz], [xBot, riserTop, wz], [xTop, riserTop, wz], [0, 0, -1], uvCheekX);
+					if (cheekRight) emitCheekTri([xBot, riserBot, wz + cs], [xBot, riserTop, wz + cs], [xTop, riserTop, wz + cs], [0, 0, 1], uvCheekX);
 				} else {
 					const xNear = wx + cs - st * stepLen;
 					const xFar = xNear - stepLen;
@@ -10460,6 +10557,10 @@ function buildLevelMesh(level, field) {
 						0,
 						0
 					], midX, midZ, (_x, y, z) => [z / uvScale, y / uvScale]);
+					const xBot = rising ? xNear : xFar;
+					const xTop = rising ? xFar : xNear;
+					if (cheekLeft) emitCheekTri([xBot, riserBot, wz], [xBot, riserTop, wz], [xTop, riserTop, wz], [0, 0, -1], uvCheekX);
+					if (cheekRight) emitCheekTri([xBot, riserBot, wz + cs], [xBot, riserTop, wz + cs], [xTop, riserTop, wz + cs], [0, 0, 1], uvCheekX);
 				}
 			}
 		} else {
@@ -10538,8 +10639,18 @@ function buildLevelMesh(level, field) {
 			const [curA, curB] = cellEdgeHeights(level, cx, cz, dx, dz);
 			const curFloorMin = Math.min(curA, curB);
 			if (level.isSolid(nxCell, nzCell) && theme === "forest") {
-				// forest: no wall here; a band of trees stands behind this edge instead
-				if (!forest.islandOf.has(level.idx(nxCell, nzCell))) forest.edges.push({ x: sx, z: sz, tx: Math.sign(ux), tz: Math.sign(uz), nx: dx, nz: dz, y0: curFloorMin, y1: wallTop });
+				// forest ravine pit: close the cliff wall from pit floor up to ground level (y = 0) so no gap shows under the forest band
+				if (isPit && curFloorMin < -.05) {
+					const cliffH = 0 - curFloorMin;
+					const segY = Math.max(1, Math.ceil(cliffH / 1.4));
+					emitQuad("wall_crypt", sx, curFloorMin, sz, ux, 0, uz, 0, cliffH / segY, 0, LIT_SUBDIV, segY, [
+						nx,
+						0,
+						nz
+					], midX, midZ, (x, y, z) => [(x * Math.abs(nz) + z * Math.abs(nx)) / uvScale, y / uvScale]);
+				}
+				// forest: no wall above ground here; a band of trees stands behind this edge instead
+				if (!forest.islandOf.has(level.idx(nxCell, nzCell))) forest.edges.push({ x: sx, z: sz, tx: Math.sign(ux), tz: Math.sign(uz), nx: dx, nz: dz, y0: isPit ? 0 : curFloorMin, y1: wallTop });
 				continue;
 			}
 			// cloud regions: no walls at all against solid cells (cloud banks hide the edge)
@@ -10555,19 +10666,21 @@ function buildLevelMesh(level, field) {
 						nz
 					], midX, midZ, (x, y, z) => [(x * Math.abs(nz) + z * Math.abs(nx)) / uvScale, y / uvScale]);
 				}
-				// battlements on outdoor walls, but not on the towers' low sky-bridge parapets
-				if (isOut && !(level.regionOf[i] || "").includes("tw_bridge_") && theme !== "gold") {
-					const merlonW = dx !== 0 ? .65 : 1.55;
-					const merlonD = dz !== 0 ? .65 : 1.55;
-					const mxBase = dx !== 0 ? edgeX + dx * .3 : wx + cs * .5;
-					const mzBase = dz !== 0 ? edgeZ + dz * .3 : wz + cs * .5;
+				// battlements on outdoor walls, skipping solid cells whose roof mass rises higher than this wall
+				const solidMassH = level.inBounds(nxCell, nzCell) && level._roofMassH ? level._roofMassH[level.idx(nxCell, nzCell)] : NaN;
+				if (isOut && !(level.regionOf[i] || "").includes("tw_bridge_") && theme !== "gold" && !(solidMassH > wallTop + .05)) {
+					const merlonW = dx !== 0 ? .6 : 1.55;
+					const merlonD = dz !== 0 ? .6 : 1.55;
+					const mxBase = dx !== 0 ? edgeX + dx * .31 : wx + cs * .5;
+					const mzBase = dz !== 0 ? edgeZ + dz * .31 : wz + cs * .5;
 					const offset = cs * .26;
+					const mY = wallTop + .03;
 					if (dx !== 0) {
-						emitBoxBlock(wallKey, mxBase, wallTop, mzBase - offset, merlonW, 1.35, merlonD, midX, midZ);
-						emitBoxBlock(wallKey, mxBase, wallTop, mzBase + offset, merlonW, 1.35, merlonD, midX, midZ);
+						emitBoxBlock(wallKey, mxBase, mY, mzBase - offset, merlonW, 1.32, merlonD, midX, midZ);
+						emitBoxBlock(wallKey, mxBase, mY, mzBase + offset, merlonW, 1.32, merlonD, midX, midZ);
 					} else {
-						emitBoxBlock(wallKey, mxBase - offset, wallTop, mzBase, merlonW, 1.35, merlonD, midX, midZ);
-						emitBoxBlock(wallKey, mxBase + offset, wallTop, mzBase, merlonW, 1.35, merlonD, midX, midZ);
+						emitBoxBlock(wallKey, mxBase - offset, mY, mzBase, merlonW, 1.32, merlonD, midX, midZ);
+						emitBoxBlock(wallKey, mxBase + offset, mY, mzBase, merlonW, 1.32, merlonD, midX, midZ);
 					}
 				}
 				continue;
@@ -10580,37 +10693,119 @@ function buildLevelMesh(level, field) {
 			const nbrTop = level.wallTopAt(nxCell, nzCell);
 			if (!nbrOut && nbrTop < wallTop - .05) {
 				const yStart = nbrTop;
-				const h = wallTop - yStart;
-				const segY = Math.max(1, Math.ceil(h / .9));
-				emitQuad(wallKey, sx, yStart, sz, ux, 0, uz, 0, h / segY, 0, LIT_SUBDIV, segY, [
+				const yTop = wallTop + .03;
+				const hTop = yTop - yStart;
+				const segY = Math.max(1, Math.ceil(hTop / .9));
+				const uvWallStep = (x, y, z) => [(x * Math.abs(nz) + z * Math.abs(nx)) / uvScale, y / uvScale];
+				const uvWallCap = (x, y, z) => [(x * Math.abs(nx) + z * Math.abs(nz)) / uvScale, y / uvScale];
+				const isParapet = isOut && !(level.regionOf[i] || "").includes("tw_bridge_") && theme !== "gold";
+				const thick = isParapet ? .62 : .32;
+				const ex = sx + ux * LIT_SUBDIV;
+				const ez = sz + uz * LIT_SUBDIV;
+				// inward face (single face, never duplicated with a coplanar box)
+				emitQuad(wallKey, sx, yStart, sz, ux, 0, uz, 0, hTop / segY, 0, LIT_SUBDIV, segY, [
 					nx,
 					0,
 					nz
-				], midX, midZ, (x, y, z) => [(x * Math.abs(nz) + z * Math.abs(nx)) / uvScale, y / uvScale]);
-				// battlements on outdoor walls, plus solid parapet/back-face so walking on the lower roof sees solid stonework
-				if (isOut && !(level.regionOf[i] || "").includes("tw_bridge_") && theme !== "gold") {
-					const pxBase = dx !== 0 ? edgeX + dx * .31 : wx + cs * .5;
-					const pzBase = dz !== 0 ? edgeZ + dz * .31 : wz + cs * .5;
-					emitBoxBlock(wallKey, pxBase, yStart, pzBase, dx !== 0 ? .62 : cs, h + .03, dz !== 0 ? .62 : cs, midX, midZ);
-					const merlonW = dx !== 0 ? .65 : 1.55;
-					const merlonD = dz !== 0 ? .65 : 1.55;
-					const mxBase = dx !== 0 ? edgeX + dx * .3 : wx + cs * .5;
-					const mzBase = dz !== 0 ? edgeZ + dz * .3 : wz + cs * .5;
+				], midX, midZ, uvWallStep);
+				// outward face offset by full wall thickness
+				emitQuad(wallKey, ex + dx * thick, yStart, ez + dz * thick, -ux, 0, -uz, 0, hTop / segY, 0, LIT_SUBDIV, segY, [
+					dx,
+					0,
+					dz
+				], midX + dx * cs * .5, midZ + dz * cs * .5, uvWallStep);
+				// texture-wrapped top cap closing the thickness
+				emitArbitraryQuad(wallKey, [
+					sx,
+					yTop,
+					sz
+				], [
+					ex,
+					yTop,
+					ez
+				], [
+					ex + dx * thick,
+					yTop,
+					ez + dz * thick
+				], [
+					sx + dx * thick,
+					yTop,
+					sz + dz * thick
+				], [
+					0,
+					1,
+					0
+				], midX, midZ, uvFlat);
+				// texture-wrapped side end caps wherever this step-up wall ends in open air
+				const hasNeighborWall = (acx, acz) => {
+					if (!level.inBounds(acx, acz)) return true;
+					const ai = level.idx(acx, acz);
+					if (level.isSolid(acx, acz)) return level._roofMassH ? !Number.isNaN(level._roofMassH[ai]) && level._roofMassH[ai] >= wallTop - .05 : true;
+					if (cloudyIds.has(level.regionOf[ai])) return false;
+					const anx = acx + dx, anz = acz + dz;
+					if (!level.inBounds(anx, anz) || level.isSolid(anx, anz)) return false;
+					const ani = level.idx(anx, anz);
+					return level.outdoor[ani] !== 1 && Math.abs(level.wallTopAt(acx, acz) - wallTop) < .05 && level.wallTopAt(anx, anz) < wallTop - .05;
+				};
+				if (!hasNeighborWall(cx - tx, cz - tz)) {
+					emitArbitraryQuad(wallKey, [
+						sx + dx * thick,
+						yStart,
+						sz + dz * thick
+					], [
+						sx,
+						yStart,
+						sz
+					], [
+						sx,
+						yTop,
+						sz
+					], [
+						sx + dx * thick,
+						yTop,
+						sz + dz * thick
+					], [
+						-tx,
+						0,
+						-tz
+					], midX, midZ, uvWallCap);
+				}
+				if (!hasNeighborWall(cx + tx, cz + tz)) {
+					emitArbitraryQuad(wallKey, [
+						ex,
+						yStart,
+						ez
+					], [
+						ex + dx * thick,
+						yStart,
+						ez + dz * thick
+					], [
+						ex + dx * thick,
+						yTop,
+						ez + dz * thick
+					], [
+						ex,
+						yTop,
+						ez
+					], [
+						tx,
+						0,
+						tz
+					], midX, midZ, uvWallCap);
+				}
+				if (isParapet) {
+					const merlonW = dx !== 0 ? .6 : 1.55;
+					const merlonD = dz !== 0 ? .6 : 1.55;
+					const mxBase = dx !== 0 ? edgeX + dx * .31 : wx + cs * .5;
+					const mzBase = dz !== 0 ? edgeZ + dz * .31 : wz + cs * .5;
 					const offset = cs * .26;
 					if (dx !== 0) {
-						emitBoxBlock(wallKey, mxBase, wallTop, mzBase - offset, merlonW, 1.35, merlonD, midX, midZ);
-						emitBoxBlock(wallKey, mxBase, wallTop, mzBase + offset, merlonW, 1.35, merlonD, midX, midZ);
+						emitBoxBlock(wallKey, mxBase, yTop, mzBase - offset, merlonW, 1.32, merlonD, midX, midZ);
+						emitBoxBlock(wallKey, mxBase, yTop, mzBase + offset, merlonW, 1.32, merlonD, midX, midZ);
 					} else {
-						emitBoxBlock(wallKey, mxBase - offset, wallTop, mzBase, merlonW, 1.35, merlonD, midX, midZ);
-						emitBoxBlock(wallKey, mxBase + offset, wallTop, mzBase, merlonW, 1.35, merlonD, midX, midZ);
+						emitBoxBlock(wallKey, mxBase - offset, yTop, mzBase, merlonW, 1.32, merlonD, midX, midZ);
+						emitBoxBlock(wallKey, mxBase + offset, yTop, mzBase, merlonW, 1.32, merlonD, midX, midZ);
 					}
-				} else {
-					// outward-facing exterior face of a taller room rising above an adjacent lower indoor roof
-					emitQuad(wallKey, sx + ux * LIT_SUBDIV + dx * .04, yStart, sz + uz * LIT_SUBDIV + dz * .04, -ux, 0, -uz, 0, h / segY, 0, LIT_SUBDIV, segY, [
-						dx,
-						0,
-						dz
-					], midX + dx * cs * .5, midZ + dz * cs * .5, (x, y, z) => [(x * Math.abs(dz) + z * Math.abs(dx)) / uvScale, y / uvScale]);
 				}
 			}
 			// lava cells: skip square pit walls below shore (the round rock rim replaces them),
@@ -10856,7 +11051,8 @@ function prepareForestEdges(level) {
 				z0 = Math.min(z0, az);
 				z1 = Math.max(z1, az + 1);
 				for (const [ex, ez] of D4) if (isForestOpen(ax + ex, az + ez)) {
-					floor = Math.min(floor, level.floorAtCell(ax + ex, az + ez));
+					const ni = level.idx(ax + ex, az + ez);
+					floor = Math.min(floor, level.pit[ni] === 1 ? 0 : level.floorAtCell(ax + ex, az + ez));
 					top = Math.max(top, level.wallTopAt(ax + ex, az + ez));
 				}
 			}
@@ -10874,7 +11070,7 @@ function prepareForestEdges(level) {
 		if (cx > maxFx) maxFx = cx;
 		if (cz < minFz) minFz = cz;
 		if (cz > maxFz) maxFz = cz;
-		const fl = level.floorAtCell(cx, cz), top = level.wallTopAt(cx, cz);
+		const fl = level.pit[level.idx(cx, cz)] === 1 ? 0 : level.floorAtCell(cx, cz), top = level.wallTopAt(cx, cz);
 		for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
 			const bx = cx + dx, bz = cz + dz;
 			if (!level.inBounds(bx, bz) || !level.isSolid(bx, bz)) continue;
@@ -11100,9 +11296,9 @@ function buildBridgeMesh(level) {
 			box(b.x0 - t, b.y - 1.2, b.z0 - 1, b.x0, top, b.z1 + 1);
 			box(b.x1, b.y - 1.2, b.z0 - 1, b.x1 + t, top, b.z1 + 1);
 		}
-		// the deck's underside slab
-		box(b.x0 - (alongX ? 0 : t), b.y - 1.2, b.z0 - (alongX ? t : 0), b.x1 + (alongX ? 0 : t), b.y - .05, b.z1 + (alongX ? t : 0));
-		// piers every ~9 m down to the ground
+		// the deck's underside slab (fits strictly between side edge walls so no outer/bottom faces overlap)
+		box(b.x0, b.y - 1.2, b.z0, b.x1, b.y - .05, b.z1);
+		// piers every ~9 m down to the ground (embed 6 cm into deck underside to prevent coplanar z-fighting)
 		const len = alongX ? b.x1 - b.x0 : b.z1 - b.z0;
 		const n = Math.max(1, Math.round(len / 9));
 		for (let k = 1; k < n + 1; k++) {
@@ -11110,7 +11306,7 @@ function buildBridgeMesh(level) {
 			const px = alongX ? b.x0 + (b.x1 - b.x0) * f : (b.x0 + b.x1) / 2;
 			const pz = alongX ? (b.z0 + b.z1) / 2 : b.z0 + (b.z1 - b.z0) * f;
 			const hw = 1.1;
-			box(px - hw, -2, pz - hw, px + hw, b.y - 1.2, pz + hw);
+			box(px - hw, -2, pz - hw, px + hw, b.y - 1.14, pz + hw);
 		}
 	}
 	// the bit of every doorway OUTSIDE the round wall (up to the next room or bridge): no more see-through gaps
@@ -11123,18 +11319,22 @@ function buildBridgeMesh(level) {
 		const W0 = st.line - st.half, W1 = st.line + st.half, w0 = st.w0 ?? W0, w1 = st.w1 ?? W1, y = st.floor;
 		const B = (a0, a1, c0, c1, y0, y1) => (st.ax === "x" ? box(a0, y0, c0, a1, y1, c1) : box(c0, y0, a0, c1, y1, a1));
 		if (st.kind === "bridge") {
-			// stone deck under the walkway (the bars come from cageBoxes)
-			B(lo, hi, w0 - .45, w1 + .45, y - 1.2, y - .05);
+			// stone deck under the walkway, nested inside bridge edge thickness so it never flickers at the seam
+			B(lo, hi, w0 - .43, w1 + .43, y - 1.18, y - .06);
 		} else {
-			// a stone passage fitted to the open floor: floor slab, side walls, ceiling
+			// a stone passage fitted to the open floor: floor slab, side walls between floor & ceiling, ceiling slab
 			const top = st.top;
 			B(lo2, hi2, w0 - .6, w1 + .6, y - .8, y - .03);
-			B(lo2, hi2, w0 - .6, w0, y - .8, top + .5);
-			B(lo2, hi2, w1, w1 + .6, y - .8, top + .5);
+			B(lo2, hi2, w0 - .6, w0, y - .03, top);
+			B(lo2, hi2, w1, w1 + .6, y - .03, top);
 			B(lo2, hi2, w0 - .6, w1 + .6, top, top + .5);
-			// short pieces back into the curved wall, just outside its doorway tunnel, so no daylight gets in
-			B(inA, inB, W0 - .6, W0, y - .8, top + .5);
-			B(inA, inB, W1, W1 + .6, y - .8, top + .5);
+			// short collar back into the curved wall, inset slightly from a0 so it never fights the passage end faces
+			const mA = st.sgn > 0 ? inA : inA + .008;
+			const mB = st.sgn > 0 ? inB - .008 : inB;
+			if (mB - mA > .01) {
+				B(mA, mB, W0 - .59, W0, y - .03, top);
+				B(mA, mB, W1, W1 + .59, y - .03, top);
+			}
 			// close the room's wall round the passage mouth (where it faces the tower's cells, not solid ones)
 			const r = st.next;
 			if (r) {
@@ -11313,34 +11513,57 @@ function buildTowerExitHouse(level) {
 	front(gx1, xE, yB, yT);
 	front(gx0, gx1, doorTop, yT);
 	front(gx0, gx1, yB, fy - .02);
-	// side walls (west faces -x, east faces +x)
+	// side walls (west faces -x, east faces +x) and south wall (faces +z)
 	quad(stone, [[xW, yB, zN], [xW, yB, zS], [xW, yT, zS], [xW, yT, zN]], uvZ);
 	quad(stone, [[xE, yB, zS], [xE, yB, zN], [xE, yT, zN], [xE, yT, zS]], uvZ);
-	// inside the room: close the opening above the golden gate (the cloud path is open sky, so nothing drew it)
+	quad(stone, [[xW, yB, zS], [xE, yB, zS], [xE, yT, zS], [xW, yT, zS]], uvX);
+	// inside the room: close the opening above the golden gate and wrap the doorway jambs, lintel soffit, and threshold
 	const inner = [];
 	const zi = room.z * cs + .02;
 	quad(inner, [[gx0, doorTop, zi], [gx1, doorTop, zi], [gx1, room.ceil, zi], [gx0, room.ceil, zi]], uvX);
-	// pitched wooden roof: ridge running north-south, so a big wooden gable faces Heaven; eaves overhang the walls
+	const uvFlatStone = (p) => [p[0] / 3.2, p[2] / 3.2];
+	quad(stone, [[gx0, fy - .02, zi], [gx0, fy - .02, zN], [gx0, doorTop, zN], [gx0, doorTop, zi]], uvZ);
+	quad(stone, [[gx1, fy - .02, zN], [gx1, fy - .02, zi], [gx1, doorTop, zi], [gx1, doorTop, zN]], uvZ);
+	quad(stone, [[gx0, doorTop, zN], [gx1, doorTop, zN], [gx1, doorTop, zi], [gx0, doorTop, zi]], uvFlatStone);
+	quad(stone, [[gx0, fy - .02, zi], [gx1, fy - .02, zi], [gx1, fy - .02, zN], [gx0, fy - .02, zN]], uvFlatStone);
+	// pitched wooden roof: solid 3D roof slabs (top, soffit, fascia eaves, north & south rake bargeboards)
 	const o = .9, xM = (xW + xE) / 2, H = Math.min(9, (xE - xW) * .22);
 	const run = xM - xW, eave = yT - o * H / run, ridge = yT + H;
+	const rt = .34, eaveB = eave - rt, ridgeB = ridge - rt;
 	const rx0 = xW - o, rx1 = xE + o, rN = zN - o, rS = zS + o;
 	const slopeLen = Math.hypot(run + o, H + o * H / run);
 	const uvRoofW = (p) => [p[2] / 2.2, (p[0] - rx0) / (xM - rx0) * slopeLen / 2.2];
 	const uvRoofE = (p) => [p[2] / 2.2, (rx1 - p[0]) / (rx1 - xM) * slopeLen / 2.2];
-	quad(wood, [[rx0, eave, rN], [rx0, eave, rS], [xM, ridge, rS], [xM, ridge, rN]], uvRoofW);
-	quad(wood, [[rx1, eave, rS], [rx1, eave, rN], [xM, ridge, rN], [xM, ridge, rS]], uvRoofE);
-	// gable ends: wooden boards closing the roof at the north (toward Heaven) and south
+	const uvEdgeZ = (p) => [p[2] / 2.2, p[1] / 2.2];
 	const uvGable = (p) => [p[0] / 2.2, p[1] / 2.2];
-	tri(wood, [xE, yT, zN], [xW, yT, zN], [xM, ridge, zN], uvGable);
-	tri(wood, [xW, yT, zS], [xE, yT, zS], [xM, ridge, zS], uvGable);
-	// a dark beam along the bottom of each gable and down the ridge line (reads as a timber roof frame)
+	// west slab: top, soffit, fascia, north/south rakes
+	quad(wood, [[rx0, eave, rN], [rx0, eave, rS], [xM, ridge, rS], [xM, ridge, rN]], uvRoofW);
+	quad(wood, [[rx0, eaveB, rS], [rx0, eaveB, rN], [xM, ridgeB, rN], [xM, ridgeB, rS]], uvRoofW);
+	quad(wood, [[rx0, eaveB, rN], [rx0, eaveB, rS], [rx0, eave, rS], [rx0, eave, rN]], uvEdgeZ);
+	quad(wood, [[xM, ridgeB, rN], [rx0, eaveB, rN], [rx0, eave, rN], [xM, ridge, rN]], uvGable);
+	quad(wood, [[rx0, eaveB, rS], [xM, ridgeB, rS], [xM, ridge, rS], [rx0, eave, rS]], uvGable);
+	// east slab: top, soffit, fascia, north/south rakes
+	quad(wood, [[rx1, eave, rS], [rx1, eave, rN], [xM, ridge, rN], [xM, ridge, rS]], uvRoofE);
+	quad(wood, [[rx1, eaveB, rN], [rx1, eaveB, rS], [xM, ridgeB, rS], [xM, ridgeB, rN]], uvRoofE);
+	quad(wood, [[rx1, eaveB, rS], [rx1, eaveB, rN], [rx1, eave, rN], [rx1, eave, rS]], uvEdgeZ);
+	quad(wood, [[rx1, eaveB, rN], [xM, ridgeB, rN], [xM, ridge, rN], [rx1, eave, rN]], uvGable);
+	quad(wood, [[xM, ridgeB, rS], [rx1, eaveB, rS], [rx1, eave, rS], [xM, ridge, rS]], uvGable);
+	// gable ends: wooden boards closing the roof at the north (toward Heaven) and south
+	tri(wood, [xE, yT, zN], [xW, yT, zN], [xM, ridgeB + .04, zN], uvGable);
+	tri(wood, [xW, yT, zS], [xE, yT, zS], [xM, ridgeB + .04, zS], uvGable);
+	// a dark beam along the bottom of each gable (offset 1 cm off stone wall so back face never fights it)
 	const beam = (x0, y0, z0, x1, y1, z1) => {
 		const g = new BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
 		g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+		const pos = g.attributes.position, nrm = g.attributes.normal, uv = g.attributes.uv;
+		for (let i = 0; i < uv.count; i++) {
+			const ax = Math.abs(nrm.getX(i)), ay = Math.abs(nrm.getY(i));
+			uv.setXY(i, (ax > .5 ? pos.getZ(i) : pos.getX(i)) / 2.2, (ay > .5 ? pos.getZ(i) : pos.getY(i)) / 2.2);
+		}
 		wood.push(g.toNonIndexed());
 	};
-	beam(xW, yT - .35, zN - .35, xE, yT, zN);
-	beam(xW, yT - .35, zS, xE, yT, zS + .35);
+	beam(xW, yT - .35, zN - .36, xE, yT, zN - .01);
+	beam(xW, yT - .35, zS + .01, xE, yT, zS + .36);
 	const group = new Group();
 	group.name = "tower_exit_house";
 	const add = (parts, mat) => {
@@ -11351,8 +11574,7 @@ function buildTowerExitHouse(level) {
 	};
 	add(stone, createRetroMaterial({ map: atlas.wall_stone, roughness: .9, metalness: .04, bumpScale: .04 }));
 	add(inner, createRetroMaterial({ map: atlas["wall_" + room.theme] || atlas.wall_stone, roughness: .9, metalness: .04, bumpScale: .04 }));
-	// roof is two-sided so the overhanging eaves look solid from below too
-	add(wood, createRetroMaterial({ map: atlas.wall_wood || atlas.wood, roughness: .9, metalness: 0, side: 2, tint: [1.35, 1.2, 1.05] }));
+	add(wood, createRetroMaterial({ map: atlas.wall_wood || atlas.wood, roughness: .9, metalness: 0, tint: [1.35, 1.2, 1.05] }));
 	return group;
 }
 
@@ -11439,11 +11661,15 @@ function buildTowerMesh(level, T) {
 			}
 		}
 	}
-	// doorway tunnels continue from the outer face to where the corridor begins
+	// doorway tunnels for any non-stub doorway (tunnel/bridge stubs are built as solid 3D boxes in buildBridgeMesh)
+	const stubs = level.towerStubs ? level.towerStubs() : [];
 	for (const d of T.doors) {
+		const st = stubs.find((s) => s.d === d);
+		if (st && (st.kind === "tunnel" || st.kind === "bridge")) continue;
 		const y0 = Math.max(0, d.y0 + .3), y1 = d.y1;
 		const startOut = Math.sqrt(Math.max(0, T.ROUT * T.ROUT - (Math.abs(d.t) + d.half) ** 2)) - .4;
 		const s0 = startOut, s1 = d.dEnd;
+		if (s1 <= s0 + .02) continue;
 		const pt = (s, rel, y) => (d.ax === "x" ? [T.cx + s * d.sgn, y, T.cz + rel] : [T.cx + rel, y, T.cz + s * d.sgn]);
 		for (const side of [-1, 1]) {
 			const rel = d.t + side * d.half;
@@ -11451,7 +11677,7 @@ function buildTowerMesh(level, T) {
 			quad(stone, pt(s0, rel, y0), pt(s1, rel, y0), pt(s1, rel, y1), pt(s0, rel, y1), n, n, n, n, [s0 / uvS, y0 / uvS], [s1 / uvS, y0 / uvS], [s1 / uvS, y1 / uvS], [s0 / uvS, y1 / uvS]);
 		}
 		const dn = [0, -1, 0];
-		quad(stone, pt(s0, d.t - d.half, y1), pt(s0, d.t + d.half, y1), pt(s1, d.t + d.half, y1), pt(s1, d.t - d.half, y1), dn, dn, dn, dn, [0, 0], [1, 0], [1, 1], [0, 1]);
+		quad(stone, pt(s0, d.t - d.half, y1), pt(s0, d.t + d.half, y1), pt(s1, d.t + d.half, y1), pt(s1, d.t - d.half, y1), dn, dn, dn, dn, [s0 / uvS, (d.t - d.half) / uvS], [s0 / uvS, (d.t + d.half) / uvS], [s1 / uvS, (d.t + d.half) / uvS], [s1 / uvS, (d.t - d.half) / uvS]);
 	}
 	const mk = (m, mat) => {
 		const geo = new BufferGeometry();
@@ -11465,16 +11691,37 @@ function buildTowerMesh(level, T) {
 		group.add(mesh);
 	};
 	mk(stone, createRetroMaterial({ map: atlas.wall_stone, side: 2 }));
-	// ROOF (Johnny: every room with a ceiling needs a visible roof): a steep pointed roof over the top of the wall,
-	// overhanging it a little, plus a flat stone cap over the ceiling so nothing shows through from any angle
+	// ROOF: steep pointed roof with wrapped wooden fascia rim and downward soffit ring (no paper-thin 2D eaves)
 	{
-		const roofH = T.ROUT * .75;
-		const roofMat = createRetroMaterial({ map: atlas.wall_wood, tint: [.62, .5, .46], side: 2 });
-		const roof = new Mesh(new ConeGeometry(T.ROUT + .9, roofH, 32, 3, true), roofMat);
+		const roofR = T.ROUT + .9, roofH = T.ROUT * .75, fasciaH = .38;
+		const roofMat = createRetroMaterial({ map: atlas.wall_wood, tint: [.62, .5, .46] });
+		const coneGeo = new ConeGeometry(roofR, roofH, 32, 3, true);
+		const cuv = coneGeo.attributes.uv;
+		const roofCircum = Math.max(1, Math.round(Math.PI * 2 * roofR / 2.6));
+		const roofSlant = Math.hypot(roofR, roofH) / 2.6;
+		for (let i = 0; i < cuv.count; i++) cuv.setXY(i, cuv.getX(i) * roofCircum, cuv.getY(i) * roofSlant);
+		const roof = new Mesh(coneGeo, roofMat);
 		roof.position.set(T.cx, T.ceil + roofH / 2 - .05, T.cz);
 		group.add(roof);
+		const fasciaGeo = new CylinderGeometry(roofR, roofR, fasciaH, 32, 1, true);
+		const fuv = fasciaGeo.attributes.uv;
+		for (let i = 0; i < fuv.count; i++) fuv.setXY(i, fuv.getX(i) * roofCircum, fuv.getY(i) * (fasciaH / 2.6));
+		const fascia = new Mesh(fasciaGeo, roofMat);
+		fascia.position.set(T.cx, T.ceil - fasciaH / 2 - .05, T.cz);
+		group.add(fascia);
+		const soffitGeo = new RingGeometry(T.ROUT - .05, roofR, 32);
+		const suv = soffitGeo.attributes.uv;
+		const spos = soffitGeo.attributes.position;
+		for (let i = 0; i < suv.count; i++) suv.setXY(i, spos.getX(i) / 2.6, spos.getY(i) / 2.6);
+		const soffit = new Mesh(soffitGeo, roofMat);
+		soffit.rotation.x = Math.PI / 2;
+		soffit.position.set(T.cx, T.ceil - fasciaH - .05, T.cz);
+		group.add(soffit);
+		const capGeo = new CircleGeometry(T.ROUT, 32);
+		const capUv = capGeo.attributes.uv, capPos = capGeo.attributes.position;
+		for (let i = 0; i < capUv.count; i++) capUv.setXY(i, capPos.getX(i) / 3.2, capPos.getY(i) / 3.2);
 		const capMat = createRetroMaterial({ map: atlas.wall_stone });
-		const cap = new Mesh(new CircleGeometry(T.ROUT, 32), capMat);
+		const cap = new Mesh(capGeo, capMat);
 		cap.rotation.x = -Math.PI / 2;
 		cap.position.set(T.cx, T.ceil + .02, T.cz);
 		group.add(cap);
@@ -11488,7 +11735,7 @@ function buildTowerMesh(level, T) {
 		const mid = (T.R + T.ROUT) / 2;
 		for (const off of [-.45, 0, .45]) {
 			const bar = new Mesh(barGeo, ironMat);
-			bar.scale.y = w.y1 - w.y0;
+			bar.scale.y = w.y1 - w.y0 + .04;
 			bar.position.set(T.cx + c * mid + tx * off, (w.y0 + w.y1) / 2, T.cz + s * mid + tz * off);
 			group.add(bar);
 		}
@@ -11714,10 +11961,10 @@ var PropsView = class {
 				] });
 				this.box(.32, .9, .32, "iron", t.x, floorY + .68, t.z, sample, { castShadow: false, lightFixture: true });
 				this.box(.76, .28, .76, "iron", t.x, floorY + 1.24, t.z, sample, { castShadow: false, lightFixture: true });
-				this.box(.84, .08, .1, "iron", t.x, floorY + 1.4, t.z - .36, sample, { castShadow: false, lightFixture: true });
-				this.box(.84, .08, .1, "iron", t.x, floorY + 1.4, t.z + .36, sample, { castShadow: false, lightFixture: true });
-				this.box(.1, .08, .84, "iron", t.x - .36, floorY + 1.4, t.z, sample, { castShadow: false, lightFixture: true });
-				this.box(.1, .08, .84, "iron", t.x + .36, floorY + 1.4, t.z, sample, { castShadow: false, lightFixture: true });
+				this.box(.82, .08, .1, "iron", t.x, floorY + 1.4, t.z - .36, sample, { castShadow: false, lightFixture: true });
+				this.box(.82, .08, .1, "iron", t.x, floorY + 1.4, t.z + .36, sample, { castShadow: false, lightFixture: true });
+				this.box(.1, .08, .62, "iron", t.x - .36, floorY + 1.4, t.z, sample, { castShadow: false, lightFixture: true });
+				this.box(.1, .08, .62, "iron", t.x + .36, floorY + 1.4, t.z, sample, { castShadow: false, lightFixture: true });
 				fy = floorY + 1.56;
 			} else {
 				const bx = t.x + t.nx * .12;
@@ -11776,9 +12023,14 @@ var PropsView = class {
 			1.4,
 			midZ
 		];
-		const deckGeo = new PlaneGeometry(deckW, deckLen, Math.ceil(deckW / .9), Math.ceil(deckLen / .9));
-		const uv = deckGeo.attributes.uv;
-		for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (deckW / 3.2), uv.getY(i) * (deckLen / 2.2));
+		const deckGeo = new BoxGeometry(deckW, .06, deckLen, Math.ceil(deckW / .9), 1, Math.ceil(deckLen / .9));
+		const pos = deckGeo.attributes.position, nrm = deckGeo.attributes.normal, uv = deckGeo.attributes.uv;
+		for (let i = 0; i < uv.count; i++) {
+			const ax = Math.abs(nrm.getX(i)), ay = Math.abs(nrm.getY(i));
+			const u = ax > .5 ? pos.getZ(i) / 2.2 : pos.getX(i) / 3.2;
+			const v = ay > .5 ? pos.getZ(i) / 2.2 : pos.getY(i) / 2.2;
+			uv.setXY(i, u, v);
+		}
 		const deckMesh = new Mesh(deckGeo, this.mat("wood", sample, {
 			tint: [
 				.92,
@@ -11788,10 +12040,8 @@ var PropsView = class {
 			roughness: .78,
 			metalness: .06
 		}));
-		// deck sits a clear 6 cm above the stone floor (no depth "decal" push): the old 3.5 cm + polygon offset
-		// made the planks bleed through the iron straps, rail posts and floor at shallow angles (flicker)
-		deckMesh.rotation.x = -Math.PI / 2;
-		deckMesh.position.set(deckX, .06, midZ);
+		// solid 6 cm thick timber deck resting directly on y = 0 with wrapped edges (zero floating gap or flicker)
+		deckMesh.position.set(deckX, .03, midZ);
 		deckMesh.receiveShadow = true;
 		this.group.add(deckMesh);
 		for (let k = 0; k <= 6; k++) {
@@ -11907,13 +12157,13 @@ var PropsView = class {
 			// the huge gate's top rail sweeps up in a curve toward the middle where the two leaves meet
 			const crest = huge ? 1.6 : 0;
 			const topAt = (x) => LH + crest * Math.sin(Math.min(1, Math.abs(x) / LW) * Math.PI / 2);
-			// rails + stiles
-			part(pivot, new BoxGeometry(LW, bar * 2, bar * 2), s * LW / 2, .15, 0);
-			part(pivot, new BoxGeometry(LW, bar * 2, bar * 2), s * LW / 2, LH, 0);
-			part(pivot, new BoxGeometry(LW, bar * 1.6, bar * 1.6), s * LW / 2, midY, 0);
-			part(pivot, new BoxGeometry(LW, bar * 1.6, bar * 1.6), s * LW / 2, lowY, 0);
+			// rails + stiles (staggered depths so rails never z-fight meeting stiles)
+			part(pivot, new BoxGeometry(LW, bar * 2, bar * 1.65), s * LW / 2, .15, 0);
+			part(pivot, new BoxGeometry(LW, bar * 2, bar * 1.65), s * LW / 2, LH, 0);
+			part(pivot, new BoxGeometry(LW, bar * 1.6, bar * 1.45), s * LW / 2, midY, 0);
+			part(pivot, new BoxGeometry(LW, bar * 1.6, bar * 1.45), s * LW / 2, lowY, 0);
 			part(pivot, new BoxGeometry(bar * 2.4, LH, bar * 2.4), 0, LH / 2, 0);
-			part(pivot, new BoxGeometry(bar * 2, LH + crest, bar * 2), s * LW, (LH + crest) / 2, 0);
+			part(pivot, new BoxGeometry(bar * 2, LH + crest, bar * 2.1), s * LW, (LH + crest) / 2, 0);
 			if (crest) {
 				// curved crest rail: short straight segments following topAt
 				const n = 10;
@@ -11967,16 +12217,17 @@ var PropsView = class {
 			this.group.add(pivot);
 			leaves.push({ pivot, side, rotY });
 		}
-		// frame: golden pillars and a lintel (the huge gate stands in a tall golden wall with an arch and sunburst)
-		const P = huge ? 1.3 : .55, PH = huge ? 15 : 5.2;
+		// frame: golden pillars stop cleanly under the lintel (no coplanar top/side overlap)
+		const P = huge ? 1.3 : .55, PH = huge ? 15 : 5.2, lintelH = huge ? 1.4 : .6;
+		const pillarH = PH - lintelH;
 		for (const side of [-1, 1]) {
-			const m = new Mesh(new BoxGeometry(P, PH, P * 1.4), gold);
-			m.position.set(ex + tx * side * (cs / 2 + P / 2), baseY + PH / 2, ez + tz * side * (cs / 2 + P / 2));
+			const m = new Mesh(new BoxGeometry(P, pillarH, P * 1.4), gold);
+			m.position.set(ex + tx * side * (cs / 2 + P / 2), baseY + pillarH / 2, ez + tz * side * (cs / 2 + P / 2));
 			m.rotation.y = rotY;
 			this.group.add(m);
 		}
-		const lin = new Mesh(new BoxGeometry(cs + P * 2, huge ? 1.4 : .6, P * 1.4), gold);
-		lin.position.set(ex, baseY + PH - (huge ? .7 : .3), ez);
+		const lin = new Mesh(new BoxGeometry(cs + P * 2, lintelH, P * 1.46), gold);
+		lin.position.set(ex, baseY + PH - lintelH / 2, ez);
 		lin.rotation.y = rotY;
 		this.group.add(lin);
 		if (huge) {
@@ -12128,20 +12379,33 @@ var PropsView = class {
 				]
 			];
 			for (const [x, z, nx, nz] of spots) {
-				const m = this.mat("banner", [
+				const sample = [
 					x + nx * 1.5,
 					baseY + 2.5,
 					z + nz * 1.5
-				], {
-					side: 2,
-					alphaTest: true
-				});
-				const mesh = new Mesh(new PlaneGeometry(1.6, 3.2), m);
-				mesh.position.set(x, baseY + 4.2, z);
-				mesh.rotation.y = Math.atan2(nx, nz);
+				];
+				const m = this.mat("banner", sample, { alphaTest: true });
+				// solid 5 cm thick tapestry with wrapped gold trim edges + mounting rod and brackets (no 0mm 2D card)
+				const bGeo = new BoxGeometry(1.6, 3.2, .05);
+				const bUv = bGeo.attributes.uv;
+				for (let i = 0; i < 4; i++) bUv.setX(i, .955 + bUv.getX(i) * .045); // +X right gold edge
+				for (let i = 4; i < 8; i++) bUv.setX(i, bUv.getX(i) * .045); // -X left gold edge
+				for (let i = 8; i < 12; i++) bUv.setY(i, .975 + bUv.getY(i) * .025); // +Y top gold edge
+				for (let i = 12; i < 16; i++) bUv.setXY(i, 0, 0); // -Y bottom clipped by alphaTest under tatters
+				const rotY = Math.atan2(nx, nz);
+				const mesh = new Mesh(bGeo, m);
+				mesh.position.set(x + nx * .03, baseY + 4.2, z + nz * .03);
+				mesh.rotation.y = rotY;
 				mesh.castShadow = true;
 				mesh.receiveShadow = true;
 				this.group.add(mesh);
+				const rod = this.box(1.86, .08, .08, "iron", x + nx * .04, baseY + 5.83, z + nz * .04, sample, { castShadow: false });
+				rod.rotation.y = rotY;
+				const txB = nz, tzB = -nx;
+				for (const s of [-.78, .78]) {
+					const br = this.box(.08, .08, .18, "iron", x + txB * s - nx * .01, baseY + 5.83, z + tzB * s - nz * .01, sample, { castShadow: false });
+					br.rotation.y = rotY;
+				}
 			}
 		}
 	}
@@ -12270,20 +12534,22 @@ var PropsView = class {
 			const z1 = (r.z + r.h - .5) * cs;
 			const baseY = r.floor ?? 0;
 			const len = Math.abs(z1 - z0);
-			const geo = new PlaneGeometry(width, len, Math.max(1, Math.ceil(width / .9)), Math.max(1, Math.ceil(len / .9)));
-			const uv = geo.attributes.uv;
-			for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (width / 3), uv.getY(i) * (len / 3));
+			const geo = new BoxGeometry(width, .022, len, Math.max(1, Math.ceil(width / .9)), 1, Math.max(1, Math.ceil(len / .9)));
+			const pos = geo.attributes.position, nrm = geo.attributes.normal, uv = geo.attributes.uv;
+			for (let i = 0; i < uv.count; i++) {
+				const ax = Math.abs(nrm.getX(i)), ay = Math.abs(nrm.getY(i));
+				uv.setXY(i, (ax > .5 ? pos.getZ(i) : pos.getX(i)) / 3, (ay > .5 ? pos.getZ(i) : pos.getY(i)) / 3);
+			}
 			const mesh = new Mesh(geo, this.mat("knight_cloth", [
 				x,
 				baseY + 1.5,
 				(z0 + z1) / 2
-			], { decal: true, tint: [
+			], { tint: [
 				.92,
 				.55,
 				.55
 			] }));
-			mesh.rotation.x = -Math.PI / 2;
-			mesh.position.set(x, baseY + .03, (z0 + z1) / 2);
+			mesh.position.set(x, baseY + .011, (z0 + z1) / 2);
 			mesh.castShadow = false;
 			mesh.receiveShadow = true;
 			this.group.add(mesh);
@@ -12304,10 +12570,10 @@ var PropsView = class {
 					.9,
 					.98
 				] });
-				this.box(3.8, .72, .35, "wall_courtyard", p.x, fy + .62, p.z - 1.72, sample);
-				this.box(3.8, .72, .35, "wall_courtyard", p.x, fy + .62, p.z + 1.72, sample);
-				this.box(.35, .72, 3.8, "wall_courtyard", p.x - 1.72, fy + .62, p.z, sample);
-				this.box(.35, .72, 3.8, "wall_courtyard", p.x + 1.72, fy + .62, p.z, sample);
+				this.box(3.79, .72, .35, "wall_courtyard", p.x, fy + .62, p.z - 1.72, sample);
+				this.box(3.79, .72, .35, "wall_courtyard", p.x, fy + .62, p.z + 1.72, sample);
+				this.box(.35, .72, 3.09, "wall_courtyard", p.x - 1.72, fy + .62, p.z, sample);
+				this.box(.35, .72, 3.09, "wall_courtyard", p.x + 1.72, fy + .62, p.z, sample);
 				const water = new Mesh(new BoxGeometry(3.2, .14, 3.2), new VertexLitMaterial({
 					color: 726562,
 					roughness: .16,
@@ -12389,7 +12655,7 @@ var PropsView = class {
 				for (const dz of [-1.1, 1.1]) for (const dx of [-.7, .7]) this.box(.18, .8, .18, "wood", p.x + dx, fy + .4, p.z + dz, sample);
 				this.box(.18, .18, d + .35, "iron", p.x - .85, fy + 1.05, p.z, sample);
 				this.box(.18, .18, d + .35, "iron", p.x + .85, fy + 1.05, p.z, sample);
-				this.box(.85, .06, 1.5, "flesh", p.x, fy + .92, p.z, sample, { tint: [
+				this.box(.85, .06, 1.5, "flesh", p.x, fy + .928, p.z, sample, { tint: [
 					.6,
 					.6,
 					.6
