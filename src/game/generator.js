@@ -854,8 +854,8 @@ function generateTower(rng) {
 		return { ax, sgn, t: tt, line, lineCell, k, startDist, cellAt };
 	};
 	// the walkway from tower A's top deck out through its wall (a short wooden catwalk)
-	const deckExit = (T, d, y) => {
-		const bw = 1.9, reach = d.startDist + 1.2;
+	const deckExit = (T, d, y, half = 1.9) => {
+		const bw = half, reach = d.startDist + 1.2;
 		const C = d.ax === "x" ? T.cx : T.cz;
 		const from = d.sgn > 0 ? C + OUT - .2 : C - OUT + .2;
 		// north-west exits leave from the corner landing, which sits further out
@@ -895,7 +895,7 @@ function generateTower(rng) {
 		const [, cz0] = d.cellAt(d.k);
 		addRegion({ id: "tw_exit_corr", x: lineCell - 1, z: cz0 - 1, w: 2, h: 2, floor: TOP, ceil: TOP + 5, theme: "stone", corridor: true });
 		addRegion({ id: "exit_room", x: lineCell - 4, z: cz0 - 10, w: 8, h: 9, floor: TOP, ceil: TOP + 9, theme: "blood", name: "Moon Throne", banner: true, carpet: 3 });
-		deckExit(T3, d, TOP);
+		deckExit(T3, d, TOP, 2.2);
 	}
 	// ---- windows full of moonlight: two rows per tower, above its floor, clear of doorways ----
 	for (const T of towers) {

@@ -808,7 +808,8 @@ var Level = class {
 		for (const st of this.towerStubs()) {
 			if (st.kind !== "bridge" || st.a1 === st.a0) continue;
 			const y = st.floor, t = .45;
-			const w0 = st.line - st.half, w1 = st.line + st.half;
+			const half = this.cell / 2;
+			const w0 = st.line - half, w1 = st.line + half;
 			const C = st.ax === "x" ? st.T.cz : st.T.cx;
 			// each row starts inside the curved wall (deeper for the row further from the tower's middle)
 			const span = (cross) => {

@@ -26,6 +26,7 @@ ShaderChunk.fog_fragment = `
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Level } from "./game/rng.js";
 import { CELL_SIZE, ENEMY_SCALE, FLYERS, HARPOON_CFG, HIP_JOINT, PART_NAMES, PIVOT_Y } from "./game/constants.js";
+import { findForestPassageMouths, computeTowerDoorwayCasing } from "./game/portalGeom.js";
 import { getSkeleton, groundedPivotY, localToWorld } from "./game/damage.js";
 import { MAX_PARTICLES } from "./game/particles.js";
 import { ENEMY_MESHES, ENEMY_MESH_Q } from "./enemyMeshes.js";
@@ -10689,6 +10690,9 @@ function buildLevelMesh(level, field) {
 			// tower's golden gate, from the Moon Throne room's ceiling up to the cloud "sky" height)
 			if (cloudyIds.has(level.regionOf[i])) continue;
 			const ni = level.idx(nxCell, nzCell);
+			// forest canopy height (~34 m) must not spawn a floating vertical bark billboard over stone tunnel mouths;
+			// solid 3D stone gatehouse portals are emitted below via findForestPassageMouths(level).
+			if (theme === "forest" && level.theme[ni] !== "forest") continue;
 			const nbrOut = level.outdoor[ni] === 1;
 			const nbrTop = level.wallTopAt(nxCell, nzCell);
 			if (!nbrOut && nbrTop < wallTop - .05) {
@@ -10856,6 +10860,45 @@ function buildLevelMesh(level, field) {
 	for (const [bx, bz, fy] of forest.outerFloor) {
 		const wx = bx * cs, wz = bz * cs;
 		emitQuad("floor_forest", wx, fy, wz + cs, cs, 0, 0, 0, 0, -cs, 1, 1, [0, 1, 0], wx + cs / 2, wz + cs / 2, uvFlat);
+	}
+	// 3D texture-wrapped Gothic stone gatehouse portals & overhead canopy closure at forest entrance/exit mouths
+	const emitPortalBox = (key, x0, y0, z0, x1, y1, z1, sx, sz) => {
+		if (x1 - x0 <= .01 || y1 - y0 <= .01 || z1 - z0 <= .01) return;
+		emitBoxBlock(key, (x0 + x1) * .5, y0, (z0 + z1) * .5, x1 - x0, y1 - y0, z1 - z0, sx, sz, true);
+	};
+	for (const m of findForestPassageMouths(level)) {
+		// close the 1-cell skylight notch in the forest overhead canopy right above the passage mouth
+		emitQuad("ceil_forest", m.wx, m.forestCeil, m.wz, fStep, 0, 0, 0, 0, fStep, FS, FS, [0, -1, 0], m.wx + cs * .5, m.wz + cs * .5, uvFlat);
+		const wallKey = "wall_" + m.theme;
+		const alongX = m.dx !== 0;
+		const sgn = alongX ? m.dx : m.dz;
+		const aCenter = alongX ? m.wx + cs * .5 : m.wz + cs * .5;
+		const cCenter = alongX ? m.wz + cs * .5 : m.wx + cs * .5;
+		const aMouth = aCenter + sgn * (cs * .5);
+		const aBack = aCenter - sgn * (cs * .5 + .55);
+		const aFront = aMouth + sgn * .58;
+		const aLo = Math.min(aBack, aFront), aHi = Math.max(aBack, aFront);
+		const c0 = cCenter - cs * .5, c1 = cCenter + cs * .5;
+		const wingW = 3.3;
+		const sx = m.wx + cs * .5 + m.dx * cs * .5;
+		const sz = m.wz + cs * .5 + m.dz * cs * .5;
+		const putA = (aa0, aa1, cc0, cc1, y0, y1) => (
+			alongX
+				? emitPortalBox(wallKey, aa0, y0, cc0, aa1, y1, cc1, sx, sz)
+				: emitPortalBox(wallKey, cc0, y0, aa0, cc1, y1, aa1, sx, sz)
+		);
+		// left & right solid 3D stone wing piers (0.02 m clear of inner tunnel walls to avoid z-fighting)
+		putA(aLo, aHi, c0 - wingW, c0 - .02, m.floorY - 1.2, m.portalTop);
+		putA(aLo, aHi, c1 + .02, c1 + wingW, m.floorY - 1.2, m.portalTop);
+		// solid 3D stone header/lintel above the tunnel roof (also completely conceals raised iron exit door)
+		putA(aLo, aHi, c0 - wingW, c1 + wingW, m.wallTop + .05, m.portalTop);
+		// front architrave lip closing the 5 cm ceiling-to-lintel seam strictly outside the tunnel cell
+		const fLo = Math.min(aMouth + sgn * .02, aFront), fHi = Math.max(aMouth + sgn * .02, aFront);
+		putA(fLo, fHi, c0 - .04, c1 + .04, m.wallTop - .02, m.wallTop + .06);
+		// stepped Gothic stone cornice cap atop the gatehouse facade
+		putA(aLo - .18, aHi + .18, c0 - wingW - .25, c1 + wingW + .25, m.portalTop, m.portalTop + .45);
+		// foundation threshold apron beneath the mouth so no underside slit shows from the forest clearing
+		putA(aLo, aHi, c0 - wingW, c1 + wingW, m.floorY - 1.2, m.floorY - .02);
 	}
 	const group = new Group();
 	group.name = "level";
@@ -11288,13 +11331,13 @@ function buildBridgeMesh(level) {
 		const t = .45; // edge thickness (stands just outside the walkable strip)
 		// NO stone parapet any more (Johnny): only the deck's edge, the iron bars run from the floor up so you can see out
 		const top = b.y;
-		// parapets run 1 m into the tower walls at both ends, so there is no gap against the curved wall
+		// bridge edge curbs run strictly across the bridge's own grid span; curved-tower tie-ins are built below per doorway
 		if (alongX) {
-			box(b.x0 - 1, b.y - 1.2, b.z0 - t, b.x1 + 1, top, b.z0);
-			box(b.x0 - 1, b.y - 1.2, b.z1, b.x1 + 1, top, b.z1 + t);
+			box(b.x0, b.y - 1.2, b.z0 - t, b.x1, top, b.z0);
+			box(b.x0, b.y - 1.2, b.z1, b.x1, top, b.z1 + t);
 		} else {
-			box(b.x0 - t, b.y - 1.2, b.z0 - 1, b.x0, top, b.z1 + 1);
-			box(b.x1, b.y - 1.2, b.z0 - 1, b.x1 + t, top, b.z1 + 1);
+			box(b.x0 - t, b.y - 1.2, b.z0, b.x0, top, b.z1);
+			box(b.x1, b.y - 1.2, b.z0, b.x1 + t, top, b.z1);
 		}
 		// the deck's underside slab (fits strictly between side edge walls so no outer/bottom faces overlap)
 		box(b.x0, b.y - 1.2, b.z0, b.x1, b.y - .05, b.z1);
@@ -11309,41 +11352,69 @@ function buildBridgeMesh(level) {
 			box(px - hw, -2, pz - hw, px + hw, b.y - 1.14, pz + hw);
 		}
 	}
-	// the bit of every doorway OUTSIDE the round wall (up to the next room or bridge): no more see-through gaps
-	for (const st of level.towerStubs ? level.towerStubs() : []) {
-		if (st.kind === "none" || st.a1 === st.a0) continue;
-		const lo = Math.min(st.a0 - st.sgn * .6, st.a1), hi = Math.max(st.a0 - st.sgn * .6, st.a1);
-		// exact outer-wall line (lo2/hi2) for the parts that would otherwise poke back into the wall's own tunnel
-		const lo2 = Math.min(st.a0, st.a1), hi2 = Math.max(st.a0, st.a1);
-		const inA = Math.min(st.a0 - st.sgn * .6, st.a0), inB = Math.max(st.a0 - st.sgn * .6, st.a0);
-		const W0 = st.line - st.half, W1 = st.line + st.half, w0 = st.w0 ?? W0, w1 = st.w1 ?? W1, y = st.floor;
-		const B = (a0, a1, c0, c1, y0, y1) => (st.ax === "x" ? box(a0, y0, c0, a1, y1, c1) : box(c0, y0, a0, c1, y1, a1));
-		if (st.kind === "bridge") {
-			// stone deck under the walkway, nested inside bridge edge thickness so it never flickers at the seam
-			B(lo, hi, w0 - .43, w1 + .43, y - 1.18, y - .06);
-		} else {
-			// a stone passage fitted to the open floor: floor slab, side walls between floor & ceiling, ceiling slab
-			const top = st.top;
-			B(lo2, hi2, w0 - .6, w1 + .6, y - .8, y - .03);
-			B(lo2, hi2, w0 - .6, w0, y - .03, top);
-			B(lo2, hi2, w1, w1 + .6, y - .03, top);
-			B(lo2, hi2, w0 - .6, w1 + .6, top, top + .5);
-			// short collar back into the curved wall, inset slightly from a0 so it never fights the passage end faces
-			const mA = st.sgn > 0 ? inA : inA + .008;
-			const mB = st.sgn > 0 ? inB - .008 : inB;
-			if (mB - mA > .01) {
-				B(mA, mB, W0 - .59, W0, y - .03, top);
-				B(mA, mB, W1, W1 + .59, y - .03, top);
+	// Solid 3D texture-wrapped stone doorway archway casings & bridge/tunnel tie-ins for EVERY round-tower doorway
+	const stubs = level.towerStubs ? level.towerStubs() : [];
+	const stubByDoor = new Map();
+	for (const st of stubs) stubByDoor.set(st.d, st);
+	for (const T of level.towers) for (const d of T.doors) {
+		const st = stubByDoor.get(d);
+		const c = computeTowerDoorwayCasing(T, d, st, CELL_SIZE);
+		const B = (a0, a1, c0, c1, y0, y1) => {
+			if (a1 - a0 <= .01 || c1 - c0 <= .01 || y1 - y0 <= .01) return;
+			if (c.ax === "x") box(a0, y0, c0, a1, y1, c1);
+			else box(c0, y0, a0, c1, y1, a1);
+		};
+		const kind = st?.kind || "none";
+		let brEdge = null;
+		if (kind === "bridge" && st.next && st.next.bridge) {
+			const r = st.next;
+			brEdge = c.ax === "x"
+				? (c.sgn > 0 ? r.x * CELL_SIZE : (r.x + r.w) * CELL_SIZE)
+				: (c.sgn > 0 ? r.z * CELL_SIZE : (r.z + r.h) * CELL_SIZE);
+		}
+		// Keep outer face of the 3D stone doorway frame proud of the curved wall, without intruding onto the bridge deck
+		let sOut = c.sOutFace;
+		if (brEdge !== null && (brEdge - sOut) * c.sgn < 0) sOut = brEdge;
+		if (kind === "tunnel" && st && st.a1 !== st.a0 && (st.a1 - sOut) * c.sgn < 0) sOut = st.a1;
+		const cLo = Math.min(c.sIn, sOut), cHi = Math.max(c.sIn, sOut);
+		// 1. Solid 3D stone plinth/threshold slab (fills curved-wall floor sawtooth & sits 1.5 cm under floor tiles)
+		B(cLo, cHi, c.W0 - c.jambThick, c.W1 + c.jambThick, c.y - 1.2, c.y - .015);
+		// 2. Solid 3D left & right stone doorway jambs (axis-aligned, cleanly enclosing the cut cylinder walls)
+		B(cLo, cHi, c.W0 - c.jambThick, c.W0, c.y - .015, c.top);
+		B(cLo, cHi, c.W1, c.W1 + c.jambThick, c.y - .015, c.top);
+		// 3. Solid 3D stone lintel/header spanning both jambs
+		B(cLo, cHi, c.W0 - c.jambThick, c.W1 + c.jambThick, c.top, c.top + c.lintelThick);
+		if (kind === "bridge" && brEdge !== null) {
+			// Continuous stone bridge deck + matching flush side curbs from the doorway frame straight to the bridge edge
+			const eSpan = (brEdge - sOut) * c.sgn;
+			if (eSpan > .01) {
+				const sLo = Math.min(sOut, brEdge), sHi = Math.max(sOut, brEdge);
+				B(sLo, sHi, c.bW0, c.bW1, c.y - 1.2, c.y - .015);
+				B(sLo, sHi, c.bW0 - c.curbT, c.bW0, c.y - 1.2, c.y);
+				B(sLo, sHi, c.bW1, c.bW1 + c.curbT, c.y - 1.2, c.y);
 			}
-			// close the room's wall round the passage mouth (where it faces the tower's cells, not solid ones)
+		} else if (kind === "tunnel" && st) {
+			// Close any width step between the doorway opening [W0, W1] and narrower adjacent grid corridor [w0, w1]
+			const stepA0 = Math.min(sOut - c.sgn * .45, sOut), stepA1 = Math.max(sOut - c.sgn * .45, sOut);
+			if (c.w0 > c.W0 + .02) B(stepA0, stepA1, c.W0, c.w0, c.y - .015, c.top);
+			if (c.w1 < c.W1 - .02) B(stepA0, stepA1, c.w1, c.W1, c.y - .015, c.top);
+			// Enclosed 3D stone tunnel stub from the doorway frame out to the adjacent room
+			if ((st.a1 - sOut) * c.sgn > .01) {
+				const tLo = Math.min(sOut, st.a1), tHi = Math.max(sOut, st.a1);
+				B(tLo, tHi, c.w0 - .6, c.w1 + .6, c.y - .8, c.y - .02);
+				B(tLo, tHi, c.w0 - .6, c.w0, c.y - .02, c.top);
+				B(tLo, tHi, c.w1, c.w1 + .6, c.y - .02, c.top);
+				B(tLo, tHi, c.w0 - .6, c.w1 + .6, c.top, c.top + .5);
+			}
+			// Close the adjacent room's wall around the passage mouth
 			const r = st.next;
 			if (r) {
-				const cs = CELL_SIZE, a = st.a1 - st.sgn * .04, ceil = r.ceil ?? top + 2;
-				const c0 = (st.ax === "x" ? r.z : r.x) * cs, c1 = c0 + (st.ax === "x" ? r.h : r.w) * cs;
-				const face = (q0, q1, y0, y1) => { if (q1 - q0 > .02 && y1 - y0 > .02) B(Math.min(a, a - st.sgn * .3), Math.max(a, a - st.sgn * .3), q0, q1, y0, y1); };
-				face(c0, w0 - .6, y - .03, ceil);
-				face(w1 + .6, c1, y - .03, ceil);
-				face(w0 - .6, w1 + .6, top + .5, ceil);
+				const cs = CELL_SIZE, a = st.a1 - c.sgn * .04, ceil = r.ceil ?? c.top + 2;
+				const rc0 = (c.ax === "x" ? r.z : r.x) * cs, rc1 = rc0 + (c.ax === "x" ? r.h : r.w) * cs;
+				const face = (q0, q1, y0, y1) => B(Math.min(a, a - c.sgn * .3), Math.max(a, a - c.sgn * .3), q0, q1, y0, y1);
+				face(rc0, c.w0 - .6, c.y - .02, ceil);
+				face(c.w1 + .6, rc1, c.y - .02, ceil);
+				face(c.w0 - .6, c.w1 + .6, c.top + .5, ceil);
 			}
 		}
 	}
@@ -11598,28 +11669,29 @@ function buildTowerMesh(level, T) {
 	};
 	const ang = (j) => j / SEG * Math.PI * 2;
 	const P = (a, r, y) => [T.cx + Math.cos(a) * r, y, T.cz + Math.sin(a) * r];
-	// which heights are open at angle a (windows + doorways)
-	const opensAt = (a) => {
+	// which heights are open at angle a on cylinder `radius` (windows are radial; doorways are evaluated at the
+	// actual inner/outer cylinder radius so off-center doorways never let the outer curved wall slice the walkway)
+	const opensAt = (a, radius) => {
 		const out = [];
 		for (const w of T.windows) {
 			const da = Math.abs(Math.atan2(Math.sin(a - w.a), Math.cos(a - w.a)));
 			if (da * T.R < w.half) out.push([w.y0, w.y1, "w"]);
 		}
 		for (const d of T.doors) {
-			const x = Math.cos(a) * T.R, z = Math.sin(a) * T.R;
+			const x = Math.cos(a) * radius, z = Math.sin(a) * radius;
 			const rel = d.ax === "x" ? z : x;
 			const side = (d.ax === "x" ? x : z) * d.sgn;
-			if (side > 0 && Math.abs(rel - d.t) < d.half) out.push([Math.max(0, d.y0 + .3), d.y1, "d"]);
+			if (side > 0 && Math.abs(rel - d.t) < d.half + .46) out.push([Math.max(0, d.y0 + .35), d.y1 + .15, "d"]);
 		}
 		return out.sort((p, q) => p[0] - q[0]);
 	};
-	const cols = [];
-	for (let j = 0; j < SEG; j++) cols.push(opensAt(ang(j + .5)));
-	const sameOpen = (o, list) => list.some((q) => Math.abs(q[0] - o[0]) < .01 && Math.abs(q[1] - o[1]) < .01);
+	const colsIn = [], colsOut = [];
 	for (let j = 0; j < SEG; j++) {
-		const a0 = ang(j), a1 = ang(j + 1);
-		const opens = cols[j];
-		// solid spans = [0, ceil] minus openings
+		const mid = ang(j + .5);
+		colsIn.push(opensAt(mid, T.R));
+		colsOut.push(opensAt(mid, T.ROUT));
+	}
+	const solidSpans = (opens) => {
 		const spans = [];
 		let y = 0;
 		for (const o of opens) {
@@ -11627,57 +11699,49 @@ function buildTowerMesh(level, T) {
 			y = Math.max(y, o[1]);
 		}
 		if (y < T.ceil) spans.push([y, T.ceil]);
+		return spans;
+	};
+	const sameWin = (o, list) => list.some((q) => q[2] === "w" && Math.abs(q[0] - o[0]) < .01 && Math.abs(q[1] - o[1]) < .01);
+	for (let j = 0; j < SEG; j++) {
+		const a0 = ang(j), a1 = ang(j + 1);
 		const nIn0 = [-Math.cos(a0), 0, -Math.sin(a0)], nIn1 = [-Math.cos(a1), 0, -Math.sin(a1)];
 		const nOut0 = [Math.cos(a0), 0, Math.sin(a0)], nOut1 = [Math.cos(a1), 0, Math.sin(a1)];
 		const u0 = a0 * T.R / uvS, u1 = a1 * T.R / uvS;
 		const uo0 = a0 * T.ROUT / uvS, uo1 = a1 * T.ROUT / uvS;
-		for (const [s0, s1] of spans) {
+		// inner face (seen from inside the tower)
+		for (const [s0, s1] of solidSpans(colsIn[j])) {
 			const rows = Math.max(1, Math.round((s1 - s0) / ROWH));
 			for (let r = 0; r < rows; r++) {
 				const ya = s0 + (s1 - s0) * r / rows, yb = s0 + (s1 - s0) * (r + 1) / rows;
-				// inner face (seen from inside the tower)
 				quad(stone, P(a0, T.R, ya), P(a1, T.R, ya), P(a1, T.R, yb), P(a0, T.R, yb), nIn0, nIn1, nIn1, nIn0, [u0, ya / uvS], [u1, ya / uvS], [u1, yb / uvS], [u0, yb / uvS]);
-				// outer face (seen through the windows)
+			}
+		}
+		// outer face (seen from bridges and through windows)
+		for (const [s0, s1] of solidSpans(colsOut[j])) {
+			const rows = Math.max(1, Math.round((s1 - s0) / ROWH));
+			for (let r = 0; r < rows; r++) {
+				const ya = s0 + (s1 - s0) * r / rows, yb = s0 + (s1 - s0) * (r + 1) / rows;
 				quad(stone, P(a1, T.ROUT, ya), P(a0, T.ROUT, ya), P(a0, T.ROUT, yb), P(a1, T.ROUT, yb), nOut1, nOut0, nOut0, nOut1, [uo1, ya / uvS], [uo0, ya / uvS], [uo0, yb / uvS], [uo1, yb / uvS]);
 			}
 		}
-		// reveals of each opening: sill, lintel, and side faces where the neighbouring column is closed
-		for (const o of opens) {
+		// radial reveals for windows only (all doorways use solid 3D axis-aligned stone casings in buildBridgeMesh)
+		for (const o of colsIn[j]) {
+			if (o[2] !== "w") continue;
 			const [y0, y1] = o;
 			const up = [0, 1, 0], dn = [0, -1, 0];
 			const ru0 = T.R / uvS, ru1 = T.ROUT / uvS;
-			// a doorway's sill sits a few cm under the floor tiles that run through it (same height = flicker)
-			const ys = o[2] === "d" ? y0 - .06 : y0;
-			quad(stone, P(a0, T.R, ys), P(a0, T.ROUT, ys), P(a1, T.ROUT, ys), P(a1, T.R, ys), up, up, up, up, [u0, ru0], [u0, ru1], [u1, ru1], [u1, ru0]);
+			quad(stone, P(a0, T.R, y0), P(a0, T.ROUT, y0), P(a1, T.ROUT, y0), P(a1, T.R, y0), up, up, up, up, [u0, ru0], [u0, ru1], [u1, ru1], [u1, ru0]);
 			quad(stone, P(a1, T.R, y1), P(a1, T.ROUT, y1), P(a0, T.ROUT, y1), P(a0, T.R, y1), dn, dn, dn, dn, [u1, ru0], [u1, ru1], [u0, ru1], [u0, ru0]);
-			const prev = cols[(j - 1 + SEG) % SEG], next = cols[(j + 1) % SEG];
-			if (!sameOpen(o, prev)) {
+			const prev = colsIn[(j - 1 + SEG) % SEG], next = colsIn[(j + 1) % SEG];
+			if (!sameWin(o, prev)) {
 				const t = [-Math.sin(a0), 0, Math.cos(a0)];
 				quad(stone, P(a0, T.R, y0), P(a0, T.R, y1), P(a0, T.ROUT, y1), P(a0, T.ROUT, y0), t, t, t, t, [ru0, y0 / uvS], [ru0, y1 / uvS], [ru1, y1 / uvS], [ru1, y0 / uvS]);
 			}
-			if (!sameOpen(o, next)) {
+			if (!sameWin(o, next)) {
 				const t = [Math.sin(a1), 0, -Math.cos(a1)];
 				quad(stone, P(a1, T.ROUT, y0), P(a1, T.ROUT, y1), P(a1, T.R, y1), P(a1, T.R, y0), t, t, t, t, [ru1, y0 / uvS], [ru1, y1 / uvS], [ru0, y1 / uvS], [ru0, y0 / uvS]);
 			}
 		}
-	}
-	// doorway tunnels for any non-stub doorway (tunnel/bridge stubs are built as solid 3D boxes in buildBridgeMesh)
-	const stubs = level.towerStubs ? level.towerStubs() : [];
-	for (const d of T.doors) {
-		const st = stubs.find((s) => s.d === d);
-		if (st && (st.kind === "tunnel" || st.kind === "bridge")) continue;
-		const y0 = Math.max(0, d.y0 + .3), y1 = d.y1;
-		const startOut = Math.sqrt(Math.max(0, T.ROUT * T.ROUT - (Math.abs(d.t) + d.half) ** 2)) - .4;
-		const s0 = startOut, s1 = d.dEnd;
-		if (s1 <= s0 + .02) continue;
-		const pt = (s, rel, y) => (d.ax === "x" ? [T.cx + s * d.sgn, y, T.cz + rel] : [T.cx + rel, y, T.cz + s * d.sgn]);
-		for (const side of [-1, 1]) {
-			const rel = d.t + side * d.half;
-			const n = d.ax === "x" ? [0, 0, -side] : [-side, 0, 0];
-			quad(stone, pt(s0, rel, y0), pt(s1, rel, y0), pt(s1, rel, y1), pt(s0, rel, y1), n, n, n, n, [s0 / uvS, y0 / uvS], [s1 / uvS, y0 / uvS], [s1 / uvS, y1 / uvS], [s0 / uvS, y1 / uvS]);
-		}
-		const dn = [0, -1, 0];
-		quad(stone, pt(s0, d.t - d.half, y1), pt(s0, d.t + d.half, y1), pt(s1, d.t + d.half, y1), pt(s1, d.t - d.half, y1), dn, dn, dn, dn, [s0 / uvS, (d.t - d.half) / uvS], [s0 / uvS, (d.t + d.half) / uvS], [s1 / uvS, (d.t + d.half) / uvS], [s1 / uvS, (d.t - d.half) / uvS]);
 	}
 	const mk = (m, mat) => {
 		const geo = new BufferGeometry();
@@ -12287,18 +12351,20 @@ var PropsView = class {
 		this.group.add(door);
 		const tx = exit.nz;
 		const tz = -exit.nx;
-		const fx = exit.x + exit.nx * .22;
-		const fz = exit.z + exit.nz * .22;
+		const fOff = passage ? .06 : .22;
+		const fx = exit.x + exit.nx * fOff;
+		const fz = exit.z + exit.nz * fOff;
 		const jw = passage ? .8 : .55, jo = passage ? 1.85 : 1.72;
+		const jd = passage ? .92 : .55, ld = passage ? .96 : .6;
 		const tint = { tint: [
 			.75,
 			.72,
 			.72
 		] };
 		const frameTex = flesh ? "bone" : "wall_blood";
-		const jambL = this.box(jw, 4.8, .55, frameTex, fx - tx * jo, baseY + 2.4, fz - tz * jo, sample, tint);
-		const jambR = this.box(jw, 4.8, .55, frameTex, fx + tx * jo, baseY + 2.4, fz + tz * jo, sample, tint);
-		const lintel = this.box(passage ? cs : 4, passage ? .8 : .65, .6, frameTex, fx, baseY + (passage ? 4.6 : 4.7), fz, sample, tint);
+		const jambL = this.box(jw, 4.8, jd, frameTex, fx - tx * jo, baseY + 2.4, fz - tz * jo, sample, tint);
+		const jambR = this.box(jw, 4.8, jd, frameTex, fx + tx * jo, baseY + 2.4, fz + tz * jo, sample, tint);
+		const lintel = this.box(passage ? cs : 4, passage ? .8 : .65, ld, frameTex, fx, baseY + (passage ? 4.6 : 4.7), fz, sample, tint);
 		if (flesh) {
 			// a frame of ribs and skulls around the flesh door
 			for (let k = 0; k < 6; k++) {
