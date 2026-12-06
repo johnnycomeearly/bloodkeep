@@ -77,6 +77,7 @@ const ALLOWED_EVENT_KINDS = new Set([
   "stalactite:shatter",
   "prop:grab",
   "prop:throw",
+  "player:land",
 ]);
 
 const MIME_TYPES = {

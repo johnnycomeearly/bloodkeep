@@ -16139,7 +16139,9 @@ var GameRenderer = class {
 			addLocalShake(ev?.playerIndex ?? 0, .35);
 		});
 		on("player:land", (ev) => {
-			const add = Math.min(.12, (ev?.speed || 0) * .008);
+			const add = ev?.heavyFlightLand
+				? Math.min(.28, .12 + (ev.intensity || .6) * .16)
+				: Math.min(.12, (ev?.speed || 0) * .008);
 			addLocalShake(ev?.playerIndex ?? 0, add);
 		});
 	}

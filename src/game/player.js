@@ -9,6 +9,8 @@ function createFreshLimbs() {
 	};
 }
 
+var FLIGHT_LAND_MIN_HEIGHT = 3.5;
+
 var Player = class {
 	constructor(level, physics, bus, id = 0) {
 		this.id = id;
@@ -44,6 +46,8 @@ var Player = class {
 		this.wingUnfurl = 0;
 		this.wingFlapPhase = 0;
 		this.wingExhausted = false;
+		this.airPeakY = 0;
+		this.flewWhileAirborne = false;
 		this.bloodyBoots = 0;
 		this.bloodyFootSide = -1;
 		this.stepPhase = 0;
@@ -107,6 +111,8 @@ var Player = class {
 		this.wingUnfurl = 0;
 		this.wingFlapPhase = 0;
 		this.wingExhausted = false;
+		this.airPeakY = start.y;
+		this.flewWhileAirborne = false;
 		this.bloodyBoots = 0;
 		this.bloodyFootSide = -1;
 		this.wingRechargeWait = 0;
@@ -245,6 +251,8 @@ var Player = class {
 		const canSustainFlight = !crawling && wasFlying && (infiniteFly || this.wingEnergy > 0);
 		if (input.fly && (canSustainFlight || canStartFlight)) {
 			this.wingFlying = true;
+			this.flewWhileAirborne = true;
+			if (this.y > this.airPeakY) this.airPeakY = this.y;
 			if (infiniteFly) {
 				this.wingEnergy = WING_CFG.maxEnergy;
 				this.wingExhausted = false;
@@ -314,17 +322,41 @@ var Player = class {
 		if (this.onGround && !this.wingFlying && floorHere <= this.y + stepH && floorHere >= this.y - .65) {
 			this.y = floorHere;
 			this.vy = 0;
+			this.airPeakY = floorHere;
+			this.flewWhileAirborne = false;
 		} else {
 			this.onGround = false;
+			if (this.wingFlying) this.flewWhileAirborne = true;
+			if (this.y > this.airPeakY) this.airPeakY = this.y;
 			this.vy -= 24 * gravScale * dt;
 			// sinking through blood/acid: slow, heavy
 			if (inLiquid && !this.wingFlying) this.vy = Math.max(this.vy, -.55);
 			this.y += this.vy * dt;
+			if (this.y > this.airPeakY) this.airPeakY = this.y;
 			if (this.y <= floorHere) {
-				if (this.vy < -4.5) this.bus.emit("player:land", { player: this, playerIndex: this.id, speed: -this.vy });
+				const dropHeight = Math.max(0, this.airPeakY - floorHere);
+				const fromFlight = this.flewWhileAirborne;
+				const heavyFlightLand = !inLiquid && fromFlight && dropHeight >= FLIGHT_LAND_MIN_HEIGHT && (-this.vy >= 3 || dropHeight >= FLIGHT_LAND_MIN_HEIGHT + .4);
+				const intensity = heavyFlightLand ? Math.min(1, (dropHeight - FLIGHT_LAND_MIN_HEIGHT) / 7.5 + .38) : 0;
+				if (this.vy < -4.5 || heavyFlightLand) {
+					this.bus.emit("player:land", {
+						player: this,
+						playerIndex: this.id,
+						x: this.x,
+						y: floorHere,
+						z: this.z,
+						speed: -this.vy,
+						dropHeight,
+						fromFlight,
+						heavyFlightLand,
+						intensity
+					});
+				}
 				this.y = floorHere;
 				this.vy = 0;
 				this.onGround = true;
+				this.airPeakY = floorHere;
+				this.flewWhileAirborne = false;
 			}
 		}
 		// outdoors and rooftops: wings' height limit counts from the roof or ground below
@@ -368,6 +400,8 @@ var Player = class {
 			this.vy = 0;
 			this.vz = 0;
 			this.onGround = true;
+			this.airPeakY = this.y;
+			this.flewWhileAirborne = false;
 			this.bus.emit("player:pitfall", {
 				player: this,
 				playerIndex: this.id,
@@ -418,4 +452,4 @@ var Player = class {
 	}
 };
 
-export { Player };
+export { Player, FLIGHT_LAND_MIN_HEIGHT };

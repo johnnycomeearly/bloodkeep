@@ -325,6 +325,12 @@ var GameWorld = class {
 		this.bus.on("player:land", (ev) => {
 			const pl = ev?.player || this.player;
 			if (pl.bloodyBoots > .14) this._withPlayer(pl, () => this._emitFootprint(true));
+			if (ev?.heavyFlightLand) {
+				const lx = typeof ev.x === "number" ? ev.x : pl.x;
+				const ly = typeof ev.y === "number" ? ev.y : pl.y;
+				const lz = typeof ev.z === "number" ? ev.z : pl.z;
+				this.particles.dustRing(lx, ly, lz, ev.intensity ?? .7);
+			}
 		});
 		this.bus.on("player:wingStart", (ev) => {
 			const pl = ev?.player || this.player;
@@ -4477,6 +4483,9 @@ var GameWorld = class {
 			bus.on("dm:gameover", (ev) => sendEvent("dm:gameover", { winner: ev?.winner ?? -1, standings: ev?.standings || [], duration: r2(ev?.duration || 0) })),
 			bus.on("player:ignite", (ev) => sendEvent("player:ignite", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("player:scream", (ev) => sendEvent("player:scream", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("player:land", (ev) => {
+				if (ev?.heavyFlightLand) sendEvent("player:land", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), speed: r2(ev?.speed || 10), dropHeight: r2(ev?.dropHeight || 3), fromFlight: true, heavyFlightLand: true, intensity: r2(ev?.intensity || .7), playerIndex: ev?.playerIndex ?? 0 });
+			}),
 			bus.on("player:die", () => sendEvent("player:die", {})),
 			bus.on("blood:splat", (ev) => sendEvent("blood:splat", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), size: r2(ev?.size || .7) })),
 			bus.on("blood:wallsplat", (ev) => sendEvent("blood:wallsplat", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), nx: r2(ev?.nx), nz: r2(ev?.nz), size: r2(ev?.size || .7) })),
@@ -4930,6 +4939,12 @@ var GameWorld = class {
 			this.dmMatchOver = true;
 			this.state = "won";
 			this.bus.emit("dm:gameover", d);
+			return;
+		}
+		if (kind === "player:land") {
+			if ((d.playerIndex ?? 0) === this.localSlot) return;
+			const pl = this.allPlayers[d.playerIndex ?? 0] || this.player;
+			this.bus.emit("player:land", { ...d, player: pl });
 			return;
 		}
 		if (kind === "player:hurt") {

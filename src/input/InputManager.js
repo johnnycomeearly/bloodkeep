@@ -715,7 +715,10 @@ function bindRumble(world, input) {
 		bus.on("enemy:charge", (e) => rumbleNear(e.x, e.z, 12, .4, .2, 500)),
 		bus.on("enemy:sever", ({ x, z }) => rumbleNear(x, z, 8, .35, .5, 110)),
 		bus.on("exec:hit", ({ kind, last, playerIndex }) => rumbleFor(kind === "stomp" ? last ? 1 : .8 : .55, kind === "stomp" ? .6 : .8, kind === "stomp" ? 260 : 120, playerIndex || 0)),
-		bus.on("player:land", ({ speed, playerIndex }) => rumbleFor(Math.min(.6, speed * .04), .1, 90, playerIndex || 0))
+		bus.on("player:land", ({ speed, heavyFlightLand, intensity, playerIndex }) => {
+			if (heavyFlightLand) rumbleFor(Math.min(.9, .48 + (intensity || .6) * .4), .24, 170, playerIndex || 0);
+			else rumbleFor(Math.min(.6, (speed || 0) * .04), .1, 90, playerIndex || 0);
+		})
 	];
 	return () => {
 		for (const u of unsubs) u();

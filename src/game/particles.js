@@ -58,6 +58,52 @@ var ParticleSim = class {
 		const rng = this.rng;
 		for (let i = 0; i < count; i++) this.spawn(1, x, y, z, nx * 1.2 + rng.range(-.8, .8), ny * 1.2 + rng.range(0, 1.2), nz * 1.2 + rng.range(-.8, .8), rng.range(.4, .9), rng.range(.15, .3));
 	}
+	dustRing(x, y, z, intensity = .7) {
+		const rng = this.rng;
+		const power = Math.max(.35, Math.min(1.25, intensity));
+		const outerCount = Math.round(24 + 14 * power);
+		const innerCount = Math.round(12 + 8 * power);
+		const startY = y + .16;
+		const speedScale = .75 + .55 * power;
+		// Primary 360-degree expanding shock ring around the player
+		for (let i = 0; i < outerCount; i++) {
+			const angle = (i / outerCount) * Math.PI * 2 + rng.range(-.09, .09);
+			const cx = Math.cos(angle);
+			const cz = Math.sin(angle);
+			const startR = .52 + rng.range(-.08, .12);
+			const radialSpd = rng.range(3.3, 5.4) * speedScale;
+			this.spawn(
+				1,
+				x + cx * startR,
+				startY + rng.range(0, .14),
+				z + cz * startR,
+				cx * radialSpd,
+				rng.range(.55, 1.45) * speedScale,
+				cz * radialSpd,
+				rng.range(.62, 1.18),
+				rng.range(.28, .52) * (.85 + .25 * power)
+			);
+		}
+		// Secondary inner billowing ring so the cloud circle reads full up close and from afar
+		for (let i = 0; i < innerCount; i++) {
+			const angle = (i / innerCount) * Math.PI * 2 + rng.range(-.16, .16);
+			const cx = Math.cos(angle);
+			const cz = Math.sin(angle);
+			const startR = .28 + rng.range(-.05, .08);
+			const radialSpd = rng.range(1.6, 2.9) * speedScale;
+			this.spawn(
+				1,
+				x + cx * startR,
+				startY + rng.range(.04, .22),
+				z + cz * startR,
+				cx * radialSpd,
+				rng.range(.85, 1.75) * speedScale,
+				cz * radialSpd,
+				rng.range(.75, 1.3),
+				rng.range(.34, .6) * (.85 + .25 * power)
+			);
+		}
+	}
 	sparks(x, y, z, nx, ny, nz, count) {
 		const rng = this.rng;
 		for (let i = 0; i < count; i++) this.spawn(2, x, y, z, nx * 3 + rng.range(-2, 2), ny * 3 + rng.range(0, 2), nz * 3 + rng.range(-2, 2), rng.range(.2, .5), .07);
