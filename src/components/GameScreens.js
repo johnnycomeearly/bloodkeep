@@ -28,6 +28,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	const [settingsOpen, setSettingsOpen] = (0, import_react.useState)(false);
 	const [settingsTab, setSettingsTab] = (0, import_react.useState)("general");
 	const [capturingAction, setCapturingAction] = (0, import_react.useState)(null);
+	const [captureSecsLeft, setCaptureSecsLeft] = (0, import_react.useState)(10);
 	const [focusIdx, setFocusIdx] = (0, import_react.useState)(0);
 	const settingsOpenRef = (0, import_react.useRef)(settingsOpen);
 	settingsOpenRef.current = settingsOpen;
@@ -89,6 +90,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		setFocusIdx(1);
 	}, []);
 	const beginCapture = (0, import_react.useCallback)((action) => {
+		setCaptureSecsLeft(10);
 		setCapturingAction(action);
 		capturingRef.current = action;
 		onCapturingChange(true);
@@ -96,6 +98,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	const endCapture = (0, import_react.useCallback)(() => {
 		setCapturingAction(null);
 		capturingRef.current = null;
+		setCaptureSecsLeft(10);
 		onCapturingChange(false);
 	}, [onCapturingChange]);
 	(0, import_react.useEffect)(() => {
@@ -121,13 +124,26 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		const isPad1 = capturingAction.startsWith("pad_");
 		const isPad2 = capturingAction.startsWith("pad2_");
 		const isPadCapture = isPad1 || isPad2;
+		const CAPTURE_TIMEOUT_MS = 1e4;
+		const startedAt = Date.now();
+		setCaptureSecsLeft(10);
 		let padTimer = 0;
-		let padCancel = 0;
+		const cancelTimer = window.setTimeout(() => {
+			endCapture();
+			onUiMove?.();
+		}, CAPTURE_TIMEOUT_MS);
+		const countdownTimer = window.setInterval(() => {
+			const left = Math.max(1, Math.ceil((CAPTURE_TIMEOUT_MS - (Date.now() - startedAt)) / 1000));
+			setCaptureSecsLeft(left);
+		}, 250);
 		if (isPadCapture) {
-			padCancel = window.setTimeout(() => endCapture(), 8000);
 			const held0 = /* @__PURE__ */ new Set();
 			const readPad = () => {
-				const all = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter((p) => p && p.connected && p.buttons.length >= 6) : [];
+				const all = navigator.getGamepads
+					? Array.from(navigator.getGamepads())
+						.filter((p) => p && p.connected && p.buttons.length >= 6)
+						.sort((a, b) => (b.mapping === "standard" ? 1 : 0) - (a.mapping === "standard" ? 1 : 0))
+					: [];
 				return isPad2 ? all[1] || all[0] || null : all[0] || null;
 			};
 			const p0 = readPad();
@@ -183,7 +199,8 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		return () => {
 			window.clearTimeout(timer);
 			window.clearInterval(padTimer);
-			window.clearTimeout(padCancel);
+			window.clearTimeout(cancelTimer);
+			window.clearInterval(countdownTimer);
 			window.removeEventListener("keydown", onKey, true);
 			window.removeEventListener("mousedown", onMouse, true);
 			window.removeEventListener("contextmenu", onCtx, true);
@@ -1007,7 +1024,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 											beginCapture(action);
 										},
 										className: `cursor-pointer min-w-[96px] px-2.5 py-1 border tracking-[0.12em] text-center transition-colors ${isCapturing ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : focusIdx === rowIndex && padCol === 0 ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#211713] hover:bg-[#32231c] border-[#543e2f] text-[#f2d6a6]"}`,
-										children: isCapturing ? "PRESS KEY..." : formatBindLabel(bindings[action])
+										children: isCapturing ? `KEY (${captureSecsLeft}s)` : formatBindLabel(bindings[action])
 									}), hasPad ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 										type: "button",
 										tabIndex: -1,
@@ -1018,7 +1035,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 											beginCapture("pad_" + action);
 										},
 										className: `cursor-pointer min-w-[96px] px-2.5 py-1 border tracking-[0.12em] text-center transition-colors ${isCapPad1 ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : focusIdx === rowIndex && padCol === 1 ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#1b1613] hover:bg-[#32231c] border-[#543e2f] text-[#c9b08a]"}`,
-										children: isCapPad1 ? "PRESS P1..." : formatBindLabel(bindings["pad_" + action] || "")
+										children: isCapPad1 ? `P1 (${captureSecsLeft}s)` : formatBindLabel(bindings["pad_" + action] || "")
 									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "min-w-[96px]" }), isPc && (hasPad ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 										type: "button",
 										tabIndex: -1,
@@ -1029,7 +1046,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 											beginCapture("pad2_" + action);
 										},
 										className: `cursor-pointer min-w-[96px] px-2.5 py-1 border tracking-[0.12em] text-center transition-colors ${isCapPad2 ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : focusIdx === rowIndex && padCol === 2 ? "bg-[#38251c] border-[#e6b368] text-[#f8e1b6]" : "bg-[#18171c] hover:bg-[#2b2732] border-[#4b4252] text-[#d6c29d]"}`,
-										children: isCapPad2 ? "PRESS P2..." : formatBindLabel(bindings["pad2_" + action] || "")
+										children: isCapPad2 ? `P2 (${captureSecsLeft}s)` : formatBindLabel(bindings["pad2_" + action] || "")
 									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "min-w-[96px]" }))]
 								})]
 							}, action);
@@ -1231,7 +1248,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Back" })]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 							className: "mt-3 font-mono text-[10px] tracking-[0.12em] text-[#8d745d] text-center uppercase",
-							children: capturingAction ? capturingAction.startsWith("pad2_") ? "Press a button on Controller 2 · Esc or wait 8s to cancel" : capturingAction.startsWith("pad_") ? "Press a gamepad button · Esc or wait 8s to cancel" : "Press any key or mouse button · Esc to cancel" : "Arrows / D-Pad Navigate · Left/Right Adjust · LB/RB Tabs · Enter / A Select · Esc / B Back"
+							children: capturingAction ? capturingAction.startsWith("pad2_") ? `Press a button on Controller 2 · Esc or wait ${captureSecsLeft}s to cancel` : capturingAction.startsWith("pad_") ? `Press a gamepad button · Esc or wait ${captureSecsLeft}s to cancel` : `Press any key or mouse button · Esc or wait ${captureSecsLeft}s to cancel` : "Arrows / D-Pad Navigate · Left/Right Adjust · LB/RB Tabs · Enter / A Select · Esc / B Back"
 						})]
 					})
 				]
