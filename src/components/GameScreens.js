@@ -2,6 +2,7 @@ import * as import_react from "react";
 import * as import_jsx_runtime from "react/jsx-runtime";
 import { MOUSE } from "three";
 import { ACTION_LABELS, ACTION_ORDER, PAD_ACTIONS, formatBindLabel, isMobileDevice } from "../game/settings.js";
+import { getTitleMenuLayout, getMultiplayerMenuLayout, stepMenuIndex, resolveTitleAction, resolveMultiplayerAction } from "../game/menuNav.js";
 import { TitleLogo } from "./TitleLogo.js";
 import { OnlineCoopModal, copyText } from "./OnlineCoopModal.js";
 // src/components/GameScreens.tsx
@@ -26,12 +27,15 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	const settingsScrollRef = (0, import_react.useRef)(null);
 	const onlineModalRef = (0, import_react.useRef)(null);
 	const [settingsOpen, setSettingsOpen] = (0, import_react.useState)(false);
+	const [multiplayerOpen, setMultiplayerOpen] = (0, import_react.useState)(false);
 	const [settingsTab, setSettingsTab] = (0, import_react.useState)("general");
 	const [capturingAction, setCapturingAction] = (0, import_react.useState)(null);
 	const [captureSecsLeft, setCaptureSecsLeft] = (0, import_react.useState)(10);
 	const [focusIdx, setFocusIdx] = (0, import_react.useState)(0);
 	const settingsOpenRef = (0, import_react.useRef)(settingsOpen);
 	settingsOpenRef.current = settingsOpen;
+	const multiplayerOpenRef = (0, import_react.useRef)(multiplayerOpen);
+	multiplayerOpenRef.current = multiplayerOpen;
 	const settingsTabRef = (0, import_react.useRef)(settingsTab);
 	settingsTabRef.current = settingsTab;
 	const [padCol, setPadColState] = (0, import_react.useState)(0);
@@ -89,6 +93,18 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		focusRef.current = 1;
 		setFocusIdx(1);
 	}, []);
+	const openMultiplayer = (0, import_react.useCallback)(() => {
+		setMultiplayerOpen(true);
+		multiplayerOpenRef.current = true;
+		focusRef.current = 0;
+		setFocusIdx(0);
+	}, []);
+	const closeMultiplayer = (0, import_react.useCallback)((restoreFocus = 1) => {
+		setMultiplayerOpen(false);
+		multiplayerOpenRef.current = false;
+		focusRef.current = restoreFocus;
+		setFocusIdx(restoreFocus);
+	}, []);
 	const beginCapture = (0, import_react.useCallback)((action) => {
 		setCaptureSecsLeft(10);
 		setCapturingAction(action);
@@ -104,10 +120,12 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	(0, import_react.useEffect)(() => {
 		if (mode === "playing") {
 			if (settingsOpenRef.current) closeSettings();
+			if (multiplayerOpenRef.current) closeMultiplayer(0);
 			return;
 		}
 		if ((mode === "dead" || mode === "won") && !showEndModal) return;
 		if (settingsOpenRef.current) closeSettings();
+		if (multiplayerOpenRef.current) closeMultiplayer(0);
 		const isGuestEnd = (mode === "dead" || mode === "won") && onlineState?.role === "guest";
 		const initialFocus = isGuestEnd ? 2 : 0;
 		focusRef.current = initialFocus;
@@ -117,7 +135,8 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		mode,
 		showEndModal,
 		onlineState?.role,
-		closeSettings
+		closeSettings,
+		closeMultiplayer
 	]);
 	(0, import_react.useEffect)(() => {
 		if (!capturingAction) return;
@@ -289,11 +308,12 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	const controlsBackIdx = controlsResetIdx + 1;
 	const levelsBackIdx = LEVEL_SELECT_LIST.length + 1;
 	const cheatsBackIdx = 6;
-	const onlineCoopIdx = 1;
-	const coopIdx = isPc ? 2 : -1;
-	const settingsIdx = isPc ? 3 : 2;
-	const exitIdx = showExitBtn ? (isPc ? 4 : 3) : -1;
-	const titleCount = (isPc ? 4 : 3) + (showExitBtn ? 1 : 0);
+	const titleLayout = getTitleMenuLayout(showExitBtn);
+	const mpLayout = getMultiplayerMenuLayout(isPc);
+	const multiplayerIdx = titleLayout.multiplayerIdx;
+	const settingsIdx = titleLayout.settingsIdx;
+	const exitIdx = titleLayout.exitIdx;
+	const titleCount = titleLayout.count;
 	(0, import_react.useImperativeHandle)(ref, () => ({
 		nav(dir) {
 			const p = propsRef.current;
@@ -402,9 +422,12 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				}
 				return;
 			}
+			if (multiplayerOpenRef.current && p.mode === "title") {
+				setFocus(stepMenuIndex(cur, dir, mpLayout.count), true, true);
+				return;
+			}
 			if (p.mode === "title") {
-				const step = dir === "left" || dir === "up" ? -1 : 1;
-				setFocus((cur + step + titleCount) % titleCount, true, true);
+				setFocus(stepMenuIndex(cur, dir, titleCount), true, true);
 				return;
 			}
 			if (p.mode === "paused") {
@@ -533,12 +556,21 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				closeSettings();
 				return;
 			}
+			if (multiplayerOpenRef.current && p.mode === "title") {
+				const act = resolveMultiplayerAction(cur, isPc);
+				if (act === "online") p.onOpenOnlineCoop?.();
+				else if (act === "splitscreen") {
+					closeMultiplayer(0);
+					p.onStart(undefined, true);
+				} else closeMultiplayer(multiplayerIdx);
+				return;
+			}
 			if (p.mode === "title") {
-				if (cur === 0) p.onStart(undefined, false);
-				else if (cur === onlineCoopIdx) p.onOpenOnlineCoop?.();
-				else if (isPc && cur === coopIdx) p.onStart(undefined, true);
-				else if (cur === settingsIdx) openSettings();
-				else if (showExitBtn && cur === exitIdx) p.onExit();
+				const act = resolveTitleAction(cur, showExitBtn);
+				if (act === "start") p.onStart(undefined, false);
+				else if (act === "multiplayer") openMultiplayer();
+				else if (act === "settings") openSettings();
+				else if (act === "exit") p.onExit();
 				return;
 			}
 			if (p.mode === "paused") {
@@ -602,14 +634,26 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				closeSettings();
 				return true;
 			}
+			if (multiplayerOpenRef.current && propsRef.current.mode === "title") {
+				propsRef.current.onUiSelect?.();
+				closeMultiplayer(multiplayerIdx);
+				return true;
+			}
 			return false;
 		}
 	}), [
 		beginCapture,
+		closeMultiplayer,
 		closeSettings,
 		endCapture,
+		isPc,
+		mpLayout.count,
+		multiplayerIdx,
+		openMultiplayer,
 		openSettings,
-		setFocus
+		setFocus,
+		showExitBtn,
+		titleCount
 	]);
 	if (mode === "playing") return null;
 	const preventNativeFocus = (e) => e.preventDefault();
@@ -1272,6 +1316,134 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onUiMove,
 		onUiSelect
 	});
+	if (multiplayerOpen && mode === "title") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "fixed inset-0 z-30 menu-scroll flex items-start sm:items-center justify-center bg-[#060403]/82 px-3 py-4 sm:px-4 sm:py-6 select-none",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "my-auto w-full max-w-lg bg-[#130d0b] border-2 border-[#594232] shadow-[0_20px_54px_rgba(0,0,0,0.92)] p-6 sm:p-7",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center justify-between border-b border-[#34251c] pb-3.5 mb-5",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+						className: "font-display text-2xl font-bold tracking-[0.22em] text-[#f2d6a6]",
+						children: "MULTIPLAYER"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "font-mono text-[11px] tracking-[0.14em] text-[#9b8068] uppercase",
+						children: "Main Menu"
+					})]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "space-y-3",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onMouseEnter: () => setFocus(mpLayout.onlineIdx, true),
+							onClick: () => {
+								onUiSelect?.();
+								onOpenOnlineCoop?.();
+							},
+							className: `cursor-pointer w-full text-left px-5 py-4 border-2 transition-all flex items-center justify-between gap-3 ${focusIdx === mpLayout.onlineIdx ? "bg-[#224c68] border-[#96d8ff] text-[#fff1cf] ring-2 ring-[#96d8ff]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#153145]/95 hover:bg-[#1e435d] border-[#5f9ec4] text-[#f8e1b6]"}`,
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-col",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "font-display font-bold tracking-[0.2em] uppercase text-sm sm:text-base flex items-center gap-2",
+											children: [
+												focusIdx === mpLayout.onlineIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													"aria-hidden": true,
+													className: "text-[#96d8ff] text-xs",
+													children: "▸"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Online" })
+											]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "mt-1 font-mono text-[11px] tracking-[0.1em] text-[#b9d9ee] uppercase",
+											children: "Co-op (2P) · Deathmatch (4P)"
+										})
+									]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									"aria-hidden": true,
+									className: "font-mono text-xs tracking-[0.16em] text-[#96d8ff] uppercase",
+									children: "→"
+								})
+							]
+						}),
+						isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onMouseEnter: () => setFocus(mpLayout.splitScreenIdx, true),
+							onClick: () => {
+								onUiSelect?.();
+								closeMultiplayer(0);
+								onStart(undefined, true);
+							},
+							className: `cursor-pointer w-full text-left px-5 py-4 border-2 transition-all flex items-center justify-between gap-3 ${focusIdx === mpLayout.splitScreenIdx ? "bg-[#8a2e14] border-[#f3cb74] text-[#fff1cf] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#5a1e10]/95 hover:bg-[#7b2914] border-[#c68f56] text-[#f8e1b6]"}`,
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-col",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "font-display font-bold tracking-[0.2em] uppercase text-sm sm:text-base flex items-center gap-2",
+											children: [
+												focusIdx === mpLayout.splitScreenIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													"aria-hidden": true,
+													className: "text-[#f3cb74] text-xs",
+													children: "▸"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Split-Screen Co-op" })
+											]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "mt-1 font-mono text-[11px] tracking-[0.1em] text-[#e6c59c] uppercase",
+											children: "Local 2-Player · Shared Screen"
+										})
+									]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									"aria-hidden": true,
+									className: "font-mono text-xs tracking-[0.16em] text-[#f3cb74] uppercase",
+									children: "→"
+								})
+							]
+						})
+					]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "mt-5 pt-4 border-t border-[#2d2018]",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							tabIndex: -1,
+							onMouseDown: preventNativeFocus,
+							onMouseEnter: () => setFocus(mpLayout.backIdx, true),
+							onClick: () => {
+								onUiSelect?.();
+								closeMultiplayer(multiplayerIdx);
+							},
+							className: `cursor-pointer w-full py-2.5 font-display font-bold tracking-[0.22em] uppercase text-xs border-2 transition-all flex items-center justify-center gap-2 ${focusIdx === mpLayout.backIdx ? "bg-[#991d17] text-[#fff1cf] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1d1410] hover:bg-[#2a1d17] text-[#cbb08b] border-[#4e3a2c]"}`,
+							children: [
+								focusIdx === mpLayout.backIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									"aria-hidden": true,
+									className: "text-[#f3cb74]",
+									children: "▸"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Back" })
+							]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "mt-3 font-mono text-[10px] tracking-[0.08em] text-[#8d745d] text-center uppercase",
+							children: "Arrows / D-Pad Navigate · Enter / A Select · Esc / B Back"
+						})
+					]
+				})
+			]
+		})
+	});
 	if (mode === "title") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "fixed inset-0 z-20 menu-scroll flex flex-col items-center px-2 sm:px-4 py-4 select-none",
 		style: { background: "radial-gradient(ellipse at 50% 46%, rgba(8, 5, 4, 0.06) 0%, rgba(7, 4, 3, 0.44) 68%, rgba(4, 2, 2, 0.78) 100%)" },
@@ -1298,30 +1470,16 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					type: "button",
 					tabIndex: -1,
 					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(onlineCoopIdx, true),
+					onMouseEnter: () => setFocus(multiplayerIdx, true),
 					onClick: () => {
 						onUiSelect?.();
-						onOpenOnlineCoop?.();
+						openMultiplayer();
 					},
-					className: `cursor-pointer font-display font-bold tracking-[0.2em] uppercase text-sm sm:text-base px-8 py-3.5 active:translate-y-px text-[#f8e1b6] border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === onlineCoopIdx ? "bg-[#224c68] border-[#96d8ff] ring-2 ring-[#96d8ff]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#153145]/95 hover:bg-[#1e435d] border-[#5f9ec4]"}`,
-					children: [focusIdx === onlineCoopIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+					className: `cursor-pointer font-display font-bold tracking-[0.2em] uppercase text-sm sm:text-base px-8 py-3.5 active:translate-y-px text-[#f8e1b6] border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === multiplayerIdx ? "bg-[#224c68] border-[#96d8ff] ring-2 ring-[#96d8ff]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#153145]/95 hover:bg-[#1e435d] border-[#5f9ec4]"}`,
+					children: [focusIdx === multiplayerIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 						className: "text-[#96d8ff] text-xs",
 						children: "▸"
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Online" })]
-				}), isPc && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-					type: "button",
-					tabIndex: -1,
-					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(coopIdx, true),
-					onClick: () => {
-						onUiSelect?.();
-						onStart(undefined, true);
-					},
-					className: `cursor-pointer font-display font-bold tracking-[0.2em] uppercase text-sm sm:text-base px-8 py-3.5 active:translate-y-px text-[#f8e1b6] border-2 shadow-[0_6px_22px_rgba(0,0,0,0.85)] transition-all flex items-center gap-2 ${focusIdx === coopIdx ? "bg-[#8a2e14] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#0a0605]" : "bg-[#5a1e10]/95 hover:bg-[#7b2914] border-[#c68f56]"}`,
-					children: [focusIdx === coopIdx && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-						className: "text-[#f3cb74] text-xs",
-						children: "▸"
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Split-Screen Co-op" })]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Multiplayer" })]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,
