@@ -26,7 +26,7 @@ ShaderChunk.fog_fragment = `
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Level } from "./game/rng.js";
 import { CELL_SIZE, ENEMY_SCALE, FLYERS, HARPOON_CFG, HIP_JOINT, PART_NAMES, PIVOT_Y } from "./game/constants.js";
-import { findForestPassageMouths, computeTowerDoorwayCasing } from "./game/portalGeom.js";
+import { findForestPassageMouths, computeTowerDoorwayCasing, computeHeavenRealmGate, shouldShowHeavenRealm, computeTowerExitGroundBounds } from "./game/portalGeom.js";
 import { getSkeleton, groundedPivotY, localToWorld } from "./game/damage.js";
 import { MAX_PARTICLES } from "./game/particles.js";
 import { ENEMY_MESHES, ENEMY_MESH_Q } from "./enemyMeshes.js";
@@ -2568,6 +2568,11 @@ var HeavenView = class {
 	constructor(level) {
 		this.group = new Group();
 		this.group.name = "heaven";
+		this.realmGroup = new Group();
+		this.realmGroup.name = "heaven_realm";
+		this.veilGroup = new Group();
+		this.veilGroup.name = "heaven_veil";
+		this.group.add(this.realmGroup, this.veilGroup);
 		this.mats = [];
 		this.geos = [];
 		const regs = level.regions.filter((r) => r.cloudy);
@@ -2640,7 +2645,7 @@ var HeavenView = class {
 		});
 		mesh.instanceMatrix.needsUpdate = true;
 		mesh.computeBoundingSphere();
-		this.group.add(mesh);
+		this.realmGroup.add(mesh);
 		// 3) low drifting cloud fog over the floor (soft puffs, see-through)
 		const fogPos = [], fogSeed = [];
 		for (const r of regs) {
@@ -2677,7 +2682,7 @@ void main() { vec4 t = texture2D(tPuff, gl_PointCoord); gl_FragColor = vec4(vec3
 		this.fog = new Points(fogGeo, fogMat);
 		this.fog.frustumCulled = false;
 		this.geos.push(fogGeo);
-		this.group.add(this.fog);
+		this.realmGroup.add(this.fog);
 		// 4) a sea of clouds to the horizon, just below the plain (only shown when you are up high)
 		const seaTex = getTextures().floor_cloud.clone();
 		seaTex.wrapS = seaTex.wrapT = RepeatWrapping;
@@ -2693,7 +2698,7 @@ void main() { vec4 t = texture2D(tPuff, gl_PointCoord); gl_FragColor = vec4(vec3
 		this.sea.renderOrder = -50;
 		this.mats.push(seaMat);
 		this.geos.push(seaGeo);
-		this.group.add(this.sea);
+		this.realmGroup.add(this.sea);
 		// 5) the throne room: golden pillars, the throne, and God
 		const tr = level.regions.find((r) => r.throne);
 		if (tr) this._throne(level, tr);
@@ -2710,6 +2715,7 @@ void main() { vec4 t = texture2D(tPuff, gl_PointCoord); gl_FragColor = vec4(vec3
 		const N = 12, W = v.x1 - v.x0 + 6, H = v.y1 - v.y0 + 3, cx = (v.x0 + v.x1) / 2, cy = (v.y0 + v.y1) / 2 + 1;
 		const geo = new PlaneGeometry(W, H, 1, 1);
 		this.geos.push(geo);
+		const target = v.gate === 3 ? this.veilGroup : this.realmGroup;
 		for (let k = 0; k < N; k++) {
 			const t = k / (N - 1);
 			// solid in the middle of the passage, wispy toward both ends
@@ -2754,7 +2760,7 @@ void main() {
 			m.position.set(cx, cy, v.z1 - .2 - t * (v.z1 - v.z0 - .4));
 			// draw the far layers first so the near ones lie over them
 			m.renderOrder = 10 + (N - k);
-			this.group.add(m);
+			target.add(m);
 		}
 		// a blaze of white light in the gateway, and soft beams spilling out of the fog toward the gate
 		const glowMat = new SpriteMaterial({ map: getTextures().glow, color: new Color(1, 1.02, 1.05), blending: 2, depthWrite: false, transparent: true, opacity: 0, fog: false });
@@ -2764,7 +2770,7 @@ void main() {
 		glow.scale.set((v.x1 - v.x0) * 1.6, (v.y1 - v.y0) * 1.1, 1);
 		glow.position.set(v.gx, (v.y0 + v.y1) / 2, v.z1 - .6);
 		glow.renderOrder = 30;
-		this.group.add(glow);
+		target.add(glow);
 		const beamMat = new MeshBasicMaterial({ map: makeShaftGradientTexture(), color: new Color(0, 0, 0), transparent: true, blending: 2, depthWrite: false, side: 2, fog: false });
 		this.mats.push(beamMat);
 		veil.beamMat = beamMat;
@@ -2776,7 +2782,7 @@ void main() {
 			beam.rotation.x = -Math.PI / 2 + .12;
 			beam.position.set(v.gx + ox, (v.y0 + v.y1) / 2 - 1 + oy, v.z1 + 5.5);
 			beam.renderOrder = 29;
-			this.group.add(beam);
+			target.add(beam);
 		}
 	}
 	_temples(level) {
@@ -2787,7 +2793,7 @@ void main() {
 			const m = new Mesh(geo, mat);
 			m.position.set(x, y, z);
 			m.rotation.set(rx, ry, rz);
-			this.group.add(m);
+			this.realmGroup.add(m);
 			this.geos.push(geo);
 			return m;
 		};
@@ -2843,7 +2849,7 @@ void main() {
 				const gl = new Sprite(glowMat);
 				gl.scale.set(6, 6, 1);
 				gl.position.set(t.cx, t.floorY + 2, t.cz);
-				this.group.add(gl);
+				this.realmGroup.add(gl);
 				this.mats.push(glowMat);
 			}
 		}
@@ -2860,7 +2866,7 @@ void main() {
 			m.position.set(x, yy, z);
 			m.rotation.set(rx, ry, rz);
 			m.scale.set(sx, sy, sz);
-			this.group.add(m);
+			this.realmGroup.add(m);
 			this.geos.push(geo);
 			return m;
 		};
@@ -2924,7 +2930,7 @@ void main() {
 		const auraGlow = new Sprite(auraGlowMat);
 		auraGlow.scale.set(9, 11, 1);
 		auraGlow.position.set(GX, gy + 3.2, gz + .4);
-		this.group.add(auraGlow);
+		this.realmGroup.add(auraGlow);
 		this.mats.push(auraGlowMat);
 		const halo = add(new TorusGeometry(1.3, .12, 8, 32), new MeshBasicMaterial({ color: new Color(1, .86, .45).multiplyScalar(1.5) }), GX, y + 8.3, GZ - 1.3);
 		this.halo = halo;
@@ -2932,13 +2938,25 @@ void main() {
 		const glow = new Sprite(glowMat);
 		glow.scale.set(11, 11, 1);
 		glow.position.set(GX, y + 7.2, GZ - 1.2);
-		this.group.add(glow);
+		this.realmGroup.add(glow);
 		this.mats.push(glowMat);
 	}
-	update(time, camY, camX, camZ, level) {
+	setRealmVisible(show, levelMesh, propsView) {
+		this.realmGroup.visible = show;
+		if (levelMesh) {
+			for (const ch of levelMesh.children) {
+				if (/^(floor|wall|ceil)_(cloud|gold)$/.test(ch.name)) ch.visible = show;
+			}
+		}
+		if (propsView?.heavenGroup) propsView.heavenGroup.visible = show;
+	}
+	update(time, camY, camX, camZ, level, levelMesh, propsView) {
+		// Hide floating Heaven realm geometry when viewing from outside Heaven (e.g. nighttime Moon Tower bridges)
+		const showRealm = shouldShowHeavenRealm(camX, camY, camZ, level);
+		this.setRealmVisible(showRealm, levelMesh, propsView);
 		// the sea of clouds is a huge disc at heaven's height: never inside the Moon Tower level (it sliced through
 		// the top of the towers as a white floor), only out on the cloud path and in heaven itself
-		if (this.sea) this.sea.visible = camY > this.y - 12 && !(level && camX != null && level.inTowerArea(camX, camZ));
+		if (this.sea) this.sea.visible = showRealm && camY > this.y - 12 && !(level && camX != null && level.inTowerArea(camX, camZ));
 		if (this.seaTex) this.seaTex.offset.set(time * .002, time * .0013);
 		if (this.halo) this.halo.rotation.z = Math.sin(time * .5) * .05;
 		// fog veils: the light inside only comes on as the gate in front of it opens (Johnny)
@@ -10158,8 +10176,11 @@ function buildLevelMesh(level, field) {
 			if ((level._towerCellIds && level._towerCellIds.has(id)) || level._bridgeIds.has(id)) return true;
 			return level.towers.some((T) => Math.hypot(x - T.cx, z - T.cz) < T.ROUT + 3);
 		};
-		// the Moon Throne room has its own outside (buildTowerExitHouse: stone walls + wooden roof)
-		const ownScenery = (j, x, z) => level.theme[j] === "forest" || cloudyIds.has(level.regionOf[j]) || level.regionOf[j] === "L3:exit_room" || towerOpen(j, x, z);
+		// the Moon Throne room and its connecting exit corridor have their own grounded exterior (buildTowerExitHouse)
+		const ownScenery = (j, x, z) => {
+			const id = level.regionOf[j];
+			return level.theme[j] === "forest" || cloudyIds.has(id) || id === "L3:exit_room" || id === "L3:tw_exit_corr" || id === "tw_exit_corr" || towerOpen(j, x, z);
+		};
 		const uvWallOf = (nx, nz) => (x, y, z) => [(x * Math.abs(nz) + z * Math.abs(nx)) / uvScale, y / uvScale];
 		// a vertical face on the side of solid cell (cx, cz) that looks out in direction (dx, dz), from y0 up to y1
 		const sideFace = (key, cx, cz, dx, dz, y0, y1) => {
@@ -10179,16 +10200,17 @@ function buildLevelMesh(level, field) {
 			const i = level.idx(cx, cz);
 			if (Number.isNaN(H[i])) continue;
 			const top = H[i], key = keyOf[i], wx = cx * cs, wz = cz * cs;
+			const groundBottom = (key === "wall_gold" || key === "wall_cloud") ? base[i] - 4 : Math.min(-2, base[i] - 4);
 			emitQuad(key, wx, top + .03, wz, 0, 0, cs, cs, 0, 0, 1, 1, [0, 1, 0], wx + cs / 2, wz + cs / 2, uvFlat);
 			for (const [dx, dz] of dirs) {
 				const nx = cx + dx, nz = cz + dz;
-				if (!level.inBounds(nx, nz)) { sideFace(key, cx, cz, dx, dz, base[i] - 4, top + .03); continue; }
+				if (!level.inBounds(nx, nz)) { sideFace(key, cx, cz, dx, dz, groundBottom, top + .03); continue; }
 				const j = level.idx(nx, nz);
 				if (level.isSolid(nx, nz)) {
 					if (skip[j]) continue;
-					// a lower block next door: face down to its top; nothing there: face down to the ground
+					// a lower block next door: face down to its top; nothing there: face all the way down to the ground
 					if (!Number.isNaN(H[j])) sideFace(key, cx, cz, dx, dz, H[j] + .03, top + .03);
-					else sideFace(key, cx, cz, dx, dz, base[i] - 4, top + .03);
+					else sideFace(key, cx, cz, dx, dz, groundBottom, top + .03);
 				} else if (!ownScenery(j, (nx + .5) * cs, (nz + .5) * cs)) {
 					// an open cell whose own wall stops lower: close the step above it
 					const wt = level.wallTopAt(nx, nz);
@@ -11378,7 +11400,8 @@ function buildBridgeMesh(level) {
 		if (kind === "tunnel" && st && st.a1 !== st.a0 && (st.a1 - sOut) * c.sgn < 0) sOut = st.a1;
 		const cLo = Math.min(c.sIn, sOut), cHi = Math.max(c.sIn, sOut);
 		// 1. Solid 3D stone plinth/threshold slab (fills curved-wall floor sawtooth & sits 1.5 cm under floor tiles)
-		B(cLo, cHi, c.W0 - c.jambThick, c.W1 + c.jambThick, c.y - 1.2, c.y - .015);
+		const plinthBot = kind === "tunnel" ? Math.min(-2, c.y - 1.2) : c.y - 1.2;
+		B(cLo, cHi, c.W0 - c.jambThick, c.W1 + c.jambThick, plinthBot, c.y - .015);
 		// 2. Solid 3D left & right stone doorway jambs (axis-aligned, cleanly enclosing the cut cylinder walls)
 		B(cLo, cHi, c.W0 - c.jambThick, c.W0, c.y - .015, c.top);
 		B(cLo, cHi, c.W1, c.W1 + c.jambThick, c.y - .015, c.top);
@@ -11398,10 +11421,10 @@ function buildBridgeMesh(level) {
 			const stepA0 = Math.min(sOut - c.sgn * .45, sOut), stepA1 = Math.max(sOut - c.sgn * .45, sOut);
 			if (c.w0 > c.W0 + .02) B(stepA0, stepA1, c.W0, c.w0, c.y - .015, c.top);
 			if (c.w1 < c.W1 - .02) B(stepA0, stepA1, c.w1, c.W1, c.y - .015, c.top);
-			// Enclosed 3D stone tunnel stub from the doorway frame out to the adjacent room
+			// Enclosed 3D stone tunnel stub from the doorway frame out to the adjacent room (grounded to y = -2)
 			if ((st.a1 - sOut) * c.sgn > .01) {
 				const tLo = Math.min(sOut, st.a1), tHi = Math.max(sOut, st.a1);
-				B(tLo, tHi, c.w0 - .6, c.w1 + .6, c.y - .8, c.y - .02);
+				B(tLo, tHi, c.w0 - .6, c.w1 + .6, Math.min(-2, c.y - .8), c.y - .02);
 				B(tLo, tHi, c.w0 - .6, c.w0, c.y - .02, c.top);
 				B(tLo, tHi, c.w1, c.w1 + .6, c.y - .02, c.top);
 				B(tLo, tHi, c.w0 - .6, c.w1 + .6, c.top, c.top + .5);
@@ -11554,14 +11577,23 @@ function buildTowerGround(level) {
  * stone side walls and a pitched wooden roof. Outward-facing only, so nothing shows from inside the room. Visual only.
  */
 function buildTowerExitHouse(level) {
-	const room = level.regions.find((r) => r.level === 3 && (r.id === "L3:exit_room" || r.id === "exit_room"));
+	const bounds = computeTowerExitGroundBounds(level);
 	const gate = (level.gates || []).find((g) => g.level === 3);
-	if (!room || !gate) return null;
+	if (!bounds || !gate) return null;
+	const { room, fy, xW, xE, zN, zS, yB, yT, corridor } = bounds;
 	const cs = CELL_SIZE, atlas = getTextures();
-	const fy = room.floor, xW = room.x * cs - .5, xE = (room.x + room.w) * cs + .5;
-	const zN = room.z * cs - .05, zS = (room.z + room.h) * cs + .5;
-	const yB = fy - 8, yT = room.ceil + .3;
 	const stone = [], wood = [];
+	const stoneBox = (x0, y0, z0, x1, y1, z1) => {
+		if (x1 - x0 <= .01 || y1 - y0 <= .01 || z1 - z0 <= .01) return;
+		const g = new BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+		g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+		const pos = g.attributes.position, nrm = g.attributes.normal, uv = g.attributes.uv;
+		for (let i = 0; i < uv.count; i++) {
+			const ax = Math.abs(nrm.getX(i)), ay = Math.abs(nrm.getY(i));
+			uv.setXY(i, (ax > .5 ? pos.getZ(i) : pos.getX(i)) / 3.2, (ay > .5 ? pos.getZ(i) : pos.getY(i)) / 3.2);
+		}
+		stone.push(g.toNonIndexed());
+	};
 	// one flat quad a-b-c-d (counter-clockwise seen from the side it faces), texture coords from world position
 	const quad = (out, pts, uvOf) => {
 		const [a, b, c, d] = pts, pos = [], uv = [];
@@ -11584,10 +11616,25 @@ function buildTowerExitHouse(level) {
 	front(gx1, xE, yB, yT);
 	front(gx0, gx1, doorTop, yT);
 	front(gx0, gx1, yB, fy - .02);
-	// side walls (west faces -x, east faces +x) and south wall (faces +z)
+	// side walls (west faces -x, east faces +x) grounded all the way down to yB = -2
 	quad(stone, [[xW, yB, zN], [xW, yB, zS], [xW, yT, zS], [xW, yT, zN]], uvZ);
 	quad(stone, [[xE, yB, zS], [xE, yB, zN], [xE, yT, zN], [xE, yT, zS]], uvZ);
-	quad(stone, [[xW, yB, zS], [xE, yB, zS], [xE, yT, zS], [xW, yT, zS]], uvX);
+	// south wall (faces +z, toward the towers), split around tw_exit_corr opening so the corridor opens cleanly into the Moon Throne
+	const south = (x0, x1, y0, y1) => { if (x1 - x0 > .01 && y1 - y0 > .01) quad(stone, [[x0, y0, zS], [x1, y0, zS], [x1, y1, zS], [x0, y1, zS]], uvX); };
+	if (corridor) {
+		const { cx0, cx1, cz0, cz1, floor, ceil, wallThick } = corridor;
+		south(xW, cx0, yB, yT);
+		south(cx1, xE, yB, yT);
+		south(cx0, cx1, ceil, yT);
+		south(cx0, cx1, yB, floor - .02);
+		// Grounded 3D stone foundation + enclosed side walls + roof slab for tw_exit_corr (no floating room or open side gap)
+		stoneBox(cx0 - wallThick, yB, cz0, cx1 + wallThick, floor - .02, cz1);
+		stoneBox(cx0 - wallThick, floor - .02, cz0, cx0 - .02, ceil + .5, cz1);
+		stoneBox(cx1 + .02, floor - .02, cz0, cx1 + wallThick, ceil + .5, cz1);
+		stoneBox(cx0 - wallThick, ceil + .04, cz0, cx1 + wallThick, ceil + .5, cz1);
+	} else {
+		south(xW, xE, yB, yT);
+	}
 	// inside the room: close the opening above the golden gate and wrap the doorway jambs, lintel soffit, and threshold
 	const inner = [];
 	const zi = room.z * cs + .02;
@@ -11691,9 +11738,9 @@ function buildTowerMesh(level, T) {
 		colsIn.push(opensAt(mid, T.R));
 		colsOut.push(opensAt(mid, T.ROUT));
 	}
-	const solidSpans = (opens) => {
+	const solidSpans = (opens, yStart = 0) => {
 		const spans = [];
-		let y = 0;
+		let y = yStart;
 		for (const o of opens) {
 			if (o[0] > y) spans.push([y, o[0]]);
 			y = Math.max(y, o[1]);
@@ -11709,15 +11756,15 @@ function buildTowerMesh(level, T) {
 		const u0 = a0 * T.R / uvS, u1 = a1 * T.R / uvS;
 		const uo0 = a0 * T.ROUT / uvS, uo1 = a1 * T.ROUT / uvS;
 		// inner face (seen from inside the tower)
-		for (const [s0, s1] of solidSpans(colsIn[j])) {
+		for (const [s0, s1] of solidSpans(colsIn[j], 0)) {
 			const rows = Math.max(1, Math.round((s1 - s0) / ROWH));
 			for (let r = 0; r < rows; r++) {
 				const ya = s0 + (s1 - s0) * r / rows, yb = s0 + (s1 - s0) * (r + 1) / rows;
 				quad(stone, P(a0, T.R, ya), P(a1, T.R, ya), P(a1, T.R, yb), P(a0, T.R, yb), nIn0, nIn1, nIn1, nIn0, [u0, ya / uvS], [u1, ya / uvS], [u1, yb / uvS], [u0, yb / uvS]);
 			}
 		}
-		// outer face (seen from bridges and through windows)
-		for (const [s0, s1] of solidSpans(colsOut[j])) {
+		// outer face (seen from bridges and through windows; embedded down to y = -2 so tower bases never float)
+		for (const [s0, s1] of solidSpans(colsOut[j], -2)) {
 			const rows = Math.max(1, Math.round((s1 - s0) / ROWH));
 			for (let r = 0; r < rows; r++) {
 				const ya = s0 + (s1 - s0) * r / rows, yb = s0 + (s1 - s0) * (r + 1) / rows;
@@ -12180,6 +12227,12 @@ var PropsView = class {
 	/** Golden double gate (tower exit) or the huge golden gate of Heaven: two ornate leaves that swing inward. */
 	_goldGate(g) {
 		const cs = CELL_SIZE, huge = g.style === "goldHuge";
+		if (huge && !this.heavenGroup) {
+			this.heavenGroup = new Group();
+			this.heavenGroup.name = "heaven_props";
+			this.group.add(this.heavenGroup);
+		}
+		const target = huge ? this.heavenGroup : this.group;
 		const ex = g.x, ez = g.z - .15 * cs + .14, baseY = g.y;
 		const rotY = Math.atan2(g.nx, g.nz), tx = g.nz, tz = -g.nx;
 		const gold = createRetroMaterial({ map: getTextures().wall_gold, roughness: .25, metalness: .9, bumpScale: .02, tint: [.9, .78, .6] });
@@ -12278,7 +12331,7 @@ var PropsView = class {
 			sun(midY + (LH - midY) * .62, Math.min(LW * .2, (LH - midY) * .2));
 			if (huge) sun(LH * .37, LW * .22);
 			flush(pivot);
-			this.group.add(pivot);
+			target.add(pivot);
 			leaves.push({ pivot, side, rotY });
 		}
 		// frame: golden pillars stop cleanly under the lintel (no coplanar top/side overlap)
@@ -12288,35 +12341,35 @@ var PropsView = class {
 			const m = new Mesh(new BoxGeometry(P, pillarH, P * 1.4), gold);
 			m.position.set(ex + tx * side * (cs / 2 + P / 2), baseY + pillarH / 2, ez + tz * side * (cs / 2 + P / 2));
 			m.rotation.y = rotY;
-			this.group.add(m);
+			target.add(m);
 		}
 		const lin = new Mesh(new BoxGeometry(cs + P * 2, lintelH, P * 1.46), gold);
 		lin.position.set(ex, baseY + PH - lintelH / 2, ez);
 		lin.rotation.y = rotY;
-		this.group.add(lin);
+		target.add(lin);
 		if (huge) {
 			for (const side of [-1, 1]) {
 				const wl = new Mesh(new BoxGeometry(9.5, 13, 1.2), gold);
 				wl.position.set(ex + tx * side * (cs / 2 + P + 4.75), baseY + 6.5, ez + tz * side * (cs / 2 + P + 4.75));
 				wl.rotation.y = rotY;
-				this.group.add(wl);
+				target.add(wl);
 			}
 			const arch = new Mesh(new TorusGeometry(cs / 2 + P, .7, 8, 24, Math.PI), gold);
 			arch.position.set(ex, baseY + PH, ez);
 			arch.rotation.y = rotY;
-			this.group.add(arch);
+			target.add(arch);
 			for (let k = 0; k < 11; k++) {
 				const a = (k / 10 - .5) * Math.PI * .9;
 				const ray = new Mesh(new ConeGeometry(.3, 4, 6), gold);
 				ray.position.set(ex + tx * Math.sin(a) * (cs / 2 + P + 2.2), baseY + PH + Math.cos(a) * (cs / 2 + P + 2.2), ez + tz * Math.sin(a) * (cs / 2 + P + 2.2));
 				ray.rotation.set(0, rotY, 0);
 				ray.rotateZ(-a);
-				this.group.add(ray);
+				target.add(ray);
 			}
 			const glow = new Sprite(new SpriteMaterial({ map: getTextures().glow, color: new Color(1, .85, .4), blending: 2, depthWrite: false, transparent: true, opacity: .3 }));
 			glow.scale.set(10, 10, 1);
 			glow.position.set(ex, baseY + PH, ez);
-			this.group.add(glow);
+			target.add(glow);
 		}
 		this.doors.push({ gate: g, leaves, lamp: null });
 	}
@@ -16056,6 +16109,15 @@ var GameRenderer = class {
 			this.viewmodel.root, this.viewmodel2.root,
 			this.projectiles.group, this.propViews.group, this.shockwaves.group, this.pickups.group, this.decals.group, this.particles.group
 		);
+		this.grates = buildCeilingGrates(world.level);
+		this.lights.grates = this.grates.grates;
+		this.scene.add(this.grates.group);
+		this.heaven = GREYBOX_MODE ? null : new HeavenView(world.level);
+		if (this.heaven) this.scene.add(this.heaven.group);
+		this.forestMist = GREYBOX_MODE ? null : new ForestGroundFog(world.level);
+		if (this.forestMist) this.scene.add(this.forestMist.group);
+		this.stalactites = new StalactiteView();
+		this.scene.add(this.stalactites.group);
 		this._applyShadowFlags();
 		this._bind();
 		this.resize();
@@ -16409,6 +16471,36 @@ var GameRenderer = class {
 			this.scene.add(this.stalactites.group);
 		}
 		this._applyShadowFlags();
+	}
+	_syncHeavenRealm(elapsed, camX, camY, camZ, level, isSplitViewport = false) {
+		const showRealm = shouldShowHeavenRealm(camX, camY, camZ, level);
+		if (this.heaven) {
+			this.heaven.update(elapsed, camY, camX, camZ, level, this.levelMesh, this.props);
+		} else {
+			if (this.levelMesh) {
+				for (const ch of this.levelMesh.children) {
+					if (/^(floor|wall|ceil)_(cloud|gold)$/.test(ch.name)) ch.visible = showRealm;
+				}
+			}
+			if (this.props?.heavenGroup) this.props.heavenGroup.visible = showRealm;
+		}
+		const gate = computeHeavenRealmGate(level);
+		if (gate) {
+			for (const [, view] of this.views) {
+				if (view.e.z < gate.gateZ && view.e.y >= gate.heavenY - 8) {
+					if (!isSplitViewport) view._preHeavenVis = view.root.visible;
+					view.root.visible = showRealm ? (view._preHeavenVis ?? view.root.visible) : false;
+				}
+			}
+			if (this.pickups?.items) {
+				for (const entry of this.pickups.items.values()) {
+					if (entry.g.position.z < gate.gateZ && entry.g.position.y >= gate.heavenY - 8) {
+						if (!isSplitViewport) entry._preHeavenVis = entry.g.visible;
+						entry.g.visible = showRealm ? (entry._preHeavenVis ?? entry.g.visible) : false;
+					}
+				}
+			}
+		}
 	}
 	_bind() {
 		const bus = this.world.bus;
@@ -16764,6 +16856,7 @@ var GameRenderer = class {
 				}
 			}
 			this.pickups.update(elapsed);
+			this._syncHeavenRealm(elapsed, cx, cy, cz, world.level, false);
 			this.renderer.clear();
 			this.renderer.render(this.scene, cam);
 			this._applyAA();
@@ -17072,7 +17165,7 @@ var GameRenderer = class {
 		const primaryVm = isDm ? this.viewmodel : (localIdx === 1 ? this.viewmodel2 : this.viewmodel);
 		const primaryPl = isDm ? dmViewPl : (localIdx === 1 ? p2 : player);
 		const primaryFogKey = !isDm && localIdx === 1 ? "fogBlend2" : "fogBlend";
-		this.heaven?.update(this.simElapsed, primaryCam.position.y, primaryCam.position.x, primaryCam.position.z, world.level);
+		this._syncHeavenRealm(this.simElapsed, primaryCam.position.x, primaryCam.position.y, primaryCam.position.z, world.level, false);
 		// inside a fog veil the whole view whites out (strongest in the middle of the passage)
 		{
 			let white = 0;
@@ -17165,6 +17258,7 @@ var GameRenderer = class {
 				this.avatars[0].root.visible = (vpIdx === 1 && player.alive) || (vpIdx === 0 && showP1ThirdPerson);
 				this.avatars[1].root.visible = (vpIdx === 0 && p2.alive) || (vpIdx === 1 && showP2ThirdPerson);
 				this.skybox.follow(vp.cam.position.x, vp.cam.position.y, vp.cam.position.z);
+				this._syncHeavenRealm(this.simElapsed, vp.cam.position.x, vp.cam.position.y, vp.cam.position.z, world.level, true);
 				this._applyFogFor(vp.pl, vp.fogKey, dt);
 				this.lights.update(this.simElapsed, vpIdx === 0 ? simDt : 0, vp.pl, world.level, world.projectiles.list);
 				this.renderer.setViewport(vp.x, vp.y, vp.w, vp.h);

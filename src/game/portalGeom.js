@@ -159,3 +159,68 @@ export function computeTowerDoorwayCasing(T, d, st, cellSize) {
 		rOutCurbMin,
 	};
 }
+
+/**
+ * Compute the Z-plane and floor height where Level 4 (Heaven) begins beyond Level 3's Moon Throne golden gate.
+ * Returns null if the level does not contain both the Moon Towers and Heaven (e.g. standalone Heaven).
+ */
+export function computeHeavenRealmGate(level) {
+	if (!level || !level.towers || !level.towers.length) return null;
+	const cloudy = (level.regions || []).filter((r) => r.cloudy);
+	if (!cloudy.length) return null;
+	const exitRoom = (level.regions || []).find((r) => r.level === 3 && (r.id === "L3:exit_room" || r.id === "exit_room"));
+	if (!exitRoom) return null;
+	const heavenY = Math.min(...cloudy.map((r) => r.floor ?? 0));
+	const gateZ = exitRoom.z * level.cell;
+	return { gateZ, heavenY };
+}
+
+/**
+ * Determine whether Level 4 (Heaven) sky-realm geometry (clouds, golden temples, Throne of Heaven)
+ * should be rendered for a camera at (camX, camY, camZ).
+ * Hidden while viewing from the nighttime Moon Towers, bridges, Forest, Castle, or Hell so Heaven
+ * never appears as floating slabs/rooms in the dark night sky; turns on seamlessly inside the
+ * opaque white fog veil at the Moon Throne golden gate.
+ */
+export function shouldShowHeavenRealm(camX, camY, camZ, level) {
+	const gate = computeHeavenRealmGate(level);
+	if (!gate) return true;
+	return camZ <= gate.gateZ + 0.6 && camY >= gate.heavenY - 14;
+}
+
+/**
+ * Compute grounded exterior stone masonry bounds (extending all the way down to yB = -2)
+ * for Level 3's Moon Throne building (exit_room) and its connecting elevated corridor (tw_exit_corr).
+ */
+export function computeTowerExitGroundBounds(level) {
+	const room = (level.regions || []).find((r) => r.level === 3 && (r.id === "L3:exit_room" || r.id === "exit_room"));
+	if (!room) return null;
+	const cs = level.cell;
+	const fy = room.floor;
+	const xW = room.x * cs - 0.5;
+	const xE = (room.x + room.w) * cs + 0.5;
+	const zN = room.z * cs - 0.05;
+	const zS = (room.z + room.h) * cs + 0.5;
+	const yB = -2;
+	const yT = room.ceil + 0.3;
+	const corr = (level.regions || []).find((r) => r.level === 3 && (r.id === "L3:tw_exit_corr" || r.id === "tw_exit_corr"));
+	let corridor = null;
+	if (corr) {
+		const cx0 = corr.x * cs;
+		const cx1 = (corr.x + corr.w) * cs;
+		const cz0 = zS;
+		const cz1 = (corr.z + corr.h) * cs;
+		corridor = {
+			cx0,
+			cx1,
+			cz0,
+			cz1,
+			floor: corr.floor,
+			ceil: corr.ceil,
+			wallThick: 0.65,
+			yB,
+		};
+	}
+	return { room, fy, xW, xE, zN, zS, yB, yT, corridor };
+}
+

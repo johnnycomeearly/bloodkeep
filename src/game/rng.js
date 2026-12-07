@@ -390,7 +390,10 @@ var Level = class {
 			if (this._towerCellIds.has(id) || this._bridgeIds.has(id)) return true;
 			return this.towers.some((T) => Math.hypot(x - T.cx, z - T.cz) < T.ROUT + 3);
 		};
-		const ownScenery = (j, x, z) => this.theme[j] === "forest" || cloudyIds.has(this.regionOf[j]) || this.regionOf[j] === "L3:exit_room" || towerOpen(j, x, z);
+		const ownScenery = (j, x, z) => {
+			const id = this.regionOf[j];
+			return this.theme[j] === "forest" || cloudyIds.has(id) || id === "L3:exit_room" || id === "L3:tw_exit_corr" || id === "tw_exit_corr" || towerOpen(j, x, z);
+		};
 		const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 		for (let cz = 0; cz < N; cz++) for (let cx = 0; cx < N; cx++) {
 			const i = this.idx(cx, cz);

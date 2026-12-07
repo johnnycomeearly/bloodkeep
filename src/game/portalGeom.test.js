@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildWorld } from "./rng.js";
-import { findForestPassageMouths, computeTowerDoorwayCasing, chordAlongAxis } from "./portalGeom.js";
+import {
+	findForestPassageMouths,
+	computeTowerDoorwayCasing,
+	chordAlongAxis,
+	shouldShowHeavenRealm,
+	computeTowerExitGroundBounds,
+} from "./portalGeom.js";
 
 test("findForestPassageMouths detects both Forest entrance (passage_1) and Forest exit (passage_2)", () => {
 	const L = buildWorld(12345);
@@ -52,3 +58,33 @@ test("computeTowerDoorwayCasing embeds deeper than curved wall chord for all 8 t
 		}
 	}
 });
+
+test("shouldShowHeavenRealm hides floating Heaven geometry from all tower bridges and reveals it inside the golden gate fog veil", () => {
+	const L = buildWorld(12345);
+	for (const b of L.towerBridges) {
+		const mx = (b.x0 + b.x1) / 2;
+		const mz = (b.z0 + b.z1) / 2;
+		assert.equal(shouldShowHeavenRealm(mx, b.y + 1.9, mz, L), false, `Heaven must be hidden from bridge at y=${b.y}`);
+		// Even flying up high over a bridge should keep Heaven hidden until entering through the Moon Throne gate
+		assert.equal(shouldShowHeavenRealm(mx, 65, mz, L), false, `Heaven must remain hidden when flying above bridge at y=${b.y}`);
+	}
+	const exitRoom = L.regions.find((r) => r.level === 3 && r.id === "L3:exit_room");
+	const gateZ = exitRoom.z * L.cell;
+	// Inside the opaque fog veil right beyond the Moon Throne golden gate: Heaven turns on seamlessly
+	assert.equal(shouldShowHeavenRealm(177.8, 57.9, gateZ - 0.5, L), true, "Heaven must be visible inside fog veil");
+	// Out on the Heaven cloud plain: visible
+	assert.equal(shouldShowHeavenRealm(177.8, 57.9, gateZ - 60, L), true, "Heaven must be visible on cloud plain");
+	// Down in Hell (low elevation far north): hidden
+	assert.equal(shouldShowHeavenRealm(200, 10, 140, L), false, "Heaven must be hidden from low-elevation Hell");
+});
+
+test("computeTowerExitGroundBounds grounds both Moon Throne house and tw_exit_corr all the way into the earth (yB = -2)", () => {
+	const L = buildWorld(12345);
+	const b = computeTowerExitGroundBounds(L);
+	assert.ok(b, "Expected grounded exit house bounds");
+	assert.equal(b.yB, -2, "Moon Throne walls must extend down to y = -2");
+	assert.ok(b.corridor, "Expected grounded tw_exit_corr bounds");
+	assert.equal(b.corridor.yB, -2, "Exit corridor foundation must extend down to y = -2");
+	assert.ok(b.corridor.cz1 > b.corridor.cz0, "Corridor runs from Moon Throne south wall toward Tower 4");
+});
+
