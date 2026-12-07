@@ -33,7 +33,7 @@ function createWindow(url) {
 		autoHideMenuBar: true,
 		show: false,
 		title: "Satan's Angel",
-		icon: path.join(here, "icon.png"),
+		icon: path.join(here, process.platform === "win32" ? "icon.ico" : "icon.png"),
 		webPreferences: {
 			preload: path.join(here, "preload.cjs"),
 			contextIsolation: true,
@@ -112,7 +112,7 @@ if (!gotLock) {
 	});
 
 	app.whenReady().then(async () => {
-		app.setAppUserModelId("com.bloodkeep.game");
+		app.setAppUserModelId("com.satansangel.game");
 		try {
 			await start();
 		} catch (err) {

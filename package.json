@@ -1,7 +1,7 @@
 {
   "name": "bloodkeep",
   "version": "1.0.0",
-  "description": "Bloodkeep — a browser-first first-person shooter.",
+  "description": "Satan's Angel — a dark gothic first-person shooter.",
   "private": true,
   "main": "electron/main.mjs",
   "scripts": {
@@ -59,8 +59,8 @@
     "asar": false,
     "npmRebuild": false,
     "win": {
-      "icon": "electron/icon.png",
-      "signAndEditExecutable": false,
+      "icon": "electron/icon.ico",
+      "signExecutable": false,
       "target": [
         {
           "target": "portable",
