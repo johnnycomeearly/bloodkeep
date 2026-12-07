@@ -19,7 +19,7 @@ var LEVEL_SELECT_LIST = [
 	{ id: 4, name: "Heaven", sub: "Level 4 · Golden Clouds" },
 	{ id: 5, name: "Hell", sub: "Level 5 · River of Fire" }
 ];
-var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialMode = "coop", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnLobby, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onTextInputFocusChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialMode = "coop", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostSetBots, onHostLaunch, onStartLocalDeathmatch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnLobby, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onTextInputFocusChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
 	const isPc = !isMobileDevice();
 	const showExitBtn = !!(onlineState?.isDesktop || (typeof navigator !== "undefined" && /Electron\//i.test(navigator.userAgent || "")));
 	const [exeInfo, setExeInfo] = (0, import_react.useState)(null);
@@ -1385,7 +1385,9 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onHostCreate,
 		onHostSetLevel,
 		onHostSetMode,
+		onHostSetBots,
 		onHostLaunch,
+		onStartLocalDeathmatch,
 		onJoinRoom,
 		onLeaveRoom,
 		onClose: onCloseOnlineCoop,
@@ -1856,6 +1858,8 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	if (summary.deathmatch) {
 		const won = summary.dmWinner === summary.localSlot;
 		const draw = summary.dmWinner < 0;
+		const winnerRow = (summary.dmStandings || []).find((r) => r.id === summary.dmWinner);
+		const winnerLabel = winnerRow ? (winnerRow.isBot ? `BOT ${winnerRow.id + 1}` : `P${winnerRow.id + 1}`) : "";
 		return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 			className: "fixed inset-0 z-20 menu-scroll flex justify-center bg-[#090705]/80 px-4 py-6 select-none",
 			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -1868,7 +1872,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 						className: "mt-2 font-mono text-xs tracking-[0.14em] text-[#b89c74] uppercase",
-						children: draw ? "No one left standing" : won ? "Last one standing" : "You fell in the Bloodkeep"
+						children: draw ? "Match ended in a draw" : won ? "You ruled the Bloodkeep" : `${winnerLabel || "A rival"} claimed the arena`
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "my-5 border-y border-[#3b2c1d] py-3 space-y-1.5",
@@ -1877,7 +1881,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 								className: "flex justify-between px-1 font-mono text-[10px] tracking-[0.16em] text-[#9b8062] uppercase",
 								children: [
 									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Standings" }),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: formatTime(summary.time) })
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["K / D · ", formatTime(summary.time)] })
 								]
 							}),
 							(summary.dmStandings || []).map((row) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -1891,26 +1895,26 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 												children: ["#", row.rank]
 											}),
 											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-												className: row.alive ? "text-[#f2d6a6]" : "text-[#9b786c]",
-												children: ["P", row.id + 1, row.id === summary.localSlot ? " (YOU)" : ""]
+												className: row.id === summary.localSlot ? "text-[#f6d99c] font-bold" : row.isBot ? "text-[#d9b27c]" : "text-[#f2d6a6]",
+												children: [row.isBot ? `BOT ${row.id + 1}` : `P${row.id + 1}`, row.id === summary.localSlot ? " (YOU)" : ""]
 											})
 										]
 									}),
 									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-										className: "flex items-center gap-3 text-[10px] tabular-nums",
+										className: "flex items-center gap-3 text-[10px] tabular-nums font-mono",
 										children: [
 											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-												className: "text-[#cbb08b]",
-												children: [row.kills || 0, " KILLS"]
+												className: "text-[#f2d6a6] font-bold",
+												children: [row.kills || 0, " K"]
 											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: row.alive ? "text-[#9fe6a0]" : "text-[#e3483b]",
-												children: row.alive ? "ALIVE" : "OUT"
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+												className: "text-[#e08a7e]",
+												children: [row.deaths || 0, " D"]
 											})
 										]
 									})
 								]
-							}, row.rank))
+							}, `${row.id}-${row.rank}`))
 						]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {

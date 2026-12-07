@@ -16204,6 +16204,10 @@ var GameRenderer = class {
 	 * so the loading bar keeps moving); `onProgress(0..1)` moves the bar.
 	 */
 	async prewarm(onProgress = () => {}) {
+		if (this.isSoftwareGl && this._prewarmedOnce) {
+			onProgress(1);
+			return;
+		}
 		const r = this.renderer;
 		const cam = this.camera;
 		if (SHADOW_EXTRA && this.shadowsEnabled) this._extraShadowSweep(true);
@@ -16304,6 +16308,7 @@ var GameRenderer = class {
 			console.warn("[bloodkeep] warm-up frame failed:", err);
 		}
 		this._clearWarmKit(kit);
+		this._prewarmedOnce = true;
 		tick();
 		onProgress(1);
 	}

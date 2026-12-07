@@ -285,4 +285,42 @@ function chooseClearSpawnYaw(level, pt, rng, fallbackYaw = 0) {
 	return dirs[0]?.yaw ?? fallbackYaw;
 }
 
-export { collectDeathmatchCandidates, selectDeathmatchSpawns, chooseClearSpawnYaw };
+/**
+ * Pick a safe, anti-spawn-camp respawn point far from all currently living combatants.
+ */
+function selectDeathmatchRespawn(candidates, livingPlayers = [], rng = null, options = {}) {
+	if (!Array.isArray(candidates) || candidates.length === 0) return null;
+	const rand = () => (rng && typeof rng.next === "function" ? rng.next() : Math.random());
+	const pickRandom = (arr) => arr[Math.floor(rand() * arr.length)];
+	const alive = Array.isArray(livingPlayers) ? livingPlayers.filter((p) => p && p.alive !== false) : [];
+	if (alive.length === 0) return pickRandom(candidates);
+	const lineClear = typeof options.lineClear === "function" ? options.lineClear : null;
+
+	const scored = [];
+	for (let i = 0; i < candidates.length; i++) {
+		const c = candidates[i];
+		let minD = Infinity;
+		let visible = false;
+		for (let j = 0; j < alive.length; j++) {
+			const p = alive[j];
+			const d = Math.hypot(c.x - p.x, ((c.y || 0) - (p.y || 0)) * 1.35, c.z - p.z);
+			if (d < minD) minD = d;
+			if (!visible && lineClear && Math.abs((c.y || 0) - (p.y || 0)) <= 4.2 && d < 120) {
+				if (lineClear(c.x, c.z, p.x, p.z)) visible = true;
+			}
+		}
+		scored.push({ c, minD, visible });
+	}
+
+	const hidden = scored.filter((s) => !s.visible && s.minD >= 16);
+	const farPool = hidden.length > 0 ? hidden : scored.filter((s) => s.minD >= 12);
+	const pool = farPool.length > 0 ? farPool : scored;
+	let maxD = 0;
+	for (let i = 0; i < pool.length; i++) {
+		if (pool[i].minD > maxD) maxD = pool[i].minD;
+	}
+	const topBand = pool.filter((s) => s.minD >= maxD * 0.65);
+	return pickRandom(topBand.length > 0 ? topBand : pool).c;
+}
+
+export { collectDeathmatchCandidates, selectDeathmatchSpawns, selectDeathmatchRespawn, chooseClearSpawnYaw };

@@ -68,7 +68,7 @@ var drawFireOverlay = (cv, intensity, time) => {
 	ctx.restore();
 };
 
-var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, containerStyle, isOnline = false, onlineInfo = null }, ref) => {
+var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, containerStyle, isOnline = false, onlineInfo = null, deathmatch = false }, ref) => {
 	const damageRef = (0, import_react.useRef)(null);
 	const fireRef = (0, import_react.useRef)(null);
 	const lowHpRef = (0, import_react.useRef)(null);
@@ -113,6 +113,13 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 	const partnerHpRef = (0, import_react.useRef)(null);
 	const dmRef = (0, import_react.useRef)(null);
 	const dmTextRef = (0, import_react.useRef)(null);
+	const dmBoardRef = (0, import_react.useRef)(null);
+	const dmRowRefs = (0, import_react.useRef)([
+		{ wrap: null, name: null, kd: null },
+		{ wrap: null, name: null, kd: null },
+		{ wrap: null, name: null, kd: null },
+		{ wrap: null, name: null, kd: null }
+	]);
 	const paneRef = (0, import_react.useRef)(null);
 
 	const stateRef = (0, import_react.useRef)({
@@ -134,8 +141,11 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 		lastWingPct: -1,
 		lastWingState: "",
 		lastLimbMask: -1,
+		lastDmBoardSig: "",
 		keyShown: null
 	});
+
+	const isDmMode = !!(deathmatch || onlineInfo?.mode === "deathmatch");
 
 	const getPlayer = (world) => {
 		if (isOnline) return world.localPlayer || world.player;
@@ -143,7 +153,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 	};
 	const getViewPlayer = (world) => {
 		const p = getPlayer(world);
-		if (isOnline && world.deathmatch && p && !p.alive && typeof world.spectateSlot === "number" && world.spectateSlot >= 0) {
+		if (world.deathmatch && p && !p.alive && typeof world.spectateSlot === "number" && world.spectateSlot >= 0) {
 			return world.allPlayers?.[world.spectateSlot] || p;
 		}
 		return p;
@@ -357,16 +367,53 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 		const lvl = world.levelIndex;
 		const lvlTotal = world.levelTotals?.[lvl] || 0;
 		const lvlKills = Math.min(lvlTotal, world.levelKills?.[lvl] || 0);
-		const dmAlive = world.deathmatch ? world.players.filter((pl) => pl.alive).length : 0;
-		const dmTotal = world.deathmatch ? Math.max(1, world.players.length) : 0;
-		const lvlKey = world.deathmatch ? `dm:${dmAlive}:${dmTotal}` : `${lvl}:${lvlKills}:${lvlTotal}`;
+		const dmDeaths = world.deathmatch ? (p.deaths || 0) : 0;
+		const lvlKey = world.deathmatch ? `dm-d:${dmDeaths}` : `${lvl}:${lvlKills}:${lvlTotal}`;
 		if (lvlKey !== st.lastLevelKills) {
 			st.lastLevelKills = lvlKey;
-			if (levelKillsLabelRef.current) levelKillsLabelRef.current.textContent = world.deathmatch ? "ARENA" : "THIS LEVEL";
+			if (levelKillsLabelRef.current) levelKillsLabelRef.current.textContent = world.deathmatch ? "DEATHS" : "THIS LEVEL";
 			if (levelKillsRef.current) {
 				levelKillsRef.current.textContent = world.deathmatch
-					? `${dmAlive} / ${dmTotal} ALIVE`
+					? `${dmDeaths}`
 					: `${lvlKills} / ${lvlTotal}`;
+			}
+		}
+		if (dmBoardRef.current) {
+			if (!world.deathmatch) {
+				if (st.lastDmBoardSig !== "off") {
+					st.lastDmBoardSig = "off";
+					dmBoardRef.current.style.opacity = "0";
+				}
+			} else {
+				const rows = world.getDeathmatchStandings ? world.getDeathmatchStandings() : (world.dmStandings || []);
+				const localSlot = typeof world.localSlot === "number" ? world.localSlot : 0;
+				const sig = rows.map((r) => `${r.id}:${r.isBot ? 1 : 0}:${r.kills || 0}:${r.deaths || 0}:${r.alive ? 1 : 0}`).join("|");
+				if (sig !== st.lastDmBoardSig) {
+					st.lastDmBoardSig = sig;
+					dmBoardRef.current.style.opacity = rows.length > 0 ? "1" : "0";
+					for (let i = 0; i < 4; i++) {
+						const slotRefs = dmRowRefs.current[i];
+						if (!slotRefs?.wrap) continue;
+						const r = rows[i];
+						if (!r) {
+							slotRefs.wrap.style.display = "none";
+							continue;
+						}
+						slotRefs.wrap.style.display = "flex";
+						const isMe = r.id === localSlot;
+						slotRefs.wrap.style.borderColor = isMe ? "#b48948" : "#2c211a";
+						slotRefs.wrap.style.background = isMe ? "rgba(48, 24, 14, 0.9)" : "rgba(13, 8, 7, 0.82)";
+						slotRefs.wrap.style.opacity = r.alive ? "1" : "0.62";
+						if (slotRefs.name) {
+							const base = r.isBot ? `BOT ${r.id + 1}` : `P${r.id + 1}`;
+							slotRefs.name.textContent = `#${r.rank} ${base}${isMe ? " (YOU)" : ""}`;
+							slotRefs.name.style.color = isMe ? "#f6d99c" : r.isBot ? "#d6b078" : "#e5cda5";
+						}
+						if (slotRefs.kd) {
+							slotRefs.kd.textContent = `${r.kills || 0}K / ${r.deaths || 0}D`;
+						}
+					}
+				}
 			}
 		}
 		const limbMask = p.limbMask || 0;
@@ -428,6 +475,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 			st.lastWingPct = -1;
 			st.lastWingState = "";
 			st.lastLimbMask = -1;
+			st.lastDmBoardSig = "";
 			if (damageRef.current) damageRef.current.style.opacity = "0";
 			if (fireRef.current) fireRef.current.style.opacity = "0";
 			if (hurtDirRef.current) hurtDirRef.current.style.opacity = "0";
@@ -470,6 +518,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 			st.lastKills = "";
 			st.lastLevelKills = "";
 			st.lastLimbMask = -1;
+			st.lastDmBoardSig = "";
 			st.keyShown = null;
 			toggleBigMap(false);
 			syncStaticStats(world);
@@ -575,9 +624,12 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 				spectateRef.current.style.opacity = showSpectate ? "1" : "0";
 				if (showSpectate && spectateTextRef.current) {
 					const specSlot = typeof world.spectateSlot === "number" && world.spectateSlot >= 0 ? world.spectateSlot : -1;
-					spectateTextRef.current.textContent = specSlot >= 0
-						? `ELIMINATED · SPECTATING P${specSlot + 1}`
-						: "ELIMINATED";
+					const specP = specSlot >= 0 ? world.allPlayers?.[specSlot] : null;
+					const specName = specP ? (specP.isBot ? `BOT ${specSlot + 1}` : `P${specSlot + 1}`) : "";
+					const secs = Math.max(1, Math.ceil(p.respawnT || 0));
+					spectateTextRef.current.textContent = specName
+						? `RESPAWNING IN ${secs}S · SPECTATING ${specName}`
+						: `FALLEN · RESPAWNING IN ${secs}S`;
 				}
 			}
 			if (padHintRef.current) {
@@ -586,8 +638,8 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 			if (isOnline && partnerHpRef.current) {
 				if (world.deathmatch) {
 					const alive = world.players.filter((pl) => pl.alive).length;
-					partnerHpRef.current.textContent = `${alive} ALIVE`;
-					partnerHpRef.current.style.color = alive <= 1 ? "#e3483b" : "#9fe6a0";
+					partnerHpRef.current.textContent = `${alive}/${world.players.length} ACTIVE`;
+					partnerHpRef.current.style.color = "#9fe6a0";
 				} else {
 					const other = playerIndex === 0 ? world.player2 : world.player;
 					if (other) {
@@ -601,12 +653,13 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 				const showDm = world.deathmatch && world.state === "playing" && !world.dmMatchOver;
 				dmRef.current.style.opacity = showDm ? "1" : "0";
 				if (showDm && dmTextRef.current) {
-					const alive = world.players.filter((pl) => pl.alive).length;
-					const left = Math.max(0, 75 - (world.dmTimer || 0));
-					dmTextRef.current.textContent = world.dmSuddenDeath
-						? `SUDDEN DEATH · ${alive} ALIVE`
-						: `${Math.ceil(left)}S · ${alive} ALIVE`;
-					dmTextRef.current.style.color = world.dmSuddenDeath ? "#e3483b" : "#f2d6a6";
+					const dur = world.dmMatchDuration || 180;
+					const left = Math.max(0, Math.ceil(dur - (world.dmTimer || 0)));
+					const mm = Math.floor(left / 60);
+					const ss = String(left % 60).padStart(2, "0");
+					const limit = world.dmKillLimit || 10;
+					dmTextRef.current.textContent = `${mm}:${ss} · FIRST TO ${limit}`;
+					dmTextRef.current.style.color = left <= 30 ? "#e3483b" : "#f2d6a6";
 				}
 			}
 		}
@@ -781,17 +834,50 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 								children: "WAITING FOR PARTNER"
 							})
 						]
+					}),
+					isDmMode && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						ref: dmBoardRef,
+						"data-testid": "dm-live-scoreboard",
+						className: "mt-1 w-48 sm:w-56 p-1.5 bg-[#120d0b]/84 border border-[#49372a] font-mono text-[10px] tracking-[0.1em] uppercase space-y-1 opacity-0 transition-opacity duration-200",
+						style: { textShadow: "0 1px 2px #000" },
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between px-1 text-[9px] text-[#9b8068] border-b border-[#34251c] pb-0.5",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "DEATHMATCH" }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "K / D" })
+								]
+							}),
+							[0, 1, 2, 3].map((idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								ref: (el) => { dmRowRefs.current[idx].wrap = el; },
+								"data-dm-row": idx,
+								className: "flex items-center justify-between px-1.5 py-0.5 border border-[#2c211a] bg-[#0d0807]/82",
+								style: { display: "none" },
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										ref: (el) => { dmRowRefs.current[idx].name = el; },
+										className: "font-bold text-[#e5cda5] truncate",
+										children: `#${idx + 1} P${idx + 1}`
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										ref: (el) => { dmRowRefs.current[idx].kd = el; },
+										className: "tabular-nums text-[#f2d6a6] shrink-0",
+										children: "0K / 0D"
+									})
+								]
+							}, idx))
+						]
 					})
 				]
 			}),
-			isOnline && onlineInfo?.mode === "deathmatch" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+			isDmMode && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 				ref: dmRef,
 				className: "absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 bg-[#120d0b]/88 border border-[#6a2a20] font-display text-xs sm:text-sm font-bold tracking-[0.18em] text-[#f2d6a6] uppercase opacity-0 transition-opacity duration-200",
 				style: { textShadow: "0 2px 6px rgba(0,0,0,0.98)" },
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 					ref: dmTextRef,
 					className: "tabular-nums",
-					children: "75S · 2 ALIVE"
+					children: "3:00 · FIRST TO 10"
 				})
 			}),
 			(!coop || playerIndex === 0 || isOnline) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -803,11 +889,11 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							ref: killsLabelRef,
 							className: "text-[#8e735c] text-[9px]",
-							children: onlineInfo?.mode === "deathmatch" ? "KILLS" : "SLAIN"
+							children: isDmMode ? "KILLS" : "SLAIN"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							ref: killsRef,
 							className: "tabular-nums font-bold text-[#f2d6a6]",
-							children: onlineInfo?.mode === "deathmatch" ? "0" : "0 / 29"
+							children: isDmMode ? "0" : "0 / 29"
 						})]
 					}),
 					!compact && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -816,11 +902,11 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							ref: levelKillsLabelRef,
 							className: "text-[#8e735c] text-[10px]",
-							children: onlineInfo?.mode === "deathmatch" ? "ARENA" : "THIS LEVEL"
+							children: isDmMode ? "DEATHS" : "THIS LEVEL"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							ref: levelKillsRef,
 							className: "tabular-nums font-bold text-[#f2d6a6]",
-							children: onlineInfo?.mode === "deathmatch" ? "2 / 2 ALIVE" : "0 / 0"
+							children: isDmMode ? "0" : "0 / 0"
 						})]
 					})
 				]
@@ -846,7 +932,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 					children: "FALLEN · RESPAWNING IN 5S"
 				})
 			}),
-			isOnline && onlineInfo?.mode === "deathmatch" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			isDmMode && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				ref: spectateRef,
 				className: "absolute bottom-20 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 px-4 py-2 bg-[#140908]/90 border border-[#7c2a22] opacity-0 transition-opacity duration-200",
 				style: { textShadow: "0 2px 6px rgba(0,0,0,0.98)" },
@@ -854,7 +940,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 						ref: spectateTextRef,
 						className: "font-display text-xs sm:text-sm font-bold tracking-[0.2em] text-[#f2c98a] uppercase",
-						children: "ELIMINATED · SPECTATING P1"
+						children: "FALLEN · RESPAWNING IN 3S"
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 						className: "font-mono text-[9px] tracking-[0.16em] text-[#b49678] uppercase",
@@ -980,7 +1066,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 });
 PlayerHudPane.displayName = "PlayerHudPane";
 
-var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "horizontal", onlineRole = null, onlineInfo = null }, ref) => {
+var Hud = (0, import_react.forwardRef)(({ visible, coop = false, deathmatch = false, splitLayout = "horizontal", onlineRole = null, onlineInfo = null }, ref) => {
 	const p1Ref = (0, import_react.useRef)(null);
 	const p2Ref = (0, import_react.useRef)(null);
 	const onlineRoleRef = (0, import_react.useRef)(onlineRole);
@@ -1080,6 +1166,7 @@ var Hud = (0, import_react.forwardRef)(({ visible, coop = false, splitLayout = "
 				compact: isSplit,
 				isOnline,
 				onlineInfo,
+				deathmatch,
 				containerStyle: p1Style
 			}),
 			isSplit && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PlayerHudPane, {

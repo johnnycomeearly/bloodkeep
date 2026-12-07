@@ -1,4 +1,5 @@
 import { PLAYER_CFG, WING_CFG } from "./constants.js";
+import { createEmptyPlayerInput, normalizePlayerInput } from "./playerInput.js";
 // src/game/player.ts
 function createFreshLimbs() {
 	return {
@@ -35,7 +36,18 @@ var Player = class {
 		this.limpRoll = 0;
 		this.deathT = 0;
 		this.respawnT = 0;
+		this.spawnProtectT = 0;
 		this.kills = 0;
+		this.deaths = 0;
+		this.isBot = false;
+		this.controller = null;
+		this.lastInput = createEmptyPlayerInput();
+		this.wantsFire = false;
+		this.wantsSword = false;
+		this.wantsHarpoon = false;
+		this.wantsDisengage = false;
+		this.wantsExecute = false;
+		this.wantsSlowMo = false;
 		this.limbsSevered = 0;
 		this.eliminatedAt = 0;
 		this.hurtFlash = 0;
@@ -99,11 +111,21 @@ var Player = class {
 		this.limpRoll = 0;
 		this.deathT = 0;
 		this.respawnT = 0;
+		this.spawnProtectT = 0;
 		this.kills = 0;
+		this.deaths = 0;
 		this.limbsSevered = 0;
 		this.eliminatedAt = 0;
 		this.hurtFlash = 0;
 		this.limbs = createFreshLimbs();
+		this.lastInput = createEmptyPlayerInput();
+		this.wantsFire = false;
+		this.wantsSword = false;
+		this.wantsHarpoon = false;
+		this.wantsDisengage = false;
+		this.wantsExecute = false;
+		this.wantsSlowMo = false;
+		if (this.controller && typeof this.controller.reset === "function") this.controller.reset();
 		this.crawlBlend = 0;
 		this.stepPhase = 0;
 		this.wingEnergy = WING_CFG.maxEnergy;
@@ -186,8 +208,76 @@ var Player = class {
 	get wingPct() {
 		return Math.max(0, Math.min(1, this.wingEnergy / WING_CFG.maxEnergy));
 	}
-	update(dt, input, infiniteFly = false) {
+	setController(controller) {
+		this.controller = controller || null;
+		this.isBot = !!(controller && controller.kind === "bot");
+		if (this.controller && typeof this.controller.reset === "function") this.controller.reset();
+	}
+	readInput(dt, context = null, directInput = null) {
+		if (directInput) return normalizePlayerInput(directInput);
+		if (this.controller && typeof this.controller.sampleInput === "function") {
+			return normalizePlayerInput(this.controller.sampleInput(this, dt, context));
+		}
+		return createEmptyPlayerInput();
+	}
+	respawnAt(pt, yaw = 0, shells = PLAYER_CFG.maxShells) {
+		const x = pt?.x ?? this.safeX;
+		const y = pt?.y ?? this.safeY;
+		const z = pt?.z ?? this.safeZ;
+		this.x = x;
+		this.y = y;
+		this.z = z;
+		this.vx = 0;
+		this.vy = 0;
+		this.vz = 0;
+		this.yaw = yaw;
+		this.pitch = 0;
+		this.health = PLAYER_CFG.maxHealth;
+		this.shells = shells;
+		this.alive = true;
+		this.onGround = true;
+		this.deathT = 0;
+		this.respawnT = 0;
+		this.spawnProtectT = 1.5;
+		this.hurtFlash = 0;
+		this.limbs = createFreshLimbs();
+		this.crawlBlend = 0;
+		this.wingEnergy = WING_CFG.maxEnergy;
+		this.wingFlying = false;
+		this.wingUnfurl = 0;
+		this.wingExhausted = false;
+		this.airPeakY = y;
+		this.flewWhileAirborne = false;
+		this.burnT = 0;
+		this.burnMax = 0;
+		this.burnDmgT = 0;
+		this.inBlood = false;
+		this.inAcid = false;
+		this.bloodDrown = false;
+		this.acidSubmerged = false;
+		this.safeX = x;
+		this.safeY = y;
+		this.safeZ = z;
+		this.lastInput = createEmptyPlayerInput();
+		this.wantsFire = false;
+		this.wantsSword = false;
+		this.wantsHarpoon = false;
+		this.wantsDisengage = false;
+		this.wantsExecute = false;
+		this.wantsSlowMo = false;
+		if (this.controller && typeof this.controller.reset === "function") this.controller.reset();
+	}
+	update(dt, inputOrNull = null, infiniteFly = false, context = null) {
+		const input = this.readInput(dt, context, inputOrNull);
+		this.lastInput = input;
+		this.wantsFire = !!(this.alive && input.fire);
+		this.wantsSword = !!(this.alive && input.sword);
+		this.wantsHarpoon = !!(this.alive && input.harpoon);
+		this.wantsDisengage = !!(this.alive && input.disengage);
+		this.wantsExecute = !!(this.alive && input.execute);
+		this.wantsSlowMo = !!(this.alive && input.slowMo);
 		this.hurtFlash = Math.max(0, this.hurtFlash - dt * 3.5);
+		if (this.spawnProtectT > 0) this.spawnProtectT = Math.max(0, this.spawnProtectT - dt);
 		this.crawlBlend += ((this.isCrawling ? 1 : 0) - this.crawlBlend) * Math.min(1, dt * 8);
 		if (!this.alive) {
 			this.wingFlying = false;

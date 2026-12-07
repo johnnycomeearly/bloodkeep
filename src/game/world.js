@@ -1,13 +1,15 @@
 import { SLUMP_CFG, ENEMY_SCALE, FLYERS, HARPOON_CFG, MAX_LEVEL, PAIN_THRESHOLD, PART_NAMES, PLAYER_CFG, SHOTGUN_CFG } from "./constants.js";
 import { EventBus } from "./events.js";
 import { Rng, buildWorld } from "./rng.js";
-import { collectDeathmatchCandidates, selectDeathmatchSpawns, chooseClearSpawnYaw } from "./dmSpawns.js";
+import { collectDeathmatchCandidates, selectDeathmatchSpawns, selectDeathmatchRespawn, chooseClearSpawnYaw } from "./dmSpawns.js";
 import { findCatchableProjectile } from "./satanBoss.js";
 import { Physics } from "./physics.js";
 import { NavGrid } from "./nav.js";
 import { ParticleSim } from "./particles.js";
 import { GibSim } from "./gibs.js";
 import { Player } from "./player.js";
+import { HumanInputController } from "./playerInput.js";
+import { BotController } from "./botAI.js";
 import { Shotgun } from "./weapon.js";
 import { ProjectileSim } from "./projectiles.js";
 import { PropSim } from "./props.js";
@@ -187,6 +189,12 @@ var GameWorld = class {
 		this.coop = false;
 		this.deathmatch = false;
 		this.activeSlots = [0];
+		this.botSlots = [];
+		this.dmFillBots = false;
+		this.dmWaypoints = [];
+		this.dmKillLimit = 10;
+		this.dmMatchDuration = 180;
+		this.dmRespawnDelay = 3.5;
 		this.playerCount = 1;
 		this.localSlot = 0;
 		this.dmWinner = -1;
@@ -231,7 +239,11 @@ var GameWorld = class {
 		this.particles = new ParticleSim(this.level, this.bus, this.rng);
 		this.gibs = new GibSim(this.level, this.particles, this.bus, this.rng);
 		this.gibs.physics = this.physics;
-		this.allPlayers = [0, 1, 2, 3].map((id) => new Player(this.level, this.physics, this.bus, id));
+		this.allPlayers = [0, 1, 2, 3].map((id) => {
+			const p = new Player(this.level, this.physics, this.bus, id);
+			p.setController(new HumanInputController());
+			return p;
+		});
 		this.allWeapons = [0, 1, 2, 3].map((id) => new Shotgun(this.bus, id));
 		this.allSwords = [0, 1, 2, 3].map(() => ({ t: -1, dur: .54, cool: 0, hit: new Set() }));
 		this.allHarpoons = [0, 1, 2, 3].map(() => createHarpoonState());
@@ -354,26 +366,103 @@ var GameWorld = class {
 		this.coop = !!enabled;
 		if (this.coop) {
 			this.deathmatch = false;
+			this.botSlots = [];
+			this.dmFillBots = false;
 			this.activeSlots = [0, 1];
 			this.playerCount = 2;
+			for (let i = 0; i < this.allPlayers.length; i++) {
+				const pl = this.allPlayers[i];
+				if (pl.isBot || !pl.controller || pl.controller.kind !== "human") {
+					pl.setController(new HumanInputController());
+				}
+			}
 		} else if (!this.deathmatch) {
+			this.botSlots = [];
+			this.dmFillBots = false;
 			this.activeSlots = [0];
 			this.playerCount = 1;
+			for (let i = 0; i < this.allPlayers.length; i++) {
+				const pl = this.allPlayers[i];
+				if (pl.isBot || !pl.controller || pl.controller.kind !== "human") {
+					pl.setController(new HumanInputController());
+				}
+			}
 		}
 	}
-	setDeathmatch(enabled, activeSlots = [0, 1]) {
+	setDeathmatch(enabled, activeSlots = [0, 1], opts = {}) {
 		this.deathmatch = !!enabled;
 		if (this.deathmatch) {
 			this.coop = false;
-			const clean = Array.isArray(activeSlots) && activeSlots.length > 0
+			const cleanHumans = Array.isArray(activeSlots) && activeSlots.length > 0
 				? Array.from(new Set(activeSlots.filter((s) => Number.isInteger(s) && s >= 0 && s < 4))).sort((a, b) => a - b)
-				: [0, 1];
-			this.activeSlots = clean.length > 0 ? clean : [0, 1];
+				: [0];
+			const fillBots = !!opts.fillBots;
+			let botList = [];
+			if (Array.isArray(opts.botSlots)) {
+				botList = Array.from(new Set(opts.botSlots.filter((s) => Number.isInteger(s) && s >= 0 && s < 4))).sort((a, b) => a - b);
+			} else if (fillBots) {
+				const humanSet = new Set(cleanHumans);
+				for (let s = 0; s < 4; s++) {
+					if (!humanSet.has(s)) botList.push(s);
+				}
+			}
+			const combined = Array.from(new Set([...cleanHumans, ...botList])).sort((a, b) => a - b);
+			this.activeSlots = combined.length > 0 ? combined : [0, 1];
+			this.botSlots = botList.filter((s) => this.activeSlots.includes(s));
+			this.dmFillBots = fillBots || this.botSlots.length > 0;
+			if (typeof opts.killLimit === "number" && opts.killLimit > 0) this.dmKillLimit = Math.floor(opts.killLimit);
+			if (typeof opts.matchDuration === "number" && opts.matchDuration > 0) this.dmMatchDuration = opts.matchDuration;
+			if (typeof opts.respawnDelay === "number" && opts.respawnDelay >= 0) this.dmRespawnDelay = opts.respawnDelay;
 			this.playerCount = this.activeSlots.length;
+			const botSet = new Set(this.botSlots);
+			for (let s = 0; s < this.allPlayers.length; s++) {
+				const pl = this.allPlayers[s];
+				pl.disconnected = false;
+				if (botSet.has(s)) {
+					pl.setController(new BotController(s, opts.botOptions || {}));
+				} else {
+					pl.setController(new HumanInputController());
+				}
+			}
 		} else {
+			this.botSlots = [];
+			this.dmFillBots = false;
 			this.activeSlots = this.coop ? [0, 1] : [0];
 			this.playerCount = this.activeSlots.length;
+			for (let s = 0; s < this.allPlayers.length; s++) {
+				const pl = this.allPlayers[s];
+				pl.disconnected = false;
+				if (pl.isBot || !pl.controller || pl.controller.kind !== "human") {
+					pl.setController(new HumanInputController());
+				}
+			}
 		}
+	}
+	_playerLabel(plOrId) {
+		const id = typeof plOrId === "number" ? plOrId : (plOrId?.id ?? 0);
+		const pl = typeof plOrId === "object" && plOrId ? plOrId : this.allPlayers[id];
+		return (pl?.isBot ? "BOT " : "P") + (id + 1);
+	}
+	getDeathmatchStandings() {
+		const active = this.players;
+		return active.slice().sort((a, b) => {
+			if ((b.kills || 0) !== (a.kills || 0)) return (b.kills || 0) - (a.kills || 0);
+			if ((a.deaths || 0) !== (b.deaths || 0)) return (a.deaths || 0) - (b.deaths || 0);
+			if ((b.limbsSevered || 0) !== (a.limbsSevered || 0)) return (b.limbsSevered || 0) - (a.limbsSevered || 0);
+			if (a.alive !== b.alive) return a.alive ? -1 : 1;
+			return a.id - b.id;
+		}).map((p, rank) => ({
+			rank: rank + 1,
+			id: p.id,
+			isBot: !!p.isBot,
+			alive: !!p.alive,
+			kills: p.kills || 0,
+			deaths: p.deaths || 0,
+			limbsSevered: p.limbsSevered || 0,
+			limbMask: p.limbMask,
+			respawnT: Math.round((p.respawnT || 0) * 10) / 10,
+			eliminatedAt: Math.round((p.eliminatedAt || 0) * 10) / 10
+		}));
 	}
 	setOnlineRole(role, localSlot = null) {
 		this.onlineRole = role === "host" || role === "guest" ? role : null;
@@ -478,6 +567,7 @@ var GameWorld = class {
 		const st = sub.start;
 		const active = this.players;
 		const candidates = collectDeathmatchCandidates(this.level, this.nav, sub, PLAYER_CFG.radius);
+		this.dmWaypoints = candidates;
 		const chosen = selectDeathmatchSpawns(candidates, active.length, this.rng, {
 			lineClear: (ax, az, bx, bz) => this.level.lineClear(ax, az, bx, bz)
 		});
@@ -492,10 +582,60 @@ var GameWorld = class {
 			pl.vx = 0;
 			pl.vy = 0;
 			pl.vz = 0;
+			pl.spawnProtectT = 0;
+			pl.disconnected = false;
 			pl.safeX = pl.x;
 			pl.safeY = pl.y;
 			pl.safeZ = pl.z;
 		}
+		this.dmStandings = this.getDeathmatchStandings();
+	}
+	_respawnDeathmatchPlayer(pl) {
+		if (!pl || !this.deathmatch || this.dmMatchOver) return;
+		const sub = this.level.subs?.[this.levelIndex];
+		const st = sub?.start || this.level.playerStart;
+		let pool = this.dmWaypoints;
+		if (!Array.isArray(pool) || pool.length === 0) {
+			pool = sub ? collectDeathmatchCandidates(this.level, this.nav, sub, PLAYER_CFG.radius) : [st];
+			this.dmWaypoints = pool;
+		}
+		const livingOthers = this.players.filter((other) => other !== pl && other.alive);
+		const pt = selectDeathmatchRespawn(pool, livingOthers, this.rng, {
+			lineClear: (ax, az, bx, bz) => this.level.lineClear(ax, az, bx, bz)
+		}) || st;
+		const yaw = chooseClearSpawnYaw(this.level, pt, this.rng, (st?.yaw || 0) + pl.id * (Math.PI * .5));
+		pl.respawnAt(pt, yaw, PLAYER_CFG.maxShells);
+		const wp = this.allWeapons[pl.id];
+		if (wp) {
+			wp.phase = "ready";
+			wp.t = 0;
+		}
+		const sw = this.allSwords[pl.id];
+		if (sw) {
+			sw.t = -1;
+			sw.cool = 0;
+			sw.hit.clear();
+		}
+		this._hpPrevHelds[pl.id] = false;
+		this._withPlayer(pl, () => {
+			this.releaseHarpoon();
+			this.harpoon.cooldown = 0;
+			this.harpoon.recoil = 0;
+			this.harpoon.flingHold = false;
+		});
+		this.bus.emit("player:respawn", {
+			playerIndex: pl.id,
+			isBot: !!pl.isBot,
+			x: pl.x,
+			y: pl.y,
+			z: pl.z
+		});
+		this.bus.emit("hud:message", {
+			text: pl.id === this.localSlot ? "Back in the fight!" : this._playerLabel(pl) + " respawned",
+			time: 1.8,
+			playerIndex: pl.id
+		});
+		this.dmStandings = this.getDeathmatchStandings();
 	}
 	_placeNear(target, anchor) {
 		const rightX = Math.cos(anchor.yaw);
@@ -1036,11 +1176,25 @@ var GameWorld = class {
 			if (pl.id === 1 && input2) return input2;
 			return EMPTY_INPUT;
 		};
+		// Feed external human input snapshots into each human player's abstract PlayerController
 		for (let i = 0; i < activePlayers.length; i++) {
 			const pl = activePlayers[i];
-			const inp = getInputFor(pl);
-			this._withPlayer(pl, () => this._stepHarpoonInput(inp, pl.id));
+			if (!pl.isBot && pl.controller && typeof pl.controller.setFrameInput === "function") {
+				pl.controller.setFrameInput(getInputFor(pl));
+			}
 		}
+		const botCtx = {
+			world: this,
+			level: this.level,
+			physics: this.physics,
+			nav: this.nav,
+			players: activePlayers,
+			waypoints: this.dmWaypoints,
+			pickups: this.pickups,
+			levelIndex: this.levelIndex,
+			rng: this.rng,
+			state: this.state
+		};
 		this.slowMoEnemy = null;
 		const hasInfSlowMo = !this.deathmatch && (this.godMode || this.infSlowMo);
 		if (this.deathmatch) {
@@ -1143,9 +1297,14 @@ var GameWorld = class {
 		if (!this.cutscene) {
 			for (let i = 0; i < activePlayers.length; i++) {
 				const pl = activePlayers[i];
-				const rawInp = getInputFor(pl);
-				const eff = this.state === "playing" && !this.allExecs[pl.id]?.active && !this.cutscene ? rawInp : EMPTY_INPUT;
-				pl.update(playerDtFor(pl), eff, hasInfFly);
+				const canControl = this.state === "playing" && !this.allExecs[pl.id]?.active && !this.cutscene;
+				if (canControl && pl.controller) {
+					pl.update(playerDtFor(pl), null, hasInfFly, botCtx);
+				} else {
+					const rawInp = getInputFor(pl);
+					const eff = canControl ? rawInp : EMPTY_INPUT;
+					pl.update(playerDtFor(pl), eff, hasInfFly, botCtx);
+				}
 			}
 			// Pairwise soft body separation so players never clip inside each other
 			for (let i = 0; i < activePlayers.length; i++) {
@@ -1174,25 +1333,35 @@ var GameWorld = class {
 			}
 		}
 		for (const pl of activePlayers) this._updatePlayerHazards(pl, playerDtFor(pl));
-		// Deathmatch short-match clock & sudden-death bleed after 75s so rounds never drag out
+		// Deathmatch match clock, combatant respawns, and pickup respawns
 		if (this.deathmatch && this.state === "playing" && !this.dmMatchOver) {
 			this.dmTimer += simDt;
-			if (!this.dmSuddenDeath && this.dmTimer >= 75) {
-				this.dmSuddenDeath = true;
-				this.dmSuddenTick = 0;
-				this.bus.emit("hud:message", { text: "SUDDEN DEATH — BLOOD CURSE RISING!", time: 3.5, playerIndex: null });
-			}
-			if (this.dmSuddenDeath) {
-				this.dmSuddenTick += simDt;
-				if (this.dmSuddenTick >= 1) {
-					this.dmSuddenTick -= 1;
-					for (const pl of activePlayers) {
-						if (pl.alive) this.hurtPlayer(5, pl.x, pl.z, 0, null, "acid", pl);
+			for (let i = 0; i < activePlayers.length; i++) {
+				const pl = activePlayers[i];
+				if (!pl.alive && !pl.disconnected) {
+					if (pl.respawnT <= 0) pl.respawnT = this.dmRespawnDelay;
+					pl.respawnT = Math.max(0, pl.respawnT - simDt);
+					if (pl.respawnT <= 0) {
+						this._respawnDeathmatchPlayer(pl);
 					}
 				}
 			}
+			for (let i = 0; i < this.pickups.length; i++) {
+				const item = this.pickups[i];
+				if (item.taken && (item.respawnT || 0) > 0) {
+					item.respawnT = Math.max(0, item.respawnT - simDt);
+					if (item.respawnT <= 0) {
+						item.taken = false;
+						this.bus.emit("pickup:spawn", item);
+					}
+				}
+			}
+			this.dmStandings = this.getDeathmatchStandings();
+			if (this.dmTimer >= this.dmMatchDuration) {
+				this._finishDeathmatch("time");
+			}
 		}
-		// Co-op teammate respawn ONLY (NEVER respawn in Deathmatch)
+		// Co-op teammate respawn ONLY (Deathmatch uses its own respawn timer above)
 		if (this.coop && !this.deathmatch && this.state === "playing" && !this.cutscene) {
 			const pairs = [[this.player, this.player2], [this.player2, this.player]];
 			for (const [fallen, partner] of pairs) {
@@ -1268,17 +1437,23 @@ var GameWorld = class {
 		for (let i = 0; i < activePlayers.length; i++) {
 			const pl = activePlayers[i];
 			const plDt = playerDtFor(pl);
-			const rawInp = getInputFor(pl);
 			const plExecActive = !!this.allExecs[pl.id]?.active;
-			const eff = this.state === "playing" && !plExecActive && !this.cutscene ? rawInp : EMPTY_INPUT;
+			const resolvedInp = this.state === "playing" && !plExecActive && !this.cutscene
+				? (pl.lastInput || getInputFor(pl))
+				: EMPTY_INPUT;
 			this._withPlayer(pl, () => {
+				this._stepHarpoonInput(resolvedInp, pl.id);
 				pl.aimFriction = this._calcAimFriction();
 				if (pl.id === 0) this.aimFriction = pl.aimFriction;
-				this._updateSword(plDt, !!rawInp.sword);
+				if (resolvedInp.sword && pl.spawnProtectT > 0) pl.spawnProtectT = 0;
+				this._updateSword(plDt, !!resolvedInp.sword);
 				// Right arm removed disables shotgun firing completely
-				const wantFire = eff.fire && pl.canUseShotgun;
+				const wantFire = !!resolvedInp.fire && pl.canUseShotgun;
 				if (this.state === "playing" && !plExecActive && this.weapon.update(plDt, wantFire, this.player, hasInfAmmo)) {
-					if (pl.canUseShotgun) this.fireShotgun();
+					if (pl.canUseShotgun) {
+						if (pl.spawnProtectT > 0) pl.spawnProtectT = 0;
+						this.fireShotgun();
+					}
 				}
 				this._updateHarpoon(plDt, dt);
 				this._updateRope(plDt);
@@ -3134,56 +3309,64 @@ var GameWorld = class {
 		if (attacker && attacker !== victim) {
 			const label = part === "armL" ? "left arm" : part === "armR" ? "right arm" : "leg";
 			this.bus.emit("hud:message", {
-				text: "Severed P" + (victim.id + 1) + "'s " + label + "!",
+				text: "Severed " + this._playerLabel(victim) + "'s " + label + "!",
 				time: 2.4,
 				playerIndex: attacker.id
 			});
 		}
 	}
+	_finishDeathmatch(reason = "kills") {
+		if (!this.deathmatch || this.dmMatchOver) return;
+		this.dmMatchOver = true;
+		this.dmStandings = this.getDeathmatchStandings();
+		const leader = this.dmStandings[0] || null;
+		const runnerUp = this.dmStandings[1] || null;
+		const tied = leader && runnerUp && leader.kills === runnerUp.kills && leader.deaths === runnerUp.deaths;
+		this.dmWinner = leader && !tied ? leader.id : (leader ? leader.id : -1);
+		this.state = "won";
+		this.bus.emit("dm:gameover", {
+			winner: this.dmWinner,
+			standings: this.dmStandings,
+			duration: Math.round(this.dmTimer * 10) / 10,
+			reason,
+			killLimit: this.dmKillLimit
+		});
+		this.bus.emit("game:won");
+	}
 	_checkDeathmatchWin() {
 		if (!this.deathmatch || this.state !== "playing" || this.dmMatchOver) return;
 		const active = this.players;
-		const living = active.filter((p) => p.alive);
+		const remaining = active.filter((p) => !p.disconnected);
 		if (active.length <= 1) {
-			if (living.length === 0) {
+			if (active.every((p) => !p.alive)) {
 				this.state = "dead";
 				this.bus.emit("player:die");
 			}
 			return;
 		}
-		if (living.length <= 1) {
-			this.dmMatchOver = true;
-			this.dmWinner = living.length === 1 ? living[0].id : -1;
-			this.dmStandings = active.slice().sort((a, b) => {
-				if (a.alive !== b.alive) return a.alive ? -1 : 1;
-				if ((b.eliminatedAt || 0) !== (a.eliminatedAt || 0)) return (b.eliminatedAt || 0) - (a.eliminatedAt || 0);
-				if ((b.kills || 0) !== (a.kills || 0)) return (b.kills || 0) - (a.kills || 0);
-				return (b.limbsSevered || 0) - (a.limbsSevered || 0);
-			}).map((p, rank) => ({
-				rank: rank + 1,
-				id: p.id,
-				alive: p.alive,
-				kills: p.kills || 0,
-				limbsSevered: p.limbsSevered || 0,
-				limbMask: p.limbMask,
-				eliminatedAt: Math.round((p.eliminatedAt || 0) * 10) / 10
-			}));
-			this.state = "won";
-			this.bus.emit("dm:gameover", {
-				winner: this.dmWinner,
-				standings: this.dmStandings,
-				duration: Math.round(this.dmTimer * 10) / 10
-			});
-			this.bus.emit("game:won");
+		if (remaining.length <= 1) {
+			this._finishDeathmatch("forfeit");
+			return;
+		}
+		for (let i = 0; i < active.length; i++) {
+			if ((active[i].kills || 0) >= this.dmKillLimit) {
+				this._finishDeathmatch("kills");
+				return;
+			}
+		}
+		if (this.dmTimer >= this.dmMatchDuration) {
+			this._finishDeathmatch("time");
 		}
 	}
 	handlePlayerDisconnect(slot) {
 		if (!this.deathmatch || this.state !== "playing") return;
 		if (!this.activeSlots.includes(slot)) return;
 		const pl = this.allPlayers[slot];
-		if (pl && pl.alive) {
+		if (pl) {
+			pl.disconnected = true;
 			pl.health = 0;
 			pl.alive = false;
+			pl.respawnT = 0;
 			pl.burnT = 0;
 			pl.wingFlying = false;
 			pl.eliminatedAt = this.dmTimer;
@@ -3193,7 +3376,8 @@ var GameWorld = class {
 				disconnected: true,
 				aliveCount: this.players.filter((p) => p.alive).length
 			});
-			this.bus.emit("hud:message", { text: "Player " + (slot + 1) + " left the match!", time: 3 });
+			this.bus.emit("hud:message", { text: this._playerLabel(pl) + " left the match!", time: 3 });
+			this.dmStandings = this.getDeathmatchStandings();
 			this._checkDeathmatchWin();
 		}
 	}
@@ -4163,6 +4347,9 @@ var GameWorld = class {
 		const player = targetPlayer || this.ctx.player || this.player;
 		if (!player || !player.alive || this.state !== "playing" || this.cutscene) return;
 		if (this.allExecs[player.id]?.active) return;
+		if (this.deathmatch && (player.spawnProtectT || 0) > 0 && kind !== "fire" && kind !== "acid" && kind !== "drown" && kind !== "pitfall") {
+			return;
+		}
 		const dx = player.x - sx;
 		const dz = player.z - sz;
 		const dist = Math.hypot(dx, dz) || 1;
@@ -4189,20 +4376,24 @@ var GameWorld = class {
 			player.burnT = 0;
 			player.wingFlying = false;
 			if (this.deathmatch) {
+				player.deaths = (player.deaths || 0) + 1;
 				player.eliminatedAt = this.dmTimer;
+				player.respawnT = this.dmRespawnDelay;
 				const killerIsPlayer = src && typeof src.id === "number" && src !== player && this.allPlayers[src.id] === src;
 				if (killerIsPlayer) src.kills = (src.kills || 0) + 1;
 				const aliveCount = this.players.filter((pl) => pl.alive).length;
+				this.dmStandings = this.getDeathmatchStandings();
 				this.bus.emit("player:eliminated", {
 					playerIndex: player.id,
 					killerIndex: killerIsPlayer ? src.id : -1,
-					aliveCount
+					aliveCount,
+					respawnT: player.respawnT
 				});
 				this.bus.emit("hud:message", {
 					text: killerIsPlayer
-						? "P" + (src.id + 1) + " eliminated P" + (player.id + 1) + "! (" + aliveCount + " left)"
-						: "P" + (player.id + 1) + " eliminated! (" + aliveCount + " left)",
-					time: 3
+						? this._playerLabel(src) + " eliminated " + this._playerLabel(player) + "!"
+						: this._playerLabel(player) + " fell!",
+					time: 2.6
 				});
 				this._checkDeathmatchWin();
 				return;
@@ -4253,8 +4444,11 @@ var GameWorld = class {
 			}
 			if (took) {
 				item.taken = true;
+				if (this.deathmatch && (item.kind === "health" || item.kind === "shells")) {
+					item.respawnT = 18;
+				}
 				this.bus.emit("pickup:take", { ...item, playerIndex: player.id });
-				if (text) this.bus.emit("hud:message", {
+				if (text && !player.isBot) this.bus.emit("hud:message", {
 					text,
 					time: 3.5,
 					playerIndex: player.id
@@ -4312,7 +4506,9 @@ var GameWorld = class {
 			r2(pl.hurtFlash || 0),
 			pl.limbsSevered || 0,
 			r2(pl.slowMoStrength || 0),
-			r2(pl.slowMoBubble || 0)
+			r2(pl.slowMoBubble || 0),
+			pl.deaths || 0,
+			pl.isBot ? 1 : 0
 		];
 		const p1 = this.player;
 		const p2 = this.player2;
@@ -4410,7 +4606,10 @@ var GameWorld = class {
 				sd: this.dmSuddenDeath ? 1 : 0,
 				w: this.dmWinner,
 				mo: this.dmMatchOver ? 1 : 0,
-				st: this.dmStandings
+				st: this.dmStandings.length ? this.dmStandings : this.getDeathmatchStandings(),
+				bs: this.botSlots,
+				kl: this.dmKillLimit,
+				md: this.dmMatchDuration
 			} : null,
 			e: enemies,
 			rm: removedIds,
@@ -4487,8 +4686,9 @@ var GameWorld = class {
 				if (typeof ev?.playerIndex === "number") sendEvent("player:hitconfirm", { critical: !!ev?.critical, playerIndex: ev.playerIndex });
 			}),
 			bus.on("player:sever", (ev) => sendEvent("player:sever", { playerIndex: ev?.playerIndex ?? 0, attackerIndex: ev?.attackerIndex ?? -1, part: ev?.part || "armL", x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
-			bus.on("player:eliminated", (ev) => sendEvent("player:eliminated", { playerIndex: ev?.playerIndex ?? 0, killerIndex: ev?.killerIndex ?? -1, aliveCount: ev?.aliveCount ?? 0, disconnected: !!ev?.disconnected })),
-			bus.on("dm:gameover", (ev) => sendEvent("dm:gameover", { winner: ev?.winner ?? -1, standings: ev?.standings || [], duration: r2(ev?.duration || 0) })),
+			bus.on("player:eliminated", (ev) => sendEvent("player:eliminated", { playerIndex: ev?.playerIndex ?? 0, killerIndex: ev?.killerIndex ?? -1, aliveCount: ev?.aliveCount ?? 0, disconnected: !!ev?.disconnected, respawnT: r2(ev?.respawnT || 0) })),
+			bus.on("player:respawn", (ev) => sendEvent("player:respawn", { playerIndex: ev?.playerIndex ?? 0, isBot: !!ev?.isBot, x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("dm:gameover", (ev) => sendEvent("dm:gameover", { winner: ev?.winner ?? -1, standings: ev?.standings || [], duration: r2(ev?.duration || 0), reason: ev?.reason || "kills", killLimit: ev?.killLimit || this.dmKillLimit })),
 			bus.on("player:ignite", (ev) => sendEvent("player:ignite", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("player:scream", (ev) => sendEvent("player:scream", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("player:land", (ev) => {
@@ -4528,6 +4728,9 @@ var GameWorld = class {
 			this.dmWinner = typeof snap.dm.w === "number" ? snap.dm.w : -1;
 			this.dmMatchOver = !!snap.dm.mo;
 			if (Array.isArray(snap.dm.st)) this.dmStandings = snap.dm.st;
+			if (Array.isArray(snap.dm.bs)) this.botSlots = snap.dm.bs;
+			if (typeof snap.dm.kl === "number") this.dmKillLimit = snap.dm.kl;
+			if (typeof snap.dm.md === "number") this.dmMatchDuration = snap.dm.md;
 		}
 		if (typeof snap.st === "string") {
 			const prevState = this.state;
@@ -4559,7 +4762,7 @@ var GameWorld = class {
 			const hp = this.allHarpoons[slot];
 			if (!pl || !wp || !sw || !hp) return null;
 			const isLocal = slot === this.localSlot;
-			const [x, y, z, vx, vy, vz, yaw, pitch, health, shells, alive, hasKey, wingEnergy, wingFlying, burnT, kills, respawnT, wpPhase, wpT, swT, hpPhase, hpX, hpY, hpZ, hpTargetId, hpCd, bloodyBoots, limbMask, crawlBlend, hurtFlash, limbsSevered, slowMoStrength, slowMoBubble] = arr;
+			const [x, y, z, vx, vy, vz, yaw, pitch, health, shells, alive, hasKey, wingEnergy, wingFlying, burnT, kills, respawnT, wpPhase, wpT, swT, hpPhase, hpX, hpY, hpZ, hpTargetId, hpCd, bloodyBoots, limbMask, crawlBlend, hurtFlash, limbsSevered, slowMoStrength, slowMoBubble, deaths, isBot] = arr;
 			const wasAlive = pl.alive;
 			pl.health = health;
 			pl.shells = shells;
@@ -4568,6 +4771,8 @@ var GameWorld = class {
 			if (typeof limbMask === "number") pl.setLimbMask(limbMask);
 			if (typeof hurtFlash === "number") pl.hurtFlash = Math.max(pl.hurtFlash || 0, hurtFlash);
 			if (typeof limbsSevered === "number") pl.limbsSevered = limbsSevered;
+			if (typeof deaths === "number") pl.deaths = deaths;
+			if (typeof isBot === "number") pl.isBot = !!isBot;
 			if (!isLocal) {
 				pl.wingEnergy = wingEnergy;
 				pl.wingFlying = !!wingFlying;
@@ -4652,7 +4857,7 @@ var GameWorld = class {
 			}
 		}
 
-		// Sync pickups
+		// Sync pickups (supports respawning pickups in Deathmatch)
 		if (Array.isArray(snap.pk)) {
 			const takenSet = new Set(snap.pk);
 			for (let i = 0; i < this.pickups.length; i++) {
@@ -4660,6 +4865,9 @@ var GameWorld = class {
 				if (!it.taken && takenSet.has(it.id)) {
 					it.taken = true;
 					this.bus.emit("pickup:take", { ...it, playerIndex: this.localSlot });
+				} else if (it.taken && !takenSet.has(it.id)) {
+					it.taken = false;
+					this.bus.emit("pickup:spawn", it);
 				}
 			}
 		}

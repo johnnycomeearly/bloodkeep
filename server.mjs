@@ -50,6 +50,7 @@ const ALLOWED_EVENT_KINDS = new Set([
   "player:scream",
   "player:sever",
   "player:eliminated",
+  "player:respawn",
   "player:die",
   "dm:gameover",
   "pickup:take",
@@ -438,10 +439,12 @@ function handleClientMessage(client, rawOrObj) {
       const levelIndex = sanitizeLevel(msg.levelIndex);
       const mode = sanitizeMode(msg.mode);
       const maxPlayers = mode === "deathmatch" ? 4 : 2;
+      const fillBots = mode === "deathmatch" && !!msg.fillBots;
       const room = {
         code,
         mode,
         maxPlayers,
+        fillBots,
         host: client,
         hostDevice: device,
         guests: new Map(),
@@ -461,6 +464,7 @@ function handleClientMessage(client, rawOrObj) {
         slot: 0,
         mode,
         maxPlayers,
+        fillBots,
         levelIndex,
         device,
         players: buildRoster(room),
@@ -487,12 +491,36 @@ function handleClientMessage(client, rawOrObj) {
       }
       room.mode = nextMode;
       room.maxPlayers = nextMax;
+      if (nextMode !== "deathmatch") room.fillBots = false;
       room.lastActivity = now;
       broadcastRoom(room, {
         type: "room:roster",
         code: room.code,
         mode: room.mode,
         maxPlayers: room.maxPlayers,
+        fillBots: !!room.fillBots,
+        levelIndex: room.levelIndex,
+        players: buildRoster(room),
+      });
+      return;
+    }
+
+    case "room:bots": {
+      if (!meta.roomCode) return;
+      const room = rooms.get(meta.roomCode);
+      if (!room || room.host !== client) {
+        sendJson(client, { type: "error", code: "UNAUTHORIZED", message: "Only the host can change bot settings." });
+        return;
+      }
+      if (room.started) return;
+      room.fillBots = room.mode === "deathmatch" && !!msg.fillBots;
+      room.lastActivity = now;
+      broadcastRoom(room, {
+        type: "room:roster",
+        code: room.code,
+        mode: room.mode,
+        maxPlayers: room.maxPlayers,
+        fillBots: !!room.fillBots,
         levelIndex: room.levelIndex,
         players: buildRoster(room),
       });
@@ -541,6 +569,7 @@ function handleClientMessage(client, rawOrObj) {
         slot,
         mode: room.mode,
         maxPlayers: room.maxPlayers,
+        fillBots: !!room.fillBots,
         levelIndex: room.levelIndex,
         hostDevice: room.hostDevice,
         started: room.started,
@@ -551,6 +580,7 @@ function handleClientMessage(client, rawOrObj) {
         code: rawCode,
         mode: room.mode,
         maxPlayers: room.maxPlayers,
+        fillBots: !!room.fillBots,
         levelIndex: room.levelIndex,
         players,
       });
@@ -635,18 +665,31 @@ function handleClientMessage(client, rawOrObj) {
           room.maxPlayers = m === "deathmatch" ? 4 : 2;
         }
       }
+      if (typeof msg.fillBots === "boolean") {
+        room.fillBots = room.mode === "deathmatch" && msg.fillBots;
+      }
       room.seed = sanitizeSeed(msg.seed);
       room.levelIndex = sanitizeLevel(msg.levelIndex ?? room.levelIndex);
       room.started = true;
       room.lastActivity = now;
       const players = buildRoster(room);
-      const activeSlots = players.map((p) => p.slot);
+      const humanSlots = players.map((p) => p.slot);
+      const botSlots = [];
+      if (room.mode === "deathmatch" && room.fillBots) {
+        const humanSet = new Set(humanSlots);
+        for (let s = 0; s < 4; s++) {
+          if (!humanSet.has(s)) botSlots.push(s);
+        }
+      }
+      const activeSlots = Array.from(new Set([...humanSlots, ...botSlots])).sort((a, b) => a - b);
       broadcastGuests(room, {
         type: "game:start",
         seed: room.seed,
         levelIndex: room.levelIndex,
         mode: room.mode,
-        playerCount: Math.max(2, players.length),
+        fillBots: !!room.fillBots,
+        botSlots,
+        playerCount: Math.max(2, activeSlots.length),
         activeSlots,
         players,
         inProgress: false,
