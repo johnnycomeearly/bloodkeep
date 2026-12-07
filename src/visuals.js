@@ -1142,10 +1142,10 @@ function makeSkinCanvas(seed, opts) {
 		return c;
 	});
 }
-function makeClothCanvas(seed, base, dirt = .2) {
+function makeClothCanvas(seed, base, dirt = .2, checker = true) {
 	return makeCanvas(64, 64, (x, y) => {
 		const n = fbm$1(x, y, 64, seed, 4, 3);
-		const weave = x % 2 === 0 !== (y % 2 === 0) ? 1 : .86;
+		const weave = checker ? (x % 2 === 0 !== (y % 2 === 0) ? 1 : .86) : (.93 + .07 * Math.sin(x * .6) * Math.cos(y * .6));
 		let c = scaleRgb(base, (.6 + n * .8) * weave);
 		if (fbm$1(x, y, 64, seed + 7, 5, 3) > .7) c = scaleRgb(c, .25);
 		if (fbm$1(x, y, 64, seed + 12, 3, 3) > .72 - dirt * .3) c = [
@@ -1397,7 +1397,8 @@ var GREY_SWATCHES = {
 	door: 0x5c4126,
 	banner: 0x8c1c1c,
 	knight_metal: 0x777f8a,
-	knight_cloth: 0x606a75
+	knight_cloth: 0x606a75,
+	carpet_cloth: 0x7a1c1c
 };
 var GREY_INVISIBLE = new Set(["glow", "flash", "flame", "hole", "footprint", "bloodPool"]);
 function greySwatchColor(key) {
@@ -1643,6 +1644,15 @@ function getTextures() {
 			26,
 			26
 		])),
+		carpet_cloth: (() => {
+			const tex = toTexture(makeClothCanvas(42, [
+				112,
+				26,
+				26
+			], .2, false), { nearest: false });
+			tex.anisotropy = 8;
+			return tex;
+		})(),
 		knight_dark: toTexture(makeSolidCanvas(22, 22, 26)),
 		player_gray_skin: toTexture(makeSkinCanvas(43, {
 			base: [
@@ -11919,6 +11929,11 @@ function surfaceForTex(texKey) {
 		metalness: .06,
 		bumpScale: .02
 	};
+	if (texKey === "carpet_cloth") return {
+		roughness: .92,
+		metalness: .01,
+		bumpScale: .006
+	};
 	if (texKey === "knight_cloth" || texKey === "banner") return {
 		roughness: .9,
 		metalness: .02,
@@ -12010,8 +12025,8 @@ var PropsView = class {
 			if (opts.decal) {
 				// lies flat on the floor (carpet, bridge deck): always drawn on top of it, never fights it (no flicker)
 				m.polygonOffset = true;
-				m.polygonOffsetFactor = -2;
-				m.polygonOffsetUnits = -8;
+				m.polygonOffsetFactor = -1;
+				m.polygonOffsetUnits = -4;
 			}
 			this.matCache.set(cacheKey, m);
 		}
@@ -12653,22 +12668,38 @@ var PropsView = class {
 			const z1 = (r.z + r.h - .5) * cs;
 			const baseY = r.floor ?? 0;
 			const len = Math.abs(z1 - z0);
-			const geo = new BoxGeometry(width, .022, len, Math.max(1, Math.ceil(width / .9)), 1, Math.max(1, Math.ceil(len / .9)));
-			const pos = geo.attributes.position, nrm = geo.attributes.normal, uv = geo.attributes.uv;
+			// Raised 5-face runner (top at +10 mm, skirt down to +2 mm, no coplanar bottom face at y = baseY)
+			// plus polygonOffset decal mode + smooth anisotropic texture so the castle floor carpet never flickers.
+			const topY = .01, botY = .002;
+			const raw = new BoxGeometry(width, topY - botY, len, Math.max(1, Math.ceil(width / 1.6)), 1, Math.max(1, Math.ceil(len / 1.6)));
+			const pos = raw.attributes.position, nrm = raw.attributes.normal, uv = raw.attributes.uv;
 			for (let i = 0; i < uv.count; i++) {
 				const ax = Math.abs(nrm.getX(i)), ay = Math.abs(nrm.getY(i));
 				uv.setXY(i, (ax > .5 ? pos.getZ(i) : pos.getX(i)) / 3, (ay > .5 ? pos.getZ(i) : pos.getY(i)) / 3);
 			}
-			const mesh = new Mesh(geo, this.mat("knight_cloth", [
+			// Strip out the coplanar bottom (-Y) triangles so no carpet face sits underneath against the stone floor.
+			const srcIdx = raw.index.array;
+			const keptIdx = [];
+			for (let i = 0; i < srcIdx.length; i += 3) {
+				const a = srcIdx[i], b = srcIdx[i + 1], c = srcIdx[i + 2];
+				if (nrm.getY(a) < -.5 && nrm.getY(b) < -.5 && nrm.getY(c) < -.5) continue;
+				keptIdx.push(a, b, c);
+			}
+			raw.setIndex(keptIdx);
+			raw.clearGroups();
+			const mesh = new Mesh(raw, this.mat("carpet_cloth", [
 				x,
 				baseY + 1.5,
 				(z0 + z1) / 2
-			], { tint: [
-				.92,
-				.55,
-				.55
-			] }));
-			mesh.position.set(x, baseY + .011, (z0 + z1) / 2);
+			], {
+				tint: [
+					.92,
+					.55,
+					.55
+				],
+				decal: true
+			}));
+			mesh.position.set(x, baseY + (topY + botY) * .5, (z0 + z1) / 2);
 			mesh.castShadow = false;
 			mesh.receiveShadow = true;
 			this.group.add(mesh);

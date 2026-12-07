@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { GameWorld } from "./world.js";
 import { FLIGHT_LAND_MIN_HEIGHT } from "./player.js";
+import { planPlayerLandAudio } from "../audio/SoundEngine.js";
 
 const IDLE = {
 	moveX: 0,
@@ -118,3 +119,21 @@ test("short low wing hop below threshold height does not trigger heavyFlightLand
 	}
 	assert.equal(dustCount, 0, "Low wing hop should not spawn a heavy dust ring");
 });
+
+test("heavy flight landing audio produces only a loud impact thud with zero dust/scatter noise", () => {
+	for (const surface of ["stone", "carpet", "grass", "wood", "metal", "cloud", "blood"]) {
+		const plan = planPlayerLandAudio({ speed: 14, heavyFlight: true, intensity: 0.9, surface, rand: () => 0.5 });
+		assert.equal(plan.noises.length, 0, `heavyFlightLand on ${surface} must not play any dust/scatter noise`);
+		assert.ok(plan.gain >= 0.9, `heavyFlightLand should have loud output gain, got ${plan.gain}`);
+		assert.ok(plan.stomp.vol >= 1.0, `heavyFlightLand stomp volume on ${surface} should be loud, got ${plan.stomp.vol}`);
+		assert.ok(plan.stomp.lowpass <= 420, `heavyFlightLand stomp lowpass should stay deep/thuddy, got ${plan.stomp.lowpass}`);
+		const sine = plan.tones.find((t) => t.type === "sine");
+		assert.ok(sine && sine.vol >= 0.6 && sine.f1 <= 32, `heavyFlightLand on ${surface} should include a deep loud sub-bass thud`);
+	}
+
+	// Normal (non-flight) landing keeps its subtle surface scatter noise
+	const normal = planPlayerLandAudio({ speed: 7, heavyFlight: false, intensity: 0.5, surface: "stone", rand: () => 0.5 });
+	assert.ok(normal.noises.length > 0, "Normal non-flight landing should still include surface scatter noise");
+	assert.ok(normal.gain < 0.6, "Normal landing should remain quieter than heavy flight landing");
+});
+

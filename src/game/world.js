@@ -3213,6 +3213,7 @@ var GameWorld = class {
 			this.particles.bloodClots(hit.px, hit.py, hit.pz, hit.nx * .4, .7, hit.nz * .4, 4, 4.5, 1.8);
 			this.bus.emit("enemy:wingLost", { enemy, side, x: hit.px, y: hit.py, z: hit.pz });
 			enemy.stagger = Math.max(enemy.stagger || 0, .6);
+			if ((enemy.leapY || 0) > 0) enemy.leapVy = 0;
 		}
 		return false;
 	}
@@ -3278,6 +3279,7 @@ var GameWorld = class {
 					enemy.attackKind = null;
 					enemy.stagger = .9;
 					enemy.stunned = true;
+					enemy.leapVy = 0;
 				}
 				this.bus.emit("enemy:pain", enemy);
 			}
@@ -3391,7 +3393,12 @@ var GameWorld = class {
 				enemy.state = enemy.ai.base;
 				enemy.stateT = 0;
 			}
-			enemy.leapY = 0;
+			if (FLYERS[enemy.type] && (enemy.leapY || 0) > 0) {
+				// Keep airborne flyers at their current altitude; if grounded (0 legs), let gravity pull them down smoothly.
+				enemy.leapVy = 0;
+			} else {
+				enemy.leapY = 0;
+			}
 		}
 	}
 	/** Slide a body away from nearby walls / platform sides so it can fall and lie flat without clipping into them. */
@@ -3427,7 +3434,8 @@ var GameWorld = class {
 		enemy.windup = 0;
 		enemy.stunned = false;
 		enemy.stagger = 0;
-		enemy.leapY = Math.min(enemy.leapY || 0, 0);
+		enemy.leapY = Math.max(0, enemy.leapY || 0);
+		enemy.leapVy = Math.min(0, enemy.leapVy || 0);
 		enemy.thr = null;
 		enemy.satanTask = null;
 		enemy.throwArm = null;

@@ -1333,6 +1333,10 @@ function runEnemyBrain(e, ctx, dt, d) {
 		e.charging = false;
 		e.windup = 0;
 		e.throwArm = null;
+		if ((e.leapY || 0) > 0) {
+			e.leapVy = (e.leapVy ?? 0) - 24 * dt;
+			e.leapY = Math.max(0, (e.leapY || 0) + e.leapVy * dt);
+		}
 		dampVelocity(e, dt);
 		stepEnemyBody(e, ctx, dt);
 		return;

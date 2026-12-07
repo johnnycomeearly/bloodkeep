@@ -1387,73 +1387,12 @@ var SoundEngine = class {
 			const intensity = ev?.intensity ?? .7;
 			const pl = ev?.player || this.world.allPlayers?.[pid] || this.world.player, lvl = this.world.level;
 			const surface = lvl && lvl.footSurface ? lvl.footSurface(pl.x, pl.z, pl.y) : "stone";
-			const S = FOOTSTEP_SURFACES[surface] || FOOTSTEP_SURFACES.stone;
-			const o = this._out(this._sourcePosForPlayer(ev), Math.max(heavyFlight ? .24 : .14, S.wet), heavyFlight ? .92 : .42);
-			const v = Math.max(.22, Math.min(.68, speed * .058));
-			if (heavyFlight) {
-				// Deep weighty thud when slamming down from flight
-				const thudScale = .85 + .45 * intensity;
-				const surfMult = surface === "cloud" ? .65 : surface === "carpet" ? .82 : 1;
-				this._play(o, "heavy_stomp", {
-					vol: 1.05 * thudScale * surfMult,
-					rate: Math.max(.55, S.rate * (.72 + Math.random() * .1)),
-					lowpass: Math.min(680, S.lowpass * .75),
-					dur: .44
-				});
-				this._tone(o, {
-					type: "sine",
-					f0: 94,
-					f1: 30,
-					dur: .28,
-					vol: .58 * thudScale * surfMult
-				});
-				this._tone(o, {
-					type: "triangle",
-					f0: 145,
-					f1: 42,
-					dur: .16,
-					vol: .28 * thudScale * surfMult
-				});
-				this._noise(o, {
-					dur: .38,
-					ftype: "lowpass",
-					f0: 540,
-					f1: 130,
-					q: .9,
-					vol: .38 * thudScale,
-					attack: .006
-				});
-			} else if (!this._play(o, "heavy_stomp", {
-				vol: v * .74 * (surface === "cloud" ? .45 : surface === "carpet" ? .68 : 1),
-				rate: S.rate * (1.35 + Math.random() * .2),
-				lowpass: S.lowpass * 1.15,
-				dur: .32
-			})) this._tone(o, {
-				f0: (S.thump || 56) * 1.25,
-				f1: (S.thump || 56) * .55,
-				dur: .16,
-				vol: v * .45
-			});
-			// Surface scatter burst on landing
-			for (const n of S.layers.slice(0, 2)) {
-				this._noise(o, {
-					dur: n.dur * (heavyFlight ? 1.85 : 1.35),
-					ftype: n.ftype,
-					f0: n.f0 * (.9 + Math.random() * .2),
-					f1: n.f1,
-					q: n.q,
-					vol: n.vol * (heavyFlight ? 1.55 + intensity * .75 : 1.1 + v * .8),
-					attack: n.attack,
-					delay: (n.delay || 0) * .7
-				});
-			}
-			if (S.knock) this._tone(o, {
-				type: "triangle",
-				f0: S.knock * (.9 + Math.random() * .16),
-				f1: S.knock * .52,
-				dur: .13,
-				vol: (S.knockVol || .12) * (heavyFlight ? 1.8 : 1.4)
-			});
+			const plan = planPlayerLandAudio({ speed, heavyFlight, intensity, surface });
+			const o = this._out(this._sourcePosForPlayer(ev), plan.wet, plan.gain);
+			const playedStomp = this._play(o, "heavy_stomp", plan.stomp);
+			if (!playedStomp && plan.fallbackTone) this._tone(o, plan.fallbackTone);
+			for (const tone of plan.tones) this._tone(o, tone);
+			for (const noise of plan.noises) this._noise(o, noise);
 		});
 		on("player:wingStart", () => {
 			return;
@@ -2725,4 +2664,76 @@ var SoundEngine = class {
 	}
 };
 
-export { MAX_ACTIVE_VOICES, SCHEDULE_LOOKAHEAD, SoundEngine };
+function planPlayerLandAudio({ speed = 6, heavyFlight = false, intensity = .7, surface = "stone", rand = Math.random } = {}) {
+	const S = FOOTSTEP_SURFACES[surface] || FOOTSTEP_SURFACES.stone;
+	const r = typeof rand === "function" ? rand : () => .5;
+	const wet = Math.max(heavyFlight ? .22 : .14, S.wet);
+	const gain = heavyFlight ? .98 : .42;
+	const v = Math.max(.22, Math.min(.68, speed * .058));
+	const tones = [];
+	const noises = [];
+	let stomp;
+	let fallbackTone = null;
+	if (heavyFlight) {
+		// Loud, deep impact thud only when landing from flight (no dust/scatter noise)
+		const thudScale = .9 + .45 * intensity;
+		const surfMult = surface === "cloud" ? .68 : surface === "carpet" ? .85 : 1;
+		stomp = {
+			vol: 1.35 * thudScale * surfMult,
+			rate: Math.max(.5, S.rate * (.68 + r() * .08)),
+			lowpass: Math.min(420, S.lowpass * .65),
+			dur: .36
+		};
+		tones.push({
+			type: "sine",
+			f0: 108,
+			f1: 28,
+			dur: .28,
+			vol: .82 * thudScale * surfMult
+		}, {
+			type: "triangle",
+			f0: 148,
+			f1: 38,
+			dur: .15,
+			vol: .4 * thudScale * surfMult
+		});
+	} else {
+		stomp = {
+			vol: v * .74 * (surface === "cloud" ? .45 : surface === "carpet" ? .68 : 1),
+			rate: S.rate * (1.35 + r() * .2),
+			lowpass: S.lowpass * 1.15,
+			dur: .32
+		};
+		fallbackTone = {
+			f0: (S.thump || 56) * 1.25,
+			f1: (S.thump || 56) * .55,
+			dur: .16,
+			vol: v * .45
+		};
+		// Surface scatter burst on normal (non-flight) landing
+		for (const n of S.layers.slice(0, 2)) {
+			noises.push({
+				dur: n.dur * 1.35,
+				ftype: n.ftype,
+				f0: n.f0 * (.9 + r() * .2),
+				f1: n.f1,
+				q: n.q,
+				vol: n.vol * (1.1 + v * .8),
+				attack: n.attack,
+				delay: (n.delay || 0) * .7
+			});
+		}
+	}
+	if (S.knock) {
+		tones.push({
+			type: "triangle",
+			f0: S.knock * (.9 + r() * .16),
+			f1: S.knock * .52,
+			dur: heavyFlight ? .12 : .13,
+			vol: (S.knockVol || .12) * (heavyFlight ? 1.6 : 1.4)
+		});
+	}
+	return { wet, gain, stomp, fallbackTone, tones, noises };
+}
+
+export { MAX_ACTIVE_VOICES, SCHEDULE_LOOKAHEAD, SoundEngine, planPlayerLandAudio };

@@ -169,8 +169,8 @@ var InputManager = class {
 			}
 			if (code === "Backspace") this.edges.back = true;
 			if (code === "Enter" || code === "Space") this.edges.confirm = true;
-			if (code === "KeyQ") this.edges.tabPrev = true;
-			if (code === "KeyE") this.edges.tabNext = true;
+			if (code === "KeyQ" || code === "BracketLeft" || code === "PageUp") this.edges.tabPrev = true;
+			if (code === "KeyE" || code === "BracketRight" || code === "PageDown") this.edges.tabNext = true;
 			if (code === "KeyF") this.toggleFullscreen();
 			if (code === "KeyI") this.edges.invert = true;
 			if (code === "Minus") this.setSensitivity(this.sens * .85);
@@ -264,6 +264,8 @@ var InputManager = class {
 			st.navDir.x = 0;
 			st.navDir.y = 0;
 			st.navTimer = 0;
+			st.tabDir = 0;
+			st.tabTimer = 0;
 		}
 	}
 	setInvertY(invert) {
@@ -571,7 +573,7 @@ var InputManager = class {
 				seenPadIds.add(mp.index);
 				let st = this.menuPadState.get(mp.index);
 				if (!st) {
-					st = { start: false, a: false, b: false, lb: false, rb: false, navDir: { x: 0, y: 0 }, navTimer: 0 };
+					st = { start: false, a: false, b: false, lb: false, rb: false, navDir: { x: 0, y: 0 }, navTimer: 0, tabDir: 0, tabTimer: 0 };
 					this.menuPadState.set(mp.index, st);
 				}
 				const mBtn = (idx) => !!(mp.buttons[idx] && (mp.buttons[idx].pressed || mp.buttons[idx].value > .3));
@@ -590,8 +592,26 @@ var InputManager = class {
 					this.edges.anyPad = true;
 				}
 				if (mB && !st.b) this.edges.back = true;
-				if (mLb && !st.lb) this.edges.tabPrev = true;
-				if (mRb && !st.rb) this.edges.tabNext = true;
+				const mTabDir = (mRb ? 1 : 0) - (mLb ? 1 : 0);
+				if (mTabDir !== 0) {
+					if (mp === pad) this.lastDevice = "pad";
+					if (mTabDir !== st.tabDir) {
+						st.tabDir = mTabDir;
+						st.tabTimer = .34;
+						if (mTabDir < 0) this.edges.tabPrev = true;
+						else this.edges.tabNext = true;
+					} else {
+						st.tabTimer -= dt;
+						if (st.tabTimer <= 0) {
+							st.tabTimer = .18;
+							if (mTabDir < 0) this.edges.tabPrev = true;
+							else this.edges.tabNext = true;
+						}
+					}
+				} else {
+					st.tabDir = 0;
+					st.tabTimer = 0;
+				}
 				st.start = mStart;
 				st.a = mA;
 				st.b = mB;

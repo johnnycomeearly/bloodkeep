@@ -2,7 +2,7 @@ import * as import_react from "react";
 import * as import_jsx_runtime from "react/jsx-runtime";
 import { MOUSE } from "three";
 import { ACTION_LABELS, ACTION_ORDER, PAD_ACTIONS, formatBindLabel, isMobileDevice } from "../game/settings.js";
-import { getTitleMenuLayout, getMultiplayerMenuLayout, stepMenuIndex, resolveTitleAction, resolveMultiplayerAction } from "../game/menuNav.js";
+import { SETTINGS_TABS, SETTINGS_INITIAL_FOCUS, getTitleMenuLayout, getMultiplayerMenuLayout, stepMenuIndex, stepTitleMenuIndex, stepSettingsTab, resolveTitleAction, resolveMultiplayerAction } from "../game/menuNav.js";
 import { TitleLogo } from "./TitleLogo.js";
 import { OnlineCoopModal, copyText } from "./OnlineCoopModal.js";
 // src/components/GameScreens.tsx
@@ -12,7 +12,6 @@ function formatTime(sec) {
 	const s = total % 60;
 	return `${m}:${String(s).padStart(2, "0")}`;
 }
-var SETTINGS_TABS = ["general", "video", "controls", "levels", "cheats"];
 var LEVEL_SELECT_LIST = [
 	{ id: 1, name: "Castle", sub: "Level 1 · Blood Keep" },
 	{ id: 2, name: "Forest", sub: "Level 2 · Cursed Woods" },
@@ -115,6 +114,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 	const capturingRef = (0, import_react.useRef)(capturingAction);
 	capturingRef.current = capturingAction;
 	const focusRef = (0, import_react.useRef)(focusIdx);
+	const titleTopFocusRef = (0, import_react.useRef)(0);
 	const focusFromNavRef = (0, import_react.useRef)(false);
 	const setFocus = (0, import_react.useCallback)((next, playSound = false, fromNav = false) => {
 		if (next === focusRef.current) return;
@@ -158,8 +158,8 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		settingsTabRef.current = "general";
 		setSettingsOpen(true);
 		settingsOpenRef.current = true;
-		focusRef.current = 1;
-		setFocusIdx(1);
+		focusRef.current = SETTINGS_INITIAL_FOCUS;
+		setFocusIdx(SETTINGS_INITIAL_FOCUS);
 	}, []);
 	const openMultiplayer = (0, import_react.useCallback)(() => {
 		setMultiplayerOpen(true);
@@ -398,11 +398,12 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				const maxIdx = tab === "general" ? generalBackIdx : tab === "video" ? videoBackIdx : tab === "levels" ? levelsBackIdx : tab === "cheats" ? cheatsBackIdx : controlsBackIdx;
 				if (dir === "left" || dir === "right") {
 					if (cur === 0) {
-						const nextTab = SETTINGS_TABS[(SETTINGS_TABS.indexOf(tab) + (dir === "right" ? 1 : -1) + SETTINGS_TABS.length) % SETTINGS_TABS.length];
+						const nextTab = stepSettingsTab(tab, dir === "right" ? 1 : -1);
 						setSettingsTab(nextTab);
 						settingsTabRef.current = nextTab;
 						padColRef.current = 0;
 						setPadColState(0);
+						settingsScrollRef.current?.scrollTo?.({ top: 0, behavior: "auto" });
 						p.onUiMove?.();
 						return;
 					}
@@ -495,7 +496,10 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				return;
 			}
 			if (p.mode === "title") {
-				setFocus(stepMenuIndex(cur, dir, titleCount), true, true);
+				if (cur >= 0 && cur <= 2) titleTopFocusRef.current = cur;
+				const next = stepTitleMenuIndex(cur, dir, showExitBtn, titleTopFocusRef.current);
+				if (next >= 0 && next <= 2) titleTopFocusRef.current = next;
+				setFocus(next, true, true);
 				return;
 			}
 			if (p.mode === "paused") {
@@ -672,17 +676,15 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				return;
 			}
 			if (settingsOpenRef.current) {
-				const curTab = settingsTabRef.current;
-				const nextTab = SETTINGS_TABS[(SETTINGS_TABS.indexOf(curTab) + (dir > 0 ? 1 : -1) + SETTINGS_TABS.length) % SETTINGS_TABS.length];
+				const nextTab = stepSettingsTab(settingsTabRef.current, dir);
 				setSettingsTab(nextTab);
 				settingsTabRef.current = nextTab;
 				padColRef.current = 0;
 				setPadColState(0);
-				const nextMax = nextTab === "general" ? generalBackIdx : nextTab === "video" ? videoBackIdx : nextTab === "levels" ? levelsBackIdx : nextTab === "cheats" ? cheatsBackIdx : controlsBackIdx;
-				if (focusRef.current > nextMax) {
-					focusRef.current = 1;
-					setFocusIdx(1);
-				}
+				focusFromNavRef.current = true;
+				focusRef.current = SETTINGS_INITIAL_FOCUS;
+				setFocusIdx(SETTINGS_INITIAL_FOCUS);
+				settingsScrollRef.current?.scrollTo?.({ top: 0, behavior: "auto" });
 				p.onUiMove?.();
 			}
 		},
@@ -779,68 +781,75 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						})]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: `shrink-0 grid grid-cols-2 sm:grid-cols-5 gap-1.5 mb-4 p-1 border transition-colors ${focusIdx === 0 ? "border-[#e6b368] bg-[#1e1511]" : "border-[#33241c] bg-[#0e0908]"}`,
+						role: "tablist",
+						"aria-label": "Settings tabs",
+						"data-focused": focusIdx === 0 ? "true" : "false",
+						className: `shrink-0 flex items-center gap-1.5 mb-4 p-1 border transition-colors ${focusIdx === 0 ? "border-[#e6b368] bg-[#1e1511] ring-1 ring-[#e6b368]/70" : "border-[#33241c] bg-[#0e0908]"}`,
 						onMouseEnter: () => setFocus(0, true),
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
 							tabIndex: -1,
+							"aria-label": "Previous tab (LB)",
 							onMouseDown: preventNativeFocus,
 							onClick: () => {
-								onUiSelect?.();
+								const nextTab = stepSettingsTab(settingsTabRef.current, -1);
+								onUiMove?.();
 								setPadCol(0);
-								setSettingsTab("general");
-								settingsTabRef.current = "general";
+								setSettingsTab(nextTab);
+								settingsTabRef.current = nextTab;
+								setFocus(SETTINGS_INITIAL_FOCUS, false);
+								settingsScrollRef.current?.scrollTo?.({ top: 0, behavior: "auto" });
 							},
-							className: `cursor-pointer py-2 px-1 font-mono text-[10px] sm:text-[11px] font-bold tracking-[0.1em] uppercase transition-colors ${settingsTab === "general" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
-							children: "General"
+							className: `cursor-pointer shrink-0 px-2 py-2 font-mono text-[10px] font-bold tracking-[0.1em] uppercase border transition-colors ${focusIdx === 0 ? "bg-[#2a1d17] text-[#f3cb74] border-[#c68f56]" : "bg-[#160f0c] text-[#9e846b] hover:text-[#e3c89e] border-[#3c2b21]"}`,
+							children: "LB"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "flex-1 grid grid-cols-2 sm:grid-cols-5 gap-1.5",
+							children: [
+								{ id: "general", label: "General", tracking: "tracking-[0.1em]" },
+								{ id: "video", label: "Video", tracking: "tracking-[0.1em]" },
+								{ id: "controls", label: "Controls", tracking: "tracking-[0.06em] leading-tight" },
+								{ id: "levels", label: "Levels", tracking: "tracking-[0.1em]" },
+								{ id: "cheats", label: "Cheats", tracking: "tracking-[0.1em]" }
+							].map((t) => {
+								const active = settingsTab === t.id;
+								return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									role: "tab",
+									"aria-selected": active,
+									tabIndex: -1,
+									onMouseDown: preventNativeFocus,
+									onClick: () => {
+										onUiSelect?.();
+										setPadCol(0);
+										setSettingsTab(t.id);
+										settingsTabRef.current = t.id;
+										setFocus(SETTINGS_INITIAL_FOCUS, false);
+										settingsScrollRef.current?.scrollTo?.({ top: 0, behavior: "auto" });
+									},
+									className: `cursor-pointer py-2 px-1 font-mono text-[10px] sm:text-[11px] font-bold ${t.tracking} uppercase transition-colors flex items-center justify-center gap-1 ${active ? (focusIdx === 0 ? "bg-[#8d1b16] text-[#fff1cf] border border-[#f3cb74]" : "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]") : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
+									children: [active && focusIdx === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										"aria-hidden": true,
+										className: "text-[#f3cb74]",
+										children: "▸"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: t.label })]
+								}, t.id);
+							})
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
 							tabIndex: -1,
+							"aria-label": "Next tab (RB)",
 							onMouseDown: preventNativeFocus,
 							onClick: () => {
-								onUiSelect?.();
+								const nextTab = stepSettingsTab(settingsTabRef.current, 1);
+								onUiMove?.();
 								setPadCol(0);
-								setSettingsTab("video");
-								settingsTabRef.current = "video";
+								setSettingsTab(nextTab);
+								settingsTabRef.current = nextTab;
+								setFocus(SETTINGS_INITIAL_FOCUS, false);
+								settingsScrollRef.current?.scrollTo?.({ top: 0, behavior: "auto" });
 							},
-							className: `cursor-pointer py-2 px-1 font-mono text-[10px] sm:text-[11px] font-bold tracking-[0.1em] uppercase transition-colors ${settingsTab === "video" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
-							children: "Video"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							type: "button",
-							tabIndex: -1,
-							onMouseDown: preventNativeFocus,
-							onClick: () => {
-								onUiSelect?.();
-								setPadCol(0);
-								setSettingsTab("controls");
-								settingsTabRef.current = "controls";
-							},
-							className: `cursor-pointer py-2 px-1 font-mono text-[10px] sm:text-[11px] font-bold tracking-[0.06em] uppercase transition-colors leading-tight ${settingsTab === "controls" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
-							children: "Controls"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							type: "button",
-							tabIndex: -1,
-							onMouseDown: preventNativeFocus,
-							onClick: () => {
-								onUiSelect?.();
-								setPadCol(0);
-								setSettingsTab("levels");
-								settingsTabRef.current = "levels";
-							},
-							className: `cursor-pointer py-2 px-1 font-mono text-[10px] sm:text-[11px] font-bold tracking-[0.1em] uppercase transition-colors ${settingsTab === "levels" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
-							children: "Levels"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							type: "button",
-							tabIndex: -1,
-							onMouseDown: preventNativeFocus,
-							onClick: () => {
-								onUiSelect?.();
-								setPadCol(0);
-								setSettingsTab("cheats");
-								settingsTabRef.current = "cheats";
-							},
-							className: `cursor-pointer py-2 px-1 font-mono text-[10px] sm:text-[11px] font-bold tracking-[0.1em] uppercase transition-colors ${settingsTab === "cheats" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
-							children: "Cheats"
+							className: `cursor-pointer shrink-0 px-2 py-2 font-mono text-[10px] font-bold tracking-[0.1em] uppercase border transition-colors ${focusIdx === 0 ? "bg-[#2a1d17] text-[#f3cb74] border-[#c68f56]" : "bg-[#160f0c] text-[#9e846b] hover:text-[#e3c89e] border-[#3c2b21]"}`,
+							children: "RB"
 						})]
 					}),
 					settingsTab === "general" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -1523,8 +1532,12 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 					type: "button",
 					tabIndex: -1,
 					"data-start": "true",
+					"data-focused": focusIdx === 0 ? "true" : "false",
 					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(0, true),
+					onMouseEnter: () => {
+						titleTopFocusRef.current = 0;
+						setFocus(0, true);
+					},
 					onClick: () => {
 						onUiSelect?.();
 						onStart(undefined, false);
@@ -1537,8 +1550,12 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,
+					"data-focused": focusIdx === multiplayerIdx ? "true" : "false",
 					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(multiplayerIdx, true),
+					onMouseEnter: () => {
+						titleTopFocusRef.current = multiplayerIdx;
+						setFocus(multiplayerIdx, true);
+					},
 					onClick: () => {
 						onUiSelect?.();
 						openMultiplayer();
@@ -1551,8 +1568,12 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,
+					"data-focused": focusIdx === settingsIdx ? "true" : "false",
 					onMouseDown: preventNativeFocus,
-					onMouseEnter: () => setFocus(settingsIdx, true),
+					onMouseEnter: () => {
+						titleTopFocusRef.current = settingsIdx;
+						setFocus(settingsIdx, true);
+					},
 					onClick: () => {
 						onUiSelect?.();
 						openSettings();
@@ -1568,6 +1589,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 					type: "button",
 					tabIndex: -1,
+					"data-focused": focusIdx === exitIdx ? "true" : "false",
 					onMouseDown: preventNativeFocus,
 					onMouseEnter: () => setFocus(exitIdx, true),
 					onClick: () => {
