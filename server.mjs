@@ -439,12 +439,16 @@ function handleClientMessage(client, rawOrObj) {
       const levelIndex = sanitizeLevel(msg.levelIndex);
       const mode = sanitizeMode(msg.mode);
       const maxPlayers = mode === "deathmatch" ? 4 : 2;
-      const fillBots = mode === "deathmatch" && !!msg.fillBots;
+      const botCount = mode === "deathmatch"
+        ? (typeof msg.botCount === "number" && Number.isFinite(msg.botCount) ? Math.max(0, Math.min(3, Math.floor(msg.botCount))) : (msg.fillBots ? 3 : 0))
+        : 0;
+      const fillBots = botCount > 0;
       const room = {
         code,
         mode,
         maxPlayers,
         fillBots,
+        botCount,
         host: client,
         hostDevice: device,
         guests: new Map(),
@@ -465,6 +469,7 @@ function handleClientMessage(client, rawOrObj) {
         mode,
         maxPlayers,
         fillBots,
+        botCount,
         levelIndex,
         device,
         players: buildRoster(room),
@@ -491,7 +496,10 @@ function handleClientMessage(client, rawOrObj) {
       }
       room.mode = nextMode;
       room.maxPlayers = nextMax;
-      if (nextMode !== "deathmatch") room.fillBots = false;
+      if (nextMode !== "deathmatch") {
+        room.fillBots = false;
+        room.botCount = 0;
+      }
       room.lastActivity = now;
       broadcastRoom(room, {
         type: "room:roster",
@@ -499,6 +507,7 @@ function handleClientMessage(client, rawOrObj) {
         mode: room.mode,
         maxPlayers: room.maxPlayers,
         fillBots: !!room.fillBots,
+        botCount: room.botCount || 0,
         levelIndex: room.levelIndex,
         players: buildRoster(room),
       });
@@ -513,7 +522,11 @@ function handleClientMessage(client, rawOrObj) {
         return;
       }
       if (room.started) return;
-      room.fillBots = room.mode === "deathmatch" && !!msg.fillBots;
+      const nextCnt = room.mode === "deathmatch"
+        ? (typeof msg.botCount === "number" && Number.isFinite(msg.botCount) ? Math.max(0, Math.min(3, Math.floor(msg.botCount))) : (msg.fillBots ? 3 : 0))
+        : 0;
+      room.botCount = nextCnt;
+      room.fillBots = nextCnt > 0;
       room.lastActivity = now;
       broadcastRoom(room, {
         type: "room:roster",
@@ -521,6 +534,7 @@ function handleClientMessage(client, rawOrObj) {
         mode: room.mode,
         maxPlayers: room.maxPlayers,
         fillBots: !!room.fillBots,
+        botCount: room.botCount,
         levelIndex: room.levelIndex,
         players: buildRoster(room),
       });
@@ -570,6 +584,7 @@ function handleClientMessage(client, rawOrObj) {
         mode: room.mode,
         maxPlayers: room.maxPlayers,
         fillBots: !!room.fillBots,
+        botCount: room.botCount || 0,
         levelIndex: room.levelIndex,
         hostDevice: room.hostDevice,
         started: room.started,
@@ -581,6 +596,7 @@ function handleClientMessage(client, rawOrObj) {
         mode: room.mode,
         maxPlayers: room.maxPlayers,
         fillBots: !!room.fillBots,
+        botCount: room.botCount || 0,
         levelIndex: room.levelIndex,
         players,
       });
@@ -625,6 +641,8 @@ function handleClientMessage(client, rawOrObj) {
         code: room.code,
         mode: room.mode,
         maxPlayers: room.maxPlayers,
+        fillBots: !!room.fillBots,
+        botCount: room.botCount || 0,
         levelIndex: room.levelIndex,
         players: buildRoster(room),
       });
@@ -645,6 +663,8 @@ function handleClientMessage(client, rawOrObj) {
         code: room.code,
         mode: room.mode,
         maxPlayers: room.maxPlayers,
+        fillBots: !!room.fillBots,
+        botCount: room.botCount || 0,
         levelIndex: room.levelIndex,
         players: buildRoster(room),
       });
@@ -665,8 +685,12 @@ function handleClientMessage(client, rawOrObj) {
           room.maxPlayers = m === "deathmatch" ? 4 : 2;
         }
       }
-      if (typeof msg.fillBots === "boolean") {
+      if (typeof msg.botCount === "number" && Number.isFinite(msg.botCount)) {
+        room.botCount = room.mode === "deathmatch" ? Math.max(0, Math.min(3, Math.floor(msg.botCount))) : 0;
+        room.fillBots = room.botCount > 0;
+      } else if (typeof msg.fillBots === "boolean") {
         room.fillBots = room.mode === "deathmatch" && msg.fillBots;
+        room.botCount = room.fillBots ? 3 : 0;
       }
       room.seed = sanitizeSeed(msg.seed);
       room.levelIndex = sanitizeLevel(msg.levelIndex ?? room.levelIndex);
@@ -675,9 +699,10 @@ function handleClientMessage(client, rawOrObj) {
       const players = buildRoster(room);
       const humanSlots = players.map((p) => p.slot);
       const botSlots = [];
-      if (room.mode === "deathmatch" && room.fillBots) {
+      const wantedBots = room.mode === "deathmatch" ? (room.botCount || (room.fillBots ? 3 : 0)) : 0;
+      if (wantedBots > 0) {
         const humanSet = new Set(humanSlots);
-        for (let s = 0; s < 4; s++) {
+        for (let s = 0; s < 4 && botSlots.length < wantedBots; s++) {
           if (!humanSet.has(s)) botSlots.push(s);
         }
       }
@@ -687,7 +712,8 @@ function handleClientMessage(client, rawOrObj) {
         seed: room.seed,
         levelIndex: room.levelIndex,
         mode: room.mode,
-        fillBots: !!room.fillBots,
+        fillBots: botSlots.length > 0,
+        botCount: wantedBots,
         botSlots,
         playerCount: Math.max(2, activeSlots.length),
         activeSlots,

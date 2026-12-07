@@ -9,7 +9,9 @@ import {
 	stepTitleMenuIndex,
 	stepSettingsTab,
 	resolveTitleAction,
-	resolveMultiplayerAction
+	resolveMultiplayerAction,
+	sanitizeBotCount,
+	stepOnlineModalNav
 } from "./menuNav.js";
 
 test("title menu exposes Enter Keep, Multiplayer, Settings (and optional Exit)", () => {
@@ -81,4 +83,47 @@ test("stepMenuIndex wraps cleanly in both directions", () => {
 	assert.equal(stepMenuIndex(2, "down", 3), 0);
 	assert.equal(stepMenuIndex(1, "left", 3), 0);
 	assert.equal(stepMenuIndex(1, "right", 3), 2);
+});
+
+test("sanitizeBotCount clamps values to 0..maxBots", () => {
+	assert.equal(sanitizeBotCount(0), 0);
+	assert.equal(sanitizeBotCount(2), 2);
+	assert.equal(sanitizeBotCount(3), 3);
+	assert.equal(sanitizeBotCount(9), 3);
+	assert.equal(sanitizeBotCount(-2), 0);
+	assert.equal(sanitizeBotCount(true), 3);
+	assert.equal(sanitizeBotCount(false), 0);
+	assert.equal(sanitizeBotCount(3, 2), 2);
+});
+
+test("stepOnlineModalNav supports full up/down/left/right navigation across Deathmatch rows and side-by-side actions", () => {
+	const dmRows = ["tabs", "mode", "bots", "level", "solo_bots", "create", "close"];
+
+	// Horizontal adjustments on selector rows
+	assert.deepEqual(stepOnlineModalNav("tabs", "right", dmRows), { kind: "adjust", row: "tabs", step: 1 });
+	assert.deepEqual(stepOnlineModalNav("mode", "left", dmRows), { kind: "adjust", row: "mode", step: -1 });
+	assert.deepEqual(stepOnlineModalNav("bots", "right", dmRows), { kind: "adjust", row: "bots", step: 1 });
+	assert.deepEqual(stepOnlineModalNav("level", "left", dmRows), { kind: "adjust", row: "level", step: -1 });
+
+	// Side-by-side [solo_bots, create]: left/right toggles between the two buttons
+	assert.deepEqual(stepOnlineModalNav("solo_bots", "right", dmRows), { kind: "row", row: "create" });
+	assert.deepEqual(stepOnlineModalNav("create", "left", dmRows), { kind: "row", row: "solo_bots" });
+	assert.deepEqual(stepOnlineModalNav("solo_bots", "left", dmRows), { kind: "row", row: "create" });
+
+	// Vertical up/down treats [solo_bots, create] as a single visual row
+	assert.deepEqual(stepOnlineModalNav("level", "down", dmRows, { lastActionCol: "create" }), { kind: "row", row: "create" });
+	assert.deepEqual(stepOnlineModalNav("create", "down", dmRows), { kind: "row", row: "close" });
+	assert.deepEqual(stepOnlineModalNav("solo_bots", "down", dmRows), { kind: "row", row: "close" });
+	assert.deepEqual(stepOnlineModalNav("create", "up", dmRows), { kind: "row", row: "level" });
+	assert.deepEqual(stepOnlineModalNav("close", "up", dmRows, { lastActionCol: "solo_bots" }), { kind: "row", row: "solo_bots" });
+
+	// Single-button rows never dead-end on left/right
+	assert.deepEqual(stepOnlineModalNav("close", "right", dmRows), { kind: "row", row: "tabs" });
+	assert.deepEqual(stepOnlineModalNav("close", "left", dmRows), { kind: "row", row: "create" });
+
+	// Copy row supports left/right only when copy columns exist
+	const lobbyRows = ["copy", "mode", "bots", "level", "launch", "leave"];
+	assert.deepEqual(stepOnlineModalNav("copy", "right", lobbyRows, { hasCopyCols: true }), { kind: "adjust", row: "copy", step: 1 });
+	assert.deepEqual(stepOnlineModalNav("launch", "right", lobbyRows), { kind: "row", row: "leave" });
+	assert.deepEqual(stepOnlineModalNav("leave", "left", lobbyRows), { kind: "row", row: "launch" });
 });

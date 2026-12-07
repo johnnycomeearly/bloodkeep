@@ -130,6 +130,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 		hitT: 0,
 		hitCrit: false,
 		bigMap: false,
+		lastMapMs: 0,
 		lastHp: -1,
 		lastShells: "",
 		lastHarpoonKey: "",
@@ -172,11 +173,16 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 		}
 	};
 
-	const drawMinimap = (world) => {
+	const drawMinimap = (world, force = false) => {
 		const cv = mapRef.current;
 		if (!cv) return;
+		const st = stateRef.current;
+		const big = st.bigMap;
+		const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+		const minInterval = big ? 33 : 65;
+		if (!force && st.lastMapMs > 0 && nowMs - st.lastMapMs < minInterval) return;
+		st.lastMapMs = nowMs;
 		const ctx = cv.getContext("2d");
-		const big = stateRef.current.bigMap;
 		const miniSize = compact ? 128 : 176;
 		if (big) {
 			const rect = paneRef.current ? paneRef.current.getBoundingClientRect() : { width: window.innerWidth, height: window.innerHeight };
@@ -310,8 +316,8 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 		ctx.fill();
 	};
 
-	const syncStaticStats = (world) => {
-		drawMinimap(world);
+	const syncStaticStats = (world, forceMap = false) => {
+		drawMinimap(world, forceMap);
 		const st = stateRef.current;
 		const p = getPlayer(world);
 		const h = getHarpoon(world);
@@ -452,6 +458,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 	const toggleBigMap = (force) => {
 		const st = stateRef.current;
 		st.bigMap = typeof force === "boolean" ? force : !st.bigMap;
+		st.lastMapMs = 0;
 		const cv = mapRef.current;
 		if (!cv) return;
 		if (st.bigMap) Object.assign(cv.style, { top: "0", left: "0", right: "auto", width: "100%", height: "100%", background: "transparent", border: "none", filter: "drop-shadow(0 0 2px #000) drop-shadow(0 0 1px #000)", zIndex: "30" });
@@ -461,6 +468,7 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 	(0, import_react.useImperativeHandle)(ref, () => ({
 		onWorldReset() {
 			const st = stateRef.current;
+			st.lastMapMs = 0;
 			st.hurtT = 0;
 			st.pickT = 0;
 			st.msgT = 0;
@@ -519,9 +527,10 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 			st.lastLevelKills = "";
 			st.lastLimbMask = -1;
 			st.lastDmBoardSig = "";
+			st.lastMapMs = 0;
 			st.keyShown = null;
 			toggleBigMap(false);
-			syncStaticStats(world);
+			syncStaticStats(world, true);
 		},
 		updateFrame(world, dt, hasPad2 = false) {
 			const st = stateRef.current;

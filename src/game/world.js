@@ -396,19 +396,25 @@ var GameWorld = class {
 			const cleanHumans = Array.isArray(activeSlots) && activeSlots.length > 0
 				? Array.from(new Set(activeSlots.filter((s) => Number.isInteger(s) && s >= 0 && s < 4))).sort((a, b) => a - b)
 				: [0];
-			const fillBots = !!opts.fillBots;
+			const hasExplicitCount = typeof opts.botCount === "number" && Number.isFinite(opts.botCount);
+			const requestedBots = hasExplicitCount
+				? Math.max(0, Math.min(3, Math.floor(opts.botCount)))
+				: (opts.fillBots ? 3 : 0);
+			const fillBots = requestedBots > 0;
 			let botList = [];
 			if (Array.isArray(opts.botSlots)) {
-				botList = Array.from(new Set(opts.botSlots.filter((s) => Number.isInteger(s) && s >= 0 && s < 4))).sort((a, b) => a - b);
-			} else if (fillBots) {
 				const humanSet = new Set(cleanHumans);
-				for (let s = 0; s < 4; s++) {
+				botList = Array.from(new Set(opts.botSlots.filter((s) => Number.isInteger(s) && s >= 0 && s < 4 && !humanSet.has(s)))).sort((a, b) => a - b);
+			} else if (requestedBots > 0) {
+				const humanSet = new Set(cleanHumans);
+				for (let s = 0; s < 4 && botList.length < requestedBots; s++) {
 					if (!humanSet.has(s)) botList.push(s);
 				}
 			}
 			const combined = Array.from(new Set([...cleanHumans, ...botList])).sort((a, b) => a - b);
 			this.activeSlots = combined.length > 0 ? combined : [0, 1];
 			this.botSlots = botList.filter((s) => this.activeSlots.includes(s));
+			this.dmBotCount = this.botSlots.length;
 			this.dmFillBots = fillBots || this.botSlots.length > 0;
 			if (typeof opts.killLimit === "number" && opts.killLimit > 0) this.dmKillLimit = Math.floor(opts.killLimit);
 			if (typeof opts.matchDuration === "number" && opts.matchDuration > 0) this.dmMatchDuration = opts.matchDuration;
@@ -426,6 +432,7 @@ var GameWorld = class {
 			}
 		} else {
 			this.botSlots = [];
+			this.dmBotCount = 0;
 			this.dmFillBots = false;
 			this.activeSlots = this.coop ? [0, 1] : [0];
 			this.playerCount = this.activeSlots.length;
@@ -1356,7 +1363,15 @@ var GameWorld = class {
 					}
 				}
 			}
-			this.dmStandings = this.getDeathmatchStandings();
+			let stSig = `${activePlayers.length}`;
+			for (let i = 0; i < activePlayers.length; i++) {
+				const pl = activePlayers[i];
+				stSig += `|${pl.id}:${pl.kills || 0}:${pl.deaths || 0}:${pl.disconnected ? 1 : 0}:${pl.isBot ? 1 : 0}`;
+			}
+			if (stSig !== this._dmStandingsSig || this.dmStandings.length !== activePlayers.length) {
+				this._dmStandingsSig = stSig;
+				this.dmStandings = this.getDeathmatchStandings();
+			}
 			if (this.dmTimer >= this.dmMatchDuration) {
 				this._finishDeathmatch("time");
 			}
@@ -1431,8 +1446,10 @@ var GameWorld = class {
 		}
 		if (this.cutscene) this._updateCutscene(simDt);
 		if (!this.deathmatch) this._updateWin(simDt);
-		for (const pl of activePlayers) this._withPlayer(pl, () => this._markExplored());
-		this._markSeen(dt);
+		for (const pl of activePlayers) {
+			if (!pl.isBot) this._withPlayer(pl, () => this._markExplored());
+		}
+		if (!this.deathmatch) this._markSeen(dt);
 		this.props.update(simDt);
 		for (let i = 0; i < activePlayers.length; i++) {
 			const pl = activePlayers[i];
@@ -1442,9 +1459,13 @@ var GameWorld = class {
 				? (pl.lastInput || getInputFor(pl))
 				: EMPTY_INPUT;
 			this._withPlayer(pl, () => {
-				this._stepHarpoonInput(resolvedInp, pl.id);
-				pl.aimFriction = this._calcAimFriction();
-				if (pl.id === 0) this.aimFriction = pl.aimFriction;
+				if (!pl.isBot) {
+					this._stepHarpoonInput(resolvedInp, pl.id);
+					pl.aimFriction = this._calcAimFriction();
+					if (pl.id === 0) this.aimFriction = pl.aimFriction;
+				} else {
+					pl.aimFriction = 1;
+				}
 				if (resolvedInp.sword && pl.spawnProtectT > 0) pl.spawnProtectT = 0;
 				this._updateSword(plDt, !!resolvedInp.sword);
 				// Right arm removed disables shotgun firing completely
@@ -1455,9 +1476,11 @@ var GameWorld = class {
 						this.fireShotgun();
 					}
 				}
-				this._updateHarpoon(plDt, dt);
-				this._updateRope(plDt);
-				this._updateHarpoonAim();
+				if (!pl.isBot) {
+					this._updateHarpoon(plDt, dt);
+					this._updateRope(plDt);
+					this._updateHarpoonAim();
+				}
 			});
 		}
 		this.nav.tick(simDt);
@@ -3150,9 +3173,10 @@ var GameWorld = class {
 		player.vz -= fwd.z * 1.2;
 		let hitAnyFlesh = false;
 		let criticalHit = false;
+		const botSpreadMul = player.isBot ? 1.52 : 1;
 		for (let p = 0; p < cfg.pellets; p++) {
-			const sx = (rng.float() + rng.float() - 1) * cfg.spreadX * 1.6;
-			const sy = (rng.float() + rng.float() - 1) * cfg.spreadY * 1.6;
+			const sx = (rng.float() + rng.float() - 1) * cfg.spreadX * 1.6 * botSpreadMul;
+			const sy = (rng.float() + rng.float() - 1) * cfg.spreadY * 1.6 * botSpreadMul;
 			let dx = fwd.x + rightX * sx + upX * sy;
 			let dy = fwd.y + upY * sy;
 			let dz = fwd.z + rightZ * sx + upZ * sy;

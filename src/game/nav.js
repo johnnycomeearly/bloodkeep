@@ -22,6 +22,9 @@ var NavGrid = class {
 		this.blocked = new Uint8Array(this.size * this.size);
 		this.dist = new Int16Array(this.size * this.size);
 		this.queue = new Int32Array(this.size * this.size);
+		this._fieldCache = [];
+		this._maxCachedFields = 4;
+		this._clock = 0;
 		for (let z = 0; z < this.size; z++) for (let x = 0; x < this.size; x++) this.blocked[z * this.size + x] = level.isSolid(x, z) || level.isPit(x, z) ? 1 : 0;
 		// level 3: the round tower wall is not grid cells; keep paths out of it (doorway tunnels stay open)
 		if (level.towers.length) for (let z = 0; z < this.size; z++) for (let x = 0; x < this.size; x++) {
@@ -54,17 +57,51 @@ var NavGrid = class {
 	}
 	tick(dt) {
 		this.age += dt;
+		this._clock += dt;
 	}
-	ensureField(tx, tz) {
+	ensureField(tx, tz, maxSteps = 90) {
 		const gx = Math.floor(tx / this.cell);
 		const gz = Math.floor(tz / this.cell);
 		if (!this.level.inBounds(gx, gz)) return;
 		const key = gz * this.size + gx;
-		if (key === this.lastCell && this.age < .25) return;
+		// Check multi-slot LRU cache first (prevents thrashing when multiple bots navigate to different goals)
+		for (let i = 0; i < this._fieldCache.length; i++) {
+			const entry = this._fieldCache[i];
+			if (entry.key === key && (this._clock - entry.builtAt) < 1.5 && entry.maxSteps >= maxSteps) {
+				entry.lastUsed = this._clock;
+				this.dist = entry.dist;
+				this.lastCell = key;
+				this.age = this._clock - entry.builtAt;
+				return;
+			}
+		}
+		// Pick a cache slot to populate (reuse oldest Int16Array once cache is full -> zero GC churn)
+		let slot = null;
+		if (this._fieldCache.length < this._maxCachedFields) {
+			slot = {
+				key,
+				dist: this._fieldCache.length === 0 ? this.dist : new Int16Array(this.size * this.size),
+				builtAt: this._clock,
+				lastUsed: this._clock,
+				maxSteps
+			};
+			this._fieldCache.push(slot);
+		} else {
+			let oldestIdx = 0;
+			for (let i = 1; i < this._fieldCache.length; i++) {
+				if (this._fieldCache[i].lastUsed < this._fieldCache[oldestIdx].lastUsed) oldestIdx = i;
+			}
+			slot = this._fieldCache[oldestIdx];
+			slot.key = key;
+			slot.builtAt = this._clock;
+			slot.lastUsed = this._clock;
+			slot.maxSteps = maxSteps;
+		}
+		this.dist = slot.dist;
 		this.lastCell = key;
 		this.age = 0;
 		const S = this.size;
-		const dist = this.dist;
+		const dist = slot.dist;
 		const blocked = this.blocked;
 		const q = this.queue;
 		dist.fill(-1);
@@ -87,9 +124,10 @@ var NavGrid = class {
 		q[tail++] = start;
 		while (head < tail) {
 			const cur = q[head++];
+			const nd = dist[cur] + 1;
+			if (nd > maxSteps) continue;
 			const cx = cur % S;
 			const cz = (cur - cx) / S;
-			const nd = dist[cur] + 1;
 			for (const [dx, dz] of DIRS8) {
 				const nx = cx + dx;
 				const nz = cz + dz;

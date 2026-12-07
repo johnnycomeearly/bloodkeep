@@ -15470,12 +15470,34 @@ var PlayerAvatarView = class {
 		this.stumpLegR.position.set(.128, .74, 0);
 		this.upper.add(torso, head, this.armR, this.armL, this.stumpArmL, this.stumpArmR, this.wingL, this.wingR);
 		this.body.add(this.legL, this.legR, this.stumpLegL, this.stumpLegR, this.fireAura);
+		// Restrict castShadow to major body silhouette meshes (~12 per avatar instead of ~180 tiny sub-meshes)
+		// and collect sub-pixel close-up details (eyelets, laces, yellow stitches, nails, throat clasps) for distance LOD.
+		const silhouetteCasters = new Set([chest, mantle, hoodOuter, skirtOuter, rSleeve, lSleeve]);
+		for (const leg of [this.legL, this.legR]) {
+			if (leg.children[0]) silhouetteCasters.add(leg.children[0]);
+			if (leg.children[1]) silhouetteCasters.add(leg.children[1]);
+		}
+		const microDetailMats = new Set([dmEyelet, dmLace, dmYellow, blackNail, claspMat]);
+		this.microMeshes = [];
+		this._microVisible = true;
 		this.root.traverse((o) => {
-			if (o.isMesh && o.material?.isMeshStandardMaterial) {
-				o.castShadow = true;
+			if (!o.isMesh) return;
+			if (o.material?.isMeshStandardMaterial) {
 				o.receiveShadow = true;
+				o.castShadow = silhouetteCasters.has(o) || o.material === wingMembrane;
+			}
+			if (microDetailMats.has(o.material)) {
+				this.microMeshes.push(o);
 			}
 		});
+	}
+	setDetailLod(dist) {
+		const showMicro = dist < 16;
+		if (showMicro === this._microVisible) return;
+		this._microVisible = showMicro;
+		for (let i = 0; i < this.microMeshes.length; i++) {
+			this.microMeshes[i].visible = showMicro;
+		}
 	}
 	_animateFlameEyes() {}
 	update(player, sword, elapsed, inExec = false, weapon = null) {
@@ -17123,7 +17145,7 @@ var GameRenderer = class {
 		const p1Sky = world.level.isSkyOpenAt ? world.level.isSkyOpenAt(dmViewPl.x, dmViewPl.z, dmViewPl.y) : world.level.isOutdoorAt(dmViewPl.x, dmViewPl.z);
 		const p2Sky = isCoop && (world.level.isSkyOpenAt ? world.level.isSkyOpenAt(p2.x, p2.z, p2.y) : world.level.isOutdoorAt(p2.x, p2.z));
 		const cullRange = p1Sky || world.level.inTowerArea(dmViewPl.x, dmViewPl.z) || (isCoop && (p2Sky || world.level.inTowerArea(p2.x, p2.z))) ? 130 : 72;
-		this.props.update(this.simElapsed, dmViewPl.x, dmViewPl.z, isCoop || isDm ? 220 : cullRange);
+		this.props.update(this.simElapsed, dmViewPl.x, dmViewPl.z, isSplit ? 220 : cullRange);
 		if (world.state === "won") this.props.open(simDt);
 		for (const [id, view] of this.views) {
 			if (view.e.removed) {
@@ -17138,15 +17160,30 @@ var GameRenderer = class {
 			if (visible) view.update(this.simElapsed, simDt);
 		}
 		this.gibs.update(world.gibs.bodies);
+		const dmAvatarVisible = [false, false, false, false];
 		if (isDm) {
-			const activeSet = new Set(world.activeSlots || [0]);
+			const activeSlots = world.activeSlots || [0];
 			for (let s = 0; s < 4; s++) {
-				if (activeSet.has(s)) {
-					this.harpoons[s].update(world.allHarpoons[s], world.allPlayers[s], this.field);
-					this.avatars[s].update(world.allPlayers[s], world.allSwords[s], this.simElapsed, false, world.allWeapons[s]);
-				} else {
+				const isActive = activeSlots.includes(s);
+				if (!isActive) {
 					this.harpoons[s].group.visible = false;
 					this.avatars[s].root.visible = false;
+					continue;
+				}
+				const pl = world.allPlayers[s];
+				const hp = world.allHarpoons[s];
+				const dist = Math.hypot(pl.x - dmViewPl.x, pl.z - dmViewPl.z);
+				if (hp && (hp.phase !== "idle" || hp.carry || hp.thrown || hp.reelProp) && dist < cullRange) {
+					this.harpoons[s].update(hp, pl, this.field);
+				} else {
+					this.harpoons[s].group.visible = false;
+				}
+				const showAvatar = (s !== dmViewIdx || !dmViewPl.alive) && dist < cullRange;
+				dmAvatarVisible[s] = showAvatar;
+				this.avatars[s].root.visible = showAvatar;
+				if (showAvatar) {
+					this.avatars[s].setDetailLod(dist);
+					this.avatars[s].update(pl, world.allSwords[s], this.simElapsed, false, world.allWeapons[s]);
 				}
 			}
 			this.viewmodel.setLight(p1Light);
@@ -17194,7 +17231,7 @@ var GameRenderer = class {
 		this.projectiles.update(world.projectiles.list);
 		this.shockwaves.update(world.projectiles.shockwaves);
 		this._updateSlowMoBubbles(world, isCoop);
-		this.pickups.update(this.simElapsed, dmViewPl.x, dmViewPl.z, isCoop || isDm ? 220 : cullRange);
+		this.pickups.update(this.simElapsed, dmViewPl.x, dmViewPl.z, isSplit ? 220 : cullRange);
 		this.particles.update();
 		this.propViews.update(world.props.list, simDt, world.level);
 		const primaryCam = isDm ? cam : (localIdx === 1 ? this.camera2 : cam);
@@ -17245,14 +17282,8 @@ var GameRenderer = class {
 			}
 			let hideVm = false;
 			if (isDm) {
-				const activeSet = new Set(world.activeSlots || [0]);
 				for (let s = 0; s < 4; s++) {
-					if (!activeSet.has(s)) {
-						this.avatars[s].root.visible = false;
-						continue;
-					}
-					// Hide only the currently viewed living player's own 3P avatar; show everyone else (alive or corpse)
-					this.avatars[s].root.visible = s !== dmViewIdx || !dmViewPl.alive;
+					this.avatars[s].root.visible = dmAvatarVisible[s];
 				}
 				hideVm = !dmViewPl.alive;
 			} else {

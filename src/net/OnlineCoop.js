@@ -161,6 +161,7 @@ var OnlineCoop = class {
 		this.mode = "coop"; // "coop" | "deathmatch"
 		this.maxPlayers = 2;
 		this.fillBots = false;
+		this.botCount = 0;
 		this.players = []; // [{ slot, device, isHost }]
 		this.status = "idle"; // idle | connecting | waiting | ready | playing | error
 		this.roomCode = "";
@@ -209,6 +210,7 @@ var OnlineCoop = class {
 			mode: this.mode,
 			maxPlayers: this.maxPlayers,
 			fillBots: !!this.fillBots,
+			botCount: this.botCount || 0,
 			players: this.players.map((p) => ({ ...p })),
 			status: this.status,
 			roomCode: this.roomCode,
@@ -425,6 +427,7 @@ var OnlineCoop = class {
 				mode: this.mode,
 				maxPlayers: this.maxPlayers,
 				fillBots: !!this.fillBots,
+				botCount: this.botCount || 0,
 				levelIndex: this.levelIndex,
 				device: this.device,
 				players: [{ slot: 0, device: this.device, isHost: true }]
@@ -493,6 +496,7 @@ var OnlineCoop = class {
 						mode: this.mode,
 						maxPlayers: this.maxPlayers,
 						fillBots: !!this.fillBots,
+						botCount: this.botCount || 0,
 						levelIndex: this.levelIndex,
 						hostDevice: this.device,
 						started: this._p2pStarted,
@@ -504,6 +508,7 @@ var OnlineCoop = class {
 						mode: this.mode,
 						maxPlayers: this.maxPlayers,
 						fillBots: !!this.fillBots,
+						botCount: this.botCount || 0,
 						levelIndex: this.levelIndex,
 						players
 					};
@@ -871,13 +876,17 @@ var OnlineCoop = class {
 						}
 						this.mode = nextMode;
 						this.maxPlayers = nextMax;
-						if (nextMode !== "deathmatch") this.fillBots = false;
+						if (nextMode !== "deathmatch") {
+							this.fillBots = false;
+							this.botCount = 0;
+						}
 						const rosterMsg = {
 							type: "room:roster",
 							code: this.roomCode,
 							mode: this.mode,
 							maxPlayers: this.maxPlayers,
 							fillBots: !!this.fillBots,
+							botCount: this.botCount || 0,
 							levelIndex: this.levelIndex,
 							players: this._p2pBuildRoster()
 						};
@@ -887,13 +896,18 @@ var OnlineCoop = class {
 					}
 					case "room:bots": {
 						if (this._p2pStarted) return false;
-						this.fillBots = this.mode === "deathmatch" && !!obj.fillBots;
+						const nextCnt = this.mode === "deathmatch"
+							? (typeof obj.botCount === "number" ? Math.max(0, Math.min(3, Math.floor(obj.botCount))) : (obj.fillBots ? 3 : 0))
+							: 0;
+						this.botCount = nextCnt;
+						this.fillBots = nextCnt > 0;
 						const rosterMsg = {
 							type: "room:roster",
 							code: this.roomCode,
 							mode: this.mode,
 							maxPlayers: this.maxPlayers,
 							fillBots: !!this.fillBots,
+							botCount: this.botCount,
 							levelIndex: this.levelIndex,
 							players: this._p2pBuildRoster()
 						};
@@ -911,6 +925,7 @@ var OnlineCoop = class {
 							mode: this.mode,
 							maxPlayers: this.maxPlayers,
 							fillBots: !!this.fillBots,
+							botCount: this.botCount || 0,
 							levelIndex: this.levelIndex,
 							players: this._p2pBuildRoster()
 						};
@@ -926,6 +941,7 @@ var OnlineCoop = class {
 							mode: this.mode,
 							maxPlayers: this.maxPlayers,
 							fillBots: !!this.fillBots,
+							botCount: this.botCount || 0,
 							levelIndex: this.levelIndex,
 							players: this._p2pBuildRoster()
 						};
@@ -936,13 +952,19 @@ var OnlineCoop = class {
 					case "game:start": {
 						this._p2pSeed = obj.seed || (1 + Math.floor(Math.random() * 2147483645));
 						this._p2pStarted = true;
-						if (typeof obj.fillBots === "boolean") this.fillBots = this.mode === "deathmatch" && obj.fillBots;
+						if (typeof obj.botCount === "number") {
+							this.botCount = this.mode === "deathmatch" ? Math.max(0, Math.min(3, Math.floor(obj.botCount))) : 0;
+							this.fillBots = this.botCount > 0;
+						} else if (typeof obj.fillBots === "boolean") {
+							this.fillBots = this.mode === "deathmatch" && obj.fillBots;
+							this.botCount = this.fillBots ? 3 : 0;
+						}
 						const players = this._p2pBuildRoster();
 						const humanSlots = players.map((p) => p.slot);
 						const botSlots = [];
-						if (this.mode === "deathmatch" && this.fillBots) {
+						if (this.mode === "deathmatch" && this.botCount > 0) {
 							const humanSet = new Set(humanSlots);
-							for (let s = 0; s < 4; s++) {
+							for (let s = 0; s < 4 && botSlots.length < this.botCount; s++) {
 								if (!humanSet.has(s)) botSlots.push(s);
 							}
 						}
@@ -952,7 +974,8 @@ var OnlineCoop = class {
 							seed: this._p2pSeed,
 							levelIndex: this.levelIndex,
 							mode: this.mode,
-							fillBots: !!this.fillBots,
+							fillBots: botSlots.length > 0,
+							botCount: this.botCount,
 							botSlots,
 							playerCount: Math.max(2, activeSlots.length),
 							activeSlots,
@@ -1042,7 +1065,10 @@ var OnlineCoop = class {
 				this.slot = 0;
 				this.mode = msg.mode === "deathmatch" ? "deathmatch" : "coop";
 				this.maxPlayers = msg.maxPlayers || (this.mode === "deathmatch" ? 4 : 2);
-				this.fillBots = this.mode === "deathmatch" && !!msg.fillBots;
+				this.botCount = this.mode === "deathmatch"
+					? (typeof msg.botCount === "number" ? Math.max(0, Math.min(3, Math.floor(msg.botCount))) : (msg.fillBots ? 3 : 0))
+					: 0;
+				this.fillBots = this.botCount > 0;
 				this.roomCode = msg.code || "";
 				this.levelIndex = msg.levelIndex || 1;
 				this.players = Array.isArray(msg.players) ? msg.players : [{ slot: 0, device: this.device, isHost: true }];
@@ -1059,7 +1085,10 @@ var OnlineCoop = class {
 				this.slot = typeof msg.slot === "number" ? msg.slot : 1;
 				this.mode = msg.mode === "deathmatch" ? "deathmatch" : "coop";
 				this.maxPlayers = msg.maxPlayers || (this.mode === "deathmatch" ? 4 : 2);
-				this.fillBots = this.mode === "deathmatch" && !!msg.fillBots;
+				this.botCount = this.mode === "deathmatch"
+					? (typeof msg.botCount === "number" ? Math.max(0, Math.min(3, Math.floor(msg.botCount))) : (msg.fillBots ? 3 : 0))
+					: 0;
+				this.fillBots = this.botCount > 0;
 				this.roomCode = msg.code || "";
 				this.levelIndex = msg.levelIndex || 1;
 				this.players = Array.isArray(msg.players) ? msg.players : [
@@ -1076,7 +1105,13 @@ var OnlineCoop = class {
 			case "room:roster": {
 				if (msg.mode === "coop" || msg.mode === "deathmatch") this.mode = msg.mode;
 				if (typeof msg.maxPlayers === "number") this.maxPlayers = msg.maxPlayers;
-				if (typeof msg.fillBots === "boolean") this.fillBots = this.mode === "deathmatch" && msg.fillBots;
+				if (typeof msg.botCount === "number") {
+					this.botCount = this.mode === "deathmatch" ? Math.max(0, Math.min(3, Math.floor(msg.botCount))) : 0;
+					this.fillBots = this.botCount > 0;
+				} else if (typeof msg.fillBots === "boolean") {
+					this.fillBots = this.mode === "deathmatch" && msg.fillBots;
+					this.botCount = this.fillBots ? 3 : 0;
+				}
 				if (typeof msg.levelIndex === "number") this.levelIndex = msg.levelIndex;
 				if (Array.isArray(msg.players)) this.players = msg.players;
 				this._syncPartnerFromRoster();
@@ -1151,7 +1186,13 @@ var OnlineCoop = class {
 			}
 			case "game:start": {
 				if (msg.mode === "coop" || msg.mode === "deathmatch") this.mode = msg.mode;
-				if (typeof msg.fillBots === "boolean") this.fillBots = this.mode === "deathmatch" && msg.fillBots;
+				if (typeof msg.botCount === "number") {
+					this.botCount = this.mode === "deathmatch" ? Math.max(0, Math.min(3, Math.floor(msg.botCount))) : 0;
+					this.fillBots = this.botCount > 0;
+				} else if (typeof msg.fillBots === "boolean") {
+					this.fillBots = this.mode === "deathmatch" && msg.fillBots;
+					this.botCount = this.fillBots ? 3 : 0;
+				}
 				this.levelIndex = msg.levelIndex || this.levelIndex;
 				if (Array.isArray(msg.players)) {
 					this.players = msg.players;
@@ -1165,6 +1206,7 @@ var OnlineCoop = class {
 					levelIndex: this.levelIndex,
 					mode: this.mode,
 					fillBots: !!this.fillBots,
+					botCount: this.botCount || 0,
 					botSlots: Array.isArray(msg.botSlots) ? msg.botSlots : [],
 					slot: this.slot,
 					playerCount: msg.playerCount || Math.max(2, this.players.length),
@@ -1202,11 +1244,15 @@ var OnlineCoop = class {
 		}
 	}
 
-	hostRoom(levelIndex = 1, mode = "coop", fillBots = false) {
+	hostRoom(levelIndex = 1, mode = "coop", botCountOrFill = 0) {
 		this.levelIndex = levelIndex;
 		this.mode = mode === "deathmatch" ? "deathmatch" : "coop";
 		this.maxPlayers = this.mode === "deathmatch" ? 4 : 2;
-		this.fillBots = this.mode === "deathmatch" && !!fillBots;
+		const cnt = this.mode === "deathmatch"
+			? (typeof botCountOrFill === "number" ? Math.max(0, Math.min(3, Math.floor(botCountOrFill))) : (botCountOrFill ? 3 : 0))
+			: 0;
+		this.botCount = cnt;
+		this.fillBots = cnt > 0;
 		this.hostAddress = "";
 		if (isFileOrigin() || preferPeerRelay) {
 			this._startPeerHost();
@@ -1220,7 +1266,8 @@ var OnlineCoop = class {
 					device: this.device,
 					levelIndex: this.levelIndex,
 					mode: this.mode,
-					fillBots: this.fillBots
+					fillBots: this.fillBots,
+					botCount: this.botCount
 				});
 			},
 			() => this._startPeerHost()
@@ -1290,11 +1337,14 @@ var OnlineCoop = class {
 		}
 	}
 
-	setFillBots(enabled) {
-		const next = this.mode === "deathmatch" && !!enabled;
-		this.fillBots = next;
+	setFillBots(botCountOrEnabled) {
+		const cnt = this.mode === "deathmatch"
+			? (typeof botCountOrEnabled === "number" ? Math.max(0, Math.min(3, Math.floor(botCountOrEnabled))) : (botCountOrEnabled ? 3 : 0))
+			: 0;
+		this.botCount = cnt;
+		this.fillBots = cnt > 0;
 		if (this.role === "host") {
-			this._send({ type: "room:bots", fillBots: next });
+			this._send({ type: "room:bots", fillBots: this.fillBots, botCount: this.botCount });
 		}
 		this._emitStatus();
 	}
@@ -1314,10 +1364,14 @@ var OnlineCoop = class {
 		this._emitStatus();
 	}
 
-	startMatch(seed, levelIndex, mode = this.mode, fillBots = this.fillBots) {
+	startMatch(seed, levelIndex, mode = this.mode, botCountOrFill = this.botCount) {
 		if (this.role !== "host") return;
 		this.mode = mode === "deathmatch" ? "deathmatch" : "coop";
-		this.fillBots = this.mode === "deathmatch" && !!fillBots;
+		const cnt = this.mode === "deathmatch"
+			? (typeof botCountOrFill === "number" ? Math.max(0, Math.min(3, Math.floor(botCountOrFill))) : (botCountOrFill ? 3 : 0))
+			: 0;
+		this.botCount = cnt;
+		this.fillBots = cnt > 0;
 		this.levelIndex = levelIndex;
 		this.status = "playing";
 		this._seqOut = 0;
@@ -1326,7 +1380,8 @@ var OnlineCoop = class {
 			seed,
 			levelIndex,
 			mode: this.mode,
-			fillBots: this.fillBots
+			fillBots: this.fillBots,
+			botCount: this.botCount
 		});
 		this._emitStatus();
 	}

@@ -85,3 +85,57 @@ export function resolveMultiplayerAction(focusIdx, isPc) {
 	if (focusIdx === layout.backIdx) return "back";
 	return null;
 }
+
+export function sanitizeBotCount(val, maxBots = 3) {
+	const cap = Math.max(0, Math.min(3, Math.floor(Number.isFinite(maxBots) ? maxBots : 3)));
+	if (typeof val === "boolean") return val ? cap : 0;
+	const n = Number(val);
+	if (!Number.isFinite(n)) return 0;
+	return Math.max(0, Math.min(cap, Math.floor(n)));
+}
+
+/**
+ * Pure 4-way (up/down/left/right) navigation resolver for the Online / Deathmatch modal.
+ * Treats side-by-side action buttons (`solo_bots` + `create`) as a horizontal pair on the same row,
+ * delegates horizontal value adjustments (`tabs`, `mode`, `bots`, `level`, `copy`) to the caller,
+ * and allows left/right on single-button rows to step cleanly through rows instead of dead-ending.
+ */
+export function stepOnlineModalNav(curRow, dir, rows, opts = {}) {
+	if (!Array.isArray(rows) || rows.length === 0) return { kind: "row", row: curRow };
+	const hasSideBySide = rows.includes("solo_bots") && rows.includes("create");
+	const horizontalRows = new Set(["tabs", "mode", "bots", "level"]);
+	if (opts.hasCopyCols) horizontalRows.add("copy");
+
+	if (dir === "left" || dir === "right") {
+		if (curRow === "tabs" && !opts.inRoom) return { kind: "adjust", row: "tabs", step: dir === "right" ? 1 : -1 };
+		if (curRow === "copy" && opts.hasCopyCols) return { kind: "adjust", row: "copy", step: dir === "right" ? 1 : -1 };
+		if (curRow === "mode" || curRow === "bots" || curRow === "level") {
+			return { kind: "adjust", row: curRow, step: dir === "right" ? 1 : -1 };
+		}
+		if (hasSideBySide && (curRow === "solo_bots" || curRow === "create")) {
+			return { kind: "row", row: curRow === "solo_bots" ? "create" : "solo_bots" };
+		}
+		// Single-item row: allow left/right to move cleanly through the menu
+		const idx = rows.indexOf(curRow);
+		const step = dir === "right" ? 1 : -1;
+		const nextRow = idx < 0 ? rows[0] : rows[(idx + step + rows.length) % rows.length];
+		return { kind: "row", row: nextRow };
+	}
+
+	// Up / Down vertical navigation: treat [solo_bots, create] as one visual row
+	const visualRows = [];
+	for (let i = 0; i < rows.length; i++) {
+		const r = rows[i];
+		if (hasSideBySide && r === "create") continue;
+		visualRows.push(r);
+	}
+	const curVisual = hasSideBySide && curRow === "create" ? "solo_bots" : curRow;
+	const vIdx = visualRows.indexOf(curVisual);
+	const step = dir === "down" ? 1 : -1;
+	const nextVisual = vIdx < 0 ? visualRows[0] : visualRows[(vIdx + step + visualRows.length) % visualRows.length];
+	if (hasSideBySide && nextVisual === "solo_bots" && opts.lastActionCol === "create") {
+		return { kind: "row", row: "create" };
+	}
+	return { kind: "row", row: nextVisual };
+}
+

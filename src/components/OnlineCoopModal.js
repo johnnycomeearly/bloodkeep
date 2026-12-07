@@ -1,5 +1,8 @@
 import * as import_react from "react";
 import * as import_jsx_runtime from "react/jsx-runtime";
+import { sanitizeBotCount, stepOnlineModalNav } from "../game/menuNav.js";
+
+var BOT_COUNTS = [0, 1, 2, 3];
 
 var LEVELS = [
 	{ id: 1, name: "Castle" },
@@ -60,7 +63,11 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 	const [joinAddress, setJoinAddress] = (0, import_react.useState)(onlineState.hostAddress || "");
 	const [hostLevel, setHostLevel] = (0, import_react.useState)(onlineState.levelIndex || 1);
 	const [hostMode, setHostMode] = (0, import_react.useState)(initialMode === "deathmatch" ? "deathmatch" : "coop");
-	const [hostFillBots, setHostFillBots] = (0, import_react.useState)(!!onlineState.fillBots);
+	const [hostBotCount, setHostBotCount] = (0, import_react.useState)(() =>
+		typeof onlineState.botCount === "number"
+			? sanitizeBotCount(onlineState.botCount)
+			: (onlineState.fillBots ? 3 : 0)
+	);
 	const [copiedTag, setCopiedTag] = (0, import_react.useState)("");
 	const copyTimerRef = (0, import_react.useRef)(0);
 	const scrollRef = (0, import_react.useRef)(null);
@@ -78,7 +85,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		if (inRoom && isHost) return isDmNow ? ["copy", "mode", "bots", "level", "launch", "leave", "close"] : ["copy", "mode", "level", "launch", "leave", "close"];
 		if (inRoom && isGuest) return ["leave", "close"];
 		if (tab === "host") {
-			if (isDmNow) return hostFillBots ? ["tabs", "mode", "bots", "level", "solo_bots", "create", "close"] : ["tabs", "mode", "bots", "level", "create", "close"];
+			if (isDmNow) return hostBotCount > 0 ? ["tabs", "mode", "bots", "level", "solo_bots", "create", "close"] : ["tabs", "mode", "bots", "level", "create", "close"];
 			return ["tabs", "mode", "level", "create", "close"];
 		}
 		return showHostAddressInput ? ["tabs", "code", "address", "join", "close"] : ["tabs", "code", "join", "close"];
@@ -95,6 +102,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 
 	const focusRowRef = (0, import_react.useRef)(focusRow);
 	focusRowRef.current = focusRow;
+	const lastActionColRef = (0, import_react.useRef)("solo_bots");
 	const copyColRef = (0, import_react.useRef)(copyCol);
 	copyColRef.current = copyCol;
 	const keypadRef = (0, import_react.useRef)(keypad);
@@ -128,8 +136,9 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 	(0, import_react.useEffect)(() => {
 		if (!onlineState.roomCode) return;
 		if (onlineState.mode === "coop" || onlineState.mode === "deathmatch") setHostMode(onlineState.mode);
-		if (typeof onlineState.fillBots === "boolean") setHostFillBots(onlineState.fillBots);
-	}, [onlineState.mode, onlineState.fillBots, onlineState.roomCode]);
+		if (typeof onlineState.botCount === "number") setHostBotCount(sanitizeBotCount(onlineState.botCount));
+		else if (typeof onlineState.fillBots === "boolean") setHostBotCount(onlineState.fillBots ? 3 : 0);
+	}, [onlineState.mode, onlineState.botCount, onlineState.fillBots, onlineState.roomCode]);
 
 	(0, import_react.useEffect)(() => {
 		if (onlineState.hostAddress) setJoinAddress(onlineState.hostAddress);
@@ -150,7 +159,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 			focusRowRef.current = fallback;
 			setFocusRowState(fallback);
 		}
-	}, [inRoom, isHost, isGuest, tab, showHostAddressInput, isDmNow, hostFillBots]);
+	}, [inRoom, isHost, isGuest, tab, showHostAddressInput, isDmNow, hostBotCount]);
 
 	(0, import_react.useEffect)(() => {
 		const container = scrollRef.current;
@@ -168,12 +177,17 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 	const selectedLevelName = LEVELS.find((l) => l.id === (onlineState.levelIndex || hostLevel))?.name || "Castle";
 	const activeMode = activeModeNow;
 	const deathmatch = isDmNow;
-	const effectiveFillBots = deathmatch && (inRoom ? !!onlineState.fillBots : hostFillBots);
 	const roster = Array.isArray(onlineState.players) ? onlineState.players : [];
 	const slotCount = deathmatch ? 4 : 2;
 	const filledCount = Math.max(roster.length, inRoom && isHost ? 1 : 0);
-	const botCount = effectiveFillBots ? Math.max(0, slotCount - filledCount) : 0;
-	const canLaunch = !deathmatch || filledCount > 1 || effectiveFillBots;
+	const roomBotSetting = typeof onlineState.botCount === "number"
+		? sanitizeBotCount(onlineState.botCount)
+		: (onlineState.fillBots ? 3 : 0);
+	const effectiveBotCount = deathmatch ? (inRoom ? roomBotSetting : hostBotCount) : 0;
+	const effectiveFillBots = effectiveBotCount > 0;
+	const openSlots = Math.max(0, slotCount - filledCount);
+	const botCount = effectiveFillBots ? Math.min(effectiveBotCount, openSlots) : 0;
+	const canLaunch = !deathmatch || filledCount > 1 || botCount > 0;
 
 	const chooseMode = (next) => {
 		onUiSelect?.();
@@ -181,10 +195,10 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		if (isHost) onHostSetMode?.(next);
 	};
 
-	const toggleFillBots = (next) => {
-		const val = typeof next === "boolean" ? next : !effectiveFillBots;
+	const chooseBotCount = (nextCount) => {
+		const val = sanitizeBotCount(nextCount, 3);
 		onUiSelect?.();
-		setHostFillBots(val);
+		setHostBotCount(val);
 		if (isHost) onHostSetBots?.(val);
 	};
 
@@ -262,8 +276,9 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		joinAddress,
 		hostLevel,
 		hostMode,
-		hostFillBots,
+		hostBotCount,
 		deathmatch,
+		effectiveBotCount,
 		effectiveFillBots,
 		inRoom,
 		isHost,
@@ -275,7 +290,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		onlineState,
 		getRows,
 		chooseMode,
-		toggleFillBots,
+		chooseBotCount,
 		chooseLevel,
 		openKeypad,
 		closeKeypad,
@@ -333,41 +348,46 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 			}
 			const rows = s.getRows();
 			const cur = focusRowRef.current;
-			if (dir === "left" || dir === "right") {
-				const step = dir === "right" ? 1 : -1;
-				if (cur === "tabs" && !s.inRoom) {
+			const res = stepOnlineModalNav(cur, dir, rows, {
+				inRoom: s.inRoom,
+				hasCopyCols: !!(s.isHost && s.onlineState.inviteUrl),
+				lastActionCol: lastActionColRef.current
+			});
+			if (res.kind === "adjust") {
+				if (res.row === "tabs" && !s.inRoom) {
 					const nextTab = s.tab === "host" ? "join" : "host";
 					setTab(nextTab);
 					s.onUiMove?.();
 					return;
 				}
-				if (cur === "copy" && s.isHost && s.onlineState.inviteUrl) {
+				if (res.row === "copy" && s.isHost && s.onlineState.inviteUrl) {
 					const nc = copyColRef.current === 0 ? 1 : 0;
 					copyColRef.current = nc;
 					setCopyCol(nc);
 					s.onUiMove?.();
 					return;
 				}
-				if (cur === "mode") {
+				if (res.row === "mode") {
 					s.chooseMode(s.hostMode === "coop" ? "deathmatch" : "coop");
 					return;
 				}
-				if (cur === "bots" && s.deathmatch) {
-					s.toggleFillBots();
+				if (res.row === "bots" && s.deathmatch) {
+					const nextCount = (s.effectiveBotCount + res.step + BOT_COUNTS.length) % BOT_COUNTS.length;
+					s.chooseBotCount(nextCount);
 					return;
 				}
-				if (cur === "level") {
+				if (res.row === "level") {
 					const idx = Math.max(0, LEVELS.findIndex((l) => l.id === s.hostLevel));
-					const nextLvl = LEVELS[(idx + step + LEVELS.length) % LEVELS.length];
+					const nextLvl = LEVELS[(idx + res.step + LEVELS.length) % LEVELS.length];
 					s.chooseLevel(nextLvl.id);
 					return;
 				}
 				return;
 			}
-			const idx = rows.indexOf(cur);
-			const step = dir === "down" ? 1 : -1;
-			const nextRow = idx < 0 ? rows[0] : rows[(idx + step + rows.length) % rows.length];
-			setFocusRow(nextRow, true);
+			if (res.row === "solo_bots" || res.row === "create") {
+				lastActionColRef.current = res.row;
+			}
+			setFocusRow(res.row, true);
 		},
 		confirm() {
 			blurIfInput();
@@ -392,23 +412,23 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 				return;
 			}
 			if (cur === "bots" && s.deathmatch) {
-				s.toggleFillBots();
+				s.chooseBotCount((s.effectiveBotCount + 1) % BOT_COUNTS.length);
 				return;
 			}
 			if (cur === "level") {
 				s.onUiSelect?.();
-				setFocusRow(s.inRoom && s.isHost ? "launch" : (s.deathmatch && s.hostFillBots ? "solo_bots" : "create"), false);
+				setFocusRow(s.inRoom && s.isHost ? "launch" : (s.deathmatch && s.hostBotCount > 0 ? "solo_bots" : "create"), false);
 				return;
 			}
 			if (cur === "solo_bots" && !s.inRoom && s.deathmatch) {
 				s.onUiSelect?.();
-				s.onStartLocalDeathmatch?.(s.hostLevel, true);
+				s.onStartLocalDeathmatch?.(s.hostLevel, Math.max(1, s.hostBotCount));
 				return;
 			}
 			if (cur === "create") {
 				if (!s.isConnecting) {
 					s.onUiSelect?.();
-					s.onHostCreate(s.hostLevel, s.hostMode, s.deathmatch ? s.hostFillBots : false);
+					s.onHostCreate(s.hostLevel, s.hostMode, s.deathmatch ? s.hostBotCount : 0);
 				}
 				return;
 			}
@@ -421,7 +441,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 			if (cur === "launch" && s.isHost) {
 				if (s.canLaunch) {
 					s.onUiSelect?.();
-					s.onHostLaunch(s.hostLevel, s.hostMode, s.effectiveFillBots);
+					s.onHostLaunch(s.hostLevel, s.hostMode, s.effectiveBotCount);
 				} else s.onUiMove?.();
 				return;
 			}
@@ -635,43 +655,53 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		className: `p-2 -mx-2 border transition-colors ${sectionRing("bots")}`,
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "flex items-center justify-between gap-2",
+				className: "flex items-center justify-between text-[10px] tracking-[0.16em] text-[#9b8068] uppercase mb-1.5",
 				children: [
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex flex-col",
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+						className: "flex items-center gap-1.5 text-[#cbb08b] font-bold",
 						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "text-[10px] tracking-[0.16em] text-[#cbb08b] uppercase font-bold flex items-center gap-1.5",
-								children: [
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: focusRow === "bots" && !keypad ? "text-[#e6b368]" : "opacity-0",
-										children: "▸"
-									}),
-									"AI Bots · Fill Empty Slots"
-								]
-							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "text-[10px] text-[#8f7760] pl-3",
-								children: effectiveFillBots
-									? "Empty slots filled by AI bots (up to 4 total combatants)"
-									: "Humans only — enable to add AI bots to empty slots"
-							})
+								className: focusRow === "bots" && !keypad ? "text-[#e6b368]" : "opacity-0",
+								children: "▸"
+							}),
+							"AI Bots"
 						]
 					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						tabIndex: -1,
-						"data-testid": "dm-bots-toggle",
-						onMouseDown: preventNativeFocus,
-						onClick: () => toggleFillBots(),
-						className: `cursor-pointer shrink-0 min-w-[74px] py-1.5 px-3 font-mono text-[11px] font-bold tracking-[0.16em] uppercase border-2 transition-all ${effectiveFillBots ? "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]" : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
-						children: effectiveFillBots ? "ON" : "OFF"
+					focusRow === "bots" && !keypad && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-[#e6b368]",
+						children: "◀ ▶ Select"
 					})
 				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "grid grid-cols-4 gap-1.5",
+				children: BOT_COUNTS.map((cnt) => {
+					const active = effectiveBotCount === cnt;
+					const label = cnt === 0 ? "0 · Off" : cnt === 1 ? "1 Bot" : `${cnt} Bots`;
+					return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						tabIndex: -1,
+						"data-testid": `dm-bots-${cnt}`,
+						"aria-pressed": active ? "true" : "false",
+						onMouseDown: preventNativeFocus,
+						onClick: () => chooseBotCount(cnt),
+						className: `cursor-pointer py-1.5 px-1 font-mono text-[10px] sm:text-[11px] font-bold tracking-[0.1em] uppercase border transition-all ${active ? (focusRow === "bots" && !keypad ? "bg-[#991d17] border-[#f3cb74] text-[#fff1cf] ring-1 ring-[#f3cb74]" : "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]") : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
+						children: label
+					}, cnt);
+				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "mt-1.5 text-[10px] text-[#8f7760]",
+				children: effectiveBotCount === 0
+					? "Humans only — choose 1 to 3 AI bots to fill empty slots"
+					: inRoom
+						? `Adds up to ${effectiveBotCount} AI bot${effectiveBotCount > 1 ? "s" : ""} to empty slots (${filledCount}P + ${botCount} AI = ${filledCount + botCount} combatants)`
+						: `Adds ${effectiveBotCount} AI bot${effectiveBotCount > 1 ? "s" : ""} (Solo: 1P + ${effectiveBotCount} AI = ${1 + effectiveBotCount} combatants)`
 			})
 		]
 	}) : null;
 
+	let assignedBotsSoFar = 0;
 	const rosterPanel = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		className: "p-3 bg-[#18110e] border border-[#3d2d23] space-y-1.5",
 		children: [
@@ -680,15 +710,16 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Combatants" }),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-						children: effectiveFillBots && botCount > 0
-							? `${filledCount}P + ${botCount} AI (${slotCount} / ${slotCount})`
+						children: botCount > 0
+							? `${filledCount}P + ${botCount} AI (${filledCount + botCount} / ${slotCount})`
 							: `${filledCount} / ${slotCount}`
 					})
 				]
 			}),
 			Array.from({ length: slotCount }).map((_, i) => {
 				const p = roster.find((r) => r.slot === i);
-				const isBotSlot = !p && effectiveFillBots;
+				const isBotSlot = !p && assignedBotsSoFar < botCount;
+				if (isBotSlot) assignedBotsSoFar++;
 				return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex items-center justify-between px-2 py-1 bg-[#0d0807] border border-[#2c211a]",
 					children: [
@@ -739,12 +770,12 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		: null;
 
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-		className: "fixed inset-0 z-30 menu-scroll flex items-start sm:items-center justify-center bg-[#060403]/84 px-3 py-4 sm:px-4 sm:py-6 select-none",
+		className: "fixed inset-0 z-30 menu-scroll flex items-start sm:items-center justify-center bg-[#060403]/84 px-3 py-3 sm:px-4 sm:py-4 select-none",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "my-auto w-full max-w-lg max-h-[calc(100dvh-2rem)] sm:max-h-[90dvh] flex flex-col bg-[#130d0b] border-2 border-[#594232] shadow-[0_20px_54px_rgba(0,0,0,0.95)] p-5 sm:p-6",
+			className: "my-auto w-full max-w-lg max-h-[calc(100dvh-1.5rem)] sm:max-h-[94dvh] flex flex-col bg-[#130d0b] border-2 border-[#594232] shadow-[0_20px_54px_rgba(0,0,0,0.95)] p-4 sm:p-5",
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "shrink-0 flex items-center justify-between border-b border-[#34251c] pb-3 mb-4",
+					className: "shrink-0 flex items-center justify-between border-b border-[#34251c] pb-2.5 mb-3",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
 							className: "font-display text-xl sm:text-2xl font-bold tracking-[0.2em] text-[#f2d6a6]",
@@ -759,7 +790,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 				!inRoom && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					"data-online-row": "tabs",
 					onMouseEnter: () => !keypad && setFocusRow("tabs", true),
-					className: `shrink-0 grid grid-cols-2 gap-1.5 mb-4 p-1 border transition-colors ${focusRow === "tabs" && !keypad ? "border-[#e6b368] bg-[#1e1511]" : "border-[#33241c] bg-[#0e0908]"}`,
+					className: `shrink-0 grid grid-cols-2 gap-1.5 mb-3 p-1 border transition-colors ${focusRow === "tabs" && !keypad ? "border-[#e6b368] bg-[#1e1511]" : "border-[#33241c] bg-[#0e0908]"}`,
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 							type: "button",
@@ -770,7 +801,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 								setKeypad(null);
 								setTab("host");
 							},
-							className: `cursor-pointer py-2 font-mono text-xs font-bold tracking-[0.14em] uppercase transition-colors ${tab === "host" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
+							className: `cursor-pointer py-1.5 font-mono text-xs font-bold tracking-[0.14em] uppercase transition-colors ${tab === "host" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
 							children: "Host Match"
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
@@ -782,33 +813,33 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 								setKeypad(null);
 								setTab("join");
 							},
-							className: `cursor-pointer py-2 font-mono text-xs font-bold tracking-[0.14em] uppercase transition-colors ${tab === "join" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
+							className: `cursor-pointer py-1.5 font-mono text-xs font-bold tracking-[0.14em] uppercase transition-colors ${tab === "join" ? "bg-[#7a1612] text-[#f8e1b6] border border-[#c68f56]" : "text-[#9e846b] hover:text-[#e3c89e] border border-transparent"}`,
 							children: "Join Match"
 						})
 					]
 				}),
 				onlineState.error && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-					className: "mb-4 px-3 py-2 bg-[#2b0c0b] border border-[#962922] font-mono text-xs text-[#f3b5ab] tracking-[0.06em]",
+					className: "mb-3 px-3 py-2 bg-[#2b0c0b] border border-[#962922] font-mono text-xs text-[#f3b5ab] tracking-[0.06em]",
 					children: onlineState.error
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 					ref: scrollRef,
-					className: "min-h-0 flex-1 overflow-y-auto px-2 -mx-2 space-y-4 font-mono text-xs text-[#cbb08b]",
+					className: "min-h-0 flex-1 overflow-y-auto px-2 -mx-2 space-y-2.5 font-mono text-xs text-[#cbb08b]",
 					children: tab === "host" ? (
 						!isHost ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "space-y-4",
+							className: "space-y-2.5",
 							children: [
 								modeSelector,
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-[11px] leading-relaxed text-[#a88e74]",
+									className: "text-[11px] leading-snug text-[#a88e74]",
 									children: deathmatch
-										? "4-player deathmatch with respawns — first to 10 kills or top score in 3:00 wins. Enable AI Bots to fill any empty slots up to 4 combatants."
+										? "4-player deathmatch with respawns — first to 10 kills or top score in 3:00 wins. Choose 0–3 AI Bots to fill empty slots."
 										: "Host a 2-player online co-op run. Your partner joins full-screen from any PC or Mobile browser using the room code or invite link."
 								}),
 								botSelector,
 								renderLevelSelector("Starting Level"),
 								hostAddressPanel,
-								deathmatch && hostFillBots ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								deathmatch && hostBotCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "grid grid-cols-1 sm:grid-cols-2 gap-2",
 									children: [
 										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
@@ -817,15 +848,18 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 											type: "button",
 											tabIndex: -1,
 											onMouseDown: preventNativeFocus,
-											onMouseEnter: () => setFocusRow("solo_bots", true),
+											onMouseEnter: () => {
+												lastActionColRef.current = "solo_bots";
+												setFocusRow("solo_bots", true);
+											},
 											onClick: () => {
 												onUiSelect?.();
-												onStartLocalDeathmatch?.(hostLevel, true);
+												onStartLocalDeathmatch?.(hostLevel, hostBotCount);
 											},
 											className: `cursor-pointer w-full py-2.5 px-2 font-display font-bold text-xs tracking-[0.16em] uppercase text-[#fff1cf] border-2 transition-all flex items-center justify-center gap-1.5 ${focusRow === "solo_bots" ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#f3cb74]"}`,
 											children: [
 												focusRow === "solo_bots" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#f3cb74] text-xs", children: "▸" }),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Solo vs Bots (4P)" })
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: `Solo vs ${hostBotCount} Bot${hostBotCount > 1 ? "s" : ""} (${1 + hostBotCount}P)` })
 											]
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
@@ -834,10 +868,13 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 											tabIndex: -1,
 											disabled: isConnecting,
 											onMouseDown: preventNativeFocus,
-											onMouseEnter: () => setFocusRow("create", true),
+											onMouseEnter: () => {
+												lastActionColRef.current = "create";
+												setFocusRow("create", true);
+											},
 											onClick: () => {
 												onUiSelect?.();
-												onHostCreate(hostLevel, hostMode, true);
+												onHostCreate(hostLevel, hostMode, hostBotCount);
 											},
 											className: `cursor-pointer w-full py-2.5 px-2 font-display font-bold text-xs tracking-[0.16em] uppercase disabled:opacity-60 text-[#f8e1b6] border-2 transition-all flex items-center justify-center gap-1.5 ${focusRow === "create" ? "bg-[#2a5d7f] border-[#96d8ff] ring-2 ring-[#96d8ff]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1a3e57] hover:bg-[#224c68] border-[#5f9ec4]"}`,
 											children: [
@@ -857,7 +894,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 									onMouseEnter: () => setFocusRow("create", true),
 									onClick: () => {
 										onUiSelect?.();
-										onHostCreate(hostLevel, hostMode, false);
+										onHostCreate(hostLevel, hostMode, 0);
 									},
 									className: `cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase disabled:opacity-60 text-[#f8e1b6] border-2 transition-all flex items-center justify-center gap-2 ${focusRow === "create" ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#c68f56]"}`,
 									children: [
@@ -946,7 +983,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 											onMouseEnter: () => setFocusRow("launch", true),
 											onClick: () => {
 												onUiSelect?.();
-												onHostLaunch(hostLevel, hostMode, effectiveFillBots);
+												onHostLaunch(hostLevel, hostMode, effectiveBotCount);
 											},
 											className: `cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase disabled:opacity-50 disabled:cursor-not-allowed text-[#f8e1b6] border-2 transition-all flex items-center justify-center gap-2 ${focusRow === "launch" ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#f3cb74]"}`,
 											children: [
@@ -954,8 +991,8 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 													children: deathmatch
 														? (canLaunch
-															? (effectiveFillBots && botCount > 0 ? `Launch Deathmatch (${filledCount}P + ${botCount} AI)` : "Launch Deathmatch")
-															: "Waiting for Players (or Enable AI Bots)")
+															? (botCount > 0 ? `Launch Deathmatch (${filledCount}P + ${botCount} AI)` : "Launch Deathmatch")
+															: "Waiting for Players (or Select AI Bots)")
 														: (onlineState.partnerConnected ? "Launch Co-op Match" : "Start Now (Partner Can Join Mid-Game)")
 												})
 											]
@@ -1175,7 +1212,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 					)
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "shrink-0 mt-4 pt-3 border-t border-[#34251c]",
+					className: "shrink-0 mt-3 pt-2.5 border-t border-[#34251c]",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							"data-online-row": "close",
@@ -1187,14 +1224,14 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 								onUiSelect?.();
 								onClose();
 							},
-							className: `cursor-pointer w-full py-2.5 font-display font-bold text-xs tracking-[0.22em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusRow === "close" && !keypad ? "bg-[#31221a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1f1612] hover:bg-[#2d201a] text-[#d9bc8c] border-[#4e3a2c]"}`,
+							className: `cursor-pointer w-full py-2 font-display font-bold text-xs tracking-[0.22em] uppercase border transition-all flex items-center justify-center gap-1.5 ${focusRow === "close" && !keypad ? "bg-[#31221a] text-[#f8e1b6] border-[#e6b368] ring-2 ring-[#e6b368]/75 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1f1612] hover:bg-[#2d201a] text-[#d9bc8c] border-[#4e3a2c]"}`,
 							children: [
 								focusRow === "close" && !keypad && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "text-[#e6b368]", children: "▸" }),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: inRoom ? "Back to Title" : "Close" })
 							]
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "mt-2.5 font-mono text-[10px] tracking-[0.11em] text-[#8d745d] text-center uppercase",
+							className: "mt-2 font-mono text-[10px] tracking-[0.11em] text-[#8d745d] text-center uppercase",
 							children: keypad
 								? "D-Pad / Stick Pick · A Enter Key · LB Del · RB / B Done"
 								: inRoom

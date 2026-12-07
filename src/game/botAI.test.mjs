@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Player } from "./player.js";
 import { PlayerController, HumanInputController, createEmptyPlayerInput } from "./playerInput.js";
-import { BotController, isWithinVisionCone, wrapAngleDiff } from "./botAI.js";
+import { BOT_CFG, BotController, isWithinVisionCone, wrapAngleDiff } from "./botAI.js";
 import { selectDeathmatchRespawn } from "./dmSpawns.js";
 import { GameWorld } from "./world.js";
 
@@ -319,3 +319,86 @@ test("selectDeathmatchRespawn picks the safest spawn point farthest from living 
 	assert.equal(chosen.x, 50);
 	assert.equal(chosen.z, 50);
 });
+
+test("BotController aim spread is biased away from dead center and widens against moving targets", () => {
+	const bot = new BotController(1);
+	const rng = makeRng(42);
+	let staticSum = 0;
+	let movingSum = 0;
+	let minMag = Infinity;
+	for (let i = 0; i < 40; i++) {
+		bot._rollAimSpread({ rng }, 12, 0);
+		const m = Math.abs(bot.spreadYaw);
+		staticSum += m;
+		if (m < minMag) minMag = m;
+	}
+	for (let i = 0; i < 40; i++) {
+		bot._rollAimSpread({ rng }, 12, 6.0);
+		movingSum += Math.abs(bot.spreadYaw);
+	}
+	assert.ok(minMag >= BOT_CFG.aimSpreadYawMax * 0.25, "bot aim spread stays meaningfully off dead-center");
+	assert.ok(movingSum / 40 > staticSum / 40 + 0.02, "bot aim spread widens against strafing/moving targets");
+	assert.ok(BOT_CFG.reactionDelayMin >= 0.32 && BOT_CFG.firePauseMin >= 0.45, "bot reaction delay and fire cadence give humans fair counterplay");
+});
+
+test("NavGrid multi-slot LRU cache serves 3 distinct bot goals without thrashing", () => {
+	const world = new GameWorld(77);
+	world.setDeathmatch(true, [0], { fillBots: true });
+	world.loadLevel(1, false);
+	const nav = world.nav;
+	const wps = world.dmWaypoints;
+	assert.ok(wps.length >= 3, "level has waypoints for nav cache test");
+	const g1 = wps[0];
+	const g2 = wps[Math.floor(wps.length / 3)];
+	const g3 = wps[Math.floor((wps.length * 2) / 3)];
+
+	nav.ensureField(g1.x, g1.z);
+	const buf1 = nav.dist;
+	nav.ensureField(g2.x, g2.z);
+	const buf2 = nav.dist;
+	nav.ensureField(g3.x, g3.z);
+	const buf3 = nav.dist;
+
+	assert.equal(nav._fieldCache.length, 3, "cache retains all 3 distinct bot goals simultaneously");
+	assert.notEqual(buf1, buf2);
+	assert.notEqual(buf2, buf3);
+	const builtAt1 = nav._fieldCache[0].builtAt;
+	nav.tick(0.2);
+	nav.ensureField(g1.x, g1.z);
+	assert.equal(nav.dist, buf1, "revisiting goal 1 hits cached field buffer");
+	assert.equal(nav._fieldCache[0].builtAt, builtAt1, "cached field was not rebuilt within TTL");
+});
+
+test("GameWorld.setDeathmatch respects explicit botCount (0..3) and clamps to open slots", () => {
+	const world = new GameWorld(2026);
+
+	world.setDeathmatch(true, [0], { botCount: 0 });
+	assert.deepEqual(world.activeSlots, [0]);
+	assert.deepEqual(world.botSlots, []);
+	assert.equal(world.dmBotCount, 0);
+
+	world.setDeathmatch(true, [0], { botCount: 1 });
+	assert.deepEqual(world.activeSlots, [0, 1]);
+	assert.deepEqual(world.botSlots, [1]);
+	assert.equal(world.dmBotCount, 1);
+
+	world.setDeathmatch(true, [0], { botCount: 2 });
+	assert.deepEqual(world.activeSlots, [0, 1, 2]);
+	assert.deepEqual(world.botSlots, [1, 2]);
+	assert.equal(world.dmBotCount, 2);
+
+	world.setDeathmatch(true, [0], { botCount: 3 });
+	assert.deepEqual(world.activeSlots, [0, 1, 2, 3]);
+	assert.deepEqual(world.botSlots, [1, 2, 3]);
+	assert.equal(world.dmBotCount, 3);
+
+	// With 2 humans ([0, 2]), requesting 1 bot fills only 1 open slot; requesting 3 clamps to the 2 open slots
+	world.setDeathmatch(true, [0, 2], { botCount: 1 });
+	assert.deepEqual(world.activeSlots, [0, 1, 2]);
+	assert.deepEqual(world.botSlots, [1]);
+
+	world.setDeathmatch(true, [0, 2], { botCount: 3 });
+	assert.deepEqual(world.activeSlots, [0, 1, 2, 3]);
+	assert.deepEqual(world.botSlots, [1, 3]);
+});
+

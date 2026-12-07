@@ -4,30 +4,39 @@
 import { PlayerController, createEmptyPlayerInput } from "./playerInput.js";
 
 const BOT_CFG = Object.freeze({
-	visionRange: 44,
-	visionHalfAngleRad: 1.15, // ~66 degrees half-cone (~132 deg total FOV)
-	visionHalfAngleCos: Math.cos(1.15),
+	visionRange: 42,
+	visionHalfAngleRad: 1.12, // ~64 degrees half-cone (~128 deg total FOV)
+	visionHalfAngleCos: Math.cos(1.12),
 	closeAwarenessDist: 5.0,
-	fireRange: 30,
+	fireRange: 24,
 	meleeRange: 2.8,
-	preferredMinDist: 5.5,
-	preferredMaxDist: 13.5,
-	yawTurnSpeed: 4.8,
-	pitchTurnSpeed: 3.4,
-	patrolTurnSpeed: 3.8,
-	reactionDelayMin: 0.22,
-	reactionDelayMax: 0.38,
-	aimSpreadYawMax: 0.068,
-	aimSpreadPitchMax: 0.048,
-	fireAlignTol: 0.24,
-	strafeSwitchMin: 0.75,
-	strafeSwitchMax: 1.55,
+	preferredMinDist: 6.0,
+	preferredMaxDist: 14.0,
+	yawTurnSpeed: 3.1,
+	pitchTurnSpeed: 2.2,
+	patrolTurnSpeed: 3.6,
+	reactionDelayMin: 0.36,
+	reactionDelayMax: 0.62,
+	aimSpreadYawMax: 0.165,
+	aimSpreadPitchMax: 0.105,
+	aimMoveSpreadBonus: 0.065,
+	fireAlignTol: 0.28,
+	firePauseMin: 0.52,
+	firePauseMax: 0.92,
+	strafeSwitchMin: 0.8,
+	strafeSwitchMax: 1.65,
 	waypointReachDist: 2.8,
 	whiskerDist: 3.6,
 	sideFeelDist: 2.2,
-	stuckCheckInterval: 0.75,
+	stuckCheckInterval: 0.85,
 	stuckMinMove: 0.55,
-	targetMemorySec: 1.8
+	targetMemorySec: 1.8,
+	// Throttled sensory/navigation intervals (staggered per bot slot for smooth 60 FPS)
+	acquireInterval: 0.1,
+	whiskerInterval: 0.085,
+	navSteerInterval: 0.28,
+	combatProbeInterval: 0.12,
+	pickupScanInterval: 0.45
 });
 
 function wrapAngleDiff(from, to) {
@@ -57,15 +66,22 @@ function choosePatrolWaypoint(waypoints, pos, lastWaypoint, rng) {
 	if (!Array.isArray(waypoints) || waypoints.length === 0) return null;
 	const rand = () => (rng && typeof rng.float === "function" ? rng.float() : rng && typeof rng.next === "function" ? rng.next() : Math.random());
 	if (waypoints.length === 1) return waypoints[0];
-	const candidates = [];
+	// Sample a small random subset instead of allocating an array over all 1,400+ waypoints
+	const maxSamples = Math.min(24, waypoints.length);
+	let fallback = null;
+	for (let s = 0; s < maxSamples; s++) {
+		const w = waypoints[Math.floor(rand() * waypoints.length)];
+		if (!w || w === lastWaypoint) continue;
+		const d = Math.hypot(w.x - pos.x, w.z - pos.z);
+		if (d >= 10 && d <= 85) return w;
+		if (!fallback && d >= 8) fallback = w;
+	}
+	if (fallback) return fallback;
 	for (let i = 0; i < waypoints.length; i++) {
 		const w = waypoints[i];
-		if (w === lastWaypoint) continue;
-		const d = Math.hypot(w.x - pos.x, w.z - pos.z);
-		if (d >= 8) candidates.push(w);
+		if (w && w !== lastWaypoint) return w;
 	}
-	const pool = candidates.length > 0 ? candidates : waypoints;
-	return pool[Math.floor(rand() * pool.length)];
+	return waypoints[0];
 }
 
 class BotController extends PlayerController {
@@ -80,6 +96,7 @@ class BotController extends PlayerController {
 		this.waypoint = null;
 		this.waypointTimer = 0;
 		this.targetId = -1;
+		this.cachedTarget = null;
 		this.lastSeenPos = null;
 		this.lostTargetT = 0;
 		this.reactionT = 0;
@@ -98,6 +115,20 @@ class BotController extends PlayerController {
 		this.stuckInit = false;
 		this.avoidTurnDir = 0;
 		this.avoidTurnT = 0;
+		// Staggered sensory/navigation timers (always ready on very first sample for crisp unit tests)
+		this._firstSample = true;
+		const stagger = (this.slot % 4) * 0.025;
+		this._acquireT = stagger;
+		this._whiskerT = stagger;
+		this._navSteerT = stagger;
+		this._combatProbeT = stagger;
+		this._pickupScanT = stagger;
+		this._cachedSteerYaw = null;
+		this._cachedNavDir = null;
+		this._cachedPickup = null;
+		this._cachedSideClear = 99;
+		this._cachedSideHazard = false;
+		this._cachedBackClear = 99;
 	}
 
 	_rand(ctx) {
@@ -109,6 +140,20 @@ class BotController extends PlayerController {
 
 	_range(ctx, a, b) {
 		return a + (b - a) * this._rand(ctx);
+	}
+
+	_rollAimSpread(ctx, flatDist, targetSpeed = 0) {
+		const cfg = this.cfg;
+		const distFactor = Math.min(1.35, 0.9 + flatDist / 38);
+		const moveFactor = targetSpeed > 1.2 ? cfg.aimMoveSpreadBonus : 0;
+		const maxYaw = cfg.aimSpreadYawMax * distFactor + moveFactor;
+		const maxPitch = cfg.aimSpreadPitchMax * distFactor + moveFactor * 0.5;
+		// Bias slightly away from dead-center zero so bots don't lock onto exact center mass
+		const signY = this._rand(ctx) < 0.5 ? -1 : 1;
+		const magY = (0.3 + 0.7 * this._rand(ctx)) * maxYaw;
+		this.spreadYaw = signY * magY;
+		this.spreadPitch = this._range(ctx, -maxPitch, maxPitch);
+		this.spreadTimer = this._range(ctx, 0.24, 0.48);
 	}
 
 	_acquireTarget(player, ctx) {
@@ -239,10 +284,13 @@ class BotController extends PlayerController {
 		const physics = ctx.physics;
 		const level = ctx.level;
 		const nav = ctx.nav;
+		const forceNow = this._firstSample;
+		this._firstSample = false;
 
 		// Detect recent damage so the bot reacts and looks around for its attacker
 		if (player.health < this.lastKnownHealth - 0.5 || (player.hurtFlash || 0) > 0.12) {
 			this.alertT = 2.4;
+			this._acquireT = 0; // re-check threats immediately when hit
 		}
 		this.lastKnownHealth = player.health;
 		if (this.alertT > 0) this.alertT = Math.max(0, this.alertT - dt);
@@ -255,14 +303,20 @@ class BotController extends PlayerController {
 			out.moveZ = 1;
 		}
 
-		// --- 1. Target Acquisition (Vision Cone + Range + LOS Raycast) ---
-		const target = this._acquireTarget(player, ctx);
+		// --- 1. Target Acquisition (Throttled Vision Cone + Range + LOS Raycast) ---
+		this._acquireT -= dt;
+		if (forceNow || this._acquireT <= 0 || (this.cachedTarget && !this.cachedTarget.alive)) {
+			this._acquireT = cfg.acquireInterval;
+			this.cachedTarget = this._acquireTarget(player, ctx);
+		}
+		const target = this.cachedTarget && this.cachedTarget.alive ? this.cachedTarget : null;
 		if (target) {
 			if (this.targetId !== target.id) {
 				this.targetId = target.id;
 				this.reactionT = this._range(ctx, cfg.reactionDelayMin, cfg.reactionDelayMax);
 				this.strafeDir = this._rand(ctx) < 0.5 ? -1 : 1;
 				this.strafeT = this._range(ctx, cfg.strafeSwitchMin, cfg.strafeSwitchMax);
+				this.spreadTimer = 0;
 			}
 			this.lastSeenPos = { x: target.x, y: target.y, z: target.z };
 			this.lostTargetT = cfg.targetMemorySec;
@@ -282,19 +336,18 @@ class BotController extends PlayerController {
 		if (target) {
 			if (this.reactionT > 0) this.reactionT = Math.max(0, this.reactionT - dt);
 
-			// Refresh gentle aim-spread jitter periodically so bots aren't overly accurate
-			this.spreadTimer -= dt;
-			if (this.spreadTimer <= 0) {
-				this.spreadTimer = this._range(ctx, 0.28, 0.55);
-				this.spreadYaw = this._range(ctx, -cfg.aimSpreadYawMax, cfg.aimSpreadYawMax);
-				this.spreadPitch = this._range(ctx, -cfg.aimSpreadPitchMax, cfg.aimSpreadPitchMax);
-			}
-
 			const dx = target.x - player.x;
 			const dz = target.z - player.z;
 			const flatDist = Math.hypot(dx, dz) || 1e-4;
+			const targetSpeed = Math.hypot(target.vx || 0, target.vz || 0);
 			const targetAimY = target.y + (target.isCrawling ? 0.5 : 1.15);
 			const dy = targetAimY - player.eyeY;
+
+			// Refresh aim-spread jitter periodically (and after shots) so bots feel human, not aimbots
+			this.spreadTimer -= dt;
+			if (this.spreadTimer <= 0) {
+				this._rollAimSpread(ctx, flatDist, targetSpeed);
+			}
 
 			const desiredYaw = Math.atan2(-dx, -dz) + this.spreadYaw;
 			const desiredPitch = Math.max(-0.9, Math.min(0.9, Math.atan2(dy, flatDist) + this.spreadPitch));
@@ -305,19 +358,29 @@ class BotController extends PlayerController {
 			out.lookYaw = Math.max(-maxYawStep, Math.min(maxYawStep, yawErr));
 			out.lookPitch = Math.max(-maxPitchStep, Math.min(maxPitchStep, pitchErr));
 
-			// Strafe dodging with side-wall & pit checks
+			// Strafe dodging with throttled side-wall & pit checks
 			this.strafeT -= dt;
-			const rightX = Math.cos(player.yaw);
-			const rightZ = -Math.sin(player.yaw);
-			const sx = rightX * this.strafeDir;
-			const sz = rightZ * this.strafeDir;
-			const sideClear = this._rayDist(physics, player.x, player.y + 0.9, player.z, sx, sz, cfg.sideFeelDist);
-			const sideHazard = this._isHazardAhead(level, player.x, player.z, sx, sz, 1.5);
-			if (this.strafeT <= 0 || sideClear < 1.35 || sideHazard) {
+			this._combatProbeT -= dt;
+			if (forceNow || this._combatProbeT <= 0) {
+				this._combatProbeT = cfg.combatProbeInterval;
+				const rightX = Math.cos(player.yaw);
+				const rightZ = -Math.sin(player.yaw);
+				const sx = rightX * this.strafeDir;
+				const sz = rightZ * this.strafeDir;
+				this._cachedSideClear = this._rayDist(physics, player.x, player.y + 0.9, player.z, sx, sz, cfg.sideFeelDist);
+				this._cachedSideHazard = this._isHazardAhead(level, player.x, player.z, sx, sz, 1.5);
+				if (flatDist < cfg.preferredMinDist) {
+					this._cachedBackClear = this._rayDist(physics, player.x, player.y + 0.9, player.z, Math.sin(player.yaw), Math.cos(player.yaw), 2.0);
+				} else {
+					this._cachedBackClear = 99;
+				}
+			}
+			if (this.strafeT <= 0 || this._cachedSideClear < 1.35 || this._cachedSideHazard) {
 				this.strafeDir = -this.strafeDir;
 				this.strafeT = this._range(ctx, cfg.strafeSwitchMin, cfg.strafeSwitchMax);
+				this._combatProbeT = 0;
 			}
-			out.moveX = this.strafeDir * 0.88;
+			out.moveX = this.strafeDir * 0.85;
 
 			// Forward/back spacing around ideal shotgun range (or close in if using sword)
 			const canShoot = player.canUseShotgun && (player.shells || 0) > 0;
@@ -326,13 +389,12 @@ class BotController extends PlayerController {
 			} else if (flatDist > cfg.preferredMaxDist) {
 				out.moveZ = 0.85;
 			} else if (flatDist < cfg.preferredMinDist) {
-				const backClear = this._rayDist(physics, player.x, player.y + 0.9, player.z, Math.sin(player.yaw), Math.cos(player.yaw), 2.0);
-				out.moveZ = backClear > 1.4 ? -0.6 : 0;
+				out.moveZ = this._cachedBackClear > 1.4 ? -0.6 : 0;
 			} else {
 				out.moveZ = 0.2;
 			}
 
-			// Fire after reaction delay once reasonably aligned
+			// Fire after reaction delay once reasonably aligned, then re-jitter aim spread
 			const rawYawErr = Math.abs(wrapAngleDiff(player.yaw, Math.atan2(-dx, -dz)));
 			if (this.reactionT <= 0) {
 				if (flatDist <= cfg.meleeRange && player.canUseSword && rawYawErr < 0.55) {
@@ -340,13 +402,14 @@ class BotController extends PlayerController {
 				}
 				if (canShoot && flatDist <= cfg.fireRange && rawYawErr <= cfg.fireAlignTol && this.firePauseT <= 0) {
 					out.fire = true;
-					this.firePauseT = this._range(ctx, 0.16, 0.34);
+					this.firePauseT = this._range(ctx, cfg.firePauseMin, cfg.firePauseMax);
+					this._rollAimSpread(ctx, flatDist, targetSpeed);
 				}
 			}
 			return out;
 		}
 
-		// --- 3. Navigation (Patrol Waypoints / Pickups + Obstacle Avoidance) ---
+		// --- 3. Navigation (Patrol Waypoints / Pickups + Throttled Obstacle Avoidance) ---
 		if (!this.stuckInit) {
 			this.stuckAnchorX = player.x;
 			this.stuckAnchorZ = player.z;
@@ -363,6 +426,8 @@ class BotController extends PlayerController {
 				this.avoidTurnT = 0.55;
 				this.waypoint = choosePatrolWaypoint(ctx.waypoints, player, this.waypoint, ctx.rng);
 				this.waypointTimer = 0;
+				this._navSteerT = 0;
+				this._whiskerT = 0;
 			}
 		}
 
@@ -377,7 +442,12 @@ class BotController extends PlayerController {
 			}
 		}
 		if (!goal) {
-			goal = this._pickNeededPickup(player, ctx);
+			this._pickupScanT -= dt;
+			if (forceNow || this._pickupScanT <= 0 || (this._cachedPickup && this._cachedPickup.taken)) {
+				this._pickupScanT = cfg.pickupScanInterval;
+				this._cachedPickup = this._pickNeededPickup(player, ctx);
+			}
+			goal = this._cachedPickup;
 		}
 		if (!goal) {
 			this.waypointTimer += dt;
@@ -385,6 +455,8 @@ class BotController extends PlayerController {
 			if (!this.waypoint || wpDist <= cfg.waypointReachDist || this.waypointTimer > 14) {
 				this.waypoint = choosePatrolWaypoint(ctx.waypoints, player, this.waypoint, ctx.rng);
 				this.waypointTimer = 0;
+				this._navSteerT = 0;
+				this._whiskerT = 0;
 			}
 			goal = this.waypoint;
 		}
@@ -393,18 +465,28 @@ class BotController extends PlayerController {
 		if (this.avoidTurnT > 0) {
 			steerYaw = player.yaw + this.avoidTurnDir * 1.4;
 		} else if (goal) {
-			let dirX = goal.x - player.x;
-			let dirZ = goal.z - player.z;
-			if (nav && typeof nav.steer === "function") {
-				const s = nav.steer(player.x, player.z, goal.x, goal.z, player.radius, player.y);
-				if (s && Number.isFinite(s.x) && Number.isFinite(s.z)) {
-					dirX = s.x;
-					dirZ = s.z;
+			this._navSteerT -= dt;
+			if (forceNow || this._navSteerT <= 0 || !this._cachedNavDir) {
+				this._navSteerT = cfg.navSteerInterval;
+				let dirX = goal.x - player.x;
+				let dirZ = goal.z - player.z;
+				if (nav && typeof nav.steer === "function") {
+					const s = nav.steer(player.x, player.z, goal.x, goal.z, player.radius, player.y);
+					if (s && Number.isFinite(s.x) && Number.isFinite(s.z)) {
+						dirX = s.x;
+						dirZ = s.z;
+					}
 				}
+				const len = Math.hypot(dirX, dirZ);
+				this._cachedNavDir = len > 1e-4 ? { x: dirX / len, z: dirZ / len } : null;
 			}
-			const len = Math.hypot(dirX, dirZ);
-			if (len > 1e-4) {
-				steerYaw = this._steerAroundObstacles(player, dirX / len, dirZ / len, ctx);
+			this._whiskerT -= dt;
+			if (this._cachedNavDir) {
+				if (forceNow || this._whiskerT <= 0 || this._cachedSteerYaw === null) {
+					this._whiskerT = cfg.whiskerInterval;
+					this._cachedSteerYaw = this._steerAroundObstacles(player, this._cachedNavDir.x, this._cachedNavDir.z, ctx);
+				}
+				steerYaw = this._cachedSteerYaw;
 			}
 		} else if (this.alertT > 0) {
 			// Spin to scan when alerted without a waypoint
