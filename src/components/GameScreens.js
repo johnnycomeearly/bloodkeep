@@ -23,6 +23,74 @@ var LEVEL_SELECT_LIST = [
 var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialMode = "coop", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostLaunch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnLobby, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onTextInputFocusChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
 	const isPc = !isMobileDevice();
 	const showExitBtn = !!(onlineState?.isDesktop || (typeof navigator !== "undefined" && /Electron\//i.test(navigator.userAgent || "")));
+	const [exeInfo, setExeInfo] = (0, import_react.useState)(null);
+	const [exeDl, setExeDl] = (0, import_react.useState)({ active: false, pct: 0, loadedMb: 0, totalMb: 0, readyUrl: "", error: "" });
+	const exeBlobUrlRef = (0, import_react.useRef)("");
+	(0, import_react.useEffect)(() => () => {
+		if (exeBlobUrlRef.current) {
+			URL.revokeObjectURL(exeBlobUrlRef.current);
+			exeBlobUrlRef.current = "";
+		}
+	}, []);
+	(0, import_react.useEffect)(() => {
+		if (showExitBtn || typeof window === "undefined" || window.location.protocol === "file:") return;
+		let alive = true;
+		fetch("/api/exe-info", { credentials: "same-origin", cache: "no-store" })
+			.then((r) => (r.ok ? r.json() : null))
+			.then((info) => {
+				if (alive && info && info.available && info.size > 0) setExeInfo(info);
+			})
+			.catch(() => {});
+		return () => { alive = false; };
+	}, [showExitBtn]);
+	const handleDownloadExe = (0, import_react.useCallback)(async () => {
+		if (!exeInfo?.available || exeDl.active) return;
+		const total = exeInfo.size;
+		const chunkSize = exeInfo.chunkSize || 8 * 1024 * 1024;
+		const totalMb = Math.round(total / (1024 * 1024));
+		if (exeBlobUrlRef.current) {
+			URL.revokeObjectURL(exeBlobUrlRef.current);
+			exeBlobUrlRef.current = "";
+		}
+		setExeDl({ active: true, pct: 0, loadedMb: 0, totalMb, readyUrl: "", error: "" });
+		try {
+			const parts = [];
+			let offset = 0;
+			while (offset < total) {
+				const len = Math.min(chunkSize, total - offset);
+				const res = await fetch(`/api/exe-chunk?offset=${offset}&length=${len}`, {
+					credentials: "same-origin",
+					cache: "no-store"
+				});
+				if (!res.ok) throw new Error(`HTTP ${res.status}`);
+				const buf = await res.arrayBuffer();
+				if (buf.byteLength !== len) throw new Error("Incomplete chunk received");
+				parts.push(buf);
+				offset += buf.byteLength;
+				setExeDl({
+					active: true,
+					pct: Math.min(100, Math.round(offset / total * 100)),
+					loadedMb: Math.round(offset / (1024 * 1024)),
+					totalMb,
+					readyUrl: "",
+					error: ""
+				});
+			}
+			const blob = new Blob(parts, { type: "application/octet-stream" });
+			const url = URL.createObjectURL(blob);
+			exeBlobUrlRef.current = url;
+			const a = document.createElement("a");
+			a.href = url;
+			a.download = exeInfo.filename || "Satans-Angel.exe";
+			a.style.display = "none";
+			document.body.appendChild(a);
+			a.click();
+			setTimeout(() => a.remove(), 1000);
+			setExeDl({ active: false, pct: 100, loadedMb: totalMb, totalMb, readyUrl: url, error: "" });
+		} catch (err) {
+			setExeDl({ active: false, pct: 0, loadedMb: 0, totalMb, readyUrl: "", error: err?.message || "Download failed" });
+		}
+	}, [exeInfo, exeDl.active]);
 	const [pauseCopied, setPauseCopied] = (0, import_react.useState)(false);
 	const settingsScrollRef = (0, import_react.useRef)(null);
 	const onlineModalRef = (0, import_react.useRef)(null);
@@ -1512,6 +1580,31 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 						children: "▸"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Exit to Desktop" })]
 				})
+			}), !showExitBtn && exeInfo?.available && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "mt-4 flex flex-col items-center gap-1.5",
+				children: [exeDl.readyUrl ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("a", {
+					href: exeDl.readyUrl,
+					download: exeInfo.filename || "Satans-Angel.exe",
+					onMouseDown: preventNativeFocus,
+					className: "cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-6 py-2.5 border-2 shadow-[0_6px_18px_rgba(0,0,0,0.8)] transition-all bg-[#2d4a22] hover:bg-[#3a612c] text-[#f5f0d6] border-[#9fd478]",
+					children: `Save ${exeInfo.filename || "Satans-Angel.exe"} (${exeDl.totalMb} MB Ready)`
+				}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					tabIndex: -1,
+					disabled: exeDl.active,
+					onMouseDown: preventNativeFocus,
+					onClick: () => {
+						onUiSelect?.();
+						handleDownloadExe();
+					},
+					className: `cursor-pointer font-display font-bold tracking-[0.18em] uppercase text-xs px-6 py-2.5 border-2 shadow-[0_6px_18px_rgba(0,0,0,0.8)] transition-all ${exeDl.active ? "bg-[#221a14] text-[#f3cb74] border-[#c68f56] cursor-wait" : "bg-[#150f0d]/92 hover:bg-[#241915] text-[#e6c99b] border-[#7a5a3a] hover:border-[#e6b368]"}`,
+					children: exeDl.active
+						? `Downloading .EXE... ${exeDl.pct}% (${exeDl.loadedMb}/${exeDl.totalMb} MB)`
+						: `Download Windows .EXE (${Math.round(exeInfo.size / (1024 * 1024))} MB)`
+				}), exeDl.error && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "font-mono text-[11px] text-[#f0766c]",
+					children: `Download error: ${exeDl.error}`
+				})]
 			})]
 		})
 	});

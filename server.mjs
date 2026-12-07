@@ -869,6 +869,53 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (reqPath === "/api/exe-info" && req.method === "GET") {
+    const exePath = path.resolve("release/Satans-Angel.exe");
+    const available = fs.existsSync(exePath);
+    const size = available ? fs.statSync(exePath).size : 0;
+    res.writeHead(200, {
+      ...CORS_HEADERS,
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify({
+      available,
+      filename: "Satans-Angel.exe",
+      size,
+      chunkSize: 8 * 1024 * 1024,
+    }));
+    return;
+  }
+
+  if (reqPath === "/api/exe-chunk" && req.method === "GET") {
+    const exePath = path.resolve("release/Satans-Angel.exe");
+    if (!fs.existsSync(exePath)) {
+      res.writeHead(404, { ...CORS_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Windows exe build not found.");
+      return;
+    }
+    const stat = fs.statSync(exePath);
+    const urlObj = new URL(req.url || "/api/exe-chunk", "http://localhost");
+    const offset = Math.max(0, Math.floor(Number(urlObj.searchParams.get("offset")) || 0));
+    const reqLen = Math.floor(Number(urlObj.searchParams.get("length")) || 8 * 1024 * 1024);
+    const maxChunk = 16 * 1024 * 1024;
+    if (offset >= stat.size) {
+      res.writeHead(416, { ...CORS_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Offset past end of file.");
+      return;
+    }
+    const length = Math.max(1, Math.min(maxChunk, reqLen, stat.size - offset));
+    const end = offset + length - 1;
+    res.writeHead(200, {
+      ...CORS_HEADERS,
+      "Content-Type": "application/octet-stream",
+      "Content-Length": length,
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    });
+    fs.createReadStream(exePath, { start: offset, end }).pipe(res);
+    return;
+  }
+
   if ((reqPath === "/Satans-Angel.exe" || reqPath === "/download/exe") && (req.method === "GET" || req.method === "HEAD")) {
     const exePath = path.resolve("release/Satans-Angel.exe");
     if (!fs.existsSync(exePath)) {
@@ -877,9 +924,32 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const stat = fs.statSync(exePath);
+    const rangeHeader = req.headers.range;
+    if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+      const [rawStart, rawEnd] = rangeHeader.replace("bytes=", "").split("-");
+      const start = rawStart ? parseInt(rawStart, 10) : 0;
+      const end = rawEnd ? Math.min(stat.size - 1, parseInt(rawEnd, 10)) : stat.size - 1;
+      if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= stat.size) {
+        res.writeHead(416, { "Content-Range": `bytes */${stat.size}` });
+        res.end();
+        return;
+      }
+      res.writeHead(206, {
+        "Content-Type": "application/vnd.microsoft.portable-executable",
+        "Content-Disposition": 'attachment; filename="Satans-Angel.exe"',
+        "Accept-Ranges": "bytes",
+        "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+        "Content-Length": end - start + 1,
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+      });
+      if (req.method === "HEAD") res.end();
+      else fs.createReadStream(exePath, { start, end }).pipe(res);
+      return;
+    }
     res.writeHead(200, {
       "Content-Type": "application/vnd.microsoft.portable-executable",
       "Content-Disposition": 'attachment; filename="Satans-Angel.exe"',
+      "Accept-Ranges": "bytes",
       "Content-Length": stat.size,
       "Cache-Control": "no-store, no-cache, must-revalidate",
     });
