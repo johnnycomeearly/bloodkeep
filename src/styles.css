@@ -64,27 +64,27 @@
 
 .sa-wing-l {
   transform-box: view-box;
-  transform-origin: 260px 206px;
+  transform-origin: 386.7px 212.7px;
   animation: saWingFlapL 2.55s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
   will-change: transform;
 }
 
 .sa-wing-r {
   transform-box: view-box;
-  transform-origin: 960px 206px;
+  transform-origin: 961.3px 212.7px;
   animation: saWingFlapR 2.55s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
   will-change: transform;
 }
 
 .sa-wing-tip {
   transform-box: view-box;
-  transform-origin: 142px 92px;
+  transform-origin: 223.1px 88.1px;
   animation: saWingTip 2.55s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
   will-change: transform;
 }
 
 .sa-title-svg {
-  width: min(96vw, calc(68vh * 3.588));
+  width: min(96vw, calc(68vh * 3.965));
   height: auto;
   overflow: visible;
 }
