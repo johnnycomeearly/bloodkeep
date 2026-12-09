@@ -205,13 +205,17 @@ test("BotController smoothly rotates, respects reaction delay, strafes, and fire
 	assert.equal(ctrl.targetId, 0);
 	assert.ok(Math.abs(first.lookYaw) > 0 && Math.abs(first.lookYaw) <= 5.0 / 60 + 1e-6, "yaw turn rate is smoothly clamped");
 	assert.equal(first.fire, false, "reaction delay prevents instant frame-1 shot");
-	assert.notEqual(first.moveX, 0, "bot strafes left or right during combat");
 
-	// Simulate 0.8s of frames: bot finishes rotating and reaction timer expires -> fires
+	// Simulate 4s of combat: bot fires after reaction delay and strafes only occasionally (not constantly)
 	let fired = false;
+	let strafeFrames = 0;
+	let calmFrames = 0;
 	const aimErrors = [];
-	for (let i = 0; i < 48; i++) {
-		bot.update(1 / 60, null, false, ctx);
+	for (let i = 0; i < 240; i++) {
+		const sample = ctrl.sampleInput(bot, 1 / 60, ctx);
+		if (Math.abs(sample.moveX) > 0.05) strafeFrames++;
+		else calmFrames++;
+		bot.update(1 / 60, sample, false, ctx);
 		if (bot.wantsFire) {
 			fired = true;
 			const idealYaw = Math.atan2(-(enemy.x - bot.x), -(enemy.z - bot.z));
@@ -220,6 +224,8 @@ test("BotController smoothly rotates, respects reaction delay, strafes, and fire
 	}
 	assert.equal(fired, true, "bot fires after reaction delay once aligned with target");
 	assert.ok(aimErrors.some((e) => e > 0.002), "aim spread prevents perfectly robotic 0-error aim");
+	assert.ok(strafeFrames > 0, "bot still strafes occasionally during combat");
+	assert.ok(calmFrames > strafeFrames, `bot spends majority of combat not strafing (strafe=${strafeFrames}, calm=${calmFrames})`);
 });
 
 test("GameWorld 4-player Deathmatch fills empty slots with AI bots on request, tracks K/D, and respawns bots", () => {

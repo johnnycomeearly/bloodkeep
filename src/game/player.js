@@ -65,6 +65,7 @@ var Player = class {
 		this.stepPhase = 0;
 		this.wingRechargeWait = 0;
 		this.wingBeatTimer = 0;
+		this.wingTakeoffT = 0;
 		this.burnT = 0;
 		this.burnMax = 0;
 		this.burnDmgT = 0;
@@ -139,6 +140,7 @@ var Player = class {
 		this.bloodyFootSide = -1;
 		this.wingRechargeWait = 0;
 		this.wingBeatTimer = 0;
+		this.wingTakeoffT = 0;
 		this.burnT = 0;
 		this.burnMax = 0;
 		this.burnDmgT = 0;
@@ -351,27 +353,50 @@ var Player = class {
 			}
 			this.wingRechargeWait = WING_CFG.rechargeDelay;
 			if (!wasFlying) {
-				this.wingBeatTimer = WING_CFG.flapPeriod * .85;
+				this.wingTakeoffT = WING_CFG.takeoffBurstDur;
+				this.wingBeatTimer = WING_CFG.takeoffFlapPeriod;
 				this.wingFlapPhase = .25;
 				this.bus.emit("player:wingStart", { player: this, playerIndex: this.id });
+				this.bus.emit("player:wingFlap", {
+					player: this,
+					playerIndex: this.id,
+					takeoff: true,
+					holdingFly: true,
+					speedMult: 1.45
+				});
 			} else {
+				this.wingTakeoffT = Math.max(0, (this.wingTakeoffT || 0) - dt);
+				const takeoffFrac = WING_CFG.takeoffBurstDur > 0 ? this.wingTakeoffT / WING_CFG.takeoffBurstDur : 0;
+				const activePeriod = takeoffFrac > 0
+					? WING_CFG.holdFlapPeriod - (WING_CFG.holdFlapPeriod - WING_CFG.takeoffFlapPeriod) * takeoffFrac
+					: WING_CFG.holdFlapPeriod;
 				this.wingBeatTimer -= dt;
 				if (this.wingBeatTimer <= 0) {
-					this.wingBeatTimer += WING_CFG.flapPeriod;
-					this.bus.emit("player:wingFlap", { player: this, playerIndex: this.id });
+					this.wingBeatTimer += activePeriod;
+					const isTakeoff = takeoffFrac > 0;
+					this.bus.emit("player:wingFlap", {
+						player: this,
+						playerIndex: this.id,
+						takeoff: isTakeoff,
+						holdingFly: true,
+						speedMult: isTakeoff ? 1.4 : 1.24
+					});
 				}
 			}
-			this.wingFlapPhase += dt * Math.PI * 2 / WING_CFG.flapPeriod;
+			const visPeriod = (this.wingTakeoffT || 0) > 0 ? WING_CFG.takeoffFlapPeriod : WING_CFG.holdFlapPeriod;
+			this.wingFlapPhase += dt * Math.PI * 2 / visPeriod;
 			if (this.vy < WING_CFG.maxAscentVy) this.vy = Math.min(WING_CFG.maxAscentVy, this.vy + WING_CFG.liftAccel * dt);
 			if (!infiniteFly && this.wingEnergy <= 0) {
 				this.wingEnergy = 0;
 				this.wingFlying = false;
+				this.wingTakeoffT = 0;
 				this.wingExhausted = true;
 				this.bus.emit("player:wingEmpty", { player: this, playerIndex: this.id });
 				this.bus.emit("player:wingStop", { player: this, playerIndex: this.id });
 			}
 		} else {
 			this.wingFlying = false;
+			this.wingTakeoffT = 0;
 			if (wasFlying) this.bus.emit("player:wingStop", { player: this, playerIndex: this.id });
 			if (this.wingRechargeWait > 0) this.wingRechargeWait = Math.max(0, this.wingRechargeWait - dt);
 			else if (this.wingEnergy < WING_CFG.maxEnergy) {
@@ -427,8 +452,10 @@ var Player = class {
 				const dropHeight = Math.max(0, this.airPeakY - floorHere);
 				const fromFlight = this.flewWhileAirborne;
 				const heavyFlightLand = !inLiquid && fromFlight && dropHeight >= FLIGHT_LAND_MIN_HEIGHT && (-this.vy >= 3 || dropHeight >= FLIGHT_LAND_MIN_HEIGHT + .4);
-				const intensity = heavyFlightLand ? Math.min(1, (dropHeight - FLIGHT_LAND_MIN_HEIGHT) / 7.5 + .38) : 0;
-				if (this.vy < -4.5 || heavyFlightLand) {
+				const intensity = heavyFlightLand
+					? Math.min(1, (dropHeight - FLIGHT_LAND_MIN_HEIGHT) / 7.5 + .38)
+					: (fromFlight && !inLiquid ? Math.min(.55, Math.max(.24, dropHeight / 4)) : 0);
+				if (this.vy < -4.5 || heavyFlightLand || (fromFlight && !inLiquid && (this.vy < -2.2 || dropHeight >= .5))) {
 					this.bus.emit("player:land", {
 						player: this,
 						playerIndex: this.id,

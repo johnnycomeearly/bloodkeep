@@ -158,29 +158,102 @@ function themeForRegion(region) {
 function midiToFreq(midi) {
 	return 440 * Math.pow(2, (midi - 69) / 12);
 }
+function isPerPlayerAudioMode(world) {
+	return !!(world && (world.onlineRole || world.deathmatch));
+}
+function getMusicFocusPlayer(world) {
+	if (!world) return null;
+	if (!isPerPlayerAudioMode(world)) return world.player;
+	const slot = typeof world.localSlot === "number" ? world.localSlot : 0;
+	const local = world.localPlayer || world.allPlayers?.[slot] || world.player;
+	if (world.deathmatch && local && !local.alive && typeof world.spectateSlot === "number" && world.spectateSlot >= 0) {
+		return world.allPlayers?.[world.spectateSlot] || local;
+	}
+	return local || world.player;
+}
+function isEventRelevantToPlayer(world, ev, opts = {}) {
+	if (!isPerPlayerAudioMode(world)) return true;
+	const focus = getMusicFocusPlayer(world);
+	if (!focus) return false;
+	const focusId = typeof focus.id === "number" ? focus.id : (world.localSlot ?? 0);
+	const {
+		playerOnly = false,
+		maxDist = 26,
+		checkKiller = false,
+		checkTargetPlayer = false,
+		allowNearbyOtherPlayer = false
+	} = opts;
+	const playerIndex = typeof ev?.playerIndex === "number"
+		? ev.playerIndex
+		: (typeof ev?.player?.id === "number" ? ev.player.id : null);
+	if (playerOnly) {
+		if (playerIndex === focusId) return true;
+		if (checkKiller && typeof ev?.killerIndex === "number" && ev.killerIndex === focusId) return true;
+		if (checkKiller && typeof ev?.attackerIndex === "number" && ev.attackerIndex === focusId) return true;
+		return false;
+	}
+	if (playerIndex !== null && playerIndex >= 0) {
+		if (playerIndex === focusId) return true;
+		if (checkKiller && typeof ev?.killerIndex === "number" && ev.killerIndex === focusId) return true;
+		if (checkKiller && typeof ev?.attackerIndex === "number" && ev.attackerIndex === focusId) return true;
+		if (!allowNearbyOtherPlayer) return false;
+		const pl = ev?.player || world.allPlayers?.[playerIndex];
+		const px = typeof ev?.x === "number" ? ev.x : pl?.x;
+		const pz = typeof ev?.z === "number" ? ev.z : pl?.z;
+		const py = typeof ev?.y === "number" ? ev.y : (pl?.y ?? 0);
+		if (!Number.isFinite(px) || !Number.isFinite(pz)) return false;
+		const dist = Math.hypot(px - focus.x, pz - focus.z);
+		if (dist > maxDist) return false;
+		if (dist <= 12) return true;
+		if (world.physics?.hasLOS) {
+			return world.physics.hasLOS(focus.x, focus.eyeY ?? ((focus.y ?? 0) + 1.5), focus.z, px, py + 1.4, pz);
+		}
+		return true;
+	}
+	const src = ev?.enemy || ev;
+	const sx = typeof ev?.x === "number" ? ev.x : src?.x;
+	const sz = typeof ev?.z === "number" ? ev.z : src?.z;
+	const sy = typeof ev?.y === "number" ? ev.y : (src?.y ?? 0);
+	const hasCoords = Number.isFinite(sx) && Number.isFinite(sz);
+	const dist = hasCoords ? Math.hypot(sx - focus.x, sz - focus.z) : Infinity;
+	if (checkTargetPlayer && typeof src?.targetPlayerId === "number" && src.targetPlayerId >= 0) {
+		if (src.targetPlayerId === focusId) return dist <= Math.max(maxDist, 36);
+		return dist <= 12;
+	}
+	if (!hasCoords || dist > maxDist) return false;
+	if (dist <= 14) return true;
+	if (world.physics?.hasLOS) {
+		return world.physics.hasLOS(focus.x, focus.eyeY ?? ((focus.y ?? 0) + 1.5), focus.z, sx, sy + 1.4, sz);
+	}
+	return true;
+}
 /**
 * Pure world-state intensity evaluator used by MusicDirector (and unit tests).
 * Weighs nearby alerted foes, elite threats, stealth proximity, player health,
 * airborne wing flight, and recent combat event spikes.
 */
 function evaluateWorldIntensity(world, eventHeat) {
-	const p = (world.onlineRole === "guest" ? world.localPlayer : world.player) || world.player;
+	const perPlayer = isPerPlayerAudioMode(world);
+	const p = getMusicFocusPlayer(world) || world.player;
+	const focusId = typeof p?.id === "number" ? p.id : (world.localSlot ?? 0);
 	let alertCount = 0;
 	let nearAlertCount = 0;
 	let unawareNearCount = 0;
 	let eliteEngaged = false;
 	let alertThreat = 0;
 	let stealthThreat = 0;
-	if (p.alive && world.state === "playing") {
+	if (p && p.alive && world.state === "playing") {
+		const eyeY = p.eyeY ?? ((p.y ?? 0) + 1.5);
 		if (world.deathmatch) {
 			const players = world.players || [];
 			for (let i = 0; i < players.length; i++) {
 				const other = players[i];
 				if (!other || !other.alive || other.id === p.id) continue;
 				const dist = Math.hypot(other.x - p.x, other.z - p.z);
-				if (dist > 44) continue;
+				if (dist > 34) continue;
+				if (dist > 18 && world.physics?.hasLOS && !world.physics.hasLOS(p.x, eyeY, p.z, other.x, other.eyeY ?? ((other.y ?? 0) + 1.5), other.z)) continue;
 				alertCount++;
-				const prox = Math.max(.22, 1 - dist / 40);
+				const prox = Math.max(.22, 1 - dist / 34);
 				alertThreat += .36 * (.5 + .9 * prox);
 				if (dist < 18) {
 					nearAlertCount++;
@@ -195,6 +268,10 @@ function evaluateWorldIntensity(world, eventHeat) {
 				if (dist > 34) continue;
 				const isElite = e.type === "fiend" || e.type === "juggernaut" || e.type === "warlock" || e.type === "knight";
 				if (e.alert || e.flung || e.harpooned) {
+					if (perPlayer) {
+						if (typeof e.targetPlayerId === "number" && e.targetPlayerId >= 0 && e.targetPlayerId !== focusId && dist > 14) continue;
+						if (dist > 14 && world.physics?.hasLOS && !world.physics.hasLOS(p.x, eyeY, p.z, e.x, (e.y ?? 0) + 1.4, e.z)) continue;
+					}
 					alertCount++;
 					const prox = Math.max(.18, 1 - dist / 30);
 					alertThreat += (isElite ? .34 : .22) * (.45 + .85 * prox);
@@ -209,10 +286,13 @@ function evaluateWorldIntensity(world, eventHeat) {
 			}
 		}
 	}
-	const lowHealth = p.alive && p.health <= 35;
-	const flying = p.alive && p.wingFlying;
-	const execActive = world.exec.active !== null || !!world.exec2?.active;
-	const aimingHarpoon = world.harpoon.phase === "aiming" || world.harpoon.phase === "pulling";
+	const lowHealth = !!(p && p.alive && p.health <= 35);
+	const flying = !!(p && p.alive && p.wingFlying);
+	const execActive = perPlayer
+		? !!(world.allExecs?.[focusId]?.active ?? (focusId === 0 ? world.exec?.active : world.exec2?.active))
+		: (world.exec?.active !== null && world.exec?.active !== undefined) || !!world.exec2?.active;
+	const myHarpoon = perPlayer ? (world.allHarpoons?.[focusId] || (focusId === 0 ? world.harpoon : world.harpoon2)) : world.harpoon;
+	const aimingHarpoon = myHarpoon?.phase === "aiming" || myHarpoon?.phase === "pulling";
 	let target = Math.min(.82, alertThreat + Math.min(.38, stealthThreat));
 	if (world.deathmatch && world.state === "playing") {
 		if (world.dmSuddenDeath) target = Math.max(target, .84);
@@ -331,6 +411,7 @@ var MusicDirector = class {
 			this.eventHeat = Math.min(.65, this.eventHeat + amount);
 			if (holdCombat) this.combatTail = Math.max(this.combatTail, 4.8);
 		};
+		const rel = (ev, opts) => isEventRelevantToPlayer(this.world, ev, opts);
 		this.unsubs.push(bus.on("world:reset", () => {
 			this.eventHeat = 0;
 			this.combatTail = 0;
@@ -339,25 +420,46 @@ var MusicDirector = class {
 			this.chordIndex = 0;
 			this.barIndex = 0;
 			this.stepIndex = 0;
-		}), bus.on("enemy:alert", () => spike(.18, true)), bus.on("enemy:roar", () => spike(.24, true)), bus.on("enemy:charge", () => spike(.22, true)), bus.on("weapon:fire", () => spike(.11, true)), bus.on("player:hurt", ({ dmg }) => spike(Math.min(.32, .14 + (dmg ?? 10) * .008), true)), bus.on("harpoon:draw", () => {
-			this.eventHeat = Math.max(this.eventHeat, .14);
-		}), bus.on("harpoon:hook", () => spike(.16, true)), bus.on("harpoon:fling", () => {
+		}), bus.on("enemy:alert", (ev) => {
+			if (rel(ev, { checkTargetPlayer: true, maxDist: 28 })) spike(.18, true);
+		}), bus.on("enemy:roar", (ev) => {
+			if (ev?.cutscene || rel(ev, { maxDist: 32 })) spike(.24, true);
+		}), bus.on("enemy:charge", (ev) => {
+			if (rel(ev, { checkTargetPlayer: true, maxDist: 24 })) spike(.22, true);
+		}), bus.on("weapon:fire", (ev) => {
+			if (rel(ev, { allowNearbyOtherPlayer: !!this.world.deathmatch, maxDist: 20 })) spike(.11, true);
+		}), bus.on("player:hurt", (ev) => {
+			if (rel(ev, { playerOnly: true })) spike(Math.min(.32, .14 + (ev?.dmg ?? 10) * .008), true);
+		}), bus.on("harpoon:draw", (ev) => {
+			if (rel(ev, { playerOnly: true })) this.eventHeat = Math.max(this.eventHeat, .14);
+		}), bus.on("harpoon:hook", (ev) => {
+			if (rel(ev, { playerOnly: true })) spike(.16, true);
+		}), bus.on("harpoon:fling", (ev) => {
+			if (!rel(ev, { playerOnly: true })) return;
 			spike(.24, true);
 			this._triggerAccentStinger("brass");
-		}), bus.on("exec:start", () => {
+		}), bus.on("exec:start", (ev) => {
+			if (!rel(ev, { playerOnly: true })) return;
 			spike(.3, true);
 			this._triggerAccentStinger("choir");
-		}), bus.on("enemy:gib", () => spike(.18, true)), bus.on("enemy:splat", () => {
+		}), bus.on("enemy:gib", (ev) => {
+			if (rel(ev, { maxDist: 22 })) spike(.18, true);
+		}), bus.on("enemy:splat", (ev) => {
+			if (!rel(ev, { maxDist: 22 })) return;
 			spike(.22, true);
 			this._triggerAccentStinger("brass");
-		}), bus.on("enemy:die", () => spike(.14, true)), bus.on("player:sever", () => {
+		}), bus.on("enemy:die", (ev) => {
+			if (rel(ev, { checkTargetPlayer: true, maxDist: 22 })) spike(.14, true);
+		}), bus.on("player:sever", (ev) => {
+			if (!rel(ev, { playerOnly: true, checkKiller: true })) return;
 			spike(.28, true);
 			this._triggerAccentStinger("brass");
-		}), bus.on("player:eliminated", () => {
+		}), bus.on("player:eliminated", (ev) => {
+			if (!rel(ev, { playerOnly: true, checkKiller: true })) return;
 			spike(.24, true);
 			this._triggerAccentStinger("choir");
 		}), bus.on("pickup:take", (item) => {
-			if (item?.kind === "key") this._triggerKeyDiscoveryChord();
+			if (item?.kind === "key" && rel(item, { playerOnly: true })) this._triggerKeyDiscoveryChord();
 		}));
 	}
 	attach(ctx, destination, noiseBuf) {
@@ -563,7 +665,8 @@ var MusicDirector = class {
 		if (mode === "playing") {
 			readout = evaluateWorldIntensity(this.world, this.eventHeat);
 			if (readout.inCombat) this.combatTail = Math.max(this.combatTail, 4.2);
-			const desiredTheme = themeForRegion(this.world.level.regionAt(this.world.player.x, this.world.player.z));
+			const focusP = getMusicFocusPlayer(this.world) || this.world.player;
+			const desiredTheme = themeForRegion(this.world.level.regionAt(focusP.x, focusP.z));
 			if (desiredTheme !== this.themeId) {
 				this.themeId = desiredTheme;
 				this._onThemeChanged();
@@ -1324,4 +1427,4 @@ var MusicDirector = class {
 	}
 };
 
-export { MUSIC_THEMES, themeForRegion, midiToFreq, evaluateWorldIntensity, classifyMusicState, MAX_MUSIC_VOICES, LOOKAHEAD_SEC, MusicDirector };
+export { MUSIC_THEMES, themeForRegion, midiToFreq, getMusicFocusPlayer, isEventRelevantToPlayer, evaluateWorldIntensity, classifyMusicState, MAX_MUSIC_VOICES, LOOKAHEAD_SEC, MusicDirector };

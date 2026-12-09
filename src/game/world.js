@@ -336,7 +336,7 @@ var GameWorld = class {
 		});
 		this.bus.on("player:land", (ev) => {
 			const pl = ev?.player || this.player;
-			if (pl.bloodyBoots > .14) this._withPlayer(pl, () => this._emitFootprint(true));
+			if (pl.bloodyBoots > .14) this._withPlayer(pl, () => this._emitFootprint(true, !!(ev?.fromFlight || ev?.heavyFlightLand)));
 			if (ev?.heavyFlightLand) {
 				const lx = typeof ev.x === "number" ? ev.x : pl.x;
 				const ly = typeof ev.y === "number" ? ev.y : pl.y;
@@ -818,7 +818,7 @@ var GameWorld = class {
 		}
 		return false;
 	}
-	_emitFootprint(bothFeet) {
+	_emitFootprint(bothFeet, silent = false) {
 		const p = this.player;
 		const onRoof = this.level.isOnRoofAt && this.level.isOnRoofAt(p.x, p.z, p.y);
 		if (!p.alive || p.bloodyBoots <= .08 || (!onRoof && this.level.isPitAt(p.x, p.z))) return;
@@ -838,7 +838,9 @@ var GameWorld = class {
 				z: fz,
 				yaw: footYaw,
 				side,
-				alpha
+				alpha,
+				playerIndex: p.id,
+				silent
 			});
 		};
 		if (bothFeet) {
@@ -1499,6 +1501,7 @@ var GameWorld = class {
 						enemy.harpoonedT = Math.max(0, (enemy.harpoonedT ?? 0) - enemyDt);
 						if (enemy.harpoonedT <= 0 && !enemy.exec) {
 							enemy.alert = true;
+							enemy.targetPlayerId = typeof nearP?.id === "number" ? nearP.id : 0;
 							enemy.stunned = false;
 							enemy.lastKnown = {
 								x: nearP.x,
@@ -1510,6 +1513,7 @@ var GameWorld = class {
 					const far = this.players.every((pl) => Math.abs(enemy.x - pl.x) + Math.abs(enemy.z - pl.z) > 110);
 					if (!enemy.slumped && canSlump(enemy) && enemy.parts.torso.hp <= enemy.parts.torso.max * SLUMP_CFG.at) this._slumpEnemy(enemy);
 					if (!enemy.exec && !enemy.harpooned && enemy.ai && !far) runEnemyAI(enemy, this.ctx, enemyDt);
+					if (enemy.alert && nearP?.alive && typeof nearP.id === "number") enemy.targetPlayerId = nearP.id;
 					if (FLYERS[enemy.type]) {
 						// Wing beat: faster when taking off / landing (low or moving vertically), slower when cruising.
 						const ly = enemy.leapY || 0;
@@ -2055,7 +2059,7 @@ var GameWorld = class {
 		h.cooldown = Math.max(0, h.cooldown - realDt);
 		h.recoil = Math.max(0, h.recoil - dt * 5.2);
 		if (h.phase === "idle" || h.phase === "aiming") {
-			if (prevCd > 0 && h.cooldown <= 0) this.bus.emit("harpoon:ready");
+			if (prevCd > 0 && h.cooldown <= 0) this.bus.emit("harpoon:ready", { playerIndex: player.id });
 			return;
 		}
 		if (!player.alive || !player.canUseShotgun) {
@@ -2105,7 +2109,7 @@ var GameWorld = class {
 				bestPl.vx -= h.dx * 7.5;
 				bestPl.vz -= h.dz * 7.5;
 				bestPl.vy = Math.max(bestPl.vy, 2.2);
-				this.bus.emit("harpoon:hook", { x: h.x, y: h.y, z: h.z });
+				this.bus.emit("harpoon:hook", { x: h.x, y: h.y, z: h.z, playerIndex: player.id });
 				this.bus.emit("player:hitconfirm", { critical: crit, playerIndex: player.id });
 				h.phase = "retracting";
 				h.cooldown = HARPOON_CFG.missCooldown;
@@ -2492,7 +2496,7 @@ var GameWorld = class {
 		if (dist <= step + .35) {
 			if (h.reelProp) this._collectReeledProp();
 			h.phase = "idle";
-			if (h.cooldown <= 0) this.bus.emit("harpoon:ready");
+			if (h.cooldown <= 0) this.bus.emit("harpoon:ready", { playerIndex: player.id });
 		} else {
 			h.x += rx / dist * step;
 			h.y += ry / dist * step;
@@ -2784,6 +2788,7 @@ var GameWorld = class {
 			this.bus.emit("enemy:wound", { enemy, wound });
 		}
 		enemy.alert = true;
+		enemy.targetPlayerId = typeof this.player?.id === "number" ? this.player.id : 0;
 		enemy.flinch = .35;
 		enemy.hurtFlash = .2;
 		enemy.stagger = Math.max(enemy.stagger || 0, .45);
@@ -2854,6 +2859,7 @@ var GameWorld = class {
 			e.dropRelease = true;
 			e.dropFrom = total;
 			e.alert = true;
+			e.targetPlayerId = typeof this.player?.id === "number" ? this.player.id : 0;
 			e.stagger = 2.6;
 			e.parriedT = 2.6;
 			e.harpoonedT = 0;
@@ -2932,7 +2938,8 @@ var GameWorld = class {
 			enemy,
 			x: hit.px,
 			y: hit.py,
-			z: hit.pz
+			z: hit.pz,
+			playerIndex: player.id
 		});
 		this.bus.emit("harpoon:fling", {
 			enemy,
@@ -2941,7 +2948,8 @@ var GameWorld = class {
 			z: hit.pz,
 			vx: enemy.vx,
 			vy: upVy,
-			vz: enemy.vz
+			vz: enemy.vz,
+			playerIndex: player.id
 		});
 	}
 	_updateFlungEnemy(enemy, dt) {
@@ -3363,8 +3371,9 @@ var GameWorld = class {
 		const remaining = active.filter((p) => !p.disconnected);
 		if (active.length <= 1) {
 			if (active.every((p) => !p.alive)) {
+				const pl = active[0] || this.player;
 				this.state = "dead";
-				this.bus.emit("player:die");
+				this.bus.emit("player:die", { playerIndex: pl?.id ?? 0, x: pl?.x ?? 0, y: pl?.y ?? 0, z: pl?.z ?? 0 });
 			}
 			return;
 		}
@@ -3411,6 +3420,7 @@ var GameWorld = class {
 		enemy.hurtFlash = .15;
 		if (!enemy.alert) {
 			enemy.alert = true;
+			enemy.targetPlayerId = typeof this.player?.id === "number" ? this.player.id : 0;
 			enemy.lastKnown = { x: this.player.x, z: this.player.z };
 		}
 		this.bus.emit("pellet:flesh", { enemy, part: "torso", x: hit.px, y: hit.py, z: hit.pz, nx: hit.nx, ny: hit.ny, nz: hit.nz });
@@ -3435,6 +3445,7 @@ var GameWorld = class {
 		const brokeArmor = outcomes.some((o) => o.kind === "armorBreak");
 		if (wasAlive && !enemy.alert) {
 			enemy.alert = true;
+			enemy.targetPlayerId = typeof this.player?.id === "number" ? this.player.id : 0;
 			enemy.lastKnown = {
 				x: this.player.x,
 				z: this.player.z
@@ -4432,7 +4443,7 @@ var GameWorld = class {
 				});
 			} else {
 				this.state = "dead";
-				this.bus.emit("player:die");
+				this.bus.emit("player:die", { playerIndex: player.id, x: player.x, y: player.y, z: player.z });
 			}
 		}
 	}
@@ -4548,7 +4559,7 @@ var GameWorld = class {
 				const d1 = Math.abs(e.x - p1.x) + Math.abs(e.z - p1.z);
 				const d2 = Math.abs(e.x - p2.x) + Math.abs(e.z - p2.z);
 				const isBoss = e.type === "satan";
-				if (!isBoss && e.alive && !e.slumped && e.state === "idle" && Math.min(d1, d2) > 95) continue;
+				if (!isBoss && e.alive && !e.slumped && !e.alert && e.state === "idle" && Math.min(d1, d2) > 95) continue;
 				let severMask = 0;
 				let armorMask = 0;
 				for (let k = 0; k < PART_NAMES.length; k++) {
@@ -4578,7 +4589,9 @@ var GameWorld = class {
 					armorMask,
 					wingMask,
 					r2(e.deathT || 0),
-					r2(e.flapPhase || 0)
+					r2(e.flapPhase || 0),
+					e.alert ? 1 : 0,
+					e.alert && typeof e.targetPlayerId === "number" ? e.targetPlayerId : -1
 				]);
 			}
 		}
@@ -4686,15 +4699,24 @@ var GameWorld = class {
 			bus.on("sword:hit", (ev) => sendEvent("sword:hit", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("sword:block", (ev) => sendEvent("sword:block", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("harpoon:fire", (ev) => sendEvent("harpoon:fire", { playerIndex: ev?.playerIndex ?? 0 })),
-			bus.on("harpoon:hook", (ev) => sendEvent("harpoon:hook", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("harpoon:hook", (ev) => sendEvent("harpoon:hook", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("harpoon:wall", (ev) => sendEvent("harpoon:wall", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("harpoon:deflect", (ev) => sendEvent("harpoon:deflect", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
-			bus.on("harpoon:fling", (ev) => sendEvent("harpoon:fling", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("harpoon:fling", (ev) => sendEvent("harpoon:fling", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("exec:start", (ev) => sendEvent("exec:start", { kind: ev?.kind || "stab", playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("exec:hit", (ev) => sendEvent("exec:hit", { kind: ev?.kind || "stab", idx: ev?.idx ?? 0, last: !!ev?.last, x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("exec:end", (ev) => sendEvent("exec:end", { kind: ev?.kind || "stab", playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("world:slowmo", (ev) => sendEvent("world:slowmo", { active: !!ev?.active, scale: r2(ev?.scale || 1), playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("pellet:wall", (ev) => sendEvent("pellet:wall", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), nx: r2(ev?.nx), ny: r2(ev?.ny), nz: r2(ev?.nz) })),
+			bus.on("enemy:alert", (ev) => sendEvent("enemy:alert", { netId: ev?.netId || 0, type: ev?.type || "ghoul", x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), targetPlayerId: typeof ev?.targetPlayerId === "number" ? ev.targetPlayerId : -1 })),
+			bus.on("enemy:attack", (ev) => {
+				const e = ev?.enemy || ev;
+				sendEvent("enemy:attack", { netId: e?.netId || 0, type: e?.type || "ghoul", kind: ev?.kind || "claw", x: r2(e?.x), y: r2(e?.y), z: r2(e?.z) });
+			}),
+			bus.on("enemy:pain", (ev) => {
+				const e = ev?.enemy || ev;
+				sendEvent("enemy:pain", { netId: e?.netId || 0, type: e?.type || "ghoul", x: r2(ev?.x ?? e?.x), y: r2(ev?.y ?? e?.y), z: r2(ev?.z ?? e?.z) });
+			}),
 			bus.on("enemy:die", (ev) => sendEvent("enemy:die", { netId: ev?.enemy?.netId || 0, x: r2(ev?.enemy?.x), y: r2(ev?.enemy?.y), z: r2(ev?.enemy?.z), gibbed: !!ev?.enemy?.gibbed })),
 			bus.on("enemy:gib", (ev) => sendEvent("enemy:gib", { netId: ev?.enemy?.netId || 0, x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("enemy:splat", (ev) => sendEvent("enemy:splat", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
@@ -4705,6 +4727,7 @@ var GameWorld = class {
 			bus.on("stalactite:shatter", (ev) => sendEvent("stalactite:shatter", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("prop:grab", (ev) => sendEvent("prop:grab", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("prop:throw", (ev) => sendEvent("prop:throw", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
+			bus.on("pickup:take", (ev) => sendEvent("pickup:take", { id: ev?.id, kind: ev?.kind || "shells", x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("player:hurt", (ev) => sendEvent("player:hurt", { dmg: r2(ev?.dmg), rel: r2(ev?.rel), health: r2(ev?.health), kind: ev?.kind || "melee", playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("player:hitconfirm", (ev) => {
 				if (typeof ev?.playerIndex === "number") sendEvent("player:hitconfirm", { critical: !!ev?.critical, playerIndex: ev.playerIndex });
@@ -4715,10 +4738,11 @@ var GameWorld = class {
 			bus.on("dm:gameover", (ev) => sendEvent("dm:gameover", { winner: ev?.winner ?? -1, standings: ev?.standings || [], duration: r2(ev?.duration || 0), reason: ev?.reason || "kills", killLimit: ev?.killLimit || this.dmKillLimit })),
 			bus.on("player:ignite", (ev) => sendEvent("player:ignite", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
 			bus.on("player:scream", (ev) => sendEvent("player:scream", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), playerIndex: ev?.playerIndex ?? 0 })),
+			bus.on("player:wingFlap", (ev) => sendEvent("player:wingFlap", { playerIndex: ev?.playerIndex ?? 0, takeoff: !!ev?.takeoff, holdingFly: !!ev?.holdingFly, speedMult: r2(ev?.speedMult || 1) })),
 			bus.on("player:land", (ev) => {
-				if (ev?.heavyFlightLand) sendEvent("player:land", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), speed: r2(ev?.speed || 10), dropHeight: r2(ev?.dropHeight || 3), fromFlight: true, heavyFlightLand: true, intensity: r2(ev?.intensity || .7), playerIndex: ev?.playerIndex ?? 0 });
+				if (ev?.heavyFlightLand || ev?.fromFlight) sendEvent("player:land", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), speed: r2(ev?.speed || 10), dropHeight: r2(ev?.dropHeight || 3), fromFlight: !!ev?.fromFlight, heavyFlightLand: !!ev?.heavyFlightLand, intensity: r2(ev?.intensity || .7), playerIndex: ev?.playerIndex ?? 0 });
 			}),
-			bus.on("player:die", () => sendEvent("player:die", {})),
+			bus.on("player:die", (ev) => sendEvent("player:die", { playerIndex: ev?.playerIndex ?? 0, x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
 			bus.on("blood:splat", (ev) => sendEvent("blood:splat", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), size: r2(ev?.size || .7) })),
 			bus.on("blood:wallsplat", (ev) => sendEvent("blood:wallsplat", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z), nx: r2(ev?.nx), nz: r2(ev?.nz), size: r2(ev?.size || .7) })),
 			bus.on("crate:smash", (ev) => sendEvent("crate:smash", { x: r2(ev?.x), y: r2(ev?.y), z: r2(ev?.z) })),
@@ -4759,8 +4783,10 @@ var GameWorld = class {
 		if (typeof snap.st === "string") {
 			const prevState = this.state;
 			this.state = snap.st;
-			if (prevState === "playing" && snap.st === "dead") this.bus.emit("player:die");
-			else if (prevState === "playing" && snap.st === "won") this.bus.emit("game:won");
+			if (prevState === "playing" && snap.st === "dead") {
+				const me = this.localPlayer || this.allPlayers?.[this.localSlot] || this.player;
+				this.bus.emit("player:die", { playerIndex: this.localSlot, x: me?.x ?? 0, y: me?.y ?? 0, z: me?.z ?? 0 });
+			} else if (prevState === "playing" && snap.st === "won") this.bus.emit("game:won");
 		}
 		if (this.deathmatch) {
 			this.slowMoStrength = 0;
@@ -4888,7 +4914,20 @@ var GameWorld = class {
 				const it = this.pickups[i];
 				if (!it.taken && takenSet.has(it.id)) {
 					it.taken = true;
-					this.bus.emit("pickup:take", { ...it, playerIndex: this.localSlot });
+					// Attribute fallback snapshot pickup to whichever player is actually next to it (never blindly localSlot)
+					let takerIdx = -1;
+					let bestD = 4.5;
+					const pls = this.players || [];
+					for (let j = 0; j < pls.length; j++) {
+						const pl = pls[j];
+						if (!pl || !pl.alive) continue;
+						const d = Math.hypot((pl.x ?? 0) - it.x, (pl.z ?? 0) - it.z);
+						if (d < bestD) {
+							bestD = d;
+							takerIdx = pl.id;
+						}
+					}
+					this.bus.emit("pickup:take", { ...it, playerIndex: takerIdx });
 				} else if (it.taken && !takenSet.has(it.id)) {
 					it.taken = false;
 					this.bus.emit("pickup:spawn", it);
@@ -4912,7 +4951,7 @@ var GameWorld = class {
 			for (let i = 0; i < snap.e.length; i++) {
 				const row = snap.e[i];
 				if (!Array.isArray(row) || row.length < 20) continue;
-				const [netId, x, y, z, yaw, pitch, leapY, alive, gibbed, slumped, state, walkPhase, speedNow, hurtFlash, attackT, torsoHp, severMask, armorMask, wingMask, deathT, flapPhase] = row;
+				const [netId, x, y, z, yaw, pitch, leapY, alive, gibbed, slumped, state, walkPhase, speedNow, hurtFlash, attackT, torsoHp, severMask, armorMask, wingMask, deathT, flapPhase, alertFlag, targetPlayerId] = row;
 				const e = this._enemyByNetId.get(netId);
 				if (!e) continue;
 				const wasAlive = e.alive;
@@ -4937,6 +4976,8 @@ var GameWorld = class {
 				e.attackT = attackT;
 				e.deathT = deathT;
 				if (typeof flapPhase === "number") e.flapPhase = flapPhase;
+				if (typeof alertFlag === "number") e.alert = !!alertFlag;
+				if (typeof targetPlayerId === "number") e.targetPlayerId = targetPlayerId;
 				if (e.parts?.torso) e.parts.torso.hp = torsoHp;
 				for (let k = 0; k < PART_NAMES.length; k++) {
 					const name = PART_NAMES[k];
@@ -5126,6 +5167,41 @@ var GameWorld = class {
 	applyNetEvent(kind, data) {
 		if (this.onlineRole !== "guest" || !kind) return;
 		const d = data || {};
+		if (kind === "enemy:alert") {
+			const e = d.netId ? this._enemyByNetId.get(d.netId) : null;
+			if (e) {
+				e.alert = true;
+				if (typeof d.targetPlayerId === "number") e.targetPlayerId = d.targetPlayerId;
+				this.bus.emit("enemy:alert", e);
+			} else {
+				this.bus.emit("enemy:alert", { id: d.netId || 0, type: d.type || "ghoul", x: d.x || 0, y: d.y || 0, z: d.z || 0, targetPlayerId: typeof d.targetPlayerId === "number" ? d.targetPlayerId : -1 });
+			}
+			return;
+		}
+		if (kind === "enemy:attack") {
+			const e = d.netId ? this._enemyByNetId.get(d.netId) : null;
+			this.bus.emit("enemy:attack", {
+				enemy: e || { id: d.netId || 0, type: d.type || "ghoul", x: d.x || 0, y: d.y || 0, z: d.z || 0 },
+				kind: d.kind || "claw"
+			});
+			return;
+		}
+		if (kind === "enemy:pain") {
+			const e = d.netId ? this._enemyByNetId.get(d.netId) : null;
+			this.bus.emit("enemy:pain", e || { id: d.netId || 0, type: d.type || "ghoul", x: d.x || 0, y: d.y || 0, z: d.z || 0 });
+			return;
+		}
+		if (kind === "pickup:take") {
+			const it = d.id != null ? this.pickups.find((p) => p.id === d.id) : null;
+			if (it) {
+				if (it.taken) return;
+				it.taken = true;
+				this.bus.emit("pickup:take", { ...it, playerIndex: typeof d.playerIndex === "number" ? d.playerIndex : -1 });
+			} else {
+				this.bus.emit("pickup:take", { kind: d.kind || "shells", x: d.x || 0, y: d.y || 0, z: d.z || 0, playerIndex: typeof d.playerIndex === "number" ? d.playerIndex : -1 });
+			}
+			return;
+		}
 		if (kind === "enemy:die") {
 			const e = d.netId ? this._enemyByNetId.get(d.netId) : null;
 			if (e && !e._netDeathEmitted) {
@@ -5182,9 +5258,13 @@ var GameWorld = class {
 			return;
 		}
 		if (kind === "player:land") {
-			if ((d.playerIndex ?? 0) === this.localSlot) return;
 			const pl = this.allPlayers[d.playerIndex ?? 0] || this.player;
 			this.bus.emit("player:land", { ...d, player: pl });
+			return;
+		}
+		if (kind === "player:wingFlap") {
+			const pl = this.allPlayers[d.playerIndex ?? 0] || this.player;
+			this.bus.emit("player:wingFlap", { ...d, player: pl });
 			return;
 		}
 		if (kind === "player:hurt") {

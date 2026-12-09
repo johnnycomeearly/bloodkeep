@@ -120,6 +120,17 @@ var COMBAT_SFX_EVENTS = new Set([
 var COMBAT_EXTRA_VOICES = 12;
 var COMBAT_FIGHT_BOOST = .3;
 var SCHEDULE_LOOKAHEAD = .005;
+var MAX_HEARING_DIST = 44;
+var HEARING_FADEOUT_START = 24;
+function computeDistanceGain(dist) {
+	if (!Number.isFinite(dist) || dist < 0) return 1;
+	if (dist >= MAX_HEARING_DIST) return 0;
+	const base = Math.min(1.58, 1.52 / (1 + dist * .15));
+	if (dist <= HEARING_FADEOUT_START) return base;
+	const t = (dist - HEARING_FADEOUT_START) / (MAX_HEARING_DIST - HEARING_FADEOUT_START);
+	const fade = Math.cos(t * Math.PI * .5);
+	return base * fade * fade;
+}
 /**
  * Each enemy's own voice: real creature recordings (CC0, see CREDITS.md) for the growl/grunt when it
  * ATTACKS and the cry when HURT. The clips are in voiceAssets.js as v_<type>_a<n> (attack) / v_<type>_p<n> (hurt).
@@ -342,13 +353,41 @@ var SoundEngine = class {
 	}
 	_listenerPlayer() {
 		const w = this.world;
-		const local = w.onlineRole === "guest"
-			? (w.localPlayer || w.allPlayers?.[w.localSlot ?? 1] || w.player2 || w.player)
+		const perPlayer = !!(w.onlineRole || w.deathmatch);
+		const slot = typeof w.localSlot === "number" ? w.localSlot : 0;
+		const local = perPlayer
+			? (w.localPlayer || w.allPlayers?.[slot] || w.player)
 			: w.player;
 		if (w.deathmatch && local && !local.alive && typeof w.spectateSlot === "number" && w.spectateSlot >= 0) {
 			return w.allPlayers?.[w.spectateSlot] || local;
 		}
 		return local || w.player;
+	}
+	_isPersonalEventLocal(ev, { allowKiller = false } = {}) {
+		if (!(this.world.onlineRole || this.world.deathmatch)) return true;
+		const listener = this._listenerPlayer();
+		const lid = typeof listener?.id === "number" ? listener.id : (this.world.localSlot ?? 0);
+		const pid = typeof ev?.playerIndex === "number"
+			? ev.playerIndex
+			: (typeof ev?.player?.id === "number" ? ev.player.id : null);
+		if (pid === lid) return true;
+		if (allowKiller && typeof ev?.killerIndex === "number" && ev.killerIndex === lid) return true;
+		if (allowKiller && typeof ev?.attackerIndex === "number" && ev.attackerIndex === lid) return true;
+		return false;
+	}
+	_shouldDuckForEvent(payload) {
+		if (!(this.world.onlineRole || this.world.deathmatch)) return true;
+		const listener = this._listenerPlayer();
+		if (!listener) return false;
+		const lid = typeof listener.id === "number" ? listener.id : (this.world.localSlot ?? 0);
+		if (typeof payload?.playerIndex === "number" && payload.playerIndex === lid) return true;
+		if (typeof payload?.killerIndex === "number" && payload.killerIndex === lid) return true;
+		if (typeof payload?.attackerIndex === "number" && payload.attackerIndex === lid) return true;
+		const src = payload?.enemy || payload?.player || (typeof payload?.playerIndex === "number" ? this.world.allPlayers?.[payload.playerIndex] : null) || payload;
+		const sx = typeof payload?.x === "number" ? payload.x : src?.x;
+		const sz = typeof payload?.z === "number" ? payload.z : src?.z;
+		if (!Number.isFinite(sx) || !Number.isFinite(sz)) return false;
+		return Math.hypot(sx - listener.x, sz - listener.z) <= 26;
 	}
 	_sourcePosForPlayer(ev) {
 		if (!ev || typeof ev !== "object") return null;
@@ -357,12 +396,23 @@ var SoundEngine = class {
 		const listener = this._listenerPlayer();
 		if (listener && idx === listener.id) return null;
 		const pl = ev.player || this.world.allPlayers?.[idx];
-		if (!pl || !Number.isFinite(pl.x) || !Number.isFinite(pl.z)) return null;
-		return { x: pl.x, y: (pl.y ?? 0) + 1.2, z: pl.z };
+		const px = pl && Number.isFinite(pl.x) ? pl.x : ev.x;
+		const py = pl && Number.isFinite(pl.y) ? pl.y : (ev.y ?? 0);
+		const pz = pl && Number.isFinite(pl.z) ? pl.z : ev.z;
+		if (!Number.isFinite(px) || !Number.isFinite(pz)) return null;
+		return { x: px, y: py + 1.2, z: pz };
 	}
 	_out(pos, wet = .25, gain = 1, holdSec = .8) {
 		const ctx = this.ctx;
 		if (!ctx || !this.dry || !this.verb) return null;
+		let dist = 0;
+		let distGain = 1;
+		if (pos) {
+			const pl = this._listenerPlayer();
+			dist = Math.hypot(pos.x - pl.x, (pos.y ?? 1.2) - (pl.eyeY ?? ((pl.y ?? 0) + 1.5)), pos.z - pl.z);
+			distGain = computeDistanceGain(dist);
+			if (distGain <= .002) return null;
+		}
 		if (this.activeVoices >= MAX_ACTIVE_VOICES + (this._combatSfx ? COMBAT_EXTRA_VOICES : 0)) return null;
 		this.activeVoices++;
 		const nodes = [];
@@ -371,16 +421,14 @@ var SoundEngine = class {
 		let scaledWet = wet;
 		let tail = g;
 		if (pos) {
-			const pl = this._listenerPlayer();
-			const dist = Math.hypot(pos.x - pl.x, (pos.y ?? 1.2) - pl.eyeY, pos.z - pl.z);
-			scaledGain = gain * Math.max(.14, Math.min(1.58, 1.52 / (1 + dist * .15)));
+			scaledGain = gain * distGain;
 			scaledWet = wet * (.42 + .85 * Math.min(1, dist / 14));
 			const p = ctx.createPanner();
 			p.panningModel = "equalpower";
 			p.distanceModel = "inverse";
 			p.refDistance = 1.4;
 			p.rolloffFactor = 1.6;
-			p.maxDistance = 42;
+			p.maxDistance = MAX_HEARING_DIST;
 			const now = ctx.currentTime;
 			p.positionX.setValueAtTime(pos.x, now);
 			p.positionY.setValueAtTime(pos.y ?? 1.2, now);
@@ -531,15 +579,17 @@ var SoundEngine = class {
 		this._extendBus(bus, stopTime);
 		return osc;
 	}
-	// One dry wing "flap": a short cloth-like thump. No whoosh, no sweep.
-	_flap(o, v = 1) {
+	// One dry wing "flap": a short cloth-like thump. Faster & snappier on takeoff / while holding fly.
+	_flap(o, v = 1, speedMult = 1) {
 		if (!o) return;
-		const pv = .94 + Math.random() * .12;
+		const spd = Math.max(.75, Math.min(1.6, speedMult || 1));
+		const pv = (.94 + Math.random() * .12) * (1 + (spd - 1) * .28);
+		const dur = .09 / Math.min(1.45, spd);
 		this._noise(o, {
-			dur: .09,
+			dur,
 			ftype: "bandpass",
 			f0: 620 * pv,
-			f1: 380,
+			f1: 380 * (1 + (spd - 1) * .18),
 			q: .9,
 			vol: .5 * v,
 			attack: .004
@@ -548,7 +598,7 @@ var SoundEngine = class {
 			type: "sine",
 			f0: 95 * pv,
 			f1: 55,
-			dur: .09,
+			dur,
 			vol: .4 * v,
 			attack: .003
 		});
@@ -958,10 +1008,13 @@ var SoundEngine = class {
 			this.unsubs.push(bus.on(evt, (payload) => {
 				if (!this._ready()) return;
 				if (!combat) return fn(payload);
-				// injury / attack sounds: dip the music, play a bit louder during fight music, and never get dropped for lack of voices
-				this.music._duckClear?.();
-				this.music.duck();
-				this._combatSfx = true;
+				// injury / attack sounds: dip the music only when relevant to this listener
+				const nearOrLocal = this._shouldDuckForEvent(payload);
+				if (nearOrLocal) {
+					this.music._duckClear?.();
+					this.music.duck();
+				}
+				this._combatSfx = nearOrLocal;
 				try {
 					fn(payload);
 				} finally {
@@ -971,7 +1024,8 @@ var SoundEngine = class {
 		};
 		on("weapon:fire", (ev) => this.shotgun(this._sourcePosForPlayer(ev)));
 		on("weapon:pump", (ev) => this.pump(this._sourcePosForPlayer(ev)));
-		on("harpoon:draw", () => {
+		on("harpoon:draw", (ev) => {
+			if (!this._isPersonalEventLocal(ev)) return;
 			const o = this._out(null, .16, .52);
 			this._play(o, "shotgun_cock", {
 				vol: .44,
@@ -1060,7 +1114,7 @@ var SoundEngine = class {
 			});
 		});
 		on("world:slowmo", (ev) => {
-			if (this.world.onlineRole && ev?.playerIndex != null && ev.playerIndex !== this.world.localSlot) return;
+			if (!this._isPersonalEventLocal(ev)) return;
 			const o = this._out(null, .34, .78);
 			this._tone(o, {
 				type: "sine",
@@ -1179,7 +1233,8 @@ var SoundEngine = class {
 				vol: .14
 			});
 		});
-		on("harpoon:ready", () => {
+		on("harpoon:ready", (ev) => {
+			if (!this._isPersonalEventLocal(ev)) return;
 			const o = this._out(null, .14, .52);
 			this._play(o, "shotgun_cock", {
 				vol: .58,
@@ -1250,6 +1305,7 @@ var SoundEngine = class {
 			});
 		});
 		on("weapon:dry", (ev) => {
+			if (!this._isPersonalEventLocal(ev)) return;
 			const o = this._out(this._sourcePosForPlayer(ev), .12, .75);
 			if (!this._play(o, "shotgun_dry", {
 				vol: .82,
@@ -1354,8 +1410,8 @@ var SoundEngine = class {
 				});
 			}
 		});
-		on("player:pitfall", () => {
-			const o = this._out(null, .45, .85);
+		on("player:pitfall", (ev) => {
+			const o = this._out(this._sourcePosForPlayer(ev), .45, .85);
 			this._play(o, "dash_whoosh", {
 				vol: .75,
 				rate: .62
@@ -1384,10 +1440,11 @@ var SoundEngine = class {
 			if (!this._ok("land_" + pid, .09)) return;
 			const speed = ev?.speed || 6;
 			const heavyFlight = !!ev?.heavyFlightLand;
+			const fromFlight = !!ev?.fromFlight;
 			const intensity = ev?.intensity ?? .7;
 			const pl = ev?.player || this.world.allPlayers?.[pid] || this.world.player, lvl = this.world.level;
 			const surface = lvl && lvl.footSurface ? lvl.footSurface(pl.x, pl.z, pl.y) : "stone";
-			const plan = planPlayerLandAudio({ speed, heavyFlight, intensity, surface });
+			const plan = planPlayerLandAudio({ speed, heavyFlight, fromFlight, intensity, surface });
 			const o = this._out(this._sourcePosForPlayer(ev), plan.wet, plan.gain);
 			const playedStomp = this._play(o, "heavy_stomp", plan.stomp);
 			if (!playedStomp && plan.fallbackTone) this._tone(o, plan.fallbackTone);
@@ -1428,9 +1485,10 @@ var SoundEngine = class {
 				attack: .05
 			});
 		});
-		on("player:wingFlap", () => {
-			if (!this._ok("wingFlap", .15)) return;
-			this._flap(this._out(null, .12, 1), 1.6);
+		on("player:wingFlap", (ev) => {
+			const pid = ev?.playerIndex || 0;
+			if (!this._ok("wingFlap_" + pid, .1)) return;
+			this._flap(this._out(this._sourcePosForPlayer(ev), .12, 1), 1.6, ev?.speedMult || 1);
 		});
 		on("player:wingStop", () => {
 			return;
@@ -1467,16 +1525,17 @@ var SoundEngine = class {
 				attack: .02
 			});
 		});
-		on("player:ignite", ({ x, y, z, fresh }) => {
-			if (!this._ok("playerIgnite", .25)) return;
-			const o = this._out(null, .26, .96);
+		on("player:ignite", (ev) => {
+			const pid = ev?.playerIndex || 0;
+			if (!this._ok("playerIgnite_" + pid, .25)) return;
+			const o = this._out(this._sourcePosForPlayer(ev), .26, .96);
 			this._play(o, "fire_cast", { vol: .95, rate: .82 });
 			this._crackleBurst(o, .95, 1.15);
 			this._noise(o, { dur: .65, ftype: "bandpass", f0: 2600, f1: 700, q: 1.4, vol: .44, attack: .01 });
 			this._tone(o, { type: "sawtooth", f0: 135, f1: 48, dur: .35, vol: .2, attack: .01, shape: true });
 		});
-		on("player:scream", ({ playerIndex }) => {
-			this.playerScream(playerIndex);
+		on("player:scream", (ev) => {
+			this.playerScream(ev?.playerIndex ?? 0, this._sourcePosForPlayer(ev));
 		});
 		on("player:hurt", (ev) => {
 			const { dmg = 0, kind, playerIndex = 0 } = ev || {};
@@ -1504,7 +1563,8 @@ var SoundEngine = class {
 		on("player:sever", ({ x, y, z }) => {
 			if (this._ok("psever", .06)) this.sever({ x, y, z });
 		});
-		on("player:eliminated", () => {
+		on("player:eliminated", (ev) => {
+			if (!this._isPersonalEventLocal(ev, { allowKiller: true })) return;
 			const o = this._out(null, .45, .75);
 			this._tone(o, { type: "sawtooth", f0: 130, f1: 42, dur: .65, vol: .22, shape: true });
 			this._tone(o, { type: "triangle", f0: 260, f1: 110, dur: .5, vol: .16, delay: .04 });
@@ -1672,8 +1732,9 @@ var SoundEngine = class {
 				rate: .72
 			});
 		});
-		on("exec:start", ({ kind }) => {
-			const o = this._out(null, .14, .7);
+		on("exec:start", (ev) => {
+			const kind = ev?.kind;
+			const o = this._out(this._sourcePosForPlayer(ev), .14, .7);
 			if (kind === "stomp" || kind === "curbstomp") this._play(o, "dash_whoosh", {
 				vol: .58,
 				rate: .82
@@ -1683,9 +1744,10 @@ var SoundEngine = class {
 				rate: 1.18
 			});
 		});
-		on("exec:hit", ({ kind, last, x, y, z }) => {
+		on("exec:hit", (ev) => {
+			const { kind, last, x, y, z } = ev || {};
 			if (kind === "point_blank" && last) {
-				this.shotgun();
+				this.shotgun(this._sourcePosForPlayer(ev));
 				const go = this._out({
 					x,
 					y,
@@ -1934,10 +1996,17 @@ var SoundEngine = class {
 				vol: v * .5
 			});
 		});
-		on("blood:footprint", ({ alpha }) => {
-			if (!this._ok("bfp", .14)) return;
-			const o = this._out(null, .08, .24);
-			const vol = .12 + .16 * Math.min(1, Math.max(0, alpha ?? .6));
+		on("blood:footprint", (ev) => {
+			if (ev?.silent) return;
+			const pid = ev?.playerIndex || 0;
+			if (!this._ok("bfp_" + pid, .14)) return;
+			const pos = this._sourcePosForPlayer(ev);
+			if (pos) {
+				const pl = this._listenerPlayer();
+				if (Math.hypot(pos.x - pl.x, pos.z - pl.z) > 12) return;
+			}
+			const o = this._out(pos, .08, .24);
+			const vol = .12 + .16 * Math.min(1, Math.max(0, ev?.alpha ?? .6));
 			if (!this._play(o, "gore_splat", {
 				vol,
 				rate: 1.55,
@@ -2032,8 +2101,14 @@ var SoundEngine = class {
 			if (!this._ok("gflap" + (p.id ?? 0), .25)) return;
 			this._flap(this._out({ x: p.x, y: (p.y ?? 0) + 1.6, z: p.z }, .2, 1.1), 1.6);
 		});
-		on("pickup:take", (item) => this.pickup(item.kind));
-		on("ammo:gain", () => this.pickup("shells"));
+		on("pickup:take", (item) => {
+			if (!this._isPersonalEventLocal(item)) return;
+			this.pickup(item?.kind);
+		});
+		on("ammo:gain", (ev) => {
+			if (!this._isPersonalEventLocal(ev)) return;
+			this.pickup("shells");
+		});
 		on("game:won", () => {
 			const o = this._out(null, .55, .72);
 			[
@@ -2184,11 +2259,11 @@ var SoundEngine = class {
 		});
 	}
 	/** Agonized burning scream when falling into lava: layers real male yell recordings with a strained formant-filtered vocal cry. */
-	playerScream(playerIndex = 0) {
+	playerScream(playerIndex = 0, pos = null) {
 		if (!this._ok("pscream_" + (playerIndex || 0), 1.4)) return;
 		const ctx = this.ctx;
 		if (!ctx) return;
-		const o = this._out(null, .32, 1.0);
+		const o = this._out(pos, .32, 1.0);
 		if (!o) return;
 		const hardPool = ["pgrunt_hard1", "pgrunt_hard2", "pgrunt_hard3", "pgrunt_hard4"].filter((k) => this.samples.has(k));
 		const pitchShift = playerIndex === 1 ? 1.07 : 1;
@@ -2664,38 +2739,43 @@ var SoundEngine = class {
 	}
 };
 
-function planPlayerLandAudio({ speed = 6, heavyFlight = false, intensity = .7, surface = "stone", rand = Math.random } = {}) {
+function planPlayerLandAudio({ speed = 6, heavyFlight = false, fromFlight = false, intensity = .7, surface = "stone", rand = Math.random } = {}) {
 	const S = FOOTSTEP_SURFACES[surface] || FOOTSTEP_SURFACES.stone;
 	const r = typeof rand === "function" ? rand : () => .5;
-	const wet = Math.max(heavyFlight ? .22 : .14, S.wet);
-	const gain = heavyFlight ? .98 : .42;
+	const isFlightLand = !!(heavyFlight || fromFlight);
+	const wet = isFlightLand ? .18 : Math.max(.14, S.wet);
+	const gain = heavyFlight ? 1.32 : isFlightLand ? 1.08 : .42;
 	const v = Math.max(.22, Math.min(.68, speed * .058));
 	const tones = [];
 	const noises = [];
 	let stomp;
 	let fallbackTone = null;
-	if (heavyFlight) {
-		// Loud, deep impact thud only when landing from flight (no dust/scatter noise)
-		const thudScale = .9 + .45 * intensity;
-		const surfMult = surface === "cloud" ? .68 : surface === "carpet" ? .85 : 1;
+	if (isFlightLand) {
+		// Landing from flying plays ONLY a loud, deep impact thud (no dust/scatter noise, no surface knock, no bright harmonic)
+		const effIntensity = heavyFlight ? intensity : Math.max(.35, intensity || .4);
+		const thudScale = .95 + .45 * effIntensity;
+		const surfMult = surface === "cloud" ? .78 : surface === "carpet" ? .92 : 1;
 		stomp = {
-			vol: 1.35 * thudScale * surfMult,
-			rate: Math.max(.5, S.rate * (.68 + r() * .08)),
-			lowpass: Math.min(420, S.lowpass * .65),
-			dur: .36
+			vol: 1.5 * thudScale * surfMult,
+			rate: Math.max(.38, Math.min(.52, S.rate * (.52 + r() * .05))),
+			lowpass: 185,
+			dur: .42
+		};
+		fallbackTone = {
+			type: "sine",
+			f0: 76,
+			f1: 22,
+			dur: .36,
+			vol: .95 * thudScale * surfMult,
+			attack: .004
 		};
 		tones.push({
 			type: "sine",
-			f0: 108,
-			f1: 28,
-			dur: .28,
-			vol: .82 * thudScale * surfMult
-		}, {
-			type: "triangle",
-			f0: 148,
-			f1: 38,
-			dur: .15,
-			vol: .4 * thudScale * surfMult
+			f0: 88,
+			f1: 24,
+			dur: .34,
+			vol: .95 * thudScale * surfMult,
+			attack: .004
 		});
 	} else {
 		stomp = {
@@ -2723,17 +2803,17 @@ function planPlayerLandAudio({ speed = 6, heavyFlight = false, intensity = .7, s
 				delay: (n.delay || 0) * .7
 			});
 		}
-	}
-	if (S.knock) {
-		tones.push({
-			type: "triangle",
-			f0: S.knock * (.9 + r() * .16),
-			f1: S.knock * .52,
-			dur: heavyFlight ? .12 : .13,
-			vol: (S.knockVol || .12) * (heavyFlight ? 1.6 : 1.4)
-		});
+		if (S.knock) {
+			tones.push({
+				type: "triangle",
+				f0: S.knock * (.9 + r() * .16),
+				f1: S.knock * .52,
+				dur: .13,
+				vol: (S.knockVol || .12) * 1.4
+			});
+		}
 	}
 	return { wet, gain, stomp, fallbackTone, tones, noises };
 }
 
-export { MAX_ACTIVE_VOICES, SCHEDULE_LOOKAHEAD, SoundEngine, planPlayerLandAudio };
+export { MAX_ACTIVE_VOICES, SCHEDULE_LOOKAHEAD, MAX_HEARING_DIST, computeDistanceGain, SoundEngine, planPlayerLandAudio };

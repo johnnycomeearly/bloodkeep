@@ -23,8 +23,11 @@ const BOT_CFG = Object.freeze({
 	fireAlignTol: 0.28,
 	firePauseMin: 0.52,
 	firePauseMax: 0.92,
-	strafeSwitchMin: 0.8,
-	strafeSwitchMax: 1.65,
+	strafeBurstMin: 0.45,
+	strafeBurstMax: 0.85,
+	strafeRestMin: 1.4,
+	strafeRestMax: 2.8,
+	strafeSpeed: 0.55,
 	waypointReachDist: 2.8,
 	whiskerDist: 3.6,
 	sideFeelDist: 2.2,
@@ -102,8 +105,8 @@ class BotController extends PlayerController {
 		this.reactionT = 0;
 		this.fireHoldT = 0;
 		this.firePauseT = 0;
-		this.strafeDir = (this.slot % 2 === 0) ? 1 : -1;
-		this.strafeT = 0.9;
+		this.strafeDir = 0;
+		this.strafeT = 1.0;
 		this.spreadYaw = 0;
 		this.spreadPitch = 0;
 		this.spreadTimer = 0;
@@ -314,8 +317,8 @@ class BotController extends PlayerController {
 			if (this.targetId !== target.id) {
 				this.targetId = target.id;
 				this.reactionT = this._range(ctx, cfg.reactionDelayMin, cfg.reactionDelayMax);
-				this.strafeDir = this._rand(ctx) < 0.5 ? -1 : 1;
-				this.strafeT = this._range(ctx, cfg.strafeSwitchMin, cfg.strafeSwitchMax);
+				this.strafeDir = 0;
+				this.strafeT = this._range(ctx, 0.7, 1.5);
 				this.spreadTimer = 0;
 			}
 			this.lastSeenPos = { x: target.x, y: target.y, z: target.z };
@@ -358,29 +361,43 @@ class BotController extends PlayerController {
 			out.lookYaw = Math.max(-maxYawStep, Math.min(maxYawStep, yawErr));
 			out.lookPitch = Math.max(-maxPitchStep, Math.min(maxPitchStep, pitchErr));
 
-			// Strafe dodging with throttled side-wall & pit checks
+			// Occasional brief strafe bursts with longer calm windows (avoid constant crab-walking)
 			this.strafeT -= dt;
 			this._combatProbeT -= dt;
 			if (forceNow || this._combatProbeT <= 0) {
 				this._combatProbeT = cfg.combatProbeInterval;
-				const rightX = Math.cos(player.yaw);
-				const rightZ = -Math.sin(player.yaw);
-				const sx = rightX * this.strafeDir;
-				const sz = rightZ * this.strafeDir;
-				this._cachedSideClear = this._rayDist(physics, player.x, player.y + 0.9, player.z, sx, sz, cfg.sideFeelDist);
-				this._cachedSideHazard = this._isHazardAhead(level, player.x, player.z, sx, sz, 1.5);
+				if (this.strafeDir !== 0) {
+					const rightX = Math.cos(player.yaw);
+					const rightZ = -Math.sin(player.yaw);
+					const sx = rightX * this.strafeDir;
+					const sz = rightZ * this.strafeDir;
+					this._cachedSideClear = this._rayDist(physics, player.x, player.y + 0.9, player.z, sx, sz, cfg.sideFeelDist);
+					this._cachedSideHazard = this._isHazardAhead(level, player.x, player.z, sx, sz, 1.5);
+				} else {
+					this._cachedSideClear = 99;
+					this._cachedSideHazard = false;
+				}
 				if (flatDist < cfg.preferredMinDist) {
 					this._cachedBackClear = this._rayDist(physics, player.x, player.y + 0.9, player.z, Math.sin(player.yaw), Math.cos(player.yaw), 2.0);
 				} else {
 					this._cachedBackClear = 99;
 				}
 			}
-			if (this.strafeT <= 0 || this._cachedSideClear < 1.35 || this._cachedSideHazard) {
-				this.strafeDir = -this.strafeDir;
-				this.strafeT = this._range(ctx, cfg.strafeSwitchMin, cfg.strafeSwitchMax);
+			if (this.strafeDir !== 0 && (this._cachedSideClear < 1.35 || this._cachedSideHazard)) {
+				this.strafeDir = 0;
+				this.strafeT = this._range(ctx, cfg.strafeRestMin, cfg.strafeRestMax);
 				this._combatProbeT = 0;
+			} else if (this.strafeT <= 0) {
+				if (this.strafeDir !== 0) {
+					this.strafeDir = 0;
+					this.strafeT = this._range(ctx, cfg.strafeRestMin, cfg.strafeRestMax);
+				} else {
+					this.strafeDir = this._rand(ctx) < 0.5 ? -1 : 1;
+					this.strafeT = this._range(ctx, cfg.strafeBurstMin, cfg.strafeBurstMax);
+					this._combatProbeT = 0;
+				}
 			}
-			out.moveX = this.strafeDir * 0.85;
+			out.moveX = this.strafeDir * cfg.strafeSpeed;
 
 			// Forward/back spacing around ideal shotgun range (or close in if using sword)
 			const canShoot = player.canUseShotgun && (player.shells || 0) > 0;

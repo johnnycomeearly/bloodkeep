@@ -1238,7 +1238,10 @@ var WING_CFG = {
 	maxFlightHeight: 26,
 	airSpeedMult: 1.26,
 	airAccel: 32,
-	flapPeriod: .68
+	flapPeriod: .68,
+	takeoffFlapPeriod: .21,
+	holdFlapPeriod: .3,
+	takeoffBurstDur: .55
 };
 var SHOTGUN_CFG = {
 	pellets: 9,

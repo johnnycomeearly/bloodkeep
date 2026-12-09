@@ -58,6 +58,7 @@ function updateSenses(e, ctx, dt) {
 	if (sees && !e.alert && outsideTerritory(e, p) && dist > 7) sees = false;
 	e.seesPlayer = sees;
 	if (sees) {
+		e.targetPlayerId = typeof p?.id === "number" ? p.id : 0;
 		if (!e.alert) {
 			e.alert = true;
 			ctx.bus.emit("enemy:alert", e);
@@ -67,7 +68,12 @@ function updateSenses(e, ctx, dt) {
 			z: p.z
 		};
 		e.lostT = 0;
-	} else if (e.alert) e.lostT = (e.lostT || 0) + dt;
+	} else if (e.alert) {
+		e.lostT = (e.lostT || 0) + dt;
+		if (p?.alive && typeof p.id === "number" && (e.targetPlayerId == null || e.targetPlayerId < 0)) {
+			e.targetPlayerId = p.id;
+		}
+	}
 }
 function enemyBlockerAt(enemies, self, x, z, y, radius) {
 	for (let i = 0; i < enemies.length; i++) {

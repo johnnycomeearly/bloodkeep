@@ -220,7 +220,7 @@ function App() {
 		if (eng.input.lastDevice !== "pad") eng.input.requestLock();
 		applyMode("loading");
 		loadWorld(eng, () => {
-			eng.world.loadLevel(levelIndex || 1, false);
+			eng.world.newRun(levelIndex || 1);
 			hudRef.current?.reset(eng.world);
 		}).then(() => {
 			if (engineRef.current !== eng) return;
@@ -1630,7 +1630,7 @@ function App() {
 				onStart: beginGame,
 				onResume: resumeGame,
 				onRestart: () => deathmatchRef.current && !onlineRoleRef.current
-					? startLocalDeathmatch(engineRef.current?.world?.levelIndex || 1, localDmFillBotsRef.current)
+					? startLocalDeathmatch(engineRef.current?.world?.levelIndex || 1, localDmBotCountRef.current)
 					: beginGame(undefined, coopRef.current),
 				onReturnLobby: handleReturnToLobby,
 				onReturnTitle: () => returnToTitle(false),
