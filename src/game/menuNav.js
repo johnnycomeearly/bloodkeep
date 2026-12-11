@@ -86,6 +86,15 @@ export function resolveMultiplayerAction(focusIdx, isPc) {
 	return null;
 }
 
+export const BOT_DIFFICULTY_IDS = ["easy", "mild", "extra_angry"];
+
+export function sanitizeBotDifficulty(val) {
+	if (typeof val !== "string") return "mild";
+	const norm = val.trim().toLowerCase().replace(/[\s-]+/g, "_");
+	if (norm === "easy" || norm === "mild" || norm === "extra_angry") return norm;
+	return "mild";
+}
+
 export function sanitizeBotCount(val, maxBots = 3) {
 	const cap = Math.max(0, Math.min(3, Math.floor(Number.isFinite(maxBots) ? maxBots : 3)));
 	if (typeof val === "boolean") return val ? cap : 0;
@@ -97,19 +106,19 @@ export function sanitizeBotCount(val, maxBots = 3) {
 /**
  * Pure 4-way (up/down/left/right) navigation resolver for the Online / Deathmatch modal.
  * Treats side-by-side action buttons (`solo_bots` + `create`) as a horizontal pair on the same row,
- * delegates horizontal value adjustments (`tabs`, `mode`, `bots`, `level`, `copy`) to the caller,
+ * delegates horizontal value adjustments (`tabs`, `mode`, `bots`, `bot_diff`, `level`, `copy`) to the caller,
  * and allows left/right on single-button rows to step cleanly through rows instead of dead-ending.
  */
 export function stepOnlineModalNav(curRow, dir, rows, opts = {}) {
 	if (!Array.isArray(rows) || rows.length === 0) return { kind: "row", row: curRow };
 	const hasSideBySide = rows.includes("solo_bots") && rows.includes("create");
-	const horizontalRows = new Set(["tabs", "mode", "bots", "level"]);
+	const horizontalRows = new Set(["tabs", "mode", "bots", "bot_diff", "level"]);
 	if (opts.hasCopyCols) horizontalRows.add("copy");
 
 	if (dir === "left" || dir === "right") {
 		if (curRow === "tabs" && !opts.inRoom) return { kind: "adjust", row: "tabs", step: dir === "right" ? 1 : -1 };
 		if (curRow === "copy" && opts.hasCopyCols) return { kind: "adjust", row: "copy", step: dir === "right" ? 1 : -1 };
-		if (curRow === "mode" || curRow === "bots" || curRow === "level") {
+		if (curRow === "mode" || curRow === "bots" || curRow === "bot_diff" || curRow === "level") {
 			return { kind: "adjust", row: curRow, step: dir === "right" ? 1 : -1 };
 		}
 		if (hasSideBySide && (curRow === "solo_bots" || curRow === "create")) {

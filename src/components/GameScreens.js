@@ -19,7 +19,7 @@ var LEVEL_SELECT_LIST = [
 	{ id: 4, name: "Heaven", sub: "Level 4 · Golden Clouds" },
 	{ id: 5, name: "Hell", sub: "Level 5 · River of Fire" }
 ];
-var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialMode = "coop", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostSetBots, onHostLaunch, onStartLocalDeathmatch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnLobby, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onTextInputFocusChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
+var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, showEndModal, audioVolume, musicVolume, invertY, sens, sensX, sensY, padSensMult, bindings, isFullscreen, godMode, infAmmo, infHealth, infFly, infSlowMo, shadowsEnabled, antialias, renderResLabel, brightnessPct, splitLayout = "horizontal", summary, onlineState, onlineModalOpen, onlineInitialTab = "host", onlineInitialMode = "coop", onlineInitialCode = "", onOpenOnlineCoop, onCloseOnlineCoop, onHostCreate, onHostSetLevel, onHostSetMode, onHostSetBots, onHostSetBotDifficulty, onHostLaunch, onStartLocalDeathmatch, onJoinRoom, onLeaveRoom, onStart, onResume, onRestart, onReturnLobby, onReturnTitle, onExit, onSetAudioVolume, onAdjustAudioVolume, onSetMusicVolume, onAdjustMusicVolume, onToggleInvertY, onSetSens, onAdjustSens, onSetSensX, onAdjustSensX, onSetSensY, onAdjustSensY, onSetPadSens, onAdjustPadSens, onSetBinding, onResetBindings, onCapturingChange, onTextInputFocusChange, onToggleFullscreen, onToggleGodMode, onToggleInfAmmo, onToggleInfHealth, onToggleInfFly, onToggleInfSlowMo, onToggleShadows, onToggleAntialias, onCycleRes, onSetBrightness, onAdjustBrightness, onToggleSplitLayout, onUiMove, onUiSelect }, ref) {
 	const isPc = !isMobileDevice();
 	const showExitBtn = !!(onlineState?.isDesktop || (typeof navigator !== "undefined" && /Electron\//i.test(navigator.userAgent || "")));
 	const [exeInfo, setExeInfo] = (0, import_react.useState)(null);
@@ -1386,6 +1386,7 @@ var GameScreens = (0, import_react.forwardRef)(function GameScreens({ mode, show
 		onHostSetLevel,
 		onHostSetMode,
 		onHostSetBots,
+		onHostSetBotDifficulty,
 		onHostLaunch,
 		onStartLocalDeathmatch,
 		onJoinRoom,

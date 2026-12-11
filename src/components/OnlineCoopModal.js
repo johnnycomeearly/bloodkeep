@@ -1,6 +1,7 @@
 import * as import_react from "react";
 import * as import_jsx_runtime from "react/jsx-runtime";
 import { sanitizeBotCount, stepOnlineModalNav } from "../game/menuNav.js";
+import { BOT_DIFFICULTIES, sanitizeBotDifficulty } from "../game/botAI.js";
 
 var BOT_COUNTS = [0, 1, 2, 3];
 
@@ -49,6 +50,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 	onHostSetLevel,
 	onHostSetMode,
 	onHostSetBots,
+	onHostSetBotDifficulty,
 	onHostLaunch,
 	onStartLocalDeathmatch,
 	onJoinRoom,
@@ -68,6 +70,9 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 			? sanitizeBotCount(onlineState.botCount)
 			: (onlineState.fillBots ? 3 : 0)
 	);
+	const [hostBotDifficulty, setHostBotDifficulty] = (0, import_react.useState)(() =>
+		sanitizeBotDifficulty(onlineState.botDifficulty)
+	);
 	const [copiedTag, setCopiedTag] = (0, import_react.useState)("");
 	const copyTimerRef = (0, import_react.useRef)(0);
 	const scrollRef = (0, import_react.useRef)(null);
@@ -80,12 +85,25 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 	const showHostAddressInput = isDesktop || (typeof window !== "undefined" && window.location.protocol === "file:");
 	const activeModeNow = inRoom && (onlineState.mode === "coop" || onlineState.mode === "deathmatch") ? onlineState.mode : hostMode;
 	const isDmNow = activeModeNow === "deathmatch";
+	const roomBotCountNow = typeof onlineState.botCount === "number"
+		? sanitizeBotCount(onlineState.botCount)
+		: (onlineState.fillBots ? 3 : 0);
+	const hasBotsNow = isDmNow && (inRoom ? roomBotCountNow : hostBotCount) > 0;
 
 	const getRows = () => {
-		if (inRoom && isHost) return isDmNow ? ["copy", "mode", "bots", "level", "launch", "leave", "close"] : ["copy", "mode", "level", "launch", "leave", "close"];
+		if (inRoom && isHost) {
+			if (!isDmNow) return ["copy", "mode", "level", "launch", "leave", "close"];
+			return hasBotsNow
+				? ["copy", "mode", "bots", "bot_diff", "level", "launch", "leave", "close"]
+				: ["copy", "mode", "bots", "level", "launch", "leave", "close"];
+		}
 		if (inRoom && isGuest) return ["leave", "close"];
 		if (tab === "host") {
-			if (isDmNow) return hostBotCount > 0 ? ["tabs", "mode", "bots", "level", "solo_bots", "create", "close"] : ["tabs", "mode", "bots", "level", "create", "close"];
+			if (isDmNow) {
+				return hostBotCount > 0
+					? ["tabs", "mode", "bots", "bot_diff", "level", "solo_bots", "create", "close"]
+					: ["tabs", "mode", "bots", "level", "create", "close"];
+			}
 			return ["tabs", "mode", "level", "create", "close"];
 		}
 		return showHostAddressInput ? ["tabs", "code", "address", "join", "close"] : ["tabs", "code", "join", "close"];
@@ -138,7 +156,8 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		if (onlineState.mode === "coop" || onlineState.mode === "deathmatch") setHostMode(onlineState.mode);
 		if (typeof onlineState.botCount === "number") setHostBotCount(sanitizeBotCount(onlineState.botCount));
 		else if (typeof onlineState.fillBots === "boolean") setHostBotCount(onlineState.fillBots ? 3 : 0);
-	}, [onlineState.mode, onlineState.botCount, onlineState.fillBots, onlineState.roomCode]);
+		if (typeof onlineState.botDifficulty === "string") setHostBotDifficulty(sanitizeBotDifficulty(onlineState.botDifficulty));
+	}, [onlineState.mode, onlineState.botCount, onlineState.fillBots, onlineState.botDifficulty, onlineState.roomCode]);
 
 	(0, import_react.useEffect)(() => {
 		if (onlineState.hostAddress) setJoinAddress(onlineState.hostAddress);
@@ -159,7 +178,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 			focusRowRef.current = fallback;
 			setFocusRowState(fallback);
 		}
-	}, [inRoom, isHost, isGuest, tab, showHostAddressInput, isDmNow, hostBotCount]);
+	}, [inRoom, isHost, isGuest, tab, showHostAddressInput, isDmNow, hostBotCount, roomBotCountNow]);
 
 	(0, import_react.useEffect)(() => {
 		const container = scrollRef.current;
@@ -180,11 +199,11 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 	const roster = Array.isArray(onlineState.players) ? onlineState.players : [];
 	const slotCount = deathmatch ? 4 : 2;
 	const filledCount = Math.max(roster.length, inRoom && isHost ? 1 : 0);
-	const roomBotSetting = typeof onlineState.botCount === "number"
-		? sanitizeBotCount(onlineState.botCount)
-		: (onlineState.fillBots ? 3 : 0);
+	const roomBotSetting = roomBotCountNow;
 	const effectiveBotCount = deathmatch ? (inRoom ? roomBotSetting : hostBotCount) : 0;
 	const effectiveFillBots = effectiveBotCount > 0;
+	const effectiveBotDifficulty = sanitizeBotDifficulty(inRoom ? onlineState.botDifficulty : hostBotDifficulty);
+	const activeDiffMeta = BOT_DIFFICULTIES.find((d) => d.id === effectiveBotDifficulty) || BOT_DIFFICULTIES[1];
 	const openSlots = Math.max(0, slotCount - filledCount);
 	const botCount = effectiveFillBots ? Math.min(effectiveBotCount, openSlots) : 0;
 	const canLaunch = !deathmatch || filledCount > 1 || botCount > 0;
@@ -200,6 +219,13 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		onUiSelect?.();
 		setHostBotCount(val);
 		if (isHost) onHostSetBots?.(val);
+	};
+
+	const chooseBotDifficulty = (nextDifficulty) => {
+		const val = sanitizeBotDifficulty(nextDifficulty);
+		onUiSelect?.();
+		setHostBotDifficulty(val);
+		if (isHost) onHostSetBotDifficulty?.(val);
 	};
 
 	const chooseLevel = (id) => {
@@ -277,9 +303,11 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		hostLevel,
 		hostMode,
 		hostBotCount,
+		hostBotDifficulty,
 		deathmatch,
 		effectiveBotCount,
 		effectiveFillBots,
+		effectiveBotDifficulty,
 		inRoom,
 		isHost,
 		isGuest,
@@ -291,6 +319,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		getRows,
 		chooseMode,
 		chooseBotCount,
+		chooseBotDifficulty,
 		chooseLevel,
 		openKeypad,
 		closeKeypad,
@@ -376,6 +405,12 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 					s.chooseBotCount(nextCount);
 					return;
 				}
+				if (res.row === "bot_diff" && s.deathmatch && s.effectiveBotCount > 0) {
+					const idx = Math.max(0, BOT_DIFFICULTIES.findIndex((d) => d.id === s.effectiveBotDifficulty));
+					const nextDiff = BOT_DIFFICULTIES[(idx + res.step + BOT_DIFFICULTIES.length) % BOT_DIFFICULTIES.length];
+					s.chooseBotDifficulty(nextDiff.id);
+					return;
+				}
 				if (res.row === "level") {
 					const idx = Math.max(0, LEVELS.findIndex((l) => l.id === s.hostLevel));
 					const nextLvl = LEVELS[(idx + res.step + LEVELS.length) % LEVELS.length];
@@ -415,6 +450,12 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 				s.chooseBotCount((s.effectiveBotCount + 1) % BOT_COUNTS.length);
 				return;
 			}
+			if (cur === "bot_diff" && s.deathmatch && s.effectiveBotCount > 0) {
+				const idx = Math.max(0, BOT_DIFFICULTIES.findIndex((d) => d.id === s.effectiveBotDifficulty));
+				const nextDiff = BOT_DIFFICULTIES[(idx + 1) % BOT_DIFFICULTIES.length];
+				s.chooseBotDifficulty(nextDiff.id);
+				return;
+			}
 			if (cur === "level") {
 				s.onUiSelect?.();
 				setFocusRow(s.inRoom && s.isHost ? "launch" : (s.deathmatch && s.hostBotCount > 0 ? "solo_bots" : "create"), false);
@@ -422,13 +463,13 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 			}
 			if (cur === "solo_bots" && !s.inRoom && s.deathmatch) {
 				s.onUiSelect?.();
-				s.onStartLocalDeathmatch?.(s.hostLevel, Math.max(1, s.hostBotCount));
+				s.onStartLocalDeathmatch?.(s.hostLevel, Math.max(1, s.hostBotCount), s.hostBotDifficulty);
 				return;
 			}
 			if (cur === "create") {
 				if (!s.isConnecting) {
 					s.onUiSelect?.();
-					s.onHostCreate(s.hostLevel, s.hostMode, s.deathmatch ? s.hostBotCount : 0);
+					s.onHostCreate(s.hostLevel, s.hostMode, s.deathmatch ? s.hostBotCount : 0, s.hostBotDifficulty);
 				}
 				return;
 			}
@@ -441,7 +482,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 			if (cur === "launch" && s.isHost) {
 				if (s.canLaunch) {
 					s.onUiSelect?.();
-					s.onHostLaunch(s.hostLevel, s.hostMode, s.effectiveBotCount);
+					s.onHostLaunch(s.hostLevel, s.hostMode, s.effectiveBotCount, s.effectiveBotDifficulty);
 				} else s.onUiMove?.();
 				return;
 			}
@@ -701,6 +742,59 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 		]
 	}) : null;
 
+	const botDifficultySelector = deathmatch && effectiveBotCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-online-row": "bot_diff",
+		onMouseEnter: () => !keypad && setFocusRow("bot_diff", true),
+		className: `p-2 -mx-2 border transition-colors ${sectionRing("bot_diff")}`,
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex items-center justify-between text-[10px] tracking-[0.16em] text-[#9b8068] uppercase mb-1.5",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+						className: "flex items-center gap-1.5 text-[#cbb08b] font-bold",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: focusRow === "bot_diff" && !keypad ? "text-[#e6b368]" : "opacity-0",
+								children: "▸"
+							}),
+							"Bot Difficulty"
+						]
+					}),
+					focusRow === "bot_diff" && !keypad && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "text-[#e6b368]",
+						children: "◀ ▶ Select"
+					})
+				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "grid grid-cols-3 gap-1.5",
+				children: BOT_DIFFICULTIES.map((diff) => {
+					const active = effectiveBotDifficulty === diff.id;
+					const focused = focusRow === "bot_diff" && !keypad;
+					const activeTone = diff.id === "extra_angry"
+						? (focused ? "bg-[#b01b10] border-[#ff9d5c] text-[#fff4de] ring-1 ring-[#ff9d5c]" : "bg-[#8f160e] border-[#ff8947] text-[#fff1d6]")
+						: diff.id === "easy"
+							? (focused ? "bg-[#3d5633] border-[#c4e39b] text-[#f3ffe2] ring-1 ring-[#c4e39b]" : "bg-[#2e4327] border-[#8eb56c] text-[#e4f5d0]")
+							: (focused ? "bg-[#991d17] border-[#f3cb74] text-[#fff1cf] ring-1 ring-[#f3cb74]" : "bg-[#7a1612] border-[#f3cb74] text-[#fff1cf]");
+					return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						tabIndex: -1,
+						"data-testid": `dm-bot-diff-${diff.id}`,
+						"aria-pressed": active ? "true" : "false",
+						onMouseDown: preventNativeFocus,
+						onClick: () => chooseBotDifficulty(diff.id),
+						className: `cursor-pointer py-1.5 px-1 font-mono text-[10px] sm:text-[11px] font-bold tracking-[0.08em] uppercase border transition-all ${active ? activeTone : "bg-[#1d1410] hover:bg-[#2a1d17] border-[#4e3a2c] text-[#cbb08b]"}`,
+						children: diff.label
+					}, diff.id);
+				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "mt-1.5 text-[10px] text-[#8f7760]",
+				children: activeDiffMeta.desc
+			})
+		]
+	}) : null;
+
 	let assignedBotsSoFar = 0;
 	const rosterPanel = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		className: "p-3 bg-[#18110e] border border-[#3d2d23] space-y-1.5",
@@ -727,7 +821,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 							className: "flex items-center gap-2 uppercase tracking-[0.12em]",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: `w-2 h-2 ${p ? "bg-[#55d976]" : isBotSlot ? "bg-[#f3cb74]" : "bg-[#5c4839]"}`
+									className: `w-2 h-2 ${p ? "bg-[#55d976]" : isBotSlot ? (effectiveBotDifficulty === "extra_angry" ? "bg-[#ff6d3b]" : effectiveBotDifficulty === "easy" ? "bg-[#97c972]" : "bg-[#f3cb74]") : "bg-[#5c4839]"}`
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 									className: p ? "text-[#f2d6a6]" : isBotSlot ? "text-[#e6b368]" : "text-[#6b5746]",
@@ -740,8 +834,8 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 							]
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-							className: `text-[10px] uppercase ${isBotSlot ? "text-[#c99b52]" : "text-[#9b8068]"}`,
-							children: p ? (p.device || "PC") : isBotSlot ? "AI BOT" : "—"
+							className: `text-[10px] uppercase ${isBotSlot ? (effectiveBotDifficulty === "extra_angry" ? "text-[#ff895c]" : effectiveBotDifficulty === "easy" ? "text-[#9ec77f]" : "text-[#c99b52]") : "text-[#9b8068]"}`,
+							children: p ? (p.device || "PC") : isBotSlot ? `${activeDiffMeta.shortLabel} BOT` : "—"
 						})
 					]
 				}, i);
@@ -837,6 +931,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 										: "Host a 2-player online co-op run. Your partner joins full-screen from any PC or Mobile browser using the room code or invite link."
 								}),
 								botSelector,
+								botDifficultySelector,
 								renderLevelSelector("Starting Level"),
 								hostAddressPanel,
 								deathmatch && hostBotCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -854,7 +949,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 											},
 											onClick: () => {
 												onUiSelect?.();
-												onStartLocalDeathmatch?.(hostLevel, hostBotCount);
+												onStartLocalDeathmatch?.(hostLevel, hostBotCount, hostBotDifficulty);
 											},
 											className: `cursor-pointer w-full py-2.5 px-2 font-display font-bold text-xs tracking-[0.16em] uppercase text-[#fff1cf] border-2 transition-all flex items-center justify-center gap-1.5 ${focusRow === "solo_bots" ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#f3cb74]"}`,
 											children: [
@@ -874,7 +969,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 											},
 											onClick: () => {
 												onUiSelect?.();
-												onHostCreate(hostLevel, hostMode, hostBotCount);
+												onHostCreate(hostLevel, hostMode, hostBotCount, hostBotDifficulty);
 											},
 											className: `cursor-pointer w-full py-2.5 px-2 font-display font-bold text-xs tracking-[0.16em] uppercase disabled:opacity-60 text-[#f8e1b6] border-2 transition-all flex items-center justify-center gap-1.5 ${focusRow === "create" ? "bg-[#2a5d7f] border-[#96d8ff] ring-2 ring-[#96d8ff]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#1a3e57] hover:bg-[#224c68] border-[#5f9ec4]"}`,
 											children: [
@@ -894,7 +989,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 									onMouseEnter: () => setFocusRow("create", true),
 									onClick: () => {
 										onUiSelect?.();
-										onHostCreate(hostLevel, hostMode, 0);
+										onHostCreate(hostLevel, hostMode, 0, hostBotDifficulty);
 									},
 									className: `cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase disabled:opacity-60 text-[#f8e1b6] border-2 transition-all flex items-center justify-center gap-2 ${focusRow === "create" ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#c68f56]"}`,
 									children: [
@@ -969,6 +1064,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 								hostAddressPanel,
 								modeSelector,
 								botSelector,
+								botDifficultySelector,
 								rosterPanel,
 								renderLevelSelector("Select Level"),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -983,7 +1079,7 @@ var OnlineCoopModal = (0, import_react.forwardRef)(function OnlineCoopModal({
 											onMouseEnter: () => setFocusRow("launch", true),
 											onClick: () => {
 												onUiSelect?.();
-												onHostLaunch(hostLevel, hostMode, effectiveBotCount);
+												onHostLaunch(hostLevel, hostMode, effectiveBotCount, effectiveBotDifficulty);
 											},
 											className: `cursor-pointer w-full py-3 font-display font-bold text-sm tracking-[0.22em] uppercase disabled:opacity-50 disabled:cursor-not-allowed text-[#f8e1b6] border-2 transition-all flex items-center justify-center gap-2 ${focusRow === "launch" ? "bg-[#991d17] border-[#f3cb74] ring-2 ring-[#f3cb74]/80 ring-offset-2 ring-offset-[#130d0b]" : "bg-[#7a1612] hover:bg-[#991d17] border-[#f3cb74]"}`,
 											children: [

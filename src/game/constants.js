@@ -1293,7 +1293,17 @@ var HARPOON_CFG = {
 	tetherMaxSpeed: 46,
 	tetherSplatSpeed: 10,
 	dropSplatHeight: 6,
-	throwDmg: 30
+	throwDmg: 30,
+	dmSlowMoMaxSeconds: 2.2,
+	dmSlowMoRechargeRate: .42,
+	dmSlowMoMinCharge: .25,
+	dmSlowMoScale: .38,
+	dmSlowMoBubbleRadius: 18,
+	dmSlowMoBubbleFalloff: 6,
+	dmHarpoonAssistCone: .085,
+	dmHarpoonHitPad: .14,
+	dmHarpoonCooldown: .55,
+	dmThrowDmg: 42
 };
 var BASE_SKELETON = {
 	head: {

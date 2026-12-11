@@ -1,4 +1,4 @@
-import { PLAYER_CFG, WING_CFG } from "./constants.js";
+import { HARPOON_CFG, PLAYER_CFG, WING_CFG } from "./constants.js";
 import { createEmptyPlayerInput, normalizePlayerInput } from "./playerInput.js";
 // src/game/player.ts
 function createFreshLimbs() {
@@ -81,6 +81,7 @@ var Player = class {
 		this.slowMoT = 0;
 		this.slowMoHeld = false;
 		this.slowMoBubble = 0;
+		this.dmSlowMoCharge = HARPOON_CFG.dmSlowMoMaxSeconds;
 		this.safeX = 0;
 		this.safeY = 0;
 		this.safeZ = 0;
@@ -156,6 +157,7 @@ var Player = class {
 		this.slowMoT = 0;
 		this.slowMoHeld = false;
 		this.slowMoBubble = 0;
+		this.dmSlowMoCharge = HARPOON_CFG.dmSlowMoMaxSeconds;
 		this.safeX = start.x;
 		this.safeY = start.y;
 		this.safeZ = start.z;
@@ -267,7 +269,18 @@ var Player = class {
 		this.wantsDisengage = false;
 		this.wantsExecute = false;
 		this.wantsSlowMo = false;
+		this.slowMoScale = 1;
+		this.slowMoStrength = 0;
+		this.slowMoT = 0;
+		this.slowMoHeld = false;
+		this.slowMoBubble = 0;
+		this.dmSlowMoCharge = HARPOON_CFG.dmSlowMoMaxSeconds;
 		if (this.controller && typeof this.controller.reset === "function") this.controller.reset();
+	}
+	get dmSlowMoPct() {
+		const maxSec = Math.max(.01, HARPOON_CFG.dmSlowMoMaxSeconds || 2.2);
+		const cur = typeof this.dmSlowMoCharge === "number" ? this.dmSlowMoCharge : maxSec;
+		return Math.max(0, Math.min(1, cur / maxSec));
 	}
 	update(dt, inputOrNull = null, infiniteFly = false, context = null) {
 		const input = this.readInput(dt, context, inputOrNull);

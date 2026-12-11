@@ -343,8 +343,9 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 			}
 		}
 		const cdMax = Math.max(.01, h.cooldownMax);
-		const cdRatio = armRLost ? 0 : (h.cooldown > 0 ? Math.max(0, Math.min(1, 1 - h.cooldown / cdMax)) : 1);
-		const harpoonStatus = armRLost ? "ARM LOST" : h.phase === "aiming" ? "AIMING" : h.phase !== "idle" ? "ACTIVE" : h.carry ? "LIMB LOADED" : h.cooldown > 0 ? `${h.cooldown.toFixed(1)}s` : "READY";
+		const dmFocusPct = world.deathmatch && typeof p.dmSlowMoPct === "number" ? p.dmSlowMoPct : 1;
+		const cdRatio = armRLost ? 0 : (h.cooldown > 0 ? Math.max(0, Math.min(1, 1 - h.cooldown / cdMax)) : (world.deathmatch && (h.phase === "aiming" || h.phase === "idle") ? dmFocusPct : 1));
+		const harpoonStatus = armRLost ? "ARM LOST" : h.phase === "aiming" ? (h.carry ? "LAUNCH LIMB" : "AIMING") : h.phase !== "idle" ? "ACTIVE" : h.carry ? "LIMB LOADED" : h.cooldown > 0 ? `${h.cooldown.toFixed(1)}s` : "READY";
 		const harpoonKey = `${harpoonStatus}:${Math.round(cdRatio * 100)}`;
 		if (harpoonKey !== st.lastHarpoonKey) {
 			st.lastHarpoonKey = harpoonKey;
@@ -566,7 +567,9 @@ var PlayerHudPane = (0, import_react.forwardRef)(({ playerIndex, coop, compact, 
 			}
 			st.pickT = Math.max(0, st.pickT - dt);
 			if (pickupRef.current) pickupRef.current.style.opacity = (st.pickT * 1.8).toFixed(3);
-			const smStrength = world.coop ? (p.slowMoStrength || 0) : world.slowMoStrength;
+			const smStrength = world.deathmatch
+				? Math.max(p.slowMoStrength || 0, world.getAudioSlowMo ? world.getAudioSlowMo().strength : 0)
+				: (world.coop ? (p.slowMoStrength || 0) : world.slowMoStrength);
 			if (slowMoRef.current) slowMoRef.current.style.opacity = (smStrength * .78).toFixed(3);
 			if (st.msgT > 0) {
 				st.msgT -= dt;

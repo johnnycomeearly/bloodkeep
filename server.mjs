@@ -34,6 +34,9 @@ const ALLOWED_EVENT_KINDS = new Set([
   "harpoon:deflect",
   "harpoon:fling",
   "pellet:wall",
+  "enemy:alert",
+  "enemy:attack",
+  "enemy:pain",
   "enemy:wound",
   "enemy:sever",
   "enemy:armorBreak",
@@ -52,6 +55,7 @@ const ALLOWED_EVENT_KINDS = new Set([
   "player:eliminated",
   "player:respawn",
   "player:die",
+  "player:wingFlap",
   "dm:gameover",
   "pickup:take",
   "blood:splat",
@@ -285,6 +289,13 @@ function sanitizeMode(val) {
   return typeof val === "string" && ALLOWED_MODES.has(val) ? val : "coop";
 }
 
+function sanitizeBotDifficulty(val) {
+  if (typeof val !== "string") return "mild";
+  const norm = val.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (norm === "easy" || norm === "mild" || norm === "extra_angry") return norm;
+  return "mild";
+}
+
 function sanitizeLevel(val) {
   const n = Number(val);
   if (!Number.isInteger(n) || n < 1 || n > 5) return 1;
@@ -443,12 +454,14 @@ function handleClientMessage(client, rawOrObj) {
         ? (typeof msg.botCount === "number" && Number.isFinite(msg.botCount) ? Math.max(0, Math.min(3, Math.floor(msg.botCount))) : (msg.fillBots ? 3 : 0))
         : 0;
       const fillBots = botCount > 0;
+      const botDifficulty = sanitizeBotDifficulty(msg.botDifficulty);
       const room = {
         code,
         mode,
         maxPlayers,
         fillBots,
         botCount,
+        botDifficulty,
         host: client,
         hostDevice: device,
         guests: new Map(),
@@ -470,6 +483,7 @@ function handleClientMessage(client, rawOrObj) {
         maxPlayers,
         fillBots,
         botCount,
+        botDifficulty,
         levelIndex,
         device,
         players: buildRoster(room),
@@ -508,6 +522,7 @@ function handleClientMessage(client, rawOrObj) {
         maxPlayers: room.maxPlayers,
         fillBots: !!room.fillBots,
         botCount: room.botCount || 0,
+        botDifficulty: room.botDifficulty || "mild",
         levelIndex: room.levelIndex,
         players: buildRoster(room),
       });
@@ -522,11 +537,16 @@ function handleClientMessage(client, rawOrObj) {
         return;
       }
       if (room.started) return;
-      const nextCnt = room.mode === "deathmatch"
-        ? (typeof msg.botCount === "number" && Number.isFinite(msg.botCount) ? Math.max(0, Math.min(3, Math.floor(msg.botCount))) : (msg.fillBots ? 3 : 0))
-        : 0;
-      room.botCount = nextCnt;
-      room.fillBots = nextCnt > 0;
+      if (typeof msg.botCount === "number" || typeof msg.fillBots === "boolean") {
+        const nextCnt = room.mode === "deathmatch"
+          ? (typeof msg.botCount === "number" && Number.isFinite(msg.botCount) ? Math.max(0, Math.min(3, Math.floor(msg.botCount))) : (msg.fillBots ? 3 : 0))
+          : 0;
+        room.botCount = nextCnt;
+        room.fillBots = nextCnt > 0;
+      }
+      if (typeof msg.botDifficulty === "string") {
+        room.botDifficulty = sanitizeBotDifficulty(msg.botDifficulty);
+      }
       room.lastActivity = now;
       broadcastRoom(room, {
         type: "room:roster",
@@ -535,6 +555,7 @@ function handleClientMessage(client, rawOrObj) {
         maxPlayers: room.maxPlayers,
         fillBots: !!room.fillBots,
         botCount: room.botCount,
+        botDifficulty: room.botDifficulty || "mild",
         levelIndex: room.levelIndex,
         players: buildRoster(room),
       });
@@ -585,6 +606,7 @@ function handleClientMessage(client, rawOrObj) {
         maxPlayers: room.maxPlayers,
         fillBots: !!room.fillBots,
         botCount: room.botCount || 0,
+        botDifficulty: room.botDifficulty || "mild",
         levelIndex: room.levelIndex,
         hostDevice: room.hostDevice,
         started: room.started,
@@ -597,6 +619,7 @@ function handleClientMessage(client, rawOrObj) {
         maxPlayers: room.maxPlayers,
         fillBots: !!room.fillBots,
         botCount: room.botCount || 0,
+        botDifficulty: room.botDifficulty || "mild",
         levelIndex: room.levelIndex,
         players,
       });
@@ -643,6 +666,7 @@ function handleClientMessage(client, rawOrObj) {
         maxPlayers: room.maxPlayers,
         fillBots: !!room.fillBots,
         botCount: room.botCount || 0,
+        botDifficulty: room.botDifficulty || "mild",
         levelIndex: room.levelIndex,
         players: buildRoster(room),
       });
@@ -665,6 +689,7 @@ function handleClientMessage(client, rawOrObj) {
         maxPlayers: room.maxPlayers,
         fillBots: !!room.fillBots,
         botCount: room.botCount || 0,
+        botDifficulty: room.botDifficulty || "mild",
         levelIndex: room.levelIndex,
         players: buildRoster(room),
       });
@@ -692,6 +717,9 @@ function handleClientMessage(client, rawOrObj) {
         room.fillBots = room.mode === "deathmatch" && msg.fillBots;
         room.botCount = room.fillBots ? 3 : 0;
       }
+      if (typeof msg.botDifficulty === "string") {
+        room.botDifficulty = sanitizeBotDifficulty(msg.botDifficulty);
+      }
       room.seed = sanitizeSeed(msg.seed);
       room.levelIndex = sanitizeLevel(msg.levelIndex ?? room.levelIndex);
       room.started = true;
@@ -714,6 +742,7 @@ function handleClientMessage(client, rawOrObj) {
         mode: room.mode,
         fillBots: botSlots.length > 0,
         botCount: wantedBots,
+        botDifficulty: room.botDifficulty || "mild",
         botSlots,
         playerCount: Math.max(2, activeSlots.length),
         activeSlots,

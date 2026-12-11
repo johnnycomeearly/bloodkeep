@@ -13,6 +13,7 @@ import { Hud } from "./components/Hud.js";
 import { GameScreens } from "./components/GameScreens.js";
 import { LoadingScreen, nextFrame } from "./components/LoadingScreen.js";
 import { OnlineCoop, readJoinCodeFromUrl, clearJoinCodeFromUrl } from "./net/OnlineCoop.js";
+import { sanitizeBotDifficulty } from "./game/botAI.js";
 // src/App.tsx
 /**
 * @license
@@ -105,6 +106,7 @@ function App() {
 	const coopRef = (0, import_react.useRef)(false);
 	const deathmatchRef = (0, import_react.useRef)(false);
 	const localDmBotCountRef = (0, import_react.useRef)(3);
+	const localDmBotDifficultyRef = (0, import_react.useRef)("mild");
 	const onlineRoleRef = (0, import_react.useRef)(null);
 	const onlineCoopRef = (0, import_react.useRef)(null);
 	const netUnbindEventsRef = (0, import_react.useRef)(null);
@@ -178,7 +180,7 @@ function App() {
 			makeRemoteGuestInput()
 		];
 	}, []);
-	const startLocalDeathmatch = (0, import_react.useCallback)((levelIndex = 1, botCountOrFill = 3) => {
+	const startLocalDeathmatch = (0, import_react.useCallback)((levelIndex = 1, botCountOrFill = 3, botDifficulty = undefined) => {
 		const eng = engineRef.current;
 		if (!eng || modeRef.current === "loading") return;
 		if (endTimerRef.current !== null) {
@@ -200,10 +202,14 @@ function App() {
 		const cnt = typeof botCountOrFill === "number"
 			? Math.max(0, Math.min(3, Math.floor(botCountOrFill)))
 			: (botCountOrFill ? 3 : 0);
+		const diff = typeof botDifficulty === "string"
+			? sanitizeBotDifficulty(botDifficulty)
+			: sanitizeBotDifficulty(localDmBotDifficultyRef.current);
 		localDmBotCountRef.current = cnt;
+		localDmBotDifficultyRef.current = diff;
 		eng.input.coopMode = false;
 		eng.world.setCoop(false);
-		eng.world.setDeathmatch(true, [0], { fillBots: cnt > 0, botCount: cnt });
+		eng.world.setDeathmatch(true, [0], { fillBots: cnt > 0, botCount: cnt, botDifficulty: diff });
 		eng.world.setOnlineRole(null, 0);
 		eng.renderer.setCoop(false, splitLayoutRef.current, {
 			splitScreen: false,
@@ -234,7 +240,7 @@ function App() {
 			if (eng.input.lastDevice !== "pad" && !eng.input.locked) eng.input.requestLock();
 		});
 	}, [applyMode, loadWorld, resetRemoteGuestInput]);
-	const startOnlineMatch = (0, import_react.useCallback)((role, seed, levelIndex, mode = "coop", activeSlots = null, localSlot = null, botCountOrFill = 0, botSlots = null) => {
+	const startOnlineMatch = (0, import_react.useCallback)((role, seed, levelIndex, mode = "coop", activeSlots = null, localSlot = null, botCountOrFill = 0, botSlots = null, botDifficulty = "mild") => {
 		const eng = engineRef.current;
 		if (!eng || modeRef.current === "loading") return;
 		if (endTimerRef.current !== null) {
@@ -251,6 +257,7 @@ function App() {
 			: 0;
 		const dmFillBots = dmBotCount > 0;
 		const dmBotSlots = dm && Array.isArray(botSlots) && botSlots.length > 0 ? botSlots : undefined;
+		const dmBotDiff = sanitizeBotDifficulty(botDifficulty);
 		setOnlineModalOpen(false);
 		setShowEndModal(false);
 		coopRef.current = !dm;
@@ -266,7 +273,7 @@ function App() {
 		// Online matches have one local player per device; never route a single controller to local split-screen pad2.
 		eng.input.coopMode = false;
 		eng.world.setCoop(!dm);
-		eng.world.setDeathmatch(dm, slots, dm ? { fillBots: dmFillBots, botCount: dmBotCount, botSlots: dmBotSlots } : {});
+		eng.world.setDeathmatch(dm, slots, dm ? { fillBots: dmFillBots, botCount: dmBotCount, botSlots: dmBotSlots, botDifficulty: dmBotDiff } : {});
 		eng.world.setOnlineRole(role, mySlot);
 		eng.renderer.setCoop(!dm, splitLayoutRef.current, {
 			splitScreen: false,
@@ -299,7 +306,7 @@ function App() {
 			eng.input.clearInputs();
 			applyMode("playing");
 			if (role === "host" && onlineCoopRef.current) {
-				onlineCoopRef.current.startMatch(seed, levelIndex || 1, mode, dmBotCount);
+				onlineCoopRef.current.startMatch(seed, levelIndex || 1, mode, dmBotCount, dmBotDiff);
 				if (onlineCoopRef.current.partnerConnected) {
 					onlineCoopRef.current.sendHostState(eng.world.serializeNetState());
 				}
@@ -336,13 +343,19 @@ function App() {
 				onlineCoopRef.current.mode || "coop",
 				currentOnlineSlots(),
 				0,
-				onlineCoopRef.current.botCount || (onlineCoopRef.current.fillBots ? 3 : 0)
+				onlineCoopRef.current.botCount || (onlineCoopRef.current.fillBots ? 3 : 0),
+				null,
+				onlineCoopRef.current.botDifficulty || "mild"
 			);
 			return;
 		}
 		if (onlineRoleRef.current === "guest") return;
 		if (deathmatchRef.current && typeof wantCoop !== "boolean") {
-			startLocalDeathmatch(typeof lvl === "number" ? lvl : eng.world.levelIndex, localDmBotCountRef.current);
+			startLocalDeathmatch(
+				typeof lvl === "number" ? lvl : eng.world.levelIndex,
+				localDmBotCountRef.current,
+				localDmBotDifficultyRef.current
+			);
 			return;
 		}
 		if (endTimerRef.current !== null) {
@@ -397,6 +410,7 @@ function App() {
 		setSensX(eng.input.sensX);
 		setSensY(eng.input.sensY);
 		setPadSensMult(eng.input.padSensMult);
+		eng.input.stopRumble();
 		eng.input.clearInputs();
 		eng.input.releaseLock();
 		applyMode("paused");
@@ -441,6 +455,7 @@ function App() {
 		eng.world.setDeathmatch(false);
 		eng.world.setOnlineRole(null);
 		eng.renderer.setCoop(false, splitLayoutRef.current, { splitScreen: true, viewPlayerIdx: 0 });
+		eng.input.stopRumble();
 		eng.input.clearInputs();
 		eng.input.releaseLock();
 		applyMode("loading");
@@ -477,6 +492,7 @@ function App() {
 		eng.world.setOnlineRole(null);
 		eng.world.spectateSlot = -1;
 		eng.renderer.setCoop(false, splitLayoutRef.current, { splitScreen: true, viewPlayerIdx: 0 });
+		eng.input.stopRumble();
 		eng.input.clearInputs();
 		eng.input.releaseLock();
 		setOnlineInitialTab(role === "guest" ? "join" : "host");
@@ -517,8 +533,8 @@ function App() {
 			engineRef.current.input.typingText = false;
 		}
 	}, []);
-	const handleHostCreate = (0, import_react.useCallback)((levelIndex, mode, botCount = 0) => {
-		onlineCoopRef.current?.hostRoom(levelIndex, mode || "coop", botCount);
+	const handleHostCreate = (0, import_react.useCallback)((levelIndex, mode, botCount = 0, botDifficulty = "mild") => {
+		onlineCoopRef.current?.hostRoom(levelIndex, mode || "coop", botCount, botDifficulty);
 	}, []);
 	const handleHostSetLevel = (0, import_react.useCallback)((levelIndex) => {
 		onlineCoopRef.current?.setLevel(levelIndex);
@@ -529,7 +545,10 @@ function App() {
 	const handleHostSetBots = (0, import_react.useCallback)((botCount) => {
 		onlineCoopRef.current?.setFillBots(botCount);
 	}, []);
-	const handleHostLaunch = (0, import_react.useCallback)((levelIndex, mode, botCount) => {
+	const handleHostSetBotDifficulty = (0, import_react.useCallback)((difficulty) => {
+		onlineCoopRef.current?.setBotDifficulty(difficulty);
+	}, []);
+	const handleHostLaunch = (0, import_react.useCallback)((levelIndex, mode, botCount, botDifficulty) => {
 		const seed = 1 + Math.floor(Math.random() * 2147483646);
 		const nextMode = mode === "deathmatch" || mode === "coop"
 			? mode
@@ -539,7 +558,10 @@ function App() {
 			: typeof botCount === "boolean"
 				? (botCount ? 3 : 0)
 				: (onlineCoopRef.current?.botCount || (onlineCoopRef.current?.fillBots ? 3 : 0));
-		startOnlineMatch("host", seed, levelIndex || 1, nextMode, currentOnlineSlots(), 0, wantBots);
+		const wantDiff = typeof botDifficulty === "string"
+			? sanitizeBotDifficulty(botDifficulty)
+			: sanitizeBotDifficulty(onlineCoopRef.current?.botDifficulty);
+		startOnlineMatch("host", seed, levelIndex || 1, nextMode, currentOnlineSlots(), 0, wantBots, null, wantDiff);
 	}, [currentOnlineSlots, startOnlineMatch]);
 	const handleJoinRoom = (0, import_react.useCallback)((code, address) => {
 		onlineCoopRef.current?.joinRoom(code, address);
@@ -874,9 +896,9 @@ function App() {
 		online.onStatusChange = (snap) => {
 			setOnlineState(snap);
 		};
-		online.onGameStart = ({ seed: matchSeed, levelIndex, mode, slot, activeSlots, fillBots, botCount, botSlots }) => {
+		online.onGameStart = ({ seed: matchSeed, levelIndex, mode, slot, activeSlots, fillBots, botCount, botDifficulty, botSlots }) => {
 			const cnt = typeof botCount === "number" ? botCount : (fillBots ? 3 : 0);
-			startOnlineMatch("guest", matchSeed, levelIndex, mode || "coop", activeSlots, slot, cnt, botSlots);
+			startOnlineMatch("guest", matchSeed, levelIndex, mode || "coop", activeSlots, slot, cnt, botSlots, botDifficulty || "mild");
 		};
 		online.onGuestInput = (slot, inp) => {
 			if (!inp || slot < 1 || slot > 3) return;
@@ -1623,6 +1645,7 @@ function App() {
 				onHostSetLevel: handleHostSetLevel,
 				onHostSetMode: handleHostSetMode,
 				onHostSetBots: handleHostSetBots,
+				onHostSetBotDifficulty: handleHostSetBotDifficulty,
 				onHostLaunch: handleHostLaunch,
 				onStartLocalDeathmatch: startLocalDeathmatch,
 				onJoinRoom: handleJoinRoom,
@@ -1630,7 +1653,7 @@ function App() {
 				onStart: beginGame,
 				onResume: resumeGame,
 				onRestart: () => deathmatchRef.current && !onlineRoleRef.current
-					? startLocalDeathmatch(engineRef.current?.world?.levelIndex || 1, localDmBotCountRef.current)
+					? startLocalDeathmatch(engineRef.current?.world?.levelIndex || 1, localDmBotCountRef.current, localDmBotDifficultyRef.current)
 					: beginGame(undefined, coopRef.current),
 				onReturnLobby: handleReturnToLobby,
 				onReturnTitle: () => returnToTitle(false),

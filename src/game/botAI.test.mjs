@@ -2,7 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Player } from "./player.js";
 import { PlayerController, HumanInputController, createEmptyPlayerInput } from "./playerInput.js";
-import { BOT_CFG, BotController, isWithinVisionCone, wrapAngleDiff } from "./botAI.js";
+import {
+	BOT_CFG,
+	BOT_DIFFICULTIES,
+	BotController,
+	getBotDifficultyConfig,
+	isWithinVisionCone,
+	sanitizeBotDifficulty,
+	wrapAngleDiff
+} from "./botAI.js";
 import { selectDeathmatchRespawn } from "./dmSpawns.js";
 import { GameWorld } from "./world.js";
 
@@ -18,6 +26,7 @@ function makeStubLevel() {
 		floorAtForY: () => 0,
 		ceilAt: () => 8,
 		ceilAtForY: () => 8,
+		wallTopAt: () => 8,
 		roofAt: () => -1,
 		isPitAt: () => false,
 		isAcidAt: () => false,
@@ -407,4 +416,200 @@ test("GameWorld.setDeathmatch respects explicit botCount (0..3) and clamps to op
 	assert.deepEqual(world.activeSlots, [0, 1, 2, 3]);
 	assert.deepEqual(world.botSlots, [1, 3]);
 });
+
+test("Bot difficulty presets scale cleanly from Easy -> Mild -> Extra Angry and wire through GameWorld", () => {
+	assert.deepEqual(BOT_DIFFICULTIES.map((d) => d.id), ["easy", "mild", "extra_angry"]);
+	assert.equal(sanitizeBotDifficulty("easy"), "easy");
+	assert.equal(sanitizeBotDifficulty("Mild"), "mild");
+	assert.equal(sanitizeBotDifficulty("extra angry"), "extra_angry");
+	assert.equal(sanitizeBotDifficulty("extra-angry"), "extra_angry");
+	assert.equal(sanitizeBotDifficulty("unknown"), "mild");
+	assert.equal(sanitizeBotDifficulty(null), "mild");
+
+	const easy = getBotDifficultyConfig("easy");
+	const mild = getBotDifficultyConfig("mild");
+	const angry = getBotDifficultyConfig("extra_angry");
+
+	// Mild preserves baseline BOT_CFG tuning
+	assert.equal(mild.yawTurnSpeed, BOT_CFG.yawTurnSpeed);
+	assert.equal(mild.aimSpreadYawMax, BOT_CFG.aimSpreadYawMax);
+	assert.equal(mild.reactionDelayMin, BOT_CFG.reactionDelayMin);
+
+	// Monotonic progression: Easy < Mild < Extra Angry in aggressiveness, speed, vision, accuracy, and flight
+	assert.ok(easy.visionRange < mild.visionRange && mild.visionRange < angry.visionRange, "vision range scales up with difficulty");
+	assert.ok(easy.yawTurnSpeed < mild.yawTurnSpeed && mild.yawTurnSpeed < angry.yawTurnSpeed, "turn speed scales up with difficulty");
+	assert.ok(easy.reactionDelayMin > mild.reactionDelayMin && mild.reactionDelayMin > angry.reactionDelayMin, "reaction delay decreases with difficulty");
+	assert.ok(easy.aimSpreadYawMax > mild.aimSpreadYawMax && mild.aimSpreadYawMax > angry.aimSpreadYawMax, "aim spread tightens with difficulty");
+	assert.ok(easy.firePauseMin > mild.firePauseMin && mild.firePauseMin > angry.firePauseMin, "fire cadence speeds up with difficulty");
+	assert.ok(easy.strafeSpeed < mild.strafeSpeed && mild.strafeSpeed < angry.strafeSpeed, "strafe speed scales up with difficulty");
+	assert.ok(easy.flyCombatProb < mild.flyCombatProb && mild.flyCombatProb < angry.flyCombatProb, "combat flight frequency scales up with difficulty");
+	assert.ok(easy.flyCooldownMin > mild.flyCooldownMin && mild.flyCooldownMin > angry.flyCooldownMin, "flight cooldown shortens with difficulty");
+	assert.ok(easy.flyMaxHeight < mild.flyMaxHeight && mild.flyMaxHeight < angry.flyMaxHeight, "flight cruise height scales up with difficulty");
+
+	// GameWorld passes botDifficulty into every BotController instance
+	const world = new GameWorld(9001);
+	world.setDeathmatch(true, [0], { botCount: 2, botDifficulty: "extra_angry" });
+	assert.equal(world.dmBotDifficulty, "extra_angry");
+	assert.equal(world.allPlayers[1].controller.difficulty, "extra_angry");
+	assert.equal(world.allPlayers[2].controller.difficulty, "extra_angry");
+	assert.equal(world.allPlayers[1].controller.cfg.yawTurnSpeed, angry.yawTurnSpeed);
+
+	world.setDeathmatch(true, [0], { botCount: 1, botDifficulty: "easy" });
+	assert.equal(world.dmBotDifficulty, "easy");
+	assert.equal(world.allPlayers[1].controller.difficulty, "easy");
+	assert.equal(world.allPlayers[1].controller.cfg.aimSpreadYawMax, easy.aimSpreadYawMax);
+});
+
+test("BotController executes combat flight against airborne targets, respects headroom/crawling, and hovers below ceiling", () => {
+	const level = { ...makeStubLevel(), ceilAt: () => 14, ceilAtForY: () => 14, isOutdoorAt: () => true };
+	const physics = makeStubPhysics({ losFn: () => true, raycastFn: () => null });
+	const bot = makePlayer(level, physics, 1, { x: 0, y: 0, z: 0 }, 0);
+	const airborneEnemy = makePlayer(level, physics, 0, { x: 0, y: 4.5, z: -12 }, 0);
+	airborneEnemy.onGround = false;
+	airborneEnemy.wingFlying = true;
+
+	const ctrl = new BotController(1, { difficulty: "mild" });
+	bot.setController(ctrl);
+	ctrl.flyCooldownT = 0;
+
+	const ctx = {
+		level,
+		physics,
+		players: [airborneEnemy, bot],
+		waypoints: [{ x: 0, y: 0, z: -20 }],
+		rng: makeRng(101)
+	};
+
+	let flewFrames = 0;
+	let peakY = 0;
+	for (let i = 0; i < 120; i++) {
+		bot.update(1 / 60, null, false, ctx);
+		if (bot.wingFlying) flewFrames++;
+		if (bot.y > peakY) peakY = bot.y;
+	}
+	assert.ok(flewFrames > 15, `expected bot to take flight against airborne enemy (flewFrames=${flewFrames})`);
+	assert.ok(peakY >= 1.8, `expected bot to ascend into air (peakY=${peakY.toFixed(2)})`);
+	assert.ok(peakY < 14 - 1.5, `bot must stay safely below ceiling (peakY=${peakY.toFixed(2)})`);
+	assert.ok(bot.wingEnergy > 0, "voluntary flight stops before completely draining wing stamina");
+
+	// Low ceiling suppresses voluntary flight
+	const lowLevel = { ...makeStubLevel(), ceilAt: () => 3.2, ceilAtForY: () => 3.2 };
+	const lowBot = makePlayer(lowLevel, physics, 2, { x: 0, y: 0, z: 0 }, 0);
+	const lowCtrl = new BotController(2, { difficulty: "extra_angry" });
+	lowBot.setController(lowCtrl);
+	lowCtrl.flyCooldownT = 0;
+	const lowSample = lowCtrl.sampleInput(lowBot, 1 / 60, { ...ctx, level: lowLevel, players: [airborneEnemy, lowBot] });
+	assert.equal(lowSample.fly, false, "bot must not start voluntary flight under a low ceiling");
+
+	// Crawling bot (both legs severed) never requests flight
+	const crawlBot = makePlayer(level, physics, 3, { x: 0, y: 0, z: 0 }, 0);
+	crawlBot.limbs.legL.severed = true;
+	crawlBot.limbs.legR.severed = true;
+	const crawlCtrl = new BotController(3, { difficulty: "extra_angry" });
+	crawlBot.setController(crawlCtrl);
+	crawlCtrl.flyCooldownT = 0;
+	const crawlSample = crawlCtrl.sampleInput(crawlBot, 1 / 60, { ...ctx, players: [airborneEnemy, crawlBot] });
+	assert.equal(crawlSample.fly, false, "crawling bot with both legs severed cannot fly");
+});
+
+test("BotController flies to climb elevated waypoints, cross pits, and escape liquid/lava hazards", () => {
+	const physics = makeStubPhysics({ losFn: () => true, raycastFn: () => null });
+
+	// 1. Climb to elevated waypoint
+	const highLevel = { ...makeStubLevel(), ceilAt: () => 16, ceilAtForY: () => 16 };
+	const botClimb = makePlayer(highLevel, physics, 1, { x: 0, y: 0, z: 0 }, 0);
+	const ctrlClimb = new BotController(1);
+	botClimb.setController(ctrlClimb);
+	ctrlClimb.waypoint = { x: 0, y: 4.5, z: -15 };
+	const climbInp = ctrlClimb.sampleInput(botClimb, 1 / 60, {
+		level: highLevel,
+		physics,
+		players: [botClimb],
+		waypoints: [{ x: 0, y: 4.5, z: -15 }],
+		rng: makeRng(5)
+	});
+	assert.equal(climbInp.fly, true, "bot flies up toward elevated waypoint");
+	assert.equal(ctrlClimb.flyMode, "climb");
+
+	// 2. Gap crossing over a pit directly ahead
+	const pitLevel = {
+		...makeStubLevel(),
+		ceilAt: () => 16,
+		ceilAtForY: () => 16,
+		isPitAt: (_x, z) => z < -1.0 && z > -6.0
+	};
+	const botGap = makePlayer(pitLevel, physics, 2, { x: 0, y: 0, z: 0 }, 0);
+	const ctrlGap = new BotController(2);
+	botGap.setController(ctrlGap);
+	ctrlGap.waypoint = { x: 0, y: 0, z: -18 };
+	const gapInp = ctrlGap.sampleInput(botGap, 1 / 60, {
+		level: pitLevel,
+		physics,
+		players: [botGap],
+		waypoints: [{ x: 0, y: 0, z: -18 }],
+		rng: makeRng(9)
+	});
+	assert.equal(gapInp.fly, true, "bot engages wings to fly across a pit gap ahead");
+	assert.equal(ctrlGap.flyMode, "gap");
+
+	// 3. Emergency escape from lava/blood even with low wing energy below voluntary threshold
+	const lavaLevel = {
+		...makeStubLevel(),
+		ceilAt: () => 16,
+		ceilAtForY: () => 16,
+		lavaSurfaceAt: () => -0.5
+	};
+	const botLava = makePlayer(lavaLevel, physics, 3, { x: 0, y: 0.2, z: 0 }, 0);
+	botLava.wingEnergy = 20; // below voluntary flyMinStartEnergy, but emergency must still fire
+	const ctrlLava = new BotController(3);
+	botLava.setController(ctrlLava);
+	const lavaInp = ctrlLava.sampleInput(botLava, 1 / 60, {
+		level: lavaLevel,
+		physics,
+		players: [botLava],
+		waypoints: [{ x: 0, y: 0, z: -12 }],
+		rng: makeRng(12)
+	});
+	assert.equal(lavaInp.fly, true, "bot fires emergency wings over lava even below voluntary energy threshold");
+	assert.equal(ctrlLava.flyMode, "escape");
+});
+
+test("Deathmatch bots actively fly during live GameWorld simulation across indoor and outdoor arenas", () => {
+	const idleHuman = createEmptyPlayerInput();
+	for (const lvl of [1, 2, 4]) {
+		const world = new GameWorld(7100 + lvl);
+		world.setDeathmatch(true, [0], { botCount: 3, botDifficulty: "mild" });
+		world.loadLevel(lvl, false);
+		world.state = "playing";
+		world.cutscene = null;
+
+		const botFlyFrames = new Map();
+		const botPeakLift = new Map();
+		for (const slot of world.botSlots) {
+			botFlyFrames.set(slot, 0);
+			botPeakLift.set(slot, 0);
+		}
+
+		// Simulate 10 seconds at 30 Hz
+		for (let i = 0; i < 300; i++) {
+			world.update(1 / 30, idleHuman);
+			for (const slot of world.botSlots) {
+				const b = world.allPlayers[slot];
+				if (!b || !b.alive) continue;
+				assert.ok(Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.z), `level ${lvl} bot coords remain finite`);
+				if (b.wingFlying) botFlyFrames.set(slot, botFlyFrames.get(slot) + 1);
+				const floorY = world.level.floorAt(b.x, b.z);
+				const lift = b.y - floorY;
+				if (lift > botPeakLift.get(slot)) botPeakLift.set(slot, lift);
+			}
+		}
+
+		const flyingBots = world.botSlots.filter((s) => botFlyFrames.get(s) >= 10 && botPeakLift.get(s) >= 1.2);
+		assert.ok(
+			flyingBots.length >= 1,
+			`level ${lvl}: expected Deathmatch bots to actively fly above floor (frames=${JSON.stringify(Object.fromEntries(botFlyFrames))}, peakLift=${JSON.stringify(Object.fromEntries(botPeakLift))})`
+		);
+	}
+});
+
 

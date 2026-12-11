@@ -216,6 +216,38 @@ function pickPatrolPoint(e, ctx) {
 		z: hz
 	};
 }
+function pickDmRoamPoint(e, ctx) {
+	const rng = ctx.rng;
+	const level = ctx.level;
+	const pool = Array.isArray(e.dmRoamPool) && e.dmRoamPool.length > 0 ? e.dmRoamPool : null;
+	if (pool) {
+		let fallback = null;
+		for (let i = 0; i < 16; i++) {
+			const cand = pool[Math.floor(rng.next() * pool.length)];
+			if (!cand) continue;
+			const d = Math.hypot(cand.x - e.x, cand.z - e.z);
+			if (d < 5 || d > 44) continue;
+			if (Math.abs((cand.y ?? level.floorAt(cand.x, cand.z)) - e.y) > 4.5) continue;
+			if (!fallback) fallback = { x: cand.x, z: cand.z };
+			if (d >= 9 && d <= 34) return { x: cand.x, z: cand.z };
+		}
+		if (fallback) return fallback;
+	}
+	const baseFloor = level.floorAt(e.x, e.z);
+	for (let i = 0; i < 16; i++) {
+		const a = rng.range(0, Math.PI * 2);
+		const r = rng.range(5, 14);
+		const px = e.x + Math.cos(a) * r;
+		const pz = e.z + Math.sin(a) * r;
+		const cx = Math.floor(px / level.cell);
+		const cz = Math.floor(pz / level.cell);
+		if (!level.inBounds(cx, cz) || level.isSolid(cx, cz) || level.isPitAt(px, pz)) continue;
+		if (ctx.nav.isWalkable(cx, cz) && Math.abs(level.floorAt(px, pz) - baseFloor) <= 1.8) {
+			return { x: px, z: pz };
+		}
+	}
+	return pickPatrolPoint(e, ctx);
+}
 function scanLook(e, dt) {
 	e.yaw += Math.sin(e.stateT * 2.1) * dt * 1.4;
 }
@@ -266,6 +298,50 @@ var GhoulAI = {
 			case "idle":
 				e.attackKind = null;
 				if (e.alert) return setState(e, "chase");
+				if (e.dmRoam) {
+					if ((e.roamPauseT || 0) > 0) {
+						e.roamPauseT -= dt;
+						dampVelocity(e, dt);
+						stepEnemyBody(e, ctx, dt);
+						e.headSway = true;
+						return;
+					}
+					e.roamStuckT = (e.roamStuckT || 0) + dt;
+					if (e.roamLastX === void 0) {
+						e.roamLastX = e.x;
+						e.roamLastZ = e.z;
+					}
+					let stuck = false;
+					if (e.roamStuckT >= 1.6) {
+						const progressed = Math.hypot(e.x - e.roamLastX, e.z - e.roamLastZ);
+						e.roamLastX = e.x;
+						e.roamLastZ = e.z;
+						e.roamStuckT = 0;
+						if (progressed < .35) stuck = true;
+					}
+					if (!e.patrolPt || stuck || e.stateT > 11) {
+						e.homeX = e.x;
+						e.homeZ = e.z;
+						e.patrolPt = pickDmRoamPoint(e, ctx);
+						e.stateT = 0;
+						e.roamStuckT = 0;
+						e.roamLastX = e.x;
+						e.roamLastZ = e.z;
+					}
+					e.headSway = false;
+					if (moveToward(e, ctx, e.patrolPt.x, e.patrolPt.z, enemySpeed(e) * .54, dt, {
+						stopDist: 1.1,
+						turnRate: 2.6
+					})) {
+						e.patrolPt = null;
+						e.roamPauseT = ctx.rng.range(.35, 1.35);
+						e.stateT = 0;
+						dampVelocity(e, dt);
+						stepEnemyBody(e, ctx, dt);
+						e.headSway = true;
+					}
+					return;
+				}
 				// Aimless wandering: each new target is picked from where it currently stands, so it drifts around.
 				if (!e.patrolPt || e.stateT > 6) {
 					e.homeX = e.x;
@@ -286,9 +362,21 @@ var GhoulAI = {
 			case "chase": {
 				e.attackKind = null;
 				if (!player.alive) {
+					if (e.dmRoam) {
+						e.alert = false;
+						e.lastKnown = null;
+						e.patrolPt = null;
+						return setState(e, "idle");
+					}
 					dampVelocity(e, dt);
 					stepEnemyBody(e, ctx, dt);
 					return;
+				}
+				if (e.dmRoam && !e.seesPlayer && ((e.lostT || 0) > 4.5 || e.distP > 20)) {
+					e.alert = false;
+					e.lastKnown = null;
+					e.patrolPt = null;
+					return setState(e, "idle");
 				}
 				let tx = player.x;
 				let tz = player.z;
@@ -300,6 +388,12 @@ var GhoulAI = {
 						return setState(e, "idle");
 					}
 					if (Math.hypot(lk.x - e.x, lk.z - e.z) <= 1.4) {
+						if (e.dmRoam && (e.lostT || 0) > 1.8) {
+							e.alert = false;
+							e.lastKnown = null;
+							e.patrolPt = null;
+							return setState(e, "idle");
+						}
 						dampVelocity(e, dt);
 						stepEnemyBody(e, ctx, dt);
 						scanLook(e, dt);
@@ -1150,13 +1244,25 @@ function refreshTurns(d, ctx) {
 	for (const e of d.holders) {
 		if (!ctx.enemies.includes(e) || !e.alive || e.removed || e.flung || e.harpooned || e.slumped || !e.alert || e.returning || (e.turnT > TURN_MAX && !e.attackKind)) releaseTurn(d, e, ctx.rng.range(1, 2.2));
 	}
-	if (d.holders.size >= MELEE_SLOTS || !p.alive) return;
+	const livingPlayers = ctx.world?.deathmatch
+		? (ctx.world.players || []).filter((pl) => pl && pl.alive)
+		: (p && p.alive ? [p] : []);
+	if (d.holders.size >= MELEE_SLOTS || livingPlayers.length === 0) return;
 	const cands = [];
 	for (const e of ctx.enemies) {
 		if (!e.alive || !e.ai || e.hasTurn || !e.alert || e.returning || e.flung || e.harpooned || e.slumped || e.type === "satan") continue;
 		if ((e.turnRest || 0) > 0) continue;
-		const dist = Math.hypot(e.x - p.x, e.z - p.z);
-		if (dist > 32 || Math.abs(e.y - p.y) > 8) continue;
+		let dist = Infinity;
+		let dy = Infinity;
+		for (let i = 0; i < livingPlayers.length; i++) {
+			const lp = livingPlayers[i];
+			const dd = Math.hypot(e.x - lp.x, e.z - lp.z);
+			if (dd < dist) {
+				dist = dd;
+				dy = Math.abs(e.y - lp.y);
+			}
+		}
+		if (dist > 32 || dy > 8) continue;
 		cands.push({ e, score: dist - (e.seesPlayer ? 3 : 0) - Math.min(6, (e.waitT || 0) * 1.2) + (RANGED_TYPES[e.type] ? 6 : 0) });
 	}
 	cands.sort((a, b) => a.score - b.score);

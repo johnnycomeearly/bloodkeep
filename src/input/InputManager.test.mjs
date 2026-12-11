@@ -21,6 +21,7 @@ function makePad({ index = 0, id = "Xbox 360 Controller (XInput STANDARD GAMEPAD
 		value: pressed.includes(i) ? 1 : 0
 	}));
 	const rumbleCalls = [];
+	let resetCount = 0;
 	return {
 		index,
 		id,
@@ -31,9 +32,15 @@ function makePad({ index = 0, id = "Xbox 360 Controller (XInput STANDARD GAMEPAD
 		vibrationActuator: {
 			playEffect(type, params) {
 				rumbleCalls.push({ type, params });
+			},
+			reset() {
+				resetCount++;
 			}
 		},
-		_rumbleCalls: rumbleCalls
+		_rumbleCalls: rumbleCalls,
+		get _resetCount() {
+			return resetCount;
+		}
 	};
 }
 
@@ -61,6 +68,7 @@ function setupGlobals() {
 
 setupGlobals();
 const { InputManager, bindRumble } = await import("./InputManager.js");
+const { EMPTY_INPUT, GameWorld } = await import("../game/world.js");
 
 test("single controller binds to pad1 and polls movement/fire when coopMode is false (Online mode)", () => {
 	const allyPad = makePad({
@@ -135,7 +143,33 @@ test("secondary standard controller claims pad1 immediately when active in non-s
 	input.dispose();
 });
 
-test("bindRumble routes online guest events to local pad1 and ignores host events", () => {
+test("InputManager.rumble rejects out-of-range playerIndex slots, tiny magnitudes, and stopRumble resets actuator", () => {
+	const pad = makePad({ index: 0 });
+	mockPads = [pad];
+	const input = new InputManager(makeTarget());
+	input.coopMode = false;
+
+	// Bot slots 1, 2, 3 and invalid slots must NEVER fall through to pad1
+	input.rumble(0.8, 0.8, 120, 1);
+	input.rumble(0.8, 0.8, 120, 2);
+	input.rumble(0.8, 0.8, 120, 3);
+	input.rumble(0.8, 0.8, 120, -1);
+	// Zero/tiny magnitudes or non-positive durations should not fire
+	input.rumble(0, 0, 120, 0);
+	input.rumble(0.005, 0.005, 120, 0);
+	input.rumble(0.5, 0.5, 0, 0);
+	assert.equal(pad._rumbleCalls.length, 0);
+
+	// Valid slot 0 rumbles pad1
+	input.rumble(0.5, 0.3, 100, 0);
+	assert.equal(pad._rumbleCalls.length, 1);
+
+	input.stopRumble();
+	assert.equal(pad._resetCount, 1);
+	input.dispose();
+});
+
+test("bindRumble routes online guest events to local pad1 and ignores host, bot, missing-slot, and non-playing events", () => {
 	const guestPad = makePad({ index: 0 });
 	mockPads = [guestPad];
 	const input = new InputManager(makeTarget());
@@ -153,21 +187,109 @@ test("bindRumble routes online guest events to local pad1 and ignores host event
 	};
 	const world = {
 		bus,
+		state: "playing",
 		coop: true,
+		deathmatch: true,
 		onlineRole: "guest",
 		localSlot: 1,
-		player: { id: 0, x: 0, z: 0 },
-		localPlayer: { id: 1, x: 10, z: 10 },
-		players: [{ id: 0, x: 0, z: 0 }, { id: 1, x: 10, z: 10 }]
+		player: { id: 0, x: 0, z: 0, alive: true, isBot: false },
+		localPlayer: { id: 1, x: 10, z: 10, alive: true, isBot: false },
+		players: [
+			{ id: 0, x: 0, z: 0, alive: true, isBot: false },
+			{ id: 1, x: 10, z: 10, alive: true, isBot: false },
+			{ id: 2, x: 50, z: 50, alive: true, isBot: true },
+			{ id: 3, x: 60, z: 60, alive: true, isBot: true }
+		]
 	};
 
 	const unbind = bindRumble(world, input);
-	bus.emit("weapon:fire", { playerIndex: 0 }); // host fires -> should NOT rumble guest
+	bus.emit("weapon:fire", { playerIndex: 0 }); // host fires -> ignore
+	bus.emit("weapon:fire", { playerIndex: 2 }); // bot fires -> ignore
+	bus.emit("weapon:fire", {}); // missing playerIndex -> ignore in online/dm
+	bus.emit("player:wingFlap", { playerIndex: 3 }); // bot wing flap -> ignore
+	bus.emit("player:hurt", { playerIndex: 1, dmg: 0 }); // zero damage -> ignore
+	bus.emit("player:land", { playerIndex: 1, speed: 2.0 }); // gentle step -> ignore
+	bus.emit("prop:explode", { x: 50, z: 50 }); // far explosion near bot only -> ignore
 	assert.equal(guestPad._rumbleCalls.length, 0);
 
-	bus.emit("weapon:fire", { playerIndex: 1 }); // guest fires -> SHOULD rumble guest pad1
+	// Pause/menu state suppresses rumble even for localSlot
+	world.state = "paused";
+	bus.emit("weapon:fire", { playerIndex: 1 });
+	assert.equal(guestPad._rumbleCalls.length, 0);
+
+	// Dead/spectating Deathmatch player suppresses non-death rumble
+	world.state = "playing";
+	world.players[1].alive = false;
+	bus.emit("weapon:fire", { playerIndex: 1 });
+	assert.equal(guestPad._rumbleCalls.length, 0);
+
+	// Alive & playing local guest event rumbles guest pad1
+	world.players[1].alive = true;
+	bus.emit("weapon:fire", { playerIndex: 1 });
 	assert.equal(guestPad._rumbleCalls.length, 1);
 
 	unbind();
 	input.dispose();
 });
+
+test("Local Deathmatch vs 3 bots with zero human input produces zero spurious controller rumbles", () => {
+	const p1Pad = makePad({ index: 0 });
+	mockPads = [p1Pad];
+	const input = new InputManager(makeTarget());
+	input.coopMode = false;
+
+	const world = new GameWorld(4242);
+	world.setDeathmatch(true, [0], { botCount: 3 });
+	world.loadLevel(4, false); // Heaven (lots of bot flying/landing/wingFlap activity!)
+	world.state = "playing";
+	world.cutscene = null;
+
+	// Place human player safely out of combat line while bots battle & fly around
+	const human = world.allPlayers[0];
+	human.spawnProtectT = 30;
+	human.god = true;
+
+	const unbind = bindRumble(world, input);
+	try {
+		for (let i = 0; i < 300; i++) {
+			world.update(1 / 30, EMPTY_INPUT);
+		}
+		assert.equal(
+			p1Pad._rumbleCalls.length,
+			0,
+			`expected 0 controller rumbles with zero human input in 4-player Deathmatch vs bots, got ${p1Pad._rumbleCalls.length}`
+		);
+	} finally {
+		unbind();
+		input.dispose();
+	}
+});
+
+test("Online Guest applyNetEvent does not double-emit player:wingFlap or player:land for localSlot", () => {
+	const guestPad = makePad({ index: 0 });
+	mockPads = [guestPad];
+	const input = new InputManager(makeTarget());
+	input.coopMode = false;
+
+	const guest = new GameWorld(777);
+	guest.onlineRole = "guest";
+	guest.localSlot = 1;
+	guest.setDeathmatch(true, [0, 1], { botCount: 2 });
+	guest.start(1);
+	guest.state = "playing";
+
+	const unbind = bindRumble(guest, input);
+	try {
+		// Host echoes back guest's own wingFlap & land events -> must be suppressed because guest already emitted them locally
+		guest.applyNetEvent("player:wingFlap", { playerIndex: 1, x: 0, z: 0 });
+		guest.applyNetEvent("player:land", { playerIndex: 1, speed: 12, heavyFlightLand: true, x: 0, z: 0 });
+		// Remote host / bot events -> also must NOT rumble guest pad
+		guest.applyNetEvent("player:wingFlap", { playerIndex: 0, x: 0, z: 0 });
+		guest.applyNetEvent("player:land", { playerIndex: 2, speed: 14, heavyFlightLand: true, x: 0, z: 0 });
+		assert.equal(guestPad._rumbleCalls.length, 0);
+	} finally {
+		unbind();
+		input.dispose();
+	}
+});
+

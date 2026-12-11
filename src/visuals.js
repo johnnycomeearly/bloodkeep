@@ -13967,14 +13967,14 @@ var Viewmodel = class {
 		if (harpoon) {
 			const cdFrac = harpoon.cooldown / Math.max(.1, harpoon.cooldownMax);
 			const spearLoaded = harpoon.phase === "aiming" || harpoon.phase === "idle" && cdFrac < .3;
-			this.underSpear.visible = hasArmR && (spearLoaded || !!harpoon.carry && harpoon.phase === "idle");
+			this.underSpear.visible = hasArmR && (spearLoaded || !!harpoon.carry && (harpoon.phase === "idle" || harpoon.phase === "aiming"));
 			if (spearLoaded && harpoon.phase === "idle" && harpoon.cooldown > 0) this.underSpear.position.z = cdFrac / .3 * .24;
 			else if (harpoon.phase === "aiming") this.underSpear.position.z = .045 * aimEase;
 			else this.underSpear.position.z = 0;
 			this.cableReel.rotation.x = -harpoon.reelSpin;
 		}
 		poseSword(this.swordIdle, sword, hasArmL && !isTpExec && this.ex < .5 && player.alive, sx, sy, time, bobP, bobA);
-		const holdingLimb = !!(hasArmR && harpoon && harpoon.carry && harpoon.phase === "idle" && !gunExec && !isTpExec);
+		const holdingLimb = !!(hasArmR && harpoon && harpoon.carry && (harpoon.phase === "idle" || harpoon.phase === "aiming") && !gunExec && !isTpExec);
 		this._showCarry(holdingLimb ? harpoon.carry : null);
 		const uf = player.wingUnfurl;
 		const showWings = uf > .015 && player.alive && this.ex < .5 && !isTpExec;
@@ -14290,6 +14290,66 @@ function buildCarriedPart(carry, fit = 0, boost = 1) {
 		outer.scale.setScalar(k * (fit > 0 ? 1 : boost / 1.5));
 		return { group: outer, mats: [mat] };
 	}
+	if (type === "player") {
+		const geos = buildCarriedPart._playerLimbGeos || (buildCarriedPart._playerLimbGeos = {
+			thigh: new CylinderGeometry(.082, .068, .36, 8),
+			shin: new CylinderGeometry(.068, .06, .24, 8),
+			boot: new BoxGeometry(.12, .14, .24),
+			welt: new BoxGeometry(.126, .016, .246),
+			legStump: new SphereGeometry(.085, 7, 6),
+			legBone: new CylinderGeometry(.022, .026, .13, 6),
+			sleeve: new CylinderGeometry(.078, .112, .4, 10, 1, true),
+			hand: new BoxGeometry(.075, .1, .05),
+			armStump: new SphereGeometry(.082, 7, 6),
+			armBone: new CylinderGeometry(.018, .022, .11, 6)
+		});
+		const cloakM = new MeshStandardMaterial({ color: 0x0d0d12, roughness: .92, metalness: .04, side: 2 });
+		const darkM = new MeshStandardMaterial({ color: 0x08080b, roughness: .9, metalness: .08 });
+		const skinM = new MeshStandardMaterial({ color: 0x8b9099, roughness: .7, metalness: .04 });
+		const fleshM = new MeshStandardMaterial({ color: 0x7d0909, emissive: 0x240202, roughness: .22, metalness: .08 });
+		const boneM = new MeshStandardMaterial({ color: 0xd9cdb8, roughness: .52, metalness: .04 });
+		const yellowM = new MeshStandardMaterial({ color: 0xe6be26, roughness: .55, metalness: .12 });
+		const pMats = [cloakM, darkM, skinM, fleshM, boneM, yellowM];
+		const inner = new Group();
+		const isLeg = part === "legL" || part === "legR";
+		if (isLeg) {
+			const thigh = new Mesh(geos.thigh, darkM);
+			thigh.position.set(0, .12, 0);
+			const shin = new Mesh(geos.shin, darkM);
+			shin.position.set(0, -.14, 0);
+			const boot = new Mesh(geos.boot, darkM);
+			boot.position.set(0, -.3, -.04);
+			const welt = new Mesh(geos.welt, yellowM);
+			welt.position.set(0, -.355, -.04);
+			const stump = new Mesh(geos.legStump, fleshM);
+			stump.position.set(0, .3, 0);
+			stump.scale.set(1, .65, 1);
+			const bone = new Mesh(geos.legBone, boneM);
+			bone.position.set(0, .37, 0);
+			inner.add(thigh, shin, boot, welt, stump, bone);
+		} else {
+			const sleeve = new Mesh(geos.sleeve, cloakM);
+			sleeve.position.set(0, .02, 0);
+			const hand = new Mesh(geos.hand, skinM);
+			hand.position.set(0, -.22, 0);
+			const stump = new Mesh(geos.armStump, fleshM);
+			stump.position.set(0, .22, 0);
+			stump.scale.set(1, .65, 1);
+			const bone = new Mesh(geos.armBone, boneM);
+			bone.position.set(0, .28, 0);
+			inner.add(sleeve, hand, stump, bone);
+		}
+		inner.rotation.x = Math.PI / 2;
+		const outer = new Group();
+		outer.add(inner);
+		const bb = new Box3().setFromObject(outer);
+		const ctr = bb.getCenter(new Vector3());
+		inner.position.sub(ctr);
+		const size = bb.getSize(new Vector3());
+		const longest = Math.max(size.x, size.y, size.z, .01);
+		outer.scale.setScalar((fit > 0 ? fit / longest : 1.18) * boost);
+		return { group: outer, mats: pMats };
+	}
 	const mats = [];
 	const inner = new Group();
 	const box = getSkeleton(type)[part];
@@ -14425,7 +14485,7 @@ var GreyViewmodel = class {
 		const out = harpoon && harpoon.phase !== "idle" && harpoon.phase !== "aiming";
 		poseSword(this.swordIdle, sword, hasArmL && player.alive, sx, sy, time, player.bobPhase, player.bobAmp);
 		this.underSpear.visible = hasArmR && !out;
-		showCarryLimb(this, hasArmR && harpoon && harpoon.carry && harpoon.phase === "idle" ? harpoon.carry : null);
+		showCarryLimb(this, hasArmR && harpoon && harpoon.carry && (harpoon.phase === "idle" || harpoon.phase === "aiming") ? harpoon.carry : null);
 	}
 };
 
@@ -16948,7 +17008,13 @@ var GameRenderer = class {
 		this.skybox.uniforms && (this.skybox.uniforms.uDay.value = this.dayBlend);
 		this.lights.day = this.dayBlend;
 		const hellLift = world.levelIndex === 5 ? 1.55 : 1;
-		const localSlow = isDm ? 0 : (isCoop ? (world.allPlayers?.[localIdx]?.slowMoStrength || 0) : world.slowMoStrength);
+		const dmSlowFor = (pl) => {
+			if (!pl || !pl.alive) return 0;
+			const extScale = world.getLocalTimeScale ? world.getLocalTimeScale(pl.x, pl.z, pl.id) : 1;
+			const extStr = Math.max(0, Math.min(1, (1 - extScale) / .72));
+			return Math.max(pl.slowMoStrength || 0, extStr);
+		};
+		const localSlow = isDm ? dmSlowFor(world.allPlayers?.[dmViewIdx] || player) : (isCoop ? (world.allPlayers?.[localIdx]?.slowMoStrength || 0) : world.slowMoStrength);
 		this.renderer.toneMappingExposure = ((world.level.index === 2 ? 1.75 : world.level.index === 1 || world.level.index === 3 ? 1.3 : 1.45) * BASE_BRIGHTNESS * hellLift * (1 - .5 * (this.dayBlend || 0)) + localSlow * .08) * this.brightness;
 		const poseCam = (targetCam, pl, shakeKey, dipKey) => {
 			this[shakeKey] = Math.max(0, this[shakeKey] - simDt * 1.6);
@@ -16963,7 +17029,7 @@ var GameRenderer = class {
 			this[dipKey] *= Math.max(0, 1 - 7 * simDt);
 			targetCam.rotation.order = "YXZ";
 			targetCam.rotation.set(pl.pitch + pl.kickPitch - this[dipKey] - deadDrop * .25 + (Math.random() - .5) * s * .02, pl.yaw, pl.kickRoll + (pl.execRoll || 0) + (pl.limpRoll || 0) + Math.sin(pl.bobPhase) * .004 * pl.bobAmp + deadDrop * .55 + (Math.random() - .5) * s * .02);
-			const plSlow = isDm ? 0 : (isCoop ? (pl.slowMoStrength || 0) : world.slowMoStrength);
+			const plSlow = isDm ? dmSlowFor(pl) : (isCoop ? (pl.slowMoStrength || 0) : world.slowMoStrength);
 			const targetFov = BASE_FOV - plSlow * 6.5;
 			if (Math.abs(targetCam.fov - targetFov) > .05) {
 				targetCam.fov += (targetFov - targetCam.fov) * Math.min(1, dt * 16);
@@ -17230,7 +17296,7 @@ var GameRenderer = class {
 		}
 		this.projectiles.update(world.projectiles.list);
 		this.shockwaves.update(world.projectiles.shockwaves);
-		this._updateSlowMoBubbles(world, isCoop);
+		this._updateSlowMoBubbles(world, isCoop || isDm);
 		this.pickups.update(this.simElapsed, dmViewPl.x, dmViewPl.z, isSplit ? 220 : cullRange);
 		this.particles.update();
 		this.propViews.update(world.props.list, simDt, world.level);
@@ -17344,15 +17410,16 @@ var GameRenderer = class {
 		// glow on fire, lava and bright edges (whole finished frame, weapon included)
 		if (!GREYBOX_MODE) (this.bloom ||= new BloomPost(this.renderer)).render();
 	}
-	_updateSlowMoBubbles(world, isCoop) {
-		if (!isCoop) {
+	_updateSlowMoBubbles(world, showBubbles) {
+		if (!showBubbles) {
 			if (this.slowMoBubbles) {
 				for (const b of this.slowMoBubbles) b.group.visible = false;
 			}
 			return;
 		}
+		const baseR = HARPOON_CFG.slowMoBubbleRadius || 15;
 		if (!this.slowMoBubbles) {
-			const R = HARPOON_CFG.slowMoBubbleRadius || 15;
+			const R = baseR;
 			const makeBubble = (tint) => {
 				const group = new Group();
 				const outerGeo = new RingGeometry(R - .24, R + .06, 64);
@@ -17392,10 +17459,13 @@ var GameRenderer = class {
 				this.scene.add(group);
 				return { group, outerRing, innerRing, dome, outerMat, innerMat, domeMat };
 			};
-			this.slowMoBubbles = [makeBubble(0xd96858), makeBubble(0x5fa8e8)];
+			this.slowMoBubbles = [makeBubble(0xd96858), makeBubble(0x5fa8e8), makeBubble(0xe8b048), makeBubble(0xa86be8)];
 		}
-		const players = [world.player, world.player2];
-		for (let i = 0; i < 2; i++) {
+		const radiusMul = world.deathmatch ? ((HARPOON_CFG.dmSlowMoBubbleRadius || 18) / baseR) : 1;
+		const players = world.deathmatch && Array.isArray(world.allPlayers)
+			? world.allPlayers
+			: [world.player, world.player2];
+		for (let i = 0; i < this.slowMoBubbles.length; i++) {
 			const pl = players[i];
 			const b = this.slowMoBubbles[i];
 			const amt = pl && pl.alive ? (pl.slowMoBubble || 0) : 0;
@@ -17405,7 +17475,7 @@ var GameRenderer = class {
 			}
 			b.group.visible = true;
 			b.group.position.set(pl.x, pl.y, pl.z);
-			const sc = .2 + .8 * amt;
+			const sc = (.2 + .8 * amt) * radiusMul;
 			b.group.scale.set(sc, sc, sc);
 			const pulse = .85 + .15 * Math.sin(this.simElapsed * 6 + i * 2.1);
 			b.outerRing.rotation.y = this.simElapsed * .35;

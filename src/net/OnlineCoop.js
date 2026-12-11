@@ -1,5 +1,6 @@
 import { Peer } from "peerjs";
 import { isMobileDevice } from "../game/settings.js";
+import { sanitizeBotDifficulty } from "../game/botAI.js";
 import { hostAddressToWsUrl, normalizeHostAddress } from "./hostAddress.js";
 
 var ROOM_CODE_CLEAN_RE = /[^A-Z2-9]/g;
@@ -162,6 +163,7 @@ var OnlineCoop = class {
 		this.maxPlayers = 2;
 		this.fillBots = false;
 		this.botCount = 0;
+		this.botDifficulty = "mild";
 		this.players = []; // [{ slot, device, isHost }]
 		this.status = "idle"; // idle | connecting | waiting | ready | playing | error
 		this.roomCode = "";
@@ -211,6 +213,7 @@ var OnlineCoop = class {
 			maxPlayers: this.maxPlayers,
 			fillBots: !!this.fillBots,
 			botCount: this.botCount || 0,
+			botDifficulty: this.botDifficulty || "mild",
 			players: this.players.map((p) => ({ ...p })),
 			status: this.status,
 			roomCode: this.roomCode,
@@ -428,6 +431,7 @@ var OnlineCoop = class {
 				maxPlayers: this.maxPlayers,
 				fillBots: !!this.fillBots,
 				botCount: this.botCount || 0,
+				botDifficulty: this.botDifficulty || "mild",
 				levelIndex: this.levelIndex,
 				device: this.device,
 				players: [{ slot: 0, device: this.device, isHost: true }]
@@ -497,6 +501,7 @@ var OnlineCoop = class {
 						maxPlayers: this.maxPlayers,
 						fillBots: !!this.fillBots,
 						botCount: this.botCount || 0,
+						botDifficulty: this.botDifficulty || "mild",
 						levelIndex: this.levelIndex,
 						hostDevice: this.device,
 						started: this._p2pStarted,
@@ -509,6 +514,7 @@ var OnlineCoop = class {
 						maxPlayers: this.maxPlayers,
 						fillBots: !!this.fillBots,
 						botCount: this.botCount || 0,
+						botDifficulty: this.botDifficulty || "mild",
 						levelIndex: this.levelIndex,
 						players
 					};
@@ -887,6 +893,7 @@ var OnlineCoop = class {
 							maxPlayers: this.maxPlayers,
 							fillBots: !!this.fillBots,
 							botCount: this.botCount || 0,
+							botDifficulty: this.botDifficulty || "mild",
 							levelIndex: this.levelIndex,
 							players: this._p2pBuildRoster()
 						};
@@ -896,11 +903,16 @@ var OnlineCoop = class {
 					}
 					case "room:bots": {
 						if (this._p2pStarted) return false;
-						const nextCnt = this.mode === "deathmatch"
-							? (typeof obj.botCount === "number" ? Math.max(0, Math.min(3, Math.floor(obj.botCount))) : (obj.fillBots ? 3 : 0))
-							: 0;
-						this.botCount = nextCnt;
-						this.fillBots = nextCnt > 0;
+						if (typeof obj.botCount === "number" || typeof obj.fillBots === "boolean") {
+							const nextCnt = this.mode === "deathmatch"
+								? (typeof obj.botCount === "number" ? Math.max(0, Math.min(3, Math.floor(obj.botCount))) : (obj.fillBots ? 3 : 0))
+								: 0;
+							this.botCount = nextCnt;
+							this.fillBots = nextCnt > 0;
+						}
+						if (typeof obj.botDifficulty === "string") {
+							this.botDifficulty = sanitizeBotDifficulty(obj.botDifficulty);
+						}
 						const rosterMsg = {
 							type: "room:roster",
 							code: this.roomCode,
@@ -908,6 +920,7 @@ var OnlineCoop = class {
 							maxPlayers: this.maxPlayers,
 							fillBots: !!this.fillBots,
 							botCount: this.botCount,
+							botDifficulty: this.botDifficulty || "mild",
 							levelIndex: this.levelIndex,
 							players: this._p2pBuildRoster()
 						};
@@ -926,6 +939,7 @@ var OnlineCoop = class {
 							maxPlayers: this.maxPlayers,
 							fillBots: !!this.fillBots,
 							botCount: this.botCount || 0,
+							botDifficulty: this.botDifficulty || "mild",
 							levelIndex: this.levelIndex,
 							players: this._p2pBuildRoster()
 						};
@@ -942,6 +956,7 @@ var OnlineCoop = class {
 							maxPlayers: this.maxPlayers,
 							fillBots: !!this.fillBots,
 							botCount: this.botCount || 0,
+							botDifficulty: this.botDifficulty || "mild",
 							levelIndex: this.levelIndex,
 							players: this._p2pBuildRoster()
 						};
@@ -958,6 +973,9 @@ var OnlineCoop = class {
 						} else if (typeof obj.fillBots === "boolean") {
 							this.fillBots = this.mode === "deathmatch" && obj.fillBots;
 							this.botCount = this.fillBots ? 3 : 0;
+						}
+						if (typeof obj.botDifficulty === "string") {
+							this.botDifficulty = sanitizeBotDifficulty(obj.botDifficulty);
 						}
 						const players = this._p2pBuildRoster();
 						const humanSlots = players.map((p) => p.slot);
@@ -976,6 +994,7 @@ var OnlineCoop = class {
 							mode: this.mode,
 							fillBots: botSlots.length > 0,
 							botCount: this.botCount,
+							botDifficulty: this.botDifficulty || "mild",
 							botSlots,
 							playerCount: Math.max(2, activeSlots.length),
 							activeSlots,
@@ -1069,6 +1088,7 @@ var OnlineCoop = class {
 					? (typeof msg.botCount === "number" ? Math.max(0, Math.min(3, Math.floor(msg.botCount))) : (msg.fillBots ? 3 : 0))
 					: 0;
 				this.fillBots = this.botCount > 0;
+				if (typeof msg.botDifficulty === "string") this.botDifficulty = sanitizeBotDifficulty(msg.botDifficulty);
 				this.roomCode = msg.code || "";
 				this.levelIndex = msg.levelIndex || 1;
 				this.players = Array.isArray(msg.players) ? msg.players : [{ slot: 0, device: this.device, isHost: true }];
@@ -1089,6 +1109,7 @@ var OnlineCoop = class {
 					? (typeof msg.botCount === "number" ? Math.max(0, Math.min(3, Math.floor(msg.botCount))) : (msg.fillBots ? 3 : 0))
 					: 0;
 				this.fillBots = this.botCount > 0;
+				if (typeof msg.botDifficulty === "string") this.botDifficulty = sanitizeBotDifficulty(msg.botDifficulty);
 				this.roomCode = msg.code || "";
 				this.levelIndex = msg.levelIndex || 1;
 				this.players = Array.isArray(msg.players) ? msg.players : [
@@ -1112,6 +1133,7 @@ var OnlineCoop = class {
 					this.fillBots = this.mode === "deathmatch" && msg.fillBots;
 					this.botCount = this.fillBots ? 3 : 0;
 				}
+				if (typeof msg.botDifficulty === "string") this.botDifficulty = sanitizeBotDifficulty(msg.botDifficulty);
 				if (typeof msg.levelIndex === "number") this.levelIndex = msg.levelIndex;
 				if (Array.isArray(msg.players)) this.players = msg.players;
 				this._syncPartnerFromRoster();
@@ -1193,6 +1215,7 @@ var OnlineCoop = class {
 					this.fillBots = this.mode === "deathmatch" && msg.fillBots;
 					this.botCount = this.fillBots ? 3 : 0;
 				}
+				if (typeof msg.botDifficulty === "string") this.botDifficulty = sanitizeBotDifficulty(msg.botDifficulty);
 				this.levelIndex = msg.levelIndex || this.levelIndex;
 				if (Array.isArray(msg.players)) {
 					this.players = msg.players;
@@ -1207,6 +1230,7 @@ var OnlineCoop = class {
 					mode: this.mode,
 					fillBots: !!this.fillBots,
 					botCount: this.botCount || 0,
+					botDifficulty: this.botDifficulty || "mild",
 					botSlots: Array.isArray(msg.botSlots) ? msg.botSlots : [],
 					slot: this.slot,
 					playerCount: msg.playerCount || Math.max(2, this.players.length),
@@ -1244,7 +1268,7 @@ var OnlineCoop = class {
 		}
 	}
 
-	hostRoom(levelIndex = 1, mode = "coop", botCountOrFill = 0) {
+	hostRoom(levelIndex = 1, mode = "coop", botCountOrFill = 0, botDifficulty = this.botDifficulty) {
 		this.levelIndex = levelIndex;
 		this.mode = mode === "deathmatch" ? "deathmatch" : "coop";
 		this.maxPlayers = this.mode === "deathmatch" ? 4 : 2;
@@ -1253,6 +1277,7 @@ var OnlineCoop = class {
 			: 0;
 		this.botCount = cnt;
 		this.fillBots = cnt > 0;
+		this.botDifficulty = sanitizeBotDifficulty(botDifficulty);
 		this.hostAddress = "";
 		if (isFileOrigin() || preferPeerRelay) {
 			this._startPeerHost();
@@ -1267,7 +1292,8 @@ var OnlineCoop = class {
 					levelIndex: this.levelIndex,
 					mode: this.mode,
 					fillBots: this.fillBots,
-					botCount: this.botCount
+					botCount: this.botCount,
+					botDifficulty: this.botDifficulty
 				});
 			},
 			() => this._startPeerHost()
@@ -1337,14 +1363,35 @@ var OnlineCoop = class {
 		}
 	}
 
-	setFillBots(botCountOrEnabled) {
+	setFillBots(botCountOrEnabled, botDifficulty = undefined) {
 		const cnt = this.mode === "deathmatch"
 			? (typeof botCountOrEnabled === "number" ? Math.max(0, Math.min(3, Math.floor(botCountOrEnabled))) : (botCountOrEnabled ? 3 : 0))
 			: 0;
 		this.botCount = cnt;
 		this.fillBots = cnt > 0;
+		if (typeof botDifficulty === "string") {
+			this.botDifficulty = sanitizeBotDifficulty(botDifficulty);
+		}
 		if (this.role === "host") {
-			this._send({ type: "room:bots", fillBots: this.fillBots, botCount: this.botCount });
+			this._send({
+				type: "room:bots",
+				fillBots: this.fillBots,
+				botCount: this.botCount,
+				botDifficulty: this.botDifficulty
+			});
+		}
+		this._emitStatus();
+	}
+
+	setBotDifficulty(difficulty) {
+		this.botDifficulty = sanitizeBotDifficulty(difficulty);
+		if (this.role === "host") {
+			this._send({
+				type: "room:bots",
+				fillBots: this.fillBots,
+				botCount: this.botCount,
+				botDifficulty: this.botDifficulty
+			});
 		}
 		this._emitStatus();
 	}
@@ -1364,7 +1411,7 @@ var OnlineCoop = class {
 		this._emitStatus();
 	}
 
-	startMatch(seed, levelIndex, mode = this.mode, botCountOrFill = this.botCount) {
+	startMatch(seed, levelIndex, mode = this.mode, botCountOrFill = this.botCount, botDifficulty = this.botDifficulty) {
 		if (this.role !== "host") return;
 		this.mode = mode === "deathmatch" ? "deathmatch" : "coop";
 		const cnt = this.mode === "deathmatch"
@@ -1372,6 +1419,7 @@ var OnlineCoop = class {
 			: 0;
 		this.botCount = cnt;
 		this.fillBots = cnt > 0;
+		this.botDifficulty = sanitizeBotDifficulty(botDifficulty);
 		this.levelIndex = levelIndex;
 		this.status = "playing";
 		this._seqOut = 0;
@@ -1381,7 +1429,8 @@ var OnlineCoop = class {
 			levelIndex,
 			mode: this.mode,
 			fillBots: this.fillBots,
-			botCount: this.botCount
+			botCount: this.botCount,
+			botDifficulty: this.botDifficulty
 		});
 		this._emitStatus();
 	}

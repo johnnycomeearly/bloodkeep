@@ -11,6 +11,7 @@ import {
 	resolveTitleAction,
 	resolveMultiplayerAction,
 	sanitizeBotCount,
+	sanitizeBotDifficulty,
 	stepOnlineModalNav
 } from "./menuNav.js";
 
@@ -122,8 +123,16 @@ test("stepOnlineModalNav supports full up/down/left/right navigation across Deat
 	assert.deepEqual(stepOnlineModalNav("close", "left", dmRows), { kind: "row", row: "create" });
 
 	// Copy row supports left/right only when copy columns exist
-	const lobbyRows = ["copy", "mode", "bots", "level", "launch", "leave"];
+	const lobbyRows = ["copy", "mode", "bots", "bot_diff", "level", "launch", "leave"];
 	assert.deepEqual(stepOnlineModalNav("copy", "right", lobbyRows, { hasCopyCols: true }), { kind: "adjust", row: "copy", step: 1 });
+	assert.deepEqual(stepOnlineModalNav("bots", "down", lobbyRows), { kind: "row", row: "bot_diff" });
+	assert.deepEqual(stepOnlineModalNav("bot_diff", "right", lobbyRows), { kind: "adjust", row: "bot_diff", step: 1 });
+	assert.deepEqual(stepOnlineModalNav("bot_diff", "left", lobbyRows), { kind: "adjust", row: "bot_diff", step: -1 });
+	assert.deepEqual(stepOnlineModalNav("bot_diff", "down", lobbyRows), { kind: "row", row: "level" });
 	assert.deepEqual(stepOnlineModalNav("launch", "right", lobbyRows), { kind: "row", row: "leave" });
 	assert.deepEqual(stepOnlineModalNav("leave", "left", lobbyRows), { kind: "row", row: "launch" });
+
+	assert.equal(sanitizeBotDifficulty("easy"), "easy");
+	assert.equal(sanitizeBotDifficulty("Extra Angry"), "extra_angry");
+	assert.equal(sanitizeBotDifficulty("invalid"), "mild");
 });

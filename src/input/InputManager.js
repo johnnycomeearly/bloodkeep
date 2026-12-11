@@ -688,6 +688,12 @@ var InputManager = class {
 		};
 	}
 	rumble(strong, weak, duration, playerIndex = 0) {
+		if (playerIndex !== 0 && playerIndex !== 1) return;
+		if (playerIndex === 1 && !this.coopMode) return;
+		const s = Math.max(0, Math.min(1, Number(strong) || 0));
+		const w = Math.max(0, Math.min(1, Number(weak) || 0));
+		const dur = Math.max(0, Math.min(1200, Number(duration) || 0));
+		if (dur <= 0 || (s <= .01 && w <= .01)) return;
 		const { pad1, pad2 } = this.getAssignedPads();
 		const pad = playerIndex === 1 ? pad2 : pad1;
 		const act = pad && (pad.vibrationActuator || pad.hapticActuators && pad.hapticActuators[0]);
@@ -695,65 +701,129 @@ var InputManager = class {
 		try {
 			if ("playEffect" in act && typeof act.playEffect === "function") act.playEffect("dual-rumble", {
 				startDelay: 0,
-				duration,
-				weakMagnitude: Math.min(1, weak),
-				strongMagnitude: Math.min(1, strong)
+				duration: dur,
+				weakMagnitude: w,
+				strongMagnitude: s
 			});
-			else if (typeof act.pulse === "function") act.pulse(Math.min(1, strong), duration);
+			else if (typeof act.pulse === "function") act.pulse(s, dur);
 		} catch {}
 	}
+	stopRumble() {
+		const { pad1, pad2 } = this.getAssignedPads();
+		for (const pad of [pad1, pad2]) {
+			const act = pad && (pad.vibrationActuator || pad.hapticActuators && pad.hapticActuators[0]);
+			if (!act) continue;
+			try {
+				if ("reset" in act && typeof act.reset === "function") act.reset();
+				else if ("playEffect" in act && typeof act.playEffect === "function") act.playEffect("dual-rumble", {
+					startDelay: 0,
+					duration: 1,
+					weakMagnitude: 0,
+					strongMagnitude: 0
+				});
+			} catch {}
+		}
+	}
 	dispose() {
+		this.stopRumble();
 		for (const fn of this.cleanups) fn();
 		this.cleanups.length = 0;
 	}
 };
 function bindRumble(world, input) {
 	const bus = world.bus;
-	const rumbleFor = (strong, weak, dur, playerIndex = 0) => {
-		const idx = typeof playerIndex === "number" ? playerIndex : 0;
+	const isPlaying = () => !world.state || world.state === "playing";
+	const getPlayerBySlot = (idx) => {
+		if (Array.isArray(world.allPlayers) && world.allPlayers[idx]) return world.allPlayers[idx];
+		if (Array.isArray(world.players)) {
+			const found = world.players.find((p) => p && p.id === idx);
+			if (found) return found;
+		}
+		if (idx === 0) return world.player || null;
+		if (idx === 1) return world.player2 || null;
+		return null;
+	};
+	const eventSlot = (ev, allowDefaultZero = false) => {
+		if (typeof ev?.playerIndex === "number" && Number.isFinite(ev.playerIndex)) return ev.playerIndex;
+		if (typeof ev?.player?.id === "number" && Number.isFinite(ev.player.id)) return ev.player.id;
+		if (allowDefaultZero && !world.onlineRole && !world.deathmatch && !world.coop) return 0;
+		return -1;
+	};
+	const rumbleFor = (strong, weak, dur, playerIndex, opts = null) => {
+		if (!opts?.allowNonPlaying && !isPlaying()) return;
+		if (typeof playerIndex !== "number" || !Number.isFinite(playerIndex) || playerIndex < 0) return;
+		const idx = Math.floor(playerIndex);
+		const pl = getPlayerBySlot(idx);
+		if (pl?.isBot) return;
+		if (world.deathmatch && !opts?.allowDead && pl && pl.alive === false) return;
 		if (world.onlineRole) {
 			if (idx !== (world.localSlot || 0)) return;
 			input.rumble(strong, weak, dur, 0);
 			return;
 		}
+		if (!world.coop) {
+			if (idx !== (world.localSlot || 0)) return;
+			input.rumble(strong, weak, dur, 0);
+			return;
+		}
+		if (idx !== 0 && idx !== 1) return;
 		input.rumble(strong, weak, dur, idx);
 	};
 	const rumbleNear = (x, z, maxD, strong, weak, dur) => {
-		const players = world.onlineRole
-			? [world.localPlayer || world.player]
-			: (world.players || [world.player]);
-		for (const pl of players) {
-			if (!pl) continue;
+		if (!isPlaying()) return;
+		if (typeof x !== "number" || typeof z !== "number" || !Number.isFinite(x) || !Number.isFinite(z)) return;
+		const localPlayers = world.onlineRole
+			? [world.localPlayer || getPlayerBySlot(world.localSlot || 0) || world.player]
+			: world.coop
+				? [world.player, world.player2]
+				: [world.player];
+		for (const pl of localPlayers) {
+			if (!pl || pl.alive === false || pl.isBot) continue;
 			const k = Math.max(0, 1 - Math.hypot(pl.x - x, pl.z - z) / maxD);
-			if (k > 0) rumbleFor(strong * k, weak * k, dur, pl.id || 0);
+			if (k > .02) rumbleFor(strong * k, weak * k, dur, pl.id || 0);
 		}
 	};
 	const unsubs = [
-		bus.on("weapon:fire", (ev) => rumbleFor(.9, .7, 140, ev?.playerIndex || 0)),
-		bus.on("harpoon:fire", (ev) => rumbleFor(.32, .55, 85, ev?.playerIndex || 0)),
-		bus.on("harpoon:hook", (ev) => rumbleFor(.65, .8, 140, ev?.playerIndex || 0)),
-		bus.on("enemy:armorBreak", ({ x, z }) => rumbleNear(x, z, 12, .45, .65, 110)),
-		bus.on("player:hurt", ({ dmg, playerIndex }) => rumbleFor(Math.min(1, .3 + dmg * .03), Math.min(1, .4 + dmg * .03), 160 + dmg * 6, playerIndex || 0)),
-		bus.on("player:ignite", ({ playerIndex }) => rumbleFor(.85, .7, 360, playerIndex || 0)),
-		bus.on("player:wingStart", (ev) => rumbleFor(.22, .36, 150, ev?.playerIndex || 0)),
-		bus.on("player:wingFlap", (ev) => rumbleFor(.18, .28, 170, ev?.playerIndex || 0)),
+		bus.on("weapon:fire", (ev) => rumbleFor(.9, .7, 140, eventSlot(ev, true))),
+		bus.on("harpoon:fire", (ev) => rumbleFor(.32, .55, 85, eventSlot(ev, true))),
+		bus.on("harpoon:hook", (ev) => rumbleFor(.65, .8, 140, eventSlot(ev, true))),
+		bus.on("enemy:armorBreak", (ev) => rumbleNear(ev?.x, ev?.z, 12, .45, .65, 110)),
+		bus.on("player:hurt", (ev) => {
+			const dmg = Number(ev?.dmg);
+			if (!(dmg > 0)) return;
+			rumbleFor(Math.min(1, .3 + dmg * .03), Math.min(1, .4 + dmg * .03), 160 + dmg * 6, eventSlot(ev, true), { allowDead: true });
+		}),
+		bus.on("player:ignite", (ev) => rumbleFor(.85, .7, 360, eventSlot(ev, true))),
+		bus.on("player:wingStart", (ev) => rumbleFor(.22, .36, 150, eventSlot(ev, true))),
+		bus.on("player:wingFlap", (ev) => rumbleFor(.18, .28, 170, eventSlot(ev, true))),
 		bus.on("player:die", (ev) => {
-			if (world.onlineRole) {
-				if (ev && typeof ev.playerIndex === "number") rumbleFor(1, 1, 900, ev.playerIndex);
-				else input.rumble(1, 1, 900, 0);
+			const idx = eventSlot(ev, false);
+			if (world.onlineRole || world.deathmatch) {
+				if (idx >= 0) rumbleFor(1, 1, 900, idx, { allowNonPlaying: true, allowDead: true });
+			} else if (idx >= 0) {
+				rumbleFor(1, 1, 900, idx, { allowNonPlaying: true, allowDead: true });
 			} else {
 				input.rumble(1, 1, 900, 0);
 				if (world.coop) input.rumble(1, 1, 900, 1);
 			}
 		}),
-		bus.on("enemy:gib", ({ x, z }) => rumbleNear(x, z, 14, .8, .5, 260)),
-		bus.on("enemy:crash", (e) => rumbleNear(e.x, e.z, 16, .9, .3, 320)),
-		bus.on("enemy:charge", (e) => rumbleNear(e.x, e.z, 12, .4, .2, 500)),
-		bus.on("enemy:sever", ({ x, z }) => rumbleNear(x, z, 8, .35, .5, 110)),
-		bus.on("exec:hit", ({ kind, last, playerIndex }) => rumbleFor(kind === "stomp" ? last ? 1 : .8 : .55, kind === "stomp" ? .6 : .8, kind === "stomp" ? 260 : 120, playerIndex || 0)),
-		bus.on("player:land", ({ speed, heavyFlightLand, intensity, playerIndex }) => {
-			if (heavyFlightLand) rumbleFor(Math.min(.9, .48 + (intensity || .6) * .4), .24, 170, playerIndex || 0);
-			else rumbleFor(Math.min(.6, (speed || 0) * .04), .1, 90, playerIndex || 0);
+		bus.on("enemy:gib", (ev) => rumbleNear(ev?.x, ev?.z, 14, .8, .5, 260)),
+		bus.on("enemy:crash", (e) => rumbleNear(e?.x, e?.z, 16, .9, .3, 320)),
+		bus.on("enemy:charge", (e) => rumbleNear(e?.x, e?.z, 12, .4, .2, 500)),
+		bus.on("enemy:sever", (ev) => rumbleNear(ev?.x, ev?.z, 8, .35, .5, 110)),
+		bus.on("exec:hit", (ev) => {
+			const kind = ev?.kind;
+			const last = ev?.last;
+			rumbleFor(kind === "stomp" ? last ? 1 : .8 : .55, kind === "stomp" ? .6 : .8, kind === "stomp" ? 260 : 120, eventSlot(ev, true));
+		}),
+		bus.on("player:land", (ev) => {
+			const idx = eventSlot(ev, true);
+			if (ev?.heavyFlightLand) {
+				rumbleFor(Math.min(.9, .48 + (ev.intensity || .6) * .4), .24, 170, idx);
+			} else {
+				const spd = Number(ev?.speed) || 0;
+				if (spd > 4.5) rumbleFor(Math.min(.6, spd * .04), Math.min(.25, spd * .018), 90, idx);
+			}
 		})
 	];
 	return () => {
