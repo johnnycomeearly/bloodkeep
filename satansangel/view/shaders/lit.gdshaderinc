@@ -9,6 +9,7 @@ uniform float cut = 0.0;
 uniform float rim = 0.0;
 uniform float rough = 0.9;
 uniform float shine = 0.5; // 0 for things that only glow and catch no light
+uniform float metal = 0.0;
 uniform float far_fade = 1.0;
 uniform float pull = 0.0; // drawn as if a tiny bit closer, to win from what it lies on
 varying vec3 w_nrm;
@@ -108,12 +109,12 @@ void fragment() {
 	em += vec3(0.30, 0.48, 1.0) * pow(1.0 - clamp(abs(dot(normalize(NORMAL), VIEW)), 0.0, 1.0), 3.0) * rim * 0.5;
 #endif
 	// soft light from the sky above and the ground below, so nothing is ever pure black
-	em += col * mix(vec3(0.16, 0.11, 0.08), vec3(0.26, 0.29, 0.4), 0.5 * normalize(w_nrm).y + 0.5) * 1.7 / PI;
+	em += col * (1.0 - metal) * mix(vec3(0.16, 0.11, 0.08), vec3(0.26, 0.29, 0.4), 0.5 * normalize(w_nrm).y + 0.5) * 1.7 / PI;
 	// far away things melt into the night air
 	float ff = far_fade * 0.96 * smoothstep(150.0, 560.0, -VERTEX.z);
 	ALBEDO = col * (1.0 - ff);
 	EMISSION = mix(em, vec3(0.0099, 0.0142, 0.0262), ff);
 	ROUGHNESS = rough;
-	METALLIC = 0.0;
+	METALLIC = metal;
 	SPECULAR = shine;
 }

@@ -28,6 +28,8 @@ public sealed class Enemy
     public bool Returning; public double ReturnT;
     // giants: running at you, or on their knees almost dead
     public bool Charging, Slumped; public double ChargeX, ChargeZ = -1, SlumpT, SlumpDrop;
+    // being finished off right now
+    public ExecState? Exec;
     // fetching a crate to throw; ThrowArm is how far the arms are raised (NaN = not at all)
     public CrateThrow? Throw; public double ThrowArm = double.NaN;
     // crossbow, or the next blood spit or crate throw

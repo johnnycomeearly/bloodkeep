@@ -8,6 +8,7 @@ public sealed class WoundEvent { public Enemy E = null!; public Wound W = null!;
 public sealed class WingEvent { public Enemy E = null!; public int Side; }
 public sealed class DieEvent { public Enemy E = null!; public string Cause = ""; }
 public struct FootprintEvent { public double X, Y, Z, Yaw, Alpha; public int Side; public bool Silent; }
+public sealed class GustEvent { public double X, Z, DirX, DirZ, Strength; }
 public sealed class BloodPool { public double X, Y, Z, Radius, Target, Age; }
 
 /// <summary>One run of the castle: the player, the enemies, shooting, dismemberment and blood.</summary>
@@ -63,10 +64,13 @@ public sealed partial class World
             foreach (var e in Enemies) e.HurtFlash = Math.Max(0, e.HurtFlash - dt);
             return;
         }
+        // no control while dead or in the middle of a finisher
+        bool busy = Exec != null, execute = input.Execute;
         if (Dead) input = default;
         UpdateSlowMo(dt, input);
         dt *= TimeScale;
         Time += dt;
+        if (busy) input = default;
         Player.Update(dt, input);
         Drown(dt);
         foreach (var p in BloodPools)
@@ -76,17 +80,20 @@ public sealed partial class World
             p.Radius = Math.Max(p.Radius, .24 + (p.Target - .24) * (1 - Math.Pow(1 - p.Age / 2, 3)));
         }
         if (InBloodPool()) BloodyBoots = 1; else if (BloodyBoots > 0) BloodyBoots = Math.Max(0, BloodyBoots - dt * .032);
+        UpdateFinisher(dt, execute);
         Crates.Update(dt);
+        if (Exec != null) input = default;
         HarpoonInput(input);
         UpdateSword(dt, input.Sword);
-        if (!Dead && Gun.Update(dt, input.Fire, Player)) FireShotgun();
+        if (!Dead && Exec == null && Gun.Update(dt, input.Fire, Player)) FireShotgun();
         UpdateHarpoon(dt);
         UpdateRope(dt);
         UpdateAimLock();
         Nav.Tick(dt);
         foreach (var e in Enemies)
         {
-            if (!e.Alive)
+            if (e.Alive && Exec != null && Exec.E != e) { } // the others stand frozen while you finish one off
+            else if (!e.Alive)
             {
                 e.Flung = false;
                 if (e.Harpooned) { e.Harpooned = false; if (Hook.Target == e) ReleaseHarpoon(); }
@@ -98,10 +105,10 @@ public sealed partial class World
                 if (e.HarpoonedT > 0 && !e.Harpooned)
                 {
                     e.HarpoonedT = Math.Max(0, e.HarpoonedT - dt);
-                    if (e.HarpoonedT <= 0) { e.Alert = true; e.Stunned = false; e.LastKnown = (Player.X, Player.Z); }
+                    if (e.HarpoonedT <= 0 && e.Exec == null) { e.Alert = true; e.Stunned = false; e.LastKnown = (Player.X, Player.Z); }
                 }
                 if (e.Def.Giant && !e.Slumped && e[Part.Torso].Hp <= e[Part.Torso].Max * SlumpAt) Slump(e);
-                if (!e.Harpooned && Math.Abs(e.X - Player.X) + Math.Abs(e.Z - Player.Z) <= 110) AI.Run(e, dt);
+                if (!e.Harpooned && e.Exec == null && Math.Abs(e.X - Player.X) + Math.Abs(e.Z - Player.Z) <= 110) AI.Run(e, dt);
                 if (e.Fly != null) AI.Flap(e, dt);
             }
             e.HurtFlash = Math.Max(0, e.HurtFlash - dt);
@@ -109,7 +116,7 @@ public sealed partial class World
             UpdateStumps(e, dt);
         }
         Enemies.RemoveAll(e => e.Removed);
-        Shots.Update(dt);
+        if (Exec == null) Shots.Update(dt);
         Particles.Update(dt);
         Gibs.Update(dt);
         SpikeImpales(dt);
@@ -187,6 +194,7 @@ public sealed partial class World
             }
             pool.Target = Math.Min(2.35, pool.Target + .08 * gust);
             pool.Radius = Math.Min(pool.Target, pool.Radius + .05 * gust);
+            Bus.Emit("blood:winggust", new GustEvent { X = pool.X, Z = pool.Z, DirX = dirX, DirZ = dirZ, Strength = gust });
         }
         Particles.BlowAway(p, start);
     }
@@ -339,7 +347,7 @@ public sealed partial class World
         return which == Part.Head;
     }
 
-    void SeverPart(Enemy e, Part part, V3 d, bool keep = false)
+    public void SeverPart(Enemy e, Part part, V3 d, bool keep = false)
     {
         V3 c = e.PartCenter(part), j = e.JointPos(part);
         double speed = 4 + Rng.Range(0, 4);

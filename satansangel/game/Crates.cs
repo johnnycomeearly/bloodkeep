@@ -125,7 +125,7 @@ public sealed class Crates
             bool bumped = false;
             foreach (var e in w.Enemies)
             {
-                if (!e.Alive || e.Throw?.C == c || Math.Abs(e.Y + e.LeapY - c.Y) > 1.5) continue; // it may walk up to the crate it wants
+                if (!e.Alive || e.Exec != null || e.Throw?.C == c || Math.Abs(e.Y + e.LeapY - c.Y) > 1.5) continue; // it may walk up to the crate it wants
                 double dx = c.X - e.X, dz = c.Z - e.Z, dist = M.Hypot(dx, dz), dl = dist == 0 ? 1 : dist;
                 bool melee = e.AttackKind is not (null or "shoot" or "spit" or "throw" or "cast" or "wavecast" or "roar" or "stun"), fast = e.Charging || e.Flung || e.Harpooned || e.LeapY > .25 || M.Hypot(e.Vx, e.Vz) > 5.2;
                 if (dist < e.Radius + .52 && (fast || melee || e.Def.Giant && e.Alert)) { Break(c, new V3(dx / dl, .35, dz / dl), e.Flung || e.Harpooned); break; }

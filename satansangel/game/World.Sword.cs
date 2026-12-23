@@ -12,7 +12,7 @@ public sealed partial class World
     {
         var s = Blade;
         if (s.Cool > 0) s.Cool -= dt;
-        if (Dead || !Player.Alive) { s.T = -1; return; }
+        if (Dead || !Player.Alive || Exec != null) { s.T = -1; return; }
         if (pressed && s.T < 0 && s.Cool <= 0) { s.T = 0; s.Hit.Clear(); Bus.Emit("sword:swing"); }
         if (s.T < 0) return;
         s.T += dt;

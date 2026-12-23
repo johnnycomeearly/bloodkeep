@@ -160,6 +160,15 @@ public sealed partial class Decals : Node3D
             pools.Place(i, T(s, .24f + (s.Target - .24f) * (1 - MathF.Pow(1 - p, 3)))); s.Active = p < 1;
         }
     }
+    /// <summary>A beat of your wings pushes nearby pools along and spreads them.</summary>
+    public void Push(GustEvent g)
+    {
+        for (int i = 0; i < pools.Filled; i++)
+        {
+            ref var s = ref slots[i]; if (M.Hypot(s.At.X - g.X, s.At.Z - g.Z) > 2.2) continue;
+            s.At += new Vector3((float)g.DirX, 0, (float)g.DirZ) * (float)(.08 * g.Strength); s.Target = Math.Min(3.5f, s.Target + (float)(.16 * g.Strength)); s.Active = true; s.T = Math.Min(s.T, s.Dur * .72f);
+        }
+    }
     public void Footprint(FootprintEvent f)
     {
         if (L.IsPitAt(f.X, f.Z)) return;

@@ -3,7 +3,7 @@ namespace Bloodkeep;
 
 public static class HarpoonCfg
 {
-    public const double Speed = 58, RetractSpeed = 64, PullSpeed = 18, MaxRange = 42, StopDist = 1.38, SlowMoScale = .35, SlowMoMax = 3, SlowMoIn = 20, SlowMoOut = 6,
+    public const double Speed = 58, RetractSpeed = 64, PullSpeed = 18, MaxRange = 42, StopDist = 1.38, SlowMoScale = .35, ExecScale = .45, SlowMoMax = 3, SlowMoIn = 20, SlowMoOut = 6,
         Dmg = 8, StunDur = 3.4, Kick = .042, FlingSpeed = 26, FlingUpVy = 10.5, SplatMinSpeed = 11, TetherSpring = 55, TetherDamp = 9, TetherMaxSpeed = 46, DropSplatHeight = 6, GiantHeadAt = .3, ThrowDmg = 30, ImpactHeal = 10;
 }
 /// <summary>A torn-off limb or head held on the spear.</summary>
@@ -27,8 +27,8 @@ public sealed partial class World
     void UpdateSlowMo(double dt, PlayerInput inp)
     {
         slowT = inp.SlowMo ? slowT + dt : 0;
-        bool want = Player.Alive && !Dead && (inp.SlowMo && slowT < HarpoonCfg.SlowMoMax || Hook.FlingHold && !inp.HarpoonPad);
-        if (want) TimeScale += (HarpoonCfg.SlowMoScale - TimeScale) * Math.Min(1, dt * HarpoonCfg.SlowMoIn);
+        bool want = Player.Alive && !Dead && (Exec != null || inp.SlowMo && slowT < HarpoonCfg.SlowMoMax || Hook.FlingHold && !inp.HarpoonPad);
+        if (want) TimeScale += ((Exec != null ? HarpoonCfg.ExecScale : HarpoonCfg.SlowMoScale) - TimeScale) * Math.Min(1, dt * HarpoonCfg.SlowMoIn);
         else { TimeScale += (1 - TimeScale) * Math.Min(1, dt * HarpoonCfg.SlowMoOut); if (TimeScale >= .995) TimeScale = 1; }
         SlowMo = M.Clamp((1 - TimeScale) / .72, 0, 1);
     }

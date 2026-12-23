@@ -54,6 +54,15 @@ public static class Assets
         if (i.GetProperty("tex").GetString() is { } tex) m.SetShaderParameter("tex", Tex(tex)); // the blade is plain metal
         return mats["gun:" + name] = m;
     }
+    /// <summary>The player's own body.</summary>
+    public static ShaderMaterial CloakMat(string name)
+    {
+        if (mats.TryGetValue("cloak:" + name, out var m)) return m;
+        Open(); var i = info.GetProperty("avatar").GetProperty(name); float N(string k) => i.GetProperty(k).GetSingle();
+        m = Make(N("side") == 2 ? "lit_two_sided" : "lit", ("tint", V(i.GetProperty("tint"))), ("glow", V(i.GetProperty("glow"))), ("rough", N("rough")), ("metal", N("metal")), ("shine", i.GetProperty("flat").GetBoolean() ? 0f : .5f));
+        if (i.GetProperty("tex").GetString() is { } tex) m.SetShaderParameter("tex", Tex(tex));
+        return mats["cloak:" + name] = m;
+    }
     public static ShaderMaterial GoreMat(string name)
     {
         if (mats.TryGetValue("gore:" + name, out var m)) return m;

@@ -178,20 +178,181 @@ public sealed partial class EnemyView : Node3D
         spot.Visible = e.Alive && Math.Abs(e.Pitch) < .85; spot.Position = new(0, (float)(-e.LeapY / e.Def.Scale + .012), 0); spot.Scale = Vector3.One * (float)(e.Def.Bulk * 1.15 * Math.Max(.35, 1 - e.LeapY * .12));
         pivot.Position = new(0, (float)Enemy.GroundedPivotY(e.Pitch), 0); pivot.Rotation = new((float)e.Pitch, 0, 0);
         bool legL = !e[Part.LegL].Severed, legR = !e[Part.LegR].Severed, armL = !e[Part.ArmL].Severed, armR = !e[Part.ArmR].Severed; int legs = e.Legs;
-        double lLX = 0, lRX = 0, aLX = 0, aRX = 0, aLZ = 0, aRZ = 0, tX = 0, tY = 0, tZ = 0, hX = 0, hY = 0, hZ = 0, bob = 0, roll = 0, shift = 0;
+        double lLX = 0, lRX = 0, aLX = 0, aRX = 0, aLZ = 0, aRZ = 0, tX = 0, tY = 0, tZ = 0, hX = 0, hY = 0, hZ = 0, bob = 0, roll = 0, shift = 0, squash = 0;
         double phase = e.WalkPhase, walk = Math.Min(1, e.SpeedNow / (e.Def.Type == "fiend" ? 2.4 : 2.8)); double pT = e.Def.LeanBody, pH = e.Def.LeanHead, pA = e.Def.ArmsOut; bool ghoul = e.Def.Type == "ghoul", knight = e.Def.Type == "knight";
         if (!e.Alive)
         {
             aLX = .25; aRX = -.1; aLZ = -.25; aRZ = .25;
             if (e.State == "headless" && e.DeathT < e.HeadlessT) { aLX = .7 + Math.Sin(time * 13) * .9; aRX = .7 + Math.Sin(time * 11 + 1) * .9; lLX = Math.Sin(phase) * .6; lRX = -lLX; tZ = Math.Sin(time * 9) * .2; }
         }
-        else if (e.Slumped)
+        else if (e.Exec is { } ex)
+        {
+            // being finished off: each blow gives a sharp jolt that rings out like a spring, plus a slower ache
+            double since = ex.HitSec >= 0 ? ex.Sec - ex.HitSec : 9, jolt = Math.Exp(-since * 8) * Math.Cos(since * 24), ache = Math.Exp(-since * 4);
+            if (e.Slumped) Kneel();
+            switch (ex.Kind)
+            {
+                case "g_heart":
+                {
+                    // jolted upright by each thrust, claws come up to the chest, then folds over dead as the heart comes out
+                    double clutch = Smooth(ex.Hits / 1.2);
+                    tX += .32 * jolt + .12 * clutch;
+                    hX += .4 * jolt + .25 * ache;
+                    aLX += .95 * clutch + Math.Sin(time * 14) * .12 * clutch;
+                    aRX += .9 * clutch + Math.Sin(time * 12 + 1) * .12 * clutch;
+                    aLZ = -.4 * clutch;
+                    aRZ = .4 * clutch;
+                    if (ex.Hits >= 3) {
+                    double fall = Smooth(since / .3);
+                    tX = tX * (1 - fall) - .95 * fall;
+                    hX = hX * (1 - fall) - .85 * fall;
+                    aLX = aLX * (1 - fall) + .2 * fall;
+                    aRX = aRX * (1 - fall) + .2 * fall;
+                    }
+                    break;
+                }
+                case "g_helm":
+                {
+                    // the helm is hammered down twice, the body reels; the last blow goes straight down through it
+                    hX -= .4 * jolt + .2 * ache;
+                    tX -= .18 * jolt;
+                    tZ += .16 * jolt * (ex.Hits % 2 == 1 ? 1 : -1);
+                    aLX += .25 * ache;
+                    aRX += .2 * ache;
+                    if (ex.Hits >= 3) {
+                    tZ = Math.Sin(time * 38) * .06 * ache;
+                    aLX = .3 + Math.Sin(time * 30) * .2 * ache;
+                    aRX = .25 - Math.Sin(time * 27) * .2 * ache;
+                    }
+                    break;
+                }
+                case "curbstomp":
+                {
+                    double flail = Math.Sin(time * 24) * (1 - .3 * ex.Hits);
+                    aLX = Math.PI * .8 + flail * .55;
+                    aRX = Math.PI * .8 - flail * .55;
+                    aLZ = -.9;
+                    aRZ = .9;
+                    hX = .6 - .5 * jolt;
+                    tY = flail * .08;
+                    tZ = Math.Sin(time * 17) * .06;
+                    squash = Math.Min(.6, .2 * ex.Hits + .3 * ache);
+                    break;
+                }
+                case "stab":
+                {
+                    // 3 beats: (1) blade driven straight through back out chest, (2) twisted inside, (3) yanked free & collapse
+                    double impaled = ex.Hits >= 1 ? 1 : 0;
+                    double twisted = ex.Hits >= 2 ? 1 : 0;
+                    double yanked = ex.Hits >= 3 ? Smooth(since / .22) : 0;
+                    tX = (.22 * impaled + .28 * jolt) * (1 - yanked) - .52 * yanked;
+                    hX = (.45 * impaled + .3 * jolt) * (1 - yanked) - .42 * yanked;
+                    tY = twisted * (1 - yanked) * (.22 * Math.Sin(time * 26) + .18 * ache);
+                    tZ = .14 * jolt + twisted * (1 - yanked) * .08 * Math.Sin(time * 34);
+                    aLX = (.6 + .55 * impaled + Math.Sin(time * 16) * .18) * (1 - yanked) + .25 * yanked;
+                    aRX = (.6 + .55 * impaled + Math.Sin(time * 14 + 1) * .18) * (1 - yanked) + .25 * yanked;
+                    aLZ = -.55 * impaled;
+                    aRZ = .55 * impaled;
+                    lLX = .28 * yanked;
+                    lRX = .22 * yanked;
+                    bob = -.06 * impaled - .22 * yanked;
+                    break;
+                }
+                case "gut_impale":
+                {
+                    // 3 beats: (1) sword driven straight through gut out back, (2) wrenched steeply upward, (3) boot kick blasts chest back
+                    double impaled = ex.Hits >= 1 ? 1 : 0;
+                    double wrench = ex.Hits >= 2 && ex.Hits < 3 ? Smooth(since / .14) : 0;
+                    double kicked = ex.Hits >= 3 ? Smooth(since / .14) : 0;
+                    tX = (-.42 * impaled + .32 * wrench - .22 * jolt) * (1 - kicked) + (.68 + .35 * jolt) * kicked;
+                    hX = (-.38 * impaled + .42 * wrench - .2 * jolt) * (1 - kicked) + (.58 + .3 * jolt) * kicked;
+                    tZ = .12 * jolt * (ex.Hits % 2 == 1 ? 1 : -1);
+                    aLX = (1.35 * impaled + Math.Sin(time * 15) * .16) * (1 - kicked) + (.65 + .45 * ache) * kicked;
+                    aRX = (1.35 * impaled + Math.Sin(time * 13 + 1) * .16) * (1 - kicked) + (.65 + .45 * ache) * kicked;
+                    aLZ = -.45 * (1 - kicked) - .85 * kicked;
+                    aRZ = .45 * (1 - kicked) + .85 * kicked;
+                    lLX = .22 * impaled * (1 - kicked) - .28 * kicked;
+                    lRX = -.12 * impaled * (1 - kicked) + .2 * kicked;
+                    bob = -.1 * impaled * (1 - kicked) - .14 * kicked;
+                    break;
+                }
+                case "decap":
+                {
+                    // grabbed by shoulder & neck exposed; after the 0.52 horizontal cleave, body reels sideways and folds
+                    double pulled = Smooth(ex.T / .36);
+                    double after = ex.Hits >= 1 ? Smooth(since / .28) : 0;
+                    tX = .18 * pulled * (1 - after) - .58 * after;
+                    hX = .62 * pulled;
+                    tY = ex.Hits >= 1 ? -.55 * jolt : 0;
+                    aLX = (1.15 + Math.Sin(time * 16) * .2) * (1 - after) + .2 * after;
+                    aRX = (1.05 + Math.Sin(time * 14 + 1) * .2) * (1 - after) + .2 * after;
+                    aLZ = -.5;
+                    aRZ = .5;
+                    lLX = .32 * after;
+                    lRX = .36 * after;
+                    bob = -.26 * after;
+                    tZ = .18 * jolt;
+                    break;
+                }
+                case "throat_cleave":
+                {
+                    // beat 1 (0.26): palm strike snaps head back; beat 2 (0.58): low horizontal cleave spins torso
+                    double bashed = ex.Hits >= 1 ? 1 : 0;
+                    double cleaved = ex.Hits >= 2 ? Smooth(since / .24) : 0;
+                    hX = .68 * ache * bashed + .22 * bashed * (1 - cleaved);
+                    tX = .3 * ache * bashed + .12 * bashed * (1 - cleaved) - .42 * cleaved;
+                    aLX = bashed == 1 ? (1.95 + Math.Sin(time * 19) * .15) * (1 - cleaved) + .45 * cleaved : pA;
+                    aRX = bashed == 1 ? (1.85 + Math.Sin(time * 17) * .15) * (1 - cleaved) + .45 * cleaved : pA;
+                    aLZ = -.28 - .35 * cleaved;
+                    aRZ = .28 + .35 * cleaved;
+                    tY = ex.Hits >= 2 ? .62 * jolt : 0;
+                    tZ = ex.Hits >= 2 ? .18 * jolt : 0;
+                    bob = -.06 * bashed - .2 * cleaved;
+                    break;
+                }
+                case "point_blank":
+                {
+                    // beat 1 (0.26): shoulder gripped & shotgun barrel jammed in chest; beat 2 (0.62): blasted violently back
+                    double jammed = ex.Hits >= 1 ? 1 : 0;
+                    double blasted = ex.Hits >= 2 ? Smooth(since / .15) : 0;
+                    tX = (.22 * jammed + .2 * ache) * (1 - blasted) + (.82 + .42 * jolt) * blasted;
+                    hX = (.32 * jammed + .24 * ache) * (1 - blasted) + (.75 + .35 * jolt) * blasted;
+                    tZ = .16 * jolt;
+                    aLX = (.65 * jammed + .35 * ache) * (1 - blasted) + (1.15 + .5 * ache) * blasted;
+                    aRX = (.65 * jammed + .35 * ache) * (1 - blasted) + (1.15 + .5 * ache) * blasted;
+                    aLZ = -.55 - .45 * blasted;
+                    aRZ = .55 + .45 * blasted;
+                    bob = -.04 * jammed - .16 * blasted;
+                    break;
+                }
+                case "spine_rip":
+                {
+                    // beat 1 (0.34): plunged through lower back -> arches hard; beat 2 (0.68): ripped vertically up spine -> collapses
+                    double impaled = ex.Hits >= 1 ? Smooth(since / .18) : Smooth(ex.T / .34) * .25;
+                    double torn = ex.Hits >= 2 ? Smooth(since / .2) : 0;
+                    tX = (.65 * impaled + .22 * jolt) * (1 - torn) - .56 * torn;
+                    hX = .88 * impaled * (1 - torn) - .45 * torn;
+                    tZ = Math.Sin(time * 42) * .08 * impaled * (1 - torn);
+                    aLX = -.45 * impaled * (1 - torn) + .3 * torn;
+                    aRX = -.45 * impaled * (1 - torn) + .3 * torn;
+                    aLZ = -.9;
+                    aRZ = .9;
+                    lLX = .32 * torn;
+                    lRX = .32 * torn;
+                    bob = -.22 * torn;
+                    break;
+                }
+            }
+        }
+        else if (e.Slumped) Kneel();
+        void Kneel()
         {
             // on its knees, bent over, head hanging, heaving for breath
             double k = SlumpK, heave = Math.Sin(time * 2.6 + e.Id), sway = Math.Sin(time * 1.3 + e.Id) * .05;
             tX = -.55 * k - .05 * heave * k; hX = -.55 * k + .06 * heave * k; hZ = sway * 1.5 * k; tZ = sway * .6; bob = -e.SlumpDrop;
             aLX = .55 * k + sway; aRX = .5 * k - sway; aLZ = -.12 * k; aRZ = .12 * k;
         }
+        if (!e.Alive || e.Exec != null || e.Slumped) { }
         else if (legs == 0)
         {
             double crawl = Math.Min(1, e.SpeedNow / .9), cp = phase * 1.6 + e.Id, b = Math.PI * .8, asym = e.Arms == 1 ? 1.7 : 1;
@@ -258,13 +419,13 @@ public sealed partial class EnemyView : Node3D
             }
             if (!double.IsNaN(prim)) { if (armR) { aRX = prim; if (armL) aLX = sec; } else if (armL) aLX = prim; }
         }
-        if (e.Alive && e.Def.Floats) bob += .16 + Math.Sin(time * 3.4 + e.Id) * .08;
-        if (e.Alive && e.Fly != null && e.LeapY > .2) bob += Math.Sin(time * 16) * .06;
+        if (e.Alive && e.Exec == null && e.Def.Floats) bob += .16 + Math.Sin(time * 3.4 + e.Id) * .08;
+        if (e.Alive && e.Exec == null && e.Fly != null && e.LeapY > .2) bob += Math.Sin(time * 16) * .06;
         if (e.Alive)
         {
             double flinch = Math.Min(1, e.Flinch / .2); tX += .35 * flinch; hX += .45 * flinch;
             double Ratio(Part p) => e[p].Hp / Math.Max(1, e[p].Max);
-            double tr = Ratio(Part.Torso); if (tr < .48) tX += .18 * (.48 - tr) / .48;
+            double tr = Ratio(Part.Torso); if (tr < .48 && e.Exec == null) tX += .18 * (.48 - tr) / .48;
             if (e.AttackKind == null && !e.Flung)
             {
                 double l = Ratio(Part.ArmL), r = Ratio(Part.ArmR);
@@ -283,7 +444,7 @@ public sealed partial class EnemyView : Node3D
             }
             else if (Math.Max(e.Stagger, e.ParriedT) is > 0 and var wob) { tZ += Math.Sin(time * 22) * .18 * Math.Min(1, wob * 2.5); tX += .22 * Math.Min(1, wob); }
             // the head follows you
-            if (!e.Flung && !e.Slumped)
+            if (!e.Flung && !e.Slumped && e.Exec == null)
             {
             double d = Math.Atan2(-(w.Player.X - e.X), -(w.Player.Z - e.Z)) - e.Yaw; d = Math.Atan2(Math.Sin(d), Math.Cos(d));
             headTurn += ((e.Alert || e.DistP < 14 ? M.Clamp(d, -1, 1) : Math.Sin(time * .6 + e.Id) * .45) - headTurn) * Math.Min(1, 6 * dt); hY += headTurn;
@@ -295,9 +456,10 @@ public sealed partial class EnemyView : Node3D
         if (e.Fly != null)
         {
             // big beats in the air, small breathing ones on the ground, hanging when dead
-            double flap = !e.Alive ? -.3 : e.LeapY > .3 ? .15 + .75 * Math.Sin(e.Fly.FlapPhase) : -.05 + .1 * Math.Sin(time * 2.2 + e.Id);
+            double flap = !e.Alive || e.Exec != null ? -.3 : e.LeapY > .3 ? .15 + .75 * Math.Sin(e.Fly.FlapPhase) : -.05 + .1 * Math.Sin(time * 2.2 + e.Id);
             wings[0].Rotation = new(0, 0, (float)-flap); wings[1].Rotation = new(0, 0, (float)flap);
         }
+        root.Scale = new Vector3(1, (float)(1 - squash), 1) * (float)e.Def.Scale;
         PoseHinges(aLX, aRX, pA, phase, walk, time);
         inner.Rotation = new(0, 0, (float)roll); inner.Position = new((float)(shift * (1 - Math.Cos(roll))), (float)(-Skeleton.PivotY + bob - shift * Math.Sin(roll)), 0);
         if (!e.Alive && !e.Gibbed) { RagStart(); RagUpdate(dt); }
@@ -312,7 +474,8 @@ public sealed partial class EnemyView : Node3D
         double eL = Elbow(aLX, Math.Sin(phase)), eR = Elbow(aRX, -Math.Sin(phase)), kL = -.14 - walk * 1.15 * Math.Max(0, Math.Cos(phase)), kR = -.14 - walk * 1.15 * Math.Max(0, -Math.Cos(phase));
         double jaw = .06 + .07 * (.5 + .5 * Math.Sin(time * 1.7 + e.Id));
         if (!e.Alive) { eL = eR = .35; kL = kR = -.25; jaw = .38; }
-        else if (e.Slumped) { kL = kR = -.14 - 1.42 * SlumpK; eL = eR = .3; jaw = .3 + .2 * Math.Max(0, Math.Sin(time * 2.6 + e.Id)); }
+        else if (e.Exec != null && !e.Slumped) { eL = eR = .6; jaw = .5 + .2 * Math.Sin(time * 9); }
+        else if (e.Slumped) { kL = kR = -.14 - 1.42 * SlumpK; eL = eR = e.Exec != null ? .7 : .3; jaw = e.Exec != null ? .6 + .2 * Math.Sin(time * 9) : .3 + .2 * Math.Max(0, Math.Sin(time * 2.6 + e.Id)); }
         else
         {
             if (e.Alert && e.AttackKind == null) jaw = Math.Max(jaw, .16 + .14 * Math.Max(0, Math.Sin(time * 7 + e.Id)));

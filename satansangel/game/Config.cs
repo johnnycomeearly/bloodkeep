@@ -31,6 +31,8 @@ public sealed class EnemyDef
     public string Base = "chase"; public bool Wanderer, Ranged;
     /// <summary>Giants (Slump above 0) are too heavy to reel in; almost dead, they sink this far down onto their knees.</summary>
     public double Slump, PainStagger = .35, BloodPool = 1.9; public bool Giant => Slump > 0;
+    /// <summary>The killing move that only works on this giant, once it is on its knees.</summary>
+    public string? Finisher;
     /// <summary>How it stands: body bent, head tilted, arms held forward. Masked = its head shows more bone and cloth than skin. Floats = hovers just above the ground.</summary>
     public double HeadUp, HeadForward, LeanBody, LeanHead, ArmsOut = .08; public bool Masked, Floats;
     /// <summary>Metal plates that soak up hits until they break off (knight).</summary>
@@ -47,10 +49,10 @@ public sealed class EnemyDef
             ArmorHead = 12, ArmorTorso = 18, ArmorArm = 10, ArmorLeg = 12, Base = "engage", Ranged = true, Masked = true,
             Leash = 24, GiveUp = 8, TacticMinDist = 4, Tactics = new[] { ("flank", 2.0), ("fallback", 3), ("cover", 2) } },
         ["fiend"] = new() { Type = "fiend", Name = "Blood Fiend", Speed = 4.5, CrawlSpeed = 1.7, Radius = .7, Head = 156, Torso = 494, Arm = 135, Leg = 156, GibAt = 247, Scale = 1.48, Bulk = 1.3, Pain = 45,
-            Base = "stalk", Slump = .34, PainStagger = .18, BloodPool = 2.5, HeadUp = .1, HeadForward = .06, LeanBody = -.14, LeanHead = .12, ArmsOut = .25,
+            Base = "stalk", Finisher = "g_heart", Slump = .34, PainStagger = .18, BloodPool = 2.5, HeadUp = .1, HeadForward = .06, LeanBody = -.14, LeanHead = .12, ArmsOut = .25,
             HoldRing = 7, Leash = 28, GiveUp = 8, TacticMinDist = 5, Tactics = new[] { ("lurk", 3.0), ("flank", 3), ("cover", 1) } },
         ["juggernaut"] = new() { Type = "juggernaut", Name = "Iron Executioner", Speed = 3.1, CrawlSpeed = 1.2, Radius = .72, Head = 230, Torso = 736, Arm = 208, Leg = 224, GibAt = 368, Scale = 1.44, Bulk = 1.42, Pain = 55,
-            Base = "march", Slump = .34, PainStagger = .18, BloodPool = 2.5, LeanBody = -.14, LeanHead = .12, ArmsOut = .25,
+            Base = "march", Finisher = "g_helm", Slump = .34, PainStagger = .18, BloodPool = 2.5, LeanBody = -.14, LeanHead = .12, ArmsOut = .25,
             HoldRing = 7, Leash = 20, GiveUp = 6, TacticMinDist = 5, Tactics = new[] { ("lurk", 4.0), ("flank", 2) } },
         ["gargoyle"] = new() { Type = "gargoyle", Name = "Stone Gargoyle", Speed = 6.2, CrawlSpeed = 2, Radius = .52, Head = 32, Torso = 76, Arm = 26, Leg = 30, GibAt = 52, Scale = 1.12, Bulk = 1.05, Pain = 22,
             Base = "fly", Wanderer = true, LeanBody = -.24, LeanHead = .22, ArmsOut = .45, Leash = 26, GiveUp = 7 },

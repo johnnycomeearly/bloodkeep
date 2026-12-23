@@ -1,7 +1,7 @@
 using System;
 namespace Bloodkeep;
 
-public struct PlayerInput { public double MoveX, MoveZ, LookYaw, LookPitch; public bool Fire, Fly, Sword, Harpoon, HarpoonPad, LetGo, SlowMo; }
+public struct PlayerInput { public double MoveX, MoveZ, LookYaw, LookPitch; public bool Fire, Fly, Sword, Harpoon, HarpoonPad, LetGo, SlowMo, Execute; }
 public sealed class LandEvent { public double X, Y, Z, Speed, Drop, Intensity; public bool FromFlight, Heavy; }
 public sealed class PitfallEvent { public double FromX, FromZ; }
 public sealed class FlapEvent { public bool Takeoff; public double SpeedMult; }
@@ -15,6 +15,8 @@ public sealed class Player
     public int Shells, Kills;
     public bool Alive, OnGround, InBlood, BloodDrown;
     public double BobPhase, BobAmp, KickPitch, KickRoll;
+    /// <summary>Head tilt and lean forward during a finisher.</summary>
+    public double ExecRoll, ExecPush;
     public double WingEnergy, WingUnfurl, WingFlapPhase;
     public bool WingFlying, WingExhausted;
     double airPeakY, wingRechargeWait, wingBeatTimer, wingTakeoffT, safeX, safeY, safeZ;
@@ -29,7 +31,7 @@ public sealed class Player
         Vx = Vy = Vz = Yaw = Pitch = DeathT = HurtFlash = 0;
         Health = PlayerCfg.MaxHealth; Shells = PlayerCfg.MaxShells; Kills = 0;
         Alive = OnGround = true; InBlood = BloodDrown = false;
-        BobPhase = BobAmp = KickPitch = KickRoll = 0;
+        BobPhase = BobAmp = KickPitch = KickRoll = ExecRoll = ExecPush = 0;
         WingEnergy = WingCfg.MaxEnergy; WingUnfurl = WingFlapPhase = 0; WingFlying = WingExhausted = flewWhileAirborne = false;
         wingRechargeWait = wingBeatTimer = wingTakeoffT = 0;
     }

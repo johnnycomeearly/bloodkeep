@@ -7,7 +7,7 @@ namespace Bloodkeep;
 /// <summary>Only for checking the game: takes pictures from fixed spots or measures speed. Never runs in normal play.</summary>
 public partial class TestRig : Node
 {
-    readonly Main main; Carried? carried; Enemy? aim; readonly string[] arg; int frame, shot; double t; readonly System.Collections.Generic.List<double> ms = new();
+    readonly Main main; Carried? carried; Enemy? aim; readonly string[] arg; int frame, shot; double t, flash; readonly System.Collections.Generic.List<double> ms = new();
     public TestRig(Main m, string a) { main = m; arg = a.Split('@'); ProcessPriority = -10; main.Script = default(PlayerInput); }
     static double[] Nums(string s) => Array.ConvertAll(s.Split(','), x => double.Parse(x, CultureInfo.InvariantCulture));
     /// <summary>The enemy type to test, from the FOE setting (normally the first one there is).</summary>
@@ -37,6 +37,28 @@ public partial class TestRig : Node
             var list = arg[2].Split(';'); if (shot >= list.Length) { GetTree().Quit(); return; }
             Pose(list[shot]); if (frame % 10 != 0) return; carried = null;
             Save("gd" + shot); if (shot == 0) Save("screen", true); shot++;
+        }
+        else if (arg[0] == "finish")
+        {
+            // finishers frozen at chosen moments: spot (x,y,z,yaw, or "start"), then kind,moment[,enemy] for each picture
+            var list = arg[2].Split(';'); var w = main.World; if (shot >= list.Length - 1) { GetTree().Quit(); return; }
+            var v = list[shot + 1].Split(','); double when = Nums(v[1])[0];
+            if (frame % 6 == 1)
+            {
+                if (aim == null || w.Exec?.Kind != v[0] || w.Exec.P >= when)
+                {
+                    if (shot > 0) main.NewRun(uint.Parse(Array.Find(OS.GetCmdlineUserArgs(), a => a.StartsWith("--seed="))![7..])); w = main.World; var p = w.Player;
+                    if (list[0] != "start") { var n = Nums(list[0]); (p.X, p.Y, p.Z, p.Yaw) = (n[0], n[1], n[2], n[3]); }
+                    p.Pitch = 0; var type = v[0] == "g_heart" ? "fiend" : v[0] == "g_helm" ? "juggernaut" : v.Length > 2 ? v[2] : "ghoul"; var e = aim = w.Enemies.Find(q => q.Def.Type == type)!;
+                    e.X = p.X - Math.Sin(p.Yaw) * 2; e.Z = p.Z - Math.Cos(p.Yaw) * 2; e.Y = p.Y; e.Yaw = p.Yaw + (v[0] is "stab" or "decap" or "spine_rip" ? 0 : Math.PI); e.Alert = true;
+                    if (v[0] == "curbstomp") foreach (var q in new[] { Part.LegL, Part.LegR }) { e[q].Hp = 0; e[q].Severed = true; w.SeverPart(e, q, default); }
+                    if (e.Def.Giant) { e.Slumped = true; e.SlumpDrop = e.Def.Slump; e[Part.Torso].Hp = e[Part.Torso].Max * .15; }
+                    w.StartFinisher(e, v[0]);
+                }
+                w.Hitstop = 0; for (int i = 0; i < 2000 && w.Exec != null && w.Exec.P < when; i++) w.Update(1 / 120.0, default); flash = aim.HurtFlash;
+            }
+            w.Hitstop = 1; aim!.HurtFlash = flash; if (frame % 6 == 2) t = Time.GetTicksUsec(); if (frame % 6 != 0) return;
+            GD.Print($"frames {list[shot + 1]}: {(Time.GetTicksUsec() - t) / 4000:F0} ms each, draws {RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalDrawCallsInFrame)}"); Save("fin" + shot++);
         }
         else if (arg[0] == "ghoul")
         {
@@ -98,7 +120,7 @@ public partial class TestRig : Node
             void Key_(Key k, bool on) => Input.ParseInputEvent(new InputEventKey { PhysicalKeycode = k, Pressed = on });
             void Btn(MouseButton b, bool on) => Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = b, Pressed = on });
             void Tell(string what) => GD.Print($"frames keys {what}: mouse {Input.MouseMode} sword {w.Blade.T >= 0} harpoon {w.Hook.Phase} slow {w.SlowMo:F2} shells {w.Player.Shells} alive {w.Player.Alive} time {w.Time:F1}");
-            if (w.Player.Alive && frame < 300) w.Player.Health = 100;
+            if (w.Player.Alive && frame < 470) w.Player.Health = 100;
             switch (frame)
             {
                 case 5: Btn(MouseButton.Right, true); break;
@@ -110,12 +132,15 @@ public partial class TestRig : Node
                 case 84: Tell("right button"); Btn(MouseButton.Right, false); break;
                 case 200: Key_(Key.Ctrl, true); break;
                 case 225: Tell("Ctrl"); Key_(Key.Ctrl, false); break;
-                case 260: Btn(MouseButton.Left, true); break;
-                case 264: Tell("left button"); Btn(MouseButton.Left, false); break;
-                case 300: w.HurtPlayer(500, w.Player.X + 1, w.Player.Z, 1); break;
-                case 480: Tell("dead"); Btn(MouseButton.Left, true); break;
-                case 484: Btn(MouseButton.Left, false); break;
-                case 520: Tell("after restart"); GetTree().Quit(); break;
+                case 230: { var e = aim = w.Enemies.Find(q => q.Def.Type == "ghoul")!; var p = w.Player; e.X = p.X - Math.Sin(p.Yaw) * 1.8; e.Z = p.Z - Math.Cos(p.Yaw) * 1.8; e.Y = p.Y; e[Part.Torso].Hp = e[Part.Torso].Max * .3; Key_(Key.Q, true); break; }
+                case 235: GD.Print($"frames keys Q: finisher {w.Exec?.Kind}"); Key_(Key.Q, false); break;
+                case 255: GD.Print($"frames keys finisher view: camera {main.Cam.Position.DistanceTo(new((float)w.Player.X, (float)w.Player.EyeY, (float)w.Player.Z)):F1} m from your eyes"); break;
+                case 450: GD.Print($"frames keys finisher over: {w.Exec == null}, enemy alive {aim!.Alive}"); Btn(MouseButton.Left, true); break;
+                case 454: Tell("left button"); Btn(MouseButton.Left, false); break;
+                case 470: w.HurtPlayer(500, w.Player.X + 1, w.Player.Z, 1); break;
+                case 650: Tell("dead"); Btn(MouseButton.Left, true); break;
+                case 654: Btn(MouseButton.Left, false); break;
+                case 690: Tell("after restart"); GetTree().Quit(); break;
             }
         }
         else if (arg[0] == "bench")
