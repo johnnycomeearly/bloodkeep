@@ -127,7 +127,7 @@ public sealed class Crates
             {
                 if (!e.Alive || e.Exec != null || e.Throw?.C == c || Math.Abs(e.Y + e.LeapY - c.Y) > 1.5) continue; // it may walk up to the crate it wants
                 double dx = c.X - e.X, dz = c.Z - e.Z, dist = M.Hypot(dx, dz), dl = dist == 0 ? 1 : dist;
-                bool melee = e.AttackKind is not (null or "shoot" or "spit" or "throw" or "cast" or "wavecast" or "roar" or "stun"), fast = e.Charging || e.Flung || e.Harpooned || e.LeapY > .25 || M.Hypot(e.Vx, e.Vz) > 5.2;
+                bool melee = e.AttackKind is not (null or "shoot" or "spit" or "throw" or "cast" or "wavecast" or "roar" or "stun" or "screech" or "howl" or "pound"), fast = e.Charging || e.Flung || e.Harpooned || e.LeapY > .25 || M.Hypot(e.Vx, e.Vz) > 5.2;
                 if (dist < e.Radius + .52 && (fast || melee || e.Def.Giant && e.Alert)) { Break(c, new V3(dx / dl, .35, dz / dl), e.Flung || e.Harpooned); break; }
                 if (melee && dist < e.Radius + 1.4 && (dist > 1e-3 ? (dx * -Math.Sin(e.Yaw) + dz * -Math.Cos(e.Yaw)) / dist : 1) > .1) { Break(c, new V3(dx / dl, .35, dz / dl), false); break; }
                 if (e.Flung || e.Harpooned || e.LeapY > .3 || e.Throw != null || Math.Abs(e.Y - c.Y) > 1.1 || dist >= e.Radius + .42) continue;

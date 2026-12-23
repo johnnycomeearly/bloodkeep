@@ -50,7 +50,8 @@ public sealed partial class GibView : Node3D
     public void Add(Gib b)
     {
         var g = new Node3D();
-        if (b.Armor && b.Part == null)
+        if (b.Bone != null) { var n = Assets.Node(Bones(b.Bone)); n.Scale = Vector3.One * (float)b.Size; g.AddChild(n); }
+        else if (b.Armor && b.Part == null)
         {
             // a bent splinter of plate
             shard ??= Shard(); var m = Assets.Node(shard); m.SetInstanceShaderParameter("dmg", .25f); m.SetInstanceShaderParameter("seed", b.Id * .37f);
@@ -66,9 +67,36 @@ public sealed partial class GibView : Node3D
         }
         AddChild(g); nodes[b.Id] = g; Place(g, b);
     }
+    static readonly Dictionary<string, ArrayMesh> bones = new();
+    /// <summary>What the acid leaves: a skull, a ribcage or a limb bone.</summary>
+    static ArrayMesh Bones(string kind)
+    {
+        if (bones.TryGetValue(kind, out var done)) return done;
+        var pale = new GeoBuf(); var dark = new GeoBuf(); const float pi = MathF.PI;
+        static System.Numerics.Matrix4x4 At(double x, double y, double z) => System.Numerics.Matrix4x4.CreateTranslation((float)x, (float)y, (float)z);
+        if (kind == "skull")
+        {
+            GeoSet.Ball(pale, System.Numerics.Matrix4x4.CreateScale(.92f, 1.02f, 1.1f) * At(0, .05, 0), .13, 9, 7); GeoSet.Box(pale, At(0, -.03, .06), .13, .08, .12);
+            foreach (int s in new[] { -1, 1 }) GeoSet.Ball(dark, At(s * .048, .055, .105), .032, 6, 5);
+            GeoSet.Cylinder(dark, At(0, .015, .125), 0, .018, .035, 4);
+        }
+        else if (kind == "ribcage")
+        {
+            GeoSet.Cylinder(pale, System.Numerics.Matrix4x4.CreateRotationX(pi / 2) * At(0, -.02, 0), .034, .038, .44, 6); GeoSet.Box(pale, At(0, .14, -.01), .06, .024, .26);
+            for (int i = 0; i < 4; i++) GeoSet.Torus(pale, System.Numerics.Matrix4x4.CreateRotationZ(-pi * .125f) * At(0, .02, -.15 + i * .1), .17 - Math.Abs(i - 1.5) * .018, .018, 5, 10, Math.PI * 1.25);
+        }
+        else
+        {
+            GeoSet.Cylinder(pale, System.Numerics.Matrix4x4.CreateRotationZ(pi / 2), .026, .03, .42, 6);
+            foreach (double x in new[] { -.21, .21 }) foreach (double z in new[] { -.024, .024 }) GeoSet.Ball(pale, At(x, 0, z), .038, 6, 5);
+        }
+        var m = Assets.FromGeo(pale, Assets.GoreMat("acid_bone")); if (dark.Pos.Count > 0) Assets.Append(m, dark, Assets.GoreMat("hollow"));
+        return bones[kind] = m;
+    }
     static ArrayMesh? shard;
     static ArrayMesh Shard() { var g = new GeoBuf(); GeoSet.Ball(g, System.Numerics.Matrix4x4.Identity, .5, 5, 4); return Assets.FromGeo(g, Assets.BodyMat("knight", "metal")); }
     public void Remove(Gib b) { if (nodes.Remove(b.Id, out var n)) n.QueueFree(); }
-    static void Place(Node3D n, Gib b) { var s = n.Scale; n.Transform = new Transform3D(Assets.Rot(b.Rx, b.Ry, b.Rz) * Basis.FromScale(s), new((float)b.X, (float)b.Y, (float)b.Z)); }
+    // a piece in the acid shrinks away
+    void Place(Node3D n, Gib b) { var s = double.IsNaN(b.AcidT) ? n.Scale : Vector3.One * (float)((b.Part is null ? 1 : EnemyDef.All[b.Type].Scale) * Math.Max(.35, 1 - Math.Min(1, b.AcidT / .75) * .65)); n.Transform = new Transform3D(Assets.Rot(b.Rx, b.Ry, b.Rz) * Basis.FromScale(s), new((float)b.X, (float)b.Y, (float)b.Z)); }
     public void Update(List<Gib> bodies) { foreach (var b in bodies) if (nodes.TryGetValue(b.Id, out var n)) Place(n, b); }
 }

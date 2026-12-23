@@ -22,6 +22,7 @@ public sealed partial class Hud : Control
         if (W == null) return;
         var p = W.Player; var z = Size; var m = (z / 2).Floor();
         if (p.BloodDrown) DrawRect(new Rect2(Vector2.Zero, z), new Color(.35f, 0, 0, .72f));
+        if (p.AcidSubmerged) DrawRect(new Rect2(Vector2.Zero, z), new Color(.247f, .636f, .22f, .84f));
         if (hurt > 0) for (int i = 0; i < 12; i++) DrawRect(new Rect2(Vector2.One * i * 9, z - Vector2.One * i * 18), new Color(.6f, .02f, .02f, hurt * .5f * (1 - i / 12f)), false, 9);
         if (p.Alive && W.Exec == null)
         {

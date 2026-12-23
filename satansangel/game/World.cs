@@ -22,13 +22,14 @@ public sealed partial class World
     public static Func<double> Loose = new Random().NextDouble;
     int poolCursor, footSide = -1; double drownT;
 
-    public World(uint seed, Bus? bus = null)
+    public World(uint seed, Bus? bus = null, int level = 1)
     {
         Seed = seed; Bus = bus ?? new Bus();
-        Level = new Level(Rng.LevelSeed(seed, 1)); Physics = new Physics(Level); Nav = new NavGrid(Level, Physics); Rng = new Rng(seed);
+        Level = new Level(Rng.LevelSeed(seed, level), level); Physics = new Physics(Level); Nav = new NavGrid(Level, Physics); Rng = new Rng(seed);
         Player = new Player(Level, Physics, Bus); Gun = new Shotgun(Bus);
         Particles = new Particles(Level, Bus, Rng); Gibs = new Gibs(Level, Physics, Particles, Bus, Rng); AI = new EnemyAI(this); Crates = new Crates(this); Shots = new Projectiles(this);
         Bus.On("player:bloodEnter", d => { var v = (V3)d!; Particles.Blood(Player.X, v.Y + .1, Player.Z, 0, 2 + Math.Min(4, v.X * .4), 0, 18, 3, 1.4); });
+        Bus.On("player:acidEnter", d => EnterAcid((V3)d!));
         Bus.On("player:step", _ => Footprint(false, false));
         Bus.On("player:land", d =>
         {
@@ -49,7 +50,7 @@ public sealed partial class World
         {
             // enemies join the Godot game one at a time; the ones that are not rebuilt yet are left out
             if (!EnemyDef.All.TryGetValue(s.Type, out var def)) continue;
-            var e = new Enemy(id++, def, s.X, s.Z, s.Yaw) { Y = s.Y ?? Level.FloorAt(s.X, s.Z) };
+            var e = new Enemy(id++, def, s.X, s.Z, s.Yaw) { Y = s.Y ?? Level.FloorAt(s.X, s.Z), Perch = s.Perch };
             AI.Init(e);
             Enemies.Add(e);
         }
@@ -72,7 +73,7 @@ public sealed partial class World
         Time += dt;
         if (busy) input = default;
         Player.Update(dt, input);
-        Drown(dt);
+        Drown(dt); AcidBurn(dt);
         foreach (var p in BloodPools)
         {
             if (p.Age >= 2) continue;
@@ -119,6 +120,7 @@ public sealed partial class World
         if (Exec == null) Shots.Update(dt);
         Particles.Update(dt);
         Gibs.Update(dt);
+        AcidMelts(dt);
         SpikeImpales(dt);
     }
 
@@ -268,7 +270,7 @@ public sealed partial class World
             {
                 e.PainAcc = 0; e.PainCool = .7; e.Stagger = e.Def.PainStagger;
                 // shot out of its dive: it hangs in the air, dazed
-                if (e.State == "dive" && e.LeapY > .5) { e.State = "fly"; e.AttackKind = null; e.Stagger = .9; e.Stunned = true; e.LeapVy = 0; }
+                if (e.State is "dive" or "swoop" && e.LeapY > .5) { e.State = "fly"; e.AttackKind = null; e.Stagger = .9; e.Stunned = true; e.LeapVy = 0; }
                 Bus.Emit("enemy:pain", e);
             }
         }

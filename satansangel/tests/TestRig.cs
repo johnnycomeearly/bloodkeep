@@ -9,21 +9,22 @@ public partial class TestRig : Node
 {
     readonly Main main; Carried? carried; Enemy? aim; readonly string[] arg; int frame, shot; double t, flash; readonly System.Collections.Generic.List<double> ms = new();
     public TestRig(Main m, string a) { main = m; arg = a.Split('@'); ProcessPriority = -10; main.Script = default(PlayerInput); }
+    readonly int wait = int.TryParse(OS.GetEnvironment("WAIT"), out int n) ? n : 10; // frames before each picture
     static double[] Nums(string s) => Array.ConvertAll(s.Split(','), x => double.Parse(x, CultureInfo.InvariantCulture));
     /// <summary>The enemy type to test, from the FOE setting (normally the first one there is).</summary>
     Enemy Foe() { var type = OS.GetEnvironment("FOE"); return main.World.Enemies.Find(e => e.Def.Type == type) ?? main.World.Enemies[0]; }
-    void Pose(string s) { var n = Nums(s); var p = main.World.Player; p.X = n[0]; p.Y = n[1]; p.Z = n[2]; p.Yaw = n[3]; p.Pitch = n[4]; p.Vx = p.Vz = p.Vy = 0; if (n.Length > 5) { main.World.Hitstop = 1; main.World.Blade.T = n[5] > 0 ? n[5] : -1; main.World.Hook.Carry = n[6] > 0 ? carried ??= new Carried { Part = n[6] == 1 ? Part.Head : n[6] == 2 ? Part.ArmR : Part.LegL, Type = OS.GetEnvironment("FOE") is "fiend" or "juggernaut" or "gargoyle" ? OS.GetEnvironment("FOE") : "ghoul", Seed = .3, Dmg = .5 } : null; }
+    void Pose(string s) { var n = Nums(s); var p = main.World.Player; p.X = n[0]; p.Y = n[1]; p.Z = n[2]; p.Yaw = n[3]; p.Pitch = n[4]; p.Vx = p.Vz = p.Vy = 0; if (n.Length > 5) { main.World.Hitstop = 1; main.World.Blade.T = n[5] > 0 ? n[5] : -1; main.World.Hook.Carry = n[6] > 0 ? carried ??= new Carried { Part = n[6] == 1 ? Part.Head : n[6] == 2 ? Part.ArmR : Part.LegL, Type = OS.GetEnvironment("FOE") is not ("" or "ghoul") ? OS.GetEnvironment("FOE") : "ghoul", Seed = .3, Dmg = .5 } : null; }
         if (n.Length > 7 && n[7] > 0)
         {
-            // a knight right in front of you: 1 standing, 2 aiming, 3 sword, 4 armour gone, 5 closer, 6 turned, 7 bolt; a fiend: 10 spit, 11 swipe, 12 headbutt, 13 roar, 14 charge, 15 dazed, 16 on its knees, 17 blood gob; a juggernaut: 18 slam, 19 holding a crate, 20 its spikes (n[8] = how wide), 21 flying crate; a gargoyle: 22 in the air (n[8] = wing beat), 23 dive, 24 wing buffet, 25 left wing gone; a stalker: 26 double slash, 27 sidestep; a warlock: 28 throwing, 29 ring of fire, 30 a fireball
+            // a knight right in front of you: 1 standing, 2 aiming, 3 sword, 4 armour gone, 5 closer, 6 turned, 7 bolt; a fiend: 10 spit, 11 swipe, 12 headbutt, 13 roar, 14 charge, 15 dazed, 16 on its knees, 17 blood gob; a juggernaut: 18 slam, 19 holding a crate, 20 its spikes (n[8] = how wide), 21 flying crate; a gargoyle: 22 in the air (n[8] = wing beat), 23 dive, 24 wing buffet, 25 left wing gone; a stalker: 26 double slash, 27 sidestep; a warlock: 28 throwing, 29 ring of fire, 30 a fireball; the forest: 31 howl, 32 rake, 33 snap, 34 pounce, 35 swoop, 36 screech, 37 peck, 38 haymaker, 39 bodycheck, 40 chest pound
             var e = Foe(); double d = n[7] == 5 ? 1.7 : n[7] >= 10 ? 3.4 : 2.6; e.X = p.X - Math.Sin(p.Yaw) * d; e.Z = p.Z - Math.Cos(p.Yaw) * d; e.Y = p.Y; e.Yaw = p.Yaw + Math.PI + (n[7] == 6 ? 1.1 : 0); e.Alert = true;
             var sh = main.World.Shots; sh.Waves.Clear(); foreach (var c in main.World.Crates.List) c.Held = null; e.ThrowArm = double.NaN;
-            e.LeapY = n[7] is 22 or 23 ? 1.2 : 0; if (e.Fly != null) e.Fly.FlapPhase = n[7] == 22 ? n[8] : 0; if (n[7] == 25) main.World.Bus.Emit("enemy:wingLost", new WingEvent { E = e });
+            e.LeapY = n[7] is 22 or 23 or 34 or 35 ? 1.2 : 0; if (e.Fly != null) e.Fly.FlapPhase = n[7] == 22 ? n[8] : 0; if (n[7] == 25) main.World.Bus.Emit("enemy:wingLost", new WingEvent { E = e });
             if (n[7] == 19) { main.World.Crates.List[0].Held = e; e.ThrowArm = 2.6; }
             if (n[7] == 20) sh.Waves.Add(new Shockwave { Id = 1, X = e.X, Y = e.Y + .08, Z = e.Z, Max = 12.5, Radius = n[8] });
             if (n[7] == 21) { e.X += 50; sh.Spawn("crate", p.X - Math.Sin(p.Yaw) * 2, p.Y + 1.6, p.Z - Math.Cos(p.Yaw) * 2, 0, 0, 0, 1, null, 14); }
             if (n[7] is 7 or 17 or 30) { e.X += 50; bool gob = n[7] == 17; if (main.World.Shots.List.Count == 0) main.World.Shots.Spawn(n[7] == 30 ? "fireorb" : gob ? "gob" : "bolt", p.X - Math.Sin(p.Yaw) * 1.2, p.Y + 1.55, p.Z - Math.Cos(p.Yaw) * 1.2, -Math.Cos(p.Yaw) * 20, 3, Math.Sin(p.Yaw) * 20, 1, null); }
-            e.AttackKind = n[7] == 2 ? "shoot" : n[7] == 3 ? "sword" : n[7] == 18 ? "slam" : n[7] == 19 ? "throw" : n[7] == 23 ? "dive" : n[7] == 24 ? "buffet" : n[7] == 26 ? "combo" : n[7] == 27 ? "blink" : n[7] == 28 ? "cast" : n[7] == 29 ? "wavecast" : n[7] is >= 10 and < 16 ? new[] { "spit", "swipe", "headbutt", "roar", "charge", "stun" }[(int)n[7] - 10] : null;
+            e.AttackKind = n[7] == 2 ? "shoot" : n[7] == 3 ? "sword" : n[7] == 18 ? "slam" : n[7] == 19 ? "throw" : n[7] == 23 ? "dive" : n[7] == 24 ? "buffet" : n[7] == 26 ? "combo" : n[7] == 27 ? "blink" : n[7] == 28 ? "cast" : n[7] == 29 ? "wavecast" : n[7] is >= 31 and <= 40 ? new[] { "howl", "rake", "snap", "pounce", "swoop", "screech", "peck", "haymaker", "bodycheck", "pound" }[(int)n[7] - 31] : n[7] is >= 10 and < 16 ? new[] { "spit", "swipe", "headbutt", "roar", "charge", "stun" }[(int)n[7] - 10] : null;
             e.Slumped = n[7] == 16; e.SlumpDrop = e.Slumped ? e.Def.Slump * n[8] : 0; e[Part.Torso].Hp = e[Part.Torso].Max * (e.Slumped ? .15 : 1); e.AttackT = n[8]; foreach (var q in e.Parts) q.Armor = n[7] == 4 ? 0 : q.ArmorMax;
         }
     }
@@ -35,7 +36,7 @@ public partial class TestRig : Node
         if (arg[0] == "shots")
         {
             var list = arg[2].Split(';'); if (shot >= list.Length) { GetTree().Quit(); return; }
-            Pose(list[shot]); if (frame % 10 != 0) return; carried = null;
+            Pose(list[shot]); if (frame % wait != 0) return; carried = null;
             Save("gd" + shot); if (shot == 0) Save("screen", true); shot++;
         }
         else if (arg[0] == "finish")
@@ -49,7 +50,7 @@ public partial class TestRig : Node
                 {
                     if (shot > 0) main.NewRun(uint.Parse(Array.Find(OS.GetCmdlineUserArgs(), a => a.StartsWith("--seed="))![7..])); w = main.World; var p = w.Player;
                     if (list[0] != "start") { var n = Nums(list[0]); (p.X, p.Y, p.Z, p.Yaw) = (n[0], n[1], n[2], n[3]); }
-                    p.Pitch = 0; var type = v[0] == "g_heart" ? "fiend" : v[0] == "g_helm" ? "juggernaut" : v.Length > 2 ? v[2] : "ghoul"; var e = aim = w.Enemies.Find(q => q.Def.Type == type)!;
+                    p.Pitch = 0; var type = v[0] == "g_heart" ? "fiend" : v[0] == "g_helm" ? "juggernaut" : v[0] == "g_jaw" ? "sasquatch" : v.Length > 2 ? v[2] : "ghoul"; var e = aim = w.Enemies.Find(q => q.Def.Type == type)!;
                     e.X = p.X - Math.Sin(p.Yaw) * 2; e.Z = p.Z - Math.Cos(p.Yaw) * 2; e.Y = p.Y; e.Yaw = p.Yaw + (v[0] is "stab" or "decap" or "spine_rip" ? 0 : Math.PI); e.Alert = true;
                     if (v[0] == "curbstomp") foreach (var q in new[] { Part.LegL, Part.LegR }) { e[q].Hp = 0; e[q].Severed = true; w.SeverPart(e, q, default); }
                     if (e.Def.Giant) { e.Slumped = true; e.SlumpDrop = e.Def.Slump; e[Part.Torso].Hp = e[Part.Torso].Max * .15; }
@@ -59,6 +60,16 @@ public partial class TestRig : Node
             }
             w.Hitstop = 1; aim!.HurtFlash = flash; if (frame % 6 == 2) t = Time.GetTicksUsec(); if (frame % 6 != 0) return;
             GD.Print($"frames {list[shot + 1]}: {(Time.GetTicksUsec() - t) / 4000:F0} ms each, draws {RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalDrawCallsInFrame)}"); Save("fin" + shot++);
+        }
+        else if (arg[0] == "acid")
+        {
+            // an enemy dropped in the acid in front of you, at chosen moments; -1 = you are under the surface: x,y,z,yaw,pitch,enemy x,enemy z;moments
+            var part = arg[2].Split(';'); var n = Nums(part[0]); var at = Nums(part[1]); var w = main.World; var p = w.Player; var e = aim ??= Foe(); if (shot >= at.Length) { GetTree().Quit(); return; }
+            if (frame == 1) { w.Enemies.ForEach(q => { if (q != e) q.Removed = true; }); (p.X, p.Y, p.Z, p.Yaw, p.Pitch) = (n[0], n[1], n[2], n[3], n[4]); (e.X, e.Y, e.Z) = (n[5], 0, n[6]); e.LeapY = 0; }
+            if (at[shot] < 0) { p.X = n[5]; p.Z = n[6]; p.Y = -5; }
+            w.Hitstop = 0; for (; t < at[shot]; t += 1 / 120.0) { p.Health = 100; w.Update(1 / 120.0, default); }
+            if (at[shot] < 0) w.Update(1 / 120.0, default);
+            w.Hitstop = 1; if (frame % wait == 0) { GD.Print($"frames acid {at[shot]}: melting {e.AcidT:F2} gone {e.Removed} pieces {w.Gibs.Bodies.Count} under {p.AcidSubmerged}"); Save("ac" + shot++, true); }
         }
         else if (arg[0] == "ghoul")
         {
@@ -140,7 +151,11 @@ public partial class TestRig : Node
                 case 470: w.HurtPlayer(500, w.Player.X + 1, w.Player.Z, 1); break;
                 case 650: Tell("dead"); Btn(MouseButton.Left, true); break;
                 case 654: Btn(MouseButton.Left, false); break;
-                case 690: Tell("after restart"); GetTree().Quit(); break;
+                case 690: Tell("after restart"); Key_(Key.Key2, true); break;
+                case 694: Key_(Key.Key2, false); GD.Print($"frames keys 2: forest {w.Level.Forest}, enemies {w.Enemies.Count}"); w.HurtPlayer(500, w.Player.X + 1, w.Player.Z, 1); break;
+                case 874: Btn(MouseButton.Left, true); break;
+                case 878: Btn(MouseButton.Left, false); GD.Print($"frames keys restart in the forest: forest {w.Level.Forest}, alive {w.Player.Alive}"); Key_(Key.Key1, true); break;
+                case 882: GD.Print($"frames keys 1: forest {w.Level.Forest}"); GetTree().Quit(); break;
             }
         }
         else if (arg[0] == "bench")

@@ -32,8 +32,12 @@ public sealed class Enemy
     public ExecState? Exec;
     // fetching a crate to throw; ThrowArm is how far the arms are raised (NaN = not at all)
     public CrateThrow? Throw; public double ThrowArm = double.NaN;
-    // crossbow, or the next blood spit or crate throw
+    // crossbow, or the next blood spit, crate throw, howl, screech or chest pounding
     public double Reload, StrafeT, BurstCool, PauseT; public int Strafe = 1, BurstLeft; public bool Fired;
+    // forest: stationed on a high walkway, stirred up by a howl (faster while above 0), chest beats so far, circling distance
+    public bool Perch; public double BuffT, Orbit; public int Beats;
+    // melting in acid: seconds so far (NaN = not in it) and the height of the surface
+    public double AcidT = double.NaN, AcidY, AcidFx;
     // only winged enemies have this
     public Flight? Fly;
     // only the bone stalker has this
@@ -55,9 +59,9 @@ public sealed class Enemy
     {
         get
         {
-            int legs = Legs, arms = Arms;
-            if (legs == 0) return (arms > 0 ? Def.CrawlSpeed : Def.CrawlSpeed * .3) * .85;
-            return Def.Speed * (legs == 2 ? 1 : .5) * (arms == 2 ? 1 : arms == 1 ? .85 : .7) * .85;
+            int legs = Legs, arms = Arms; double k = BuffT > 0 ? .85 * 1.38 : .85;
+            if (legs == 0) return (arms > 0 ? Def.CrawlSpeed : Def.CrawlSpeed * .3) * k;
+            return Def.Speed * (legs == 2 ? 1 : .5) * (arms == 2 ? 1 : arms == 1 ? .85 : .7) * k;
         }
     }
     public void Set(string state) { State = state; StateT = 0; }

@@ -4,7 +4,7 @@ namespace Bloodkeep;
 
 public struct SplatEvent { public double X, Y, Z, Nx, Nz, Size; }
 
-/// <summary>Blood drops, mist, clots, dust and sparks. Kinds: 0 blood, 1 dust, 2 spark, 3 mist, 4 clot.</summary>
+/// <summary>Blood drops, mist, clots, dust and sparks. Kinds: 0 blood, 1 dust, 2 spark, 3 mist, 4 clot, 5 acid, 6 acid mist.</summary>
 public sealed class Particles
 {
     public const int Max = 1500;
@@ -43,12 +43,21 @@ public sealed class Particles
         for (int i = 0; i < count; i++) Spawn(2, x, y, z, nx * 3 + J(2), ny * 3 + rng.Range(0, 2), nz * 3 + J(2), rng.Range(.2, .5), .07);
     }
 
+    public void Acid(double x, double y, double z, double up, int count, double speed, double spread)
+    {
+        for (int i = 0; i < count; i++) { double s = speed * rng.Range(.45, 1.25); Spawn(5, x + J(.06), y + rng.Range(-.04, .06), z + J(.06), J(spread), up * s + rng.Range(.2, spread * 1.15), J(spread), rng.Range(.45, 1.1), rng.Range(.07, .15)); }
+    }
+    public void AcidMist(double x, double y, double z, double up, int count, double speed, double spread)
+    {
+        for (int i = 0; i < count; i++) { double s = speed * rng.Range(.4, 1.1); Spawn(6, x + J(.14), y + rng.Range(0, .14), z + J(.14), J(spread), up * s + rng.Range(.35, 1.25), J(spread), rng.Range(.55, 1.25), rng.Range(.2, .42)); }
+    }
+
     /// <summary>A wing beat pushes blood already in the air away from the player.</summary>
     public void BlowAway(Player p, bool start)
     {
         for (int i = 0; i < Count; i++)
         {
-            if (Kind[i] == 1 || Kind[i] == 2) continue;
+            if (Kind[i] is not (0 or 3 or 4)) continue;
             double dx = X[i] - p.X, dy = Y[i] - p.Y, dz = Z[i] - p.Z, h = M.Hypot(dx, dz);
             if (h > 8.5 || Math.Abs(dy) > 9) continue;
             double fall = Math.Max(.25, 1 - h / 8.5), nx = h > .15 ? dx / h : rng.Range(-1, 1), nz = h > .15 ? dz / h : rng.Range(-1, 1), push = (start ? 6.2 : 4.4) * fall;
@@ -89,11 +98,11 @@ public sealed class Particles
         Life[i] = (float)(Life[i] - dt);
         if (Life[i] <= 0) return false;
         int k = Kind[i];
-        if (k == 0 || k == 4 || k == 2) Vy[i] = (float)(Vy[i] - (k == 0 ? 14.5 : k == 4 ? 18 : 9) * dt);
+        if (k is 0 or 4 or 2 or 5) Vy[i] = (float)(Vy[i] - (k == 0 ? 14.5 : k == 4 ? 18 : k == 5 ? 13.5 : 9) * dt);
         else
         {
-            double damp = Math.Max(0, 1 - (k == 3 ? 4.2 : 2.5) * dt);
-            Vx[i] = (float)(Vx[i] * damp); Vy[i] = (float)(k == 3 ? Vy[i] * damp - 1.2 * dt : Vy[i] * damp + .4 * dt); Vz[i] = (float)(Vz[i] * damp);
+            double damp = Math.Max(0, 1 - (k == 3 ? 4.2 : k == 6 ? 2.2 : 2.5) * dt);
+            Vx[i] = (float)(Vx[i] * damp); Vy[i] = (float)(k == 3 ? Vy[i] * damp - 1.2 * dt : Vy[i] * damp + (k == 6 ? 1.15 : .4) * dt); Vz[i] = (float)(Vz[i] * damp);
         }
         double ox = X[i], oy = Y[i], oz = Z[i], nx = ox + Vx[i] * dt, ny = oy + Vy[i] * dt, nz = oz + Vz[i] * dt;
         bool keep = true;
@@ -119,7 +128,9 @@ public sealed class Particles
     }
 }
 
-public sealed class Gib { public int Id; public Part? Part; public string Type = ""; public double Size = 1, X, Y, Z, Vx, Vy, Vz, Rx, Ry, Rz, Wx, Wy, Wz, Radius, RestT, Trail, Age; public bool Rest, Armor; }
+public sealed class Gib { public int Id; public Part? Part; public string Type = ""; public double Size = 1, X, Y, Z, Vx, Vy, Vz, Rx, Ry, Rz, Wx, Wy, Wz, Radius, RestT, Trail, Age; public bool Rest, Armor;
+    /// <summary>In acid: seconds spent melting (NaN = not in it). Bone = "skull", "ribcage" or "bone", floating on the surface.</summary>
+    public double AcidT = double.NaN, AcidY, Phase, Spin; public string? Bone; }
 
 /// <summary>Torn-off limbs and meat chunks (Part = null) that fly, bounce and come to rest.</summary>
 public sealed class Gibs
@@ -136,10 +147,21 @@ public sealed class Gibs
         g.Rx = rng.Range(0, 6.28); g.Ry = rng.Range(0, 6.28); g.Rz = rng.Range(0, 6.28);
         g.Wx = rng.Range(-9, 9); g.Wy = rng.Range(-9, 9); g.Wz = rng.Range(-9, 9);
         rng.Next(); rng.Next(); // the original also draws two numbers for floating bones: keeps both games in step
+        Add(g);
+    }
+    public void SpawnBone(string bone, string type, double x, double y, double z, double size, double radius)
+    {
+        var g = new Gib { Id = nextId++, Bone = bone, Type = type, Size = size, X = x, Y = y, Z = z, AcidY = y, Radius = radius, Rest = true };
+        g.Rx = J(.25); g.Ry = rng.Range(0, 6.28); g.Rz = J(.25); g.Phase = rng.Range(0, 6.28); g.Spin = J(.42);
+        Add(g);
+    }
+    double J(double r) => rng.Range(-r, r);
+    void Add(Gib g)
+    {
         Bodies.Add(g);
         if (Bodies.Count > MaxGibs)
         {
-            int k = Math.Max(0, Bodies.FindIndex(b => b.Rest));
+            int k = Bodies.FindIndex(b => b.Rest && b.Bone == null); if (k < 0) k = Math.Max(0, Bodies.FindIndex(b => b.Rest));
             var old = Bodies[k]; Bodies.RemoveAt(k);
             bus.Emit("gib:remove", old);
         }
@@ -150,7 +172,35 @@ public sealed class Gibs
 
     public void Update(double dt)
     {
-        for (int i = Bodies.Count - 1; i >= 0; i--) if (!Bodies[i].Rest) Step(Bodies[i], dt);
+        for (int i = Bodies.Count - 1; i >= 0; i--) { var g = Bodies[i]; if (g.Bone != null) Bob(g, dt); else if (!Melt(g, dt) && !g.Rest) Step(g, dt); }
+    }
+    static void Bob(Gib g, double dt)
+    {
+        g.Age += dt; double t = g.Age, p = g.Phase;
+        g.Y = g.AcidY + Math.Sin(t * 2.1 + p) * .045 + Math.Cos(t * 1.3 + p * 1.7) * .02;
+        g.Ry += g.Spin * dt; g.Rx = Math.Sin(t * 1.45 + p) * .16; g.Rz = Math.Cos(t * 1.15 + p * .85) * .16;
+    }
+    /// <summary>A torn-off piece that lands in acid sizzles away and leaves a bone. True while that is going on.</summary>
+    bool Melt(Gib g, double dt)
+    {
+        if (g.Armor || !level.Forest) return false;
+        if (double.IsNaN(g.AcidT))
+        {
+            if (!level.IsPitAt(g.X, g.Z) || level.AcidPoolAt(g.X, g.Z) is not { } pool || g.Y - g.Radius > pool.Y + .08) return false;
+            g.AcidT = 0; g.AcidY = pool.Y; g.Rest = true; g.Vx = g.Vy = g.Vz = g.Trail = 0;
+            particles.Acid(g.X, g.AcidY + .12, g.Z, 1.5, 10, 2.4, 1.1);
+            particles.AcidMist(g.X, g.AcidY + .16, g.Z, 1, 4, .9, .6);
+            bus.Emit("acid:sizzle", new V3(g.X, g.AcidY, g.Z));
+        }
+        double y = g.AcidY; g.AcidT += dt; g.Trail -= dt;
+        g.Y = y + g.Radius * .35 * (1 - Math.Min(1, g.AcidT / .75)) + Math.Sin(g.AcidT * 13 + g.Id) * .02;
+        if (g.Trail <= 0) { g.Trail = .11; particles.Acid(g.X, y + .1, g.Z, 1.1, 2, 1.5, .7); particles.AcidMist(g.X, y + .16, g.Z, .9, 2, .7, .45); }
+        if (g.AcidT < .75) return true;
+        string bone = g.Part == Bloodkeep.Part.Head ? "skull" : g.Part == Bloodkeep.Part.Torso ? "ribcage" : "bone";
+        Take(g);
+        particles.AcidMist(g.X, y + .16, g.Z, 1.2, 5, .95, .65);
+        SpawnBone(bone, g.Type, g.X, y + .02, g.Z, g.Size, bone == "ribcage" ? .22 : bone == "skull" ? .16 : .14);
+        return true;
     }
     void Step(Gib g, double dt)
     {

@@ -1,11 +1,13 @@
 diff -ru a/src/game/rng.js b/src/game/rng.js
 --- a/src/game/rng.js
 +++ b/src/game/rng.js
-@@ -1340,3 +1340,5 @@
+@@ -1340,3 +1340,7 @@
  }
  
  export { Rng, slopeCode, Level, LEVEL_COUNT, smoothNoise2 };
-+export function castleOnly(seed){const L=new Level(1,(Math.imul(seed,2654435761)+40503)>>>0||1);L.enemySpawns=L.enemySpawns.filter(e=>e.type==='ghoul'||e.type==='knight'||e.type==='fiend'||e.type==='juggernaut'||e.type==='gargoyle'||e.type==='stalker'||e.type==='warlock').map(e=>({...e,level:1}));for(const r of L.regions)r.level=1;
++export function castleOnly(seed){if(seed>=5000||globalThis.FOREST){const L=new Level(2,(Math.imul(seed,2654435761)+81006)>>>0||1);L.enemySpawns=L.enemySpawns.filter(e=>['wolf','owl','sasquatch'].includes(e.type)).map(e=>({...e,level:2}));for(const r of L.regions)r.level=2;
++L.subs=[null,null,{index:2,info:L.info,start:L.playerStart,exit:L.exit,offset:{dx:0,dz:0},forest:true}];L.gates=[{level:2,x:1e6,z:1e6,y:0,nx:0,nz:1,unlocked:false,open:0,style:'iron'}];L.fogVeils=[];L.pickupSpawns=[];return L}
++const L=new Level(1,(Math.imul(seed,2654435761)+40503)>>>0||1);L.enemySpawns=L.enemySpawns.filter(e=>e.type==='ghoul'||e.type==='knight'||e.type==='fiend'||e.type==='juggernaut'||e.type==='gargoyle'||e.type==='stalker'||e.type==='warlock').map(e=>({...e,level:1}));for(const r of L.regions)r.level=1;
 +L.subs=[null,{index:1,info:L.info,start:L.playerStart,exit:L.exit,offset:{dx:0,dz:0}}];L.gates=[{level:1,x:1e6,z:1e6,y:0,nx:0,nz:1,unlocked:false,open:0,style:'iron'}];L.fogVeils=[];L.pickupSpawns=[];return L}
 diff -ru a/src/game/world.js b/src/game/world.js
 --- a/src/game/world.js

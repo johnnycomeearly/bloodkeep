@@ -3,24 +3,25 @@ using System.Collections.Generic;
 using System.Linq;
 namespace Bloodkeep;
 
-public sealed class Catwalk { public string Id = "", Theme = ""; public double X0, Z0, X1, Z1, Y0, Y1, Thickness; public int Slope; public bool Stairs, Railings, Pillars; }
+public sealed class Catwalk { public string Id = "", Theme = ""; public double X0, Z0, X1, Z1, Y0, Y1, Thickness; public int Slope; public bool Stairs, Railings, Pillars, Canopy; }
 public sealed class Obstacle { public string Id = "", Kind = "", Theme = ""; public bool Cover; public double X0, Z0, X1, Z1, MinY, MaxY; }
-public sealed class Torch { public double X, Y, Z, Nx, Nz, R, G, B, Intensity, BaseY; public bool Brazier; }
+public sealed class Torch { public double X, Y, Z, Nx, Nz, R, G, B, Intensity, BaseY; public bool Brazier, Lantern, Glow; }
 public sealed class Prop { public string Kind = ""; public double X, Y, Z, Rot, W, D; public bool Solid; }
-public sealed class EnemySpawn { public string Type = ""; public double X, Z, Yaw; public double? Y; }
-public sealed class BloodPit { public double X0, Z0, X1, Z1, Y; }
+public sealed class EnemySpawn { public string Type = ""; public double X, Z, Yaw; public double? Y; public bool Perch; }
+/// <summary>A pit filled with blood, or with acid in the forest.</summary>
+public sealed class BloodPit { public double X0, Z0, X1, Z1, Y; public bool Acid; }
 public sealed class PitSpike { public double X, Z, Y0, H, R, Tx, Tz; }
 public sealed class Impaled { public double X, Y, Z, Yaw, Slump; }
 public sealed class Box { public double MinX, MaxX, MinY, MaxY, MinZ, MaxZ; }
 public struct GridHit { public double T, X, Z; public int Nx, Nz; }
 
-/// <summary>The castle as a grid of 4.5 m cells, plus walkways and obstacles, with all the floor / ceiling / wall questions.</summary>
+/// <summary>The castle (1) or the demon forest (2) as a grid of 4.5 m cells, plus walkways and obstacles, with all the floor / ceiling / wall questions.</summary>
 public sealed class Level
 {
     public static readonly (int, int)[] Dirs = { (1, 0), (-1, 0), (0, 1), (0, -1) };
     public const double Cell = 4.5;
     public readonly int Size = 82;
-    public readonly uint Seed;
+    public readonly uint Seed; public readonly int Index; public bool Forest => Index == 2;
     public readonly byte[] Grid, Outdoor, Pit;
     public readonly float[] FloorY, Ceil;
     public readonly string[] Theme;
@@ -40,21 +41,21 @@ public sealed class Level
     public readonly float[] RoofTop, MassTop, MassBase;
     public readonly string?[] MassTheme;
 
-    public Level(uint seed)
+    public Level(uint seed, int index = 1)
     {
-        Seed = seed;
+        Seed = seed; Index = index;
         int n = Size * Size;
         Grid = new byte[n]; Outdoor = new byte[n]; Pit = new byte[n]; FloorY = new float[n]; Ceil = new float[n];
         Theme = new string[n]; RegionOf = new Region?[n];
         RoofTop = new float[n]; MassTop = new float[n]; MassBase = new float[n]; MassTheme = new string?[n];
         Array.Fill(Grid, (byte)1); Array.Fill(Ceil, 6f); Array.Fill(Theme, "stone");
-        var g = CastleGenerator.Generate(new Rng(seed));
+        var g = CastleGenerator.Generate(new Rng(seed), Forest);
         Regions = g.Regions;
         foreach (var r in Regions) Carve(r);
-        foreach (var c in g.Catwalks) Catwalks.Add(new Catwalk { Id = c.Id, Theme = c.Theme, X0 = c.Cx0 * Cell, Z0 = c.Cz0 * Cell, X1 = c.Cx1 * Cell, Z1 = c.Cz1 * Cell, Y0 = c.Y0, Y1 = c.Y1, Slope = c.Slope, Stairs = c.Stairs, Thickness = c.Thickness, Railings = c.Railings, Pillars = c.Pillars });
+        foreach (var c in g.Catwalks) Catwalks.Add(new Catwalk { Id = c.Id, Theme = c.Theme, X0 = c.Cx0 * Cell, Z0 = c.Cz0 * Cell, X1 = c.Cx1 * Cell, Z1 = c.Cz1 * Cell, Y0 = c.Y0, Y1 = c.Y1, Slope = c.Slope, Stairs = c.Stairs, Thickness = c.Thickness, Railings = c.Railings, Pillars = c.Pillars, Canopy = c.Canopy });
         foreach (var o in g.Obstacles) Obstacles.Add(new Obstacle { Id = o.Id, Kind = o.Kind, Theme = o.Theme, Cover = o.Cover, X0 = o.Cx0 * Cell, Z0 = o.Cz0 * Cell, X1 = o.Cx1 * Cell, Z1 = o.Cz1 * Cell, MinY = o.MinY, MaxY = o.MaxY });
         foreach (var (px, pz) in g.Pillars) if (InBounds(px, pz)) Grid[Idx(px, pz)] = 1;
-        var db = Regions.First(r => r.Id == "drawbridge");
+        var db = Regions.First(r => r.Id == g.StartId);
         double sx = (db.X + db.W * .5) * Cell, sz = (db.Z + db.H - .65) * Cell;
         PlayerStart = new V3(sx, FloorAt(sx, sz), sz);
         var tr = Regions.First(r => r.Id == "exit_room");
@@ -65,14 +66,19 @@ public sealed class Level
         foreach (var (bx, bz, by) in g.Braziers)
         {
             double wx = bx * Cell, wz = bz * Cell, fy = by ?? FloorAt(wx, wz);
-            Torches.Add(new Torch { X = wx, Y = fy + 1.35, Z = wz, R = 1, G = .62, B = .25, Intensity = 1.3, Brazier = true, BaseY = fy });
+            Torches.Add(new Torch { X = wx, Y = fy + 1.35, Z = wz, R = Forest ? .8 : 1, G = Forest ? .95 : .62, B = Forest ? .55 : .25, Intensity = 1.3, Brazier = true, BaseY = fy });
         }
+        foreach (var l in g.Lanterns) Torches.Add(new Torch { X = l.X, Y = l.Y, Z = l.Z, R = 1, G = .7, B = .38, Intensity = 1, Lantern = true, BaseY = l.Y - 3.1 });
         foreach (var p in g.Props) Props.Add(new Prop { Kind = p.Kind, X = p.Cx * Cell, Z = p.Cz * Cell, Y = FloorAt(p.Cx * Cell, p.Cz * Cell), Rot = p.Rot, Solid = p.Solid, W = p.W, D = p.D });
-        foreach (var e in g.Spawns) EnemySpawns.Add(new EnemySpawn { Type = e.Type, X = e.Cx * Cell, Z = e.Cz * Cell, Y = e.Y, Yaw = e.Yaw });
+        foreach (var e in g.Spawns) EnemySpawns.Add(new EnemySpawn { Type = e.Type, X = e.Cx * Cell, Z = e.Cz * Cell, Y = e.Y, Yaw = e.Yaw, Perch = e.Perch });
         KeyPos = new V3(g.KeyPos.Cx * Cell, FloorAt(g.KeyPos.Cx * Cell, g.KeyPos.Cz * Cell), g.KeyPos.Cz * Cell);
+        if (Forest) AcidRavine(); else CastlePits();
+        BuildRoofs();
+    }
+    void CastlePits()
+    {
         uint ps = Seed ^ 0x5bd1e995u;
         MakeBloodPits(new Rng(ps == 0 ? 7 : ps));
-        BuildRoofs();
     }
 
     public int Idx(int cx, int cz) => cz * Size + cx;
@@ -125,9 +131,11 @@ public sealed class Level
             if (x >= o.X0 - .05 && x <= o.X1 + .05 && z >= o.Z0 - .05 && z <= o.Z1 + .05 && o.MinY >= feetY + .5 && o.MinY < best) best = o.MinY;
         return best;
     }
-    public BloodPit? BloodPoolAt(double x, double z)
+    public BloodPit? BloodPoolAt(double x, double z) => PoolAt(x, z, false);
+    public BloodPit? AcidPoolAt(double x, double z) => PoolAt(x, z, true);
+    BloodPit? PoolAt(double x, double z, bool acid)
     {
-        foreach (var b in BloodPits) if (x >= b.X0 && x <= b.X1 && z >= b.Z0 && z <= b.Z1) return b;
+        foreach (var b in BloodPits) if (b.Acid == acid && x >= b.X0 && x <= b.X1 && z >= b.Z0 && z <= b.Z1) return b;
         return null;
     }
 
@@ -151,6 +159,18 @@ public sealed class Level
                 }
     }
 
+    /// <summary>The Black Ravine is full of bubbling green acid, which glows.</summary>
+    void AcidRavine()
+    {
+        foreach (var r in Regions)
+        {
+            if (!r.Pit) continue;
+            double y = r.Floor - 1.6;
+            BloodPits.Add(new BloodPit { X0 = r.X * Cell, Z0 = r.Z * Cell, X1 = (r.X + r.W) * Cell, Z1 = (r.Z + r.H) * Cell, Y = y, Acid = true });
+            for (double gz = r.Z + 1.5; gz < r.Z + r.H - .5; gz += 3.5) for (double gx = r.X + 1.5; gx < r.X + r.W - .5; gx += 3.5)
+                    Torches.Add(new Torch { X = gx * Cell, Y = y + 2.2, Z = gz * Cell, R = .22, G = 1, B = .16, Intensity = 2.6, Lantern = true, Glow = true, BaseY = y + .2 });
+        }
+    }
     void MakeBloodPits(Rng rng)
     {
         foreach (var r in Regions)
@@ -192,7 +212,7 @@ public sealed class Level
         {
             if (r.Pit) continue;
             int step = r.Outdoor ? 6 : 4;
-            var (cr, cg, cb) = r.Theme switch { "crypt" => (.7, .95, .72), "blood" => (1, .52, .24), _ => (1.0, .65, .3) };
+            var (cr, cg, cb) = r.Theme switch { "forest" => (.8, .95, .55), "crypt" => (.7, .95, .72), "blood" => (1, .52, .24), _ => (1.0, .65, .3) };
             for (int cz = r.Z; cz < r.Z + r.H; cz++) for (int cx = r.X; cx < r.X + r.W; cx++)
                 {
                     if (IsSolid(cx, cz) || IsPit(cx, cz) || (cx + cz) % step != 0) continue;
@@ -216,16 +236,16 @@ public sealed class Level
         for (int cz = 0; cz < n; cz++) for (int cx = 0; cx < n; cx++)
             {
                 if (!IsSolid(cx, cz)) continue;
-                double top = -1e9, lo = 1e9; string? th = null;
+                double top = -1e9, lo = 1e9; string? th = null; bool woods = false; // the forest draws trees there instead
                 for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++)
                     {
                         int nx = cx + a, nz = cz + b;
                         if (!InBounds(nx, nz) || IsSolid(nx, nz)) continue;
-                        double t = WallTopAt(nx, nz);
+                        woods |= Theme[Idx(nx, nz)] == "forest"; double t = WallTopAt(nx, nz);
                         if (t > top) { top = t; th = Theme[Idx(nx, nz)]; }
                         lo = Math.Min(lo, FloorY[Idx(nx, nz)]);
                     }
-                if (th == null) continue;
+                if (th == null || woods) continue;
                 int i = Idx(cx, cz);
                 MassTop[i] = (float)top; MassBase[i] = (float)lo; MassTheme[i] = th;
             }
@@ -253,7 +273,7 @@ public sealed class Level
         for (int i = 0; i < n * n; i++)
         {
             if (Grid[i] == 1) { if (!float.IsNaN(MassTop[i])) RoofTop[i] = (float)(MassTop[i] + .03); }
-            else if (Outdoor[i] == 0) RoofTop[i] = (float)(Ceil[i] + .03);
+            else if (Outdoor[i] == 0 && Theme[i] != "forest") RoofTop[i] = (float)(Ceil[i] + .03);
         }
     }
 

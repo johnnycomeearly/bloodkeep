@@ -13,7 +13,7 @@ public sealed class Player
     public double X, Y, Z, Vx, Vy, Vz, Yaw, Pitch, Health, DeathT, HurtFlash;
     public readonly double Radius = PlayerCfg.Radius;
     public int Shells, Kills;
-    public bool Alive, OnGround, InBlood, BloodDrown;
+    public bool Alive, OnGround, InBlood, BloodDrown, InAcid, AcidSubmerged;
     public double BobPhase, BobAmp, KickPitch, KickRoll;
     /// <summary>Head tilt and lean forward during a finisher.</summary>
     public double ExecRoll, ExecPush;
@@ -30,7 +30,7 @@ public sealed class Player
         X = safeX = s.X; Y = safeY = airPeakY = s.Y; Z = safeZ = s.Z;
         Vx = Vy = Vz = Yaw = Pitch = DeathT = HurtFlash = 0;
         Health = PlayerCfg.MaxHealth; Shells = PlayerCfg.MaxShells; Kills = 0;
-        Alive = OnGround = true; InBlood = BloodDrown = false;
+        Alive = OnGround = true; InBlood = BloodDrown = InAcid = AcidSubmerged = false;
         BobPhase = BobAmp = KickPitch = KickRoll = ExecRoll = ExecPush = 0;
         WingEnergy = WingCfg.MaxEnergy; WingUnfurl = WingFlapPhase = 0; WingFlying = WingExhausted = flewWhileAirborne = false;
         wingRechargeWait = wingBeatTimer = wingTakeoffT = 0;
@@ -62,16 +62,18 @@ public sealed class Player
         if (OnGround && wishLen < .01) { double damp = Math.Max(0, 1 - 12 * dt); Vx *= damp; Vz *= damp; }
         Wings(dt, input.Fly);
 
-        var pool = level.BloodPoolAt(X, Z);
-        bool inBlood = pool != null && !level.IsOnRoofAt(X, Z, Y) && level.IsPitAt(X, Z) && Y < pool.Y + .05;
-        if (inBlood)
+        // blood and acid are thick: you wade, sink, and must fly out
+        var pool = level.BloodPoolAt(X, Z) ?? level.AcidPoolAt(X, Z);
+        bool inPool = pool != null && !level.IsOnRoofAt(X, Z, Y) && level.IsPitAt(X, Z) && Y < pool.Y + .05, inBlood = inPool && !pool!.Acid, inAcid = inPool && pool!.Acid;
+        if (inPool)
         {
             double drag = Math.Max(0, 1 - 5.5 * dt);
             Vx *= drag; Vz *= drag;
-            if (WingFlying) Vy = Math.Min(Vy, 3.2);
-            if (!InBlood) bus.Emit("player:bloodEnter", new V3(-Vy, pool!.Y, 0));
+            if (WingFlying) Vy = Math.Min(Vy, inAcid ? 3.8 : 3.2);
+            if (inBlood && !InBlood) bus.Emit("player:bloodEnter", new V3(-Vy, pool!.Y, 0));
+            if (inAcid && !InAcid) bus.Emit("player:acidEnter", new V3(-Vy, pool!.Y, 0));
         }
-        InBlood = inBlood;
+        InBlood = inBlood; InAcid = inAcid;
         Move(dt);
         double floor = level.FloorAtForY(X, Z, Y, PlayerCfg.StepHeight), ceil = level.CeilAtForY(X, Z, Y);
         if (OnGround && !WingFlying && floor <= Y + PlayerCfg.StepHeight && floor >= Y - .65)
@@ -83,10 +85,10 @@ public sealed class Player
             OnGround = false;
             if (WingFlying) flewWhileAirborne = true; else Vy -= 24 * dt;
             airPeakY = Math.Max(airPeakY, Y);
-            if (inBlood && !WingFlying) Vy = Math.Max(Vy, -.55);
+            if (inPool && !WingFlying) Vy = Math.Max(Vy, -.55);
             Y += Vy * dt;
             airPeakY = Math.Max(airPeakY, Y);
-            if (Y <= floor) Land(floor, inBlood);
+            if (Y <= floor) Land(floor, inPool);
         }
         // the wings' height limit counts from the roof or ground below
         bool onRoof = level.IsOnRoofAt(X, Z, Y), isOut = level.IsOutdoorAt(X, Z);
@@ -98,8 +100,8 @@ public sealed class Player
         if (Y > headMax) { Y = headMax; if (Vy > 0) Vy = 0; }
         bool pit = level.IsPitAt(X, Z);
         if (OnGround && (!pit || onRoof)) { safeX = X; safeY = Y; safeZ = Z; }
-        BloodDrown = inBlood && EyeY < pool!.Y - .05;
-        // every castle pit holds blood; this only catches a pit without any
+        bool under = inPool && EyeY < pool!.Y - .05; BloodDrown = under && inBlood; AcidSubmerged = under && inAcid;
+        // every pit so far holds blood or acid; this only catches a pit without any
         if (!onRoof && pool == null && pit && Y <= floor + .45)
         {
             var ev = new PitfallEvent { FromX = X, FromZ = Z };
@@ -114,12 +116,12 @@ public sealed class Player
         KickRoll *= Math.Max(0, 1 - 8 * dt);
     }
 
-    void Land(double floor, bool inBlood)
+    void Land(double floor, bool inPool)
     {
         double drop = Math.Max(0, airPeakY - floor);
-        bool fly = flewWhileAirborne, heavy = !inBlood && fly && drop >= FlightLandMinHeight && (-Vy >= 3 || drop >= FlightLandMinHeight + .4);
-        double k = heavy ? Math.Min(1, (drop - FlightLandMinHeight) / 7.5 + .38) : fly && !inBlood ? Math.Min(.55, Math.Max(.24, drop / 4)) : 0;
-        if (Vy < -4.5 || heavy || fly && !inBlood && (Vy < -2.2 || drop >= .5))
+        bool fly = flewWhileAirborne, heavy = !inPool && fly && drop >= FlightLandMinHeight && (-Vy >= 3 || drop >= FlightLandMinHeight + .4);
+        double k = heavy ? Math.Min(1, (drop - FlightLandMinHeight) / 7.5 + .38) : fly && !inPool ? Math.Min(.55, Math.Max(.24, drop / 4)) : 0;
+        if (Vy < -4.5 || heavy || fly && !inPool && (Vy < -2.2 || drop >= .5))
             bus.Emit("player:land", new LandEvent { X = X, Y = floor, Z = Z, Speed = -Vy, Drop = drop, FromFlight = fly, Heavy = heavy, Intensity = k });
         Y = airPeakY = floor; Vy = 0; OnGround = true; flewWhileAirborne = false;
     }

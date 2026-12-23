@@ -22,7 +22,7 @@ public sealed class Finisher
         "curbstomp" => (.96, new[] { .46 }),
         "stab" => (1.48, new[] { .36, .62, .8 }), "decap" => (1.28, new[] { .52 }), "spine_rip" => (1.42, new[] { .34, .68 }),
         "throat_cleave" => (1.26, new[] { .26, .58 }), "gut_impale" => (1.52, new[] { .28, .54, .78 }), "point_blank" => (1.32, new[] { .26, .62 }),
-        "g_heart" => (1.85, new[] { .26, .52, .78 }), "g_helm" => (1.82, new[] { .22, .42, .78 }),
+        "g_heart" => (1.85, new[] { .26, .52, .78 }), "g_helm" => (1.82, new[] { .22, .42, .78 }), "g_jaw" => (1.65, new[] { .3, .54, .78 }),
         _ => throw new ArgumentException(kind),
     };
     /// <summary>How far in front of a kneeling giant its head is, and how high.</summary>
@@ -47,6 +47,7 @@ public sealed class Finisher
         ["curbstomp"] = K(0, 0, 0, 0, .35, .08, 0, -.02, .46, -.12, .04, .07, .6, -.06, -.03, .04, .75, -.06, .03, .04, 1, 0, 0, 0),
         ["g_heart"] = Blows(K(.6, .02, 0, .03, .9, .07, 0, -.06), new[] { .26, .52, .78 }, -.05, .03, .07),
         ["g_helm"] = Blows(K(.62, .08, 0, -.03), new[] { .22, .42, .78 }, -.08, .045, .06),
+        ["g_jaw"] = Blows(K(.15, .05, 0, .02, .85, .1, 0, -.03), new[] { .3, .54, .78 }, .05, .03, .06),
     };
     public (double Pitch, double Roll, double Push) View() { var v = Spline(views[Kind], P); return (v[0], v[1], v[2]); }
 
@@ -148,7 +149,7 @@ public sealed partial class World
     {
         var p = Player; var e = x.E; string kind = x.Kind; bool last = i == x.Hits.Length - 1; double fx = -Math.Sin(p.Yaw), fz = -Math.Cos(p.Yaw); int side = i % 2 == 1 ? 1 : -1;
         if (e.Exec is { } on) { on.LastHit = i; on.HitSec = x.T; on.Hits++; }
-        var c = e.PartCenter(kind is "decap" or "throat_cleave" or "curbstomp" or "g_helm" && !e[Part.Head].Severed ? Part.Head : Part.Torso);
+        var c = e.PartCenter(kind is "decap" or "throat_cleave" or "curbstomp" or "g_helm" or "g_jaw" && !e[Part.Head].Severed ? Part.Head : Part.Torso);
         Particles.Blood(c.X, c.Y, c.Z, -fx * .4, .7, -fz * .4, last ? 32 : 16, last ? 6.4 : 4.2, 2.6);
         Particles.Mist(c.X, c.Y, c.Z, -fx * .2, .35, -fz * .2, last ? 12 : 5, 2.5, 1.5);
         if (i == 0 && kind is "stab" or "gut_impale" or "spine_rip")
@@ -157,6 +158,7 @@ public sealed partial class World
             Particles.Blood(c.X + fx * .38, c.Y, c.Z + fz * .38, fx * 1.4, .55, fz * 1.4, 24, 6.2, 2.4);
             Particles.Mist(c.X + fx * .42, c.Y, c.Z + fz * .42, fx * .9, .3, fz * .9, 9, 2.6, 1.6);
         }
+        if (kind == "g_jaw" && i <= 1) Particles.Blood(c.X, c.Y + .45 * e.Def.Scale, c.Z, 0, 1.8, 0, 22, 6, 2.6);
         if (kind == "point_blank") Particles.Sparks(c.X, c.Y, c.Z, -fx, .5, -fz, 14);
         if (kind == "g_helm" && !last) Particles.Sparks(c.X, c.Y + .15, c.Z, -fx, .8, -fz, 18);
         Bus.Emit("blood:splat", new SplatEvent { X = e.X + Rng.Range(-.6, .6), Z = e.Z + Rng.Range(-.6, .6), Y = e.Y, Size = last ? 2.1 : 1.1 });
@@ -164,17 +166,18 @@ public sealed partial class World
         var (pitch, roll) = kind switch
         {
             "curbstomp" => (last ? -.14 : -.08, side * .05), "decap" or "throat_cleave" => (.04, last ? .13 : -.06), "point_blank" => last ? (.18, -.05) : (.03, .03),
-            "spine_rip" => last ? (-.11, .08) : (.07, -.04), _ => x.Giant ? (last ? .14 : .07, side * (last ? .1 : .06)) : (.05, side * .07),
+            "spine_rip" => last ? (-.11, .08) : (.07, -.04), "g_jaw" => (last ? -.12 : -.05, side * (last ? .1 : .06)), _ => x.Giant ? (last ? .14 : .07, side * (last ? .1 : .06)) : (.05, side * .07),
         };
         p.KickPitch += pitch; p.KickRoll += roll;
         Bus.Emit("exec:hit", new ExecHitEvent { E = e, Kind = kind, Idx = i, Last = last, At = c });
         if (!last) return;
         var ahead = new V3(fx, 0, fz);
         if (kind is "point_blank" or "spine_rip") GibEnemy(e, new V3(fx, .45, fz));
-        else if (kind is "decap" or "throat_cleave" or "curbstomp")
+        else if (kind is "decap" or "throat_cleave" or "curbstomp" or "g_jaw")
         {
             var head = e[Part.Head];
-            if (!head.Severed) { head.Hp = 0; head.Severed = true; SeverPart(e, Part.Head, new V3(fx * .5 + fz * .9, .95, fz * .5 - fx * .9)); }
+            if (!head.Severed) { head.Hp = 0; head.Severed = true; SeverPart(e, Part.Head, kind == "g_jaw" ? new V3(fx * .2, 1.6, fz * .2) : new V3(fx * .5 + fz * .9, .95, fz * .5 - fx * .9)); }
+            if (kind == "g_jaw") Particles.Clots(c.X, c.Y, c.Z, 0, 1.1, 0, 20, 6.5, 3); // torn off upwards
             KillEnemy(e, "decapitated", ahead);
             if (kind == "curbstomp") Particles.Clots(c.X, c.Y, c.Z, fx, .9, fz, 14, 6, 2.8);
         }

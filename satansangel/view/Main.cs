@@ -12,6 +12,8 @@ public partial class Main : Node
     readonly ShaderMaterial final = Assets.Make("final");
     readonly Camera3D cam = new() { Fov = 68, Near = .12f, Far = 860 };
     Node3D? stage; Scenery scenery = null!; Lights lights = null!; GunView gun = null!; ParticleView particles = null!; Decals decals = null!; GibView gibs = null!; HarpoonView hook = null!; CrateView crates = null!; ShotView shots = null!; PlayerView body = null!; readonly ShaderMaterial post = Assets.Make("post"); readonly List<EnemyView> enemies = new();
+    /// <summary>1 = the castle, 2 = the demon forest.</summary>
+    public int Place = 1;
     public World World = null!; public PlayerInput? Script; public Camera3D Cam => cam; public SubViewport View => view;
     double acc, lookX, lookY, shake, dip, flashT, lightT, time; Finisher? filmed; int side = 1; Vector3 pLight = Vector3.One * .5f;
 
@@ -36,6 +38,7 @@ public partial class Main : Node
         foreach (var a in OS.GetCmdlineUserArgs())
         {
             if (a.StartsWith("--seed=")) seed = uint.Parse(a[7..]);
+            if (a.StartsWith("--level=")) Place = int.Parse(a[8..]);
             if (a.StartsWith("--test=")) rig = new TestRig(this, a[7..]);
         }
         NewRun(seed);
@@ -51,7 +54,7 @@ public partial class Main : Node
     public void NewRun(uint seed)
     {
         stage?.QueueFree(); enemies.Clear(); acc = shake = dip = flashT = time = lightT = 0;
-        World = new World(seed); hud.W = World; stage = new Node3D(); view.AddChild(stage);
+        World = new World(seed, null, Place); RenderingServer.GlobalShaderParameterSet("lightness", Place == 2 ? 1.5925f : 1.183f); hud.W = World; stage = new Node3D(); view.AddChild(stage);
         var props = new CastleProps(World.Level);
         stage.AddChild(lights = new Lights(World.Level, props.Grates)); stage.AddChild(scenery = new Scenery(World, props));
         stage.AddChild(decals = new Decals(World.Level)); stage.AddChild(gibs = new GibView()); stage.AddChild(hook = new HarpoonView()); stage.AddChild(crates = new CrateView(World)); stage.AddChild(shots = new ShotView()); stage.AddChild(body = new PlayerView()); stage.AddChild(particles = new ParticleView(World.Particles));
@@ -69,10 +72,11 @@ public partial class Main : Node
         bus.On("enemy:armorBreak", d => { var v = (SeverEvent)d!; ShakeFrom(v.At.X, v.At.Z, .14); });
         bus.On("enemy:wingLost", d => { var v = (WingEvent)d!; Of(v.E)?.SeverWing(v.Side); });
         bus.On("projectile:impact", d => { var s = (Projectile)d!; if (s.Kind == "fireorb") lights.Burst(s.X, s.Y, s.Z, Lights.Fire, 30, 9, .35f); });
+        bus.On("acid:sizzle", d => { var v = (V3)d!; lights.Burst(v.X, v.Y + .9, v.Z, new(.22f, 1, .16f), 42, 13, .4f); });
         bus.On("projectile:remove", d => shots.Remove((Projectile)d!));
         bus.On("enemy:die", d =>
         {
-            var e = ((DieEvent)d!).E; if (e.Gibbed) return;
+            var e = ((DieEvent)d!).E; if (e.Gibbed || !double.IsNaN(e.AcidT)) return;
             decals.Puddle(e.X, e.Z, e.Def.BloodPool, e.Y); for (int i = 0; i < 3; i++) decals.Floor(e.X + (Rnd() - .5) * 1.1, e.Z + (Rnd() - .5) * 1.1, .9 + Rnd() * .7, e.Y);
         });
         bus.On("enemy:gib", d => { var e = (Enemy)d!; ShakeFrom(e.X, e.Z, .5); decals.Puddle(e.X, e.Z, 2.75, e.Y); });
@@ -115,6 +119,7 @@ public partial class Main : Node
             if (k.PhysicalKeycode == Key.E) sword = true;
             if (k.PhysicalKeycode == Key.Q) finish = true;
             if (k.PhysicalKeycode == Key.B) letGo = true;
+            if (k.PhysicalKeycode is Key.Key1 or Key.Key2) { Place = k.PhysicalKeycode == Key.Key1 ? 1 : 2; NewRun((uint)Random.Shared.Next(1, int.MaxValue)); } // castle or forest
             if (k.PhysicalKeycode == Key.F11) DisplayServer.WindowSetMode(DisplayServer.WindowGetMode() == DisplayServer.WindowMode.Fullscreen ? DisplayServer.WindowMode.Windowed : DisplayServer.WindowMode.Fullscreen);
         }
     }
@@ -159,6 +164,7 @@ public partial class Main : Node
             "gut_impale" => (1.54 - .24 * Sm(.2, .82, p), 2.66 - .18 * Sm(.2, .65, p), 1.06, .08),
             "point_blank" => (1.32 + .34 * Sm(.55, .8, p), 2.38 + .32 * Sm(.58, .78, p), 1.18, .06),
             "g_heart" => (1.36 + .52 * Sm(.25, .88, p), 3.55 + .55 * Sm(.68, .92, p), 1.52 + .3 * Sm(.68, .86, p), -.08 + .4 * Sm(.65, .9, p)),
+            "g_jaw" => (1.32 + .42 * p, 3.38 - .25 * Sm(.25, .78, p), 1.5, -.2 + .35 * Sm(.55, .82, p)),
             _ => (1.3 + .38 * p, 3.75 - .3 * Sm(.55, .8, p), 1.55 + leap * .72, .25 + leap * .48),
         };
         double fy = low + focus, vx = (Math.Sin(ang) * side * rx + Math.Cos(ang) * fx) * dist, vz = (Math.Sin(ang) * side * rz + Math.Cos(ang) * fz) * dist, len = Math.Sqrt(vx * vx + up * up + vz * vz), t = Clear(vx / len, up / len, vz / len, fy, len + .38), k = t < len + .34 ? Math.Max(1.05, t - .36) / len : 1;

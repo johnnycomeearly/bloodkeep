@@ -4,7 +4,7 @@ using System.Linq;
 using Godot;
 namespace Bloodkeep;
 
-/// <summary>All the lights: torches, fire bowls, moonbeams, the moon, the player's own soft glow and gun flashes.</summary>
+/// <summary>All the lights: torches, fire bowls, lanterns, moonbeams, the moon, the player's own soft glow and gun flashes.</summary>
 public sealed partial class Lights : Node3D
 {
     const int PointPool = 16, SpotPool = 14, ShadowPoints = 4, ShadowSpots = 6;
@@ -26,10 +26,10 @@ public sealed partial class Lights : Node3D
     public Lights(Level l, List<Grate> g)
     {
         level = l; grates = g;
-        bowlOf = l.Torches.Where(t => t.Brazier).ToArray(); wallOf = l.Torches.Where(t => !t.Brazier).ToArray();
+        bowlOf = l.Torches.Where(t => t.Brazier || t.Lantern).ToArray(); wallOf = l.Torches.Where(t => !t.Brazier && !t.Lantern).ToArray();
         bowls = bowlOf.Select(t =>
         {
-            var o = new OmniLight3D { Position = new((float)t.X, (float)(t.BaseY + 1.7), (float)t.Z), LightColor = C(ColorOf(t)), OmniRange = 90, OmniAttenuation = 2, Visible = false };
+            var o = new OmniLight3D { Position = new((float)t.X, (float)(t.Lantern ? t.Y : t.BaseY + 1.7), (float)t.Z), LightColor = C(ColorOf(t)), OmniRange = 90, OmniAttenuation = 2, Visible = false };
             AddChild(Soft(o)); return o;
         }).ToArray();
         spots = wallOf.Select(t =>
@@ -85,7 +85,7 @@ public sealed partial class Lights : Node3D
         // things behind you count as a little further away
         double View(double x, double z, double d) => d * ((x - px) * fx + (z - pz) * fz > -2 ? 1 : 1.15);
         near.Clear(); nearSpots.Clear();
-        for (int i = 0; i < bowlOf.Length; i++) { var t = bowlOf[i]; double d = M.Hypot(t.X - px, t.Z - pz); bowls[i].Visible = false; if (d <= 120) near.Add((i, View(t.X, t.Z, d))); }
+        for (int i = 0; i < bowlOf.Length; i++) { var t = bowlOf[i]; double d = M.Hypot(t.X - px, t.Z - pz) + (t.Lantern ? Math.Abs(t.Y - py) * .6 : 0); bowls[i].Visible = false; if (d <= 120) near.Add((i, View(t.X, t.Z, d))); }
         for (int i = 0; i < wallOf.Length; i++) { var t = wallOf[i]; double d = M.Hypot(t.X - px, t.Z - pz); if (d <= 120) nearSpots.Add((i, View(t.X, t.Z, d))); }
         for (int i = 0; i < grates.Count; i++) { var g = grates[i]; double d = M.Hypot(g.X - px, g.Z - pz) + Math.Abs(g.Y - py) * .5; if (d < 64) nearSpots.Add((wallOf.Length + i, View(g.X, g.Z, d) * .42)); }
         foreach (var s in spots) s.Visible = false;
@@ -95,7 +95,7 @@ public sealed partial class Lights : Node3D
         for (int k = 0; k < nb; k++)
         {
             var t = bowlOf[near[k].I]; var l = bowls[near[k].I];
-            float it = (float)(46 * t.Intensity * Flicker(time, t.X * .37 + t.Z * .71) * Fade(near, nb, k));
+            float it = (float)((t.Lantern ? 34 : 46) * t.Intensity * Flicker(time, t.X * .37 + t.Z * .71) * Fade(near, nb, k));
             Show(l, it, k < ShadowPoints); active.Add(new Glow { At = l.Position, Rgb = ColorOf(t), I = it, Range = 36 });
         }
         int ns = Math.Min(nearSpots.Count, SpotPool);

@@ -17,7 +17,7 @@ public sealed class CastleProps
     public CastleProps(Level level)
     {
         L = level;
-        Torches(); Drawbridge(); BloodPits(); Door(); Banners(); Carpets(); Furniture(); Bones(); Chains(); CeilingGrates();
+        Torches(); if (!L.Forest) Drawbridge(); BloodPits(); Door(); Banners(); Carpets(); Furniture(); Bones(); Chains(); CeilingGrates();
     }
     static string Tint(string tex, double r, double g, double b) => FormattableString.Invariant($"{tex}*{r},{g},{b}");
     void Box(double w, double h, double d, string mat, double x, double y, double z, double rx = 0, double ry = 0, double rz = 0) =>
@@ -27,7 +27,12 @@ public sealed class CastleProps
     {
         foreach (var t in L.Torches)
         {
-            if (t.Brazier)
+            if (t.Glow) continue;
+            if (t.Lantern)
+            {
+                Box(.36, .46, .36, "iron|n", t.X, t.Y, t.Z); Box(.44, .06, .44, "iron|n", t.X, t.Y + .26, t.Z); Box(.05, 3, .05, "iron|n", t.X, t.Y + 1.75, t.Z);
+            }
+            else if (t.Brazier)
             {
                 double f = t.BaseY;
                 Box(.82, .24, .82, Tint("wall_courtyard", .85, .88, .92), t.X, f + .12, t.Z);

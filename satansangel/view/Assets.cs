@@ -66,6 +66,9 @@ public static class Assets
     public static ShaderMaterial GoreMat(string name)
     {
         if (mats.TryGetValue("gore:" + name, out var m)) return m;
+        // bones cleaned by the acid
+        if (name == "acid_bone") return mats["gore:" + name] = Make("lit", ("tex", Tex("bone")), ("tint", new Vector3(1.05f, 1.12f, .96f)), ("full", .3f), ("rough", .42f));
+        if (name == "hollow") return mats["gore:" + name] = Make("lit", ("tex", Tex("iron")), ("tint", new Vector3(.08f, .14f, .06f)));
         Open(); var i = info.GetProperty("gore").GetProperty(name);
         return mats["gore:" + name] = Make("lit", ("tex", Tex(i.GetProperty("tex").GetString()!)), ("tint", V(i.GetProperty("tint"))), ("full", i.GetProperty("full").GetSingle()));
     }
@@ -128,8 +131,11 @@ public static class Assets
         foreach (var p in Model(name)) Add(m, p.Pos, p.Nrm, p.Uv, p.Idx, null, look(p.Mat));
         return meshes[name] = m;
     }
-    public static ArrayMesh FromGeo(GeoBuf b, Material mat)
+    public static ArrayMesh FromGeo(GeoBuf b, Material mat) { var m = new ArrayMesh(); Append(m, b, mat); return m; }
+    /// <summary>Adds one more piece to a model.</summary>
+    public static void Append(ArrayMesh m, GeoBuf b, Material mat)
     {
+        if (b.Pos.Count == 0) return;
         int n = b.Pos.Count; var pos = new Vector3[n]; var nrm = new Vector3[n]; var uv = new Vector2[n]; var idx = new int[b.Idx.Count]; var col = b.Col.Count == n && n > 0 ? new Color[n] : null;
         for (int i = 0; i < n; i++)
         {
@@ -137,8 +143,7 @@ public static class Assets
             if (col != null) col[i] = new(b.Col[i].X, b.Col[i].Y, b.Col[i].Z);
         }
         for (int i = 0; i < idx.Length; i += 3) { idx[i] = b.Idx[i]; idx[i + 1] = b.Idx[i + 2]; idx[i + 2] = b.Idx[i + 1]; }
-        var m = new ArrayMesh(); Add(m, pos, nrm, uv, idx, col, mat);
-        return m;
+        Add(m, pos, nrm, uv, idx, col, mat);
     }
     public static MeshInstance3D Node(Mesh m, bool shadow = true) => new() { Mesh = m, CastShadow = shadow ? GeometryInstance3D.ShadowCastingSetting.On : GeometryInstance3D.ShadowCastingSetting.Off };
     /// <summary>Turn made in x, y, z order, like the browser game.</summary>

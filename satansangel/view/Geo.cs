@@ -9,6 +9,16 @@ public sealed class GeoBuf
     public readonly List<Vector3> Pos = new(), Nrm = new(), Col = new(); public readonly List<Vector2> Uv = new(); public readonly List<int> Idx = new();
     public int Vert(Vector3 p, Vector3 n, Vector2 uv) { Pos.Add(p); Nrm.Add(n); Uv.Add(uv); return Pos.Count - 1; }
     public void Tri(int a, int b, int c) { Idx.Add(a); Idx.Add(b); Idx.Add(c); }
+    /// <summary>Works out which way every corner faces, blended over the triangles around it.</summary>
+    public void Smooth()
+    {
+        for (int t = 0; t < Idx.Count; t += 3)
+        {
+            int a = Idx[t], b = Idx[t + 1], c = Idx[t + 2]; var n = Vector3.Cross(Pos[b] - Pos[a], Pos[c] - Pos[a]);
+            Nrm[a] += n; Nrm[b] += n; Nrm[c] += n;
+        }
+        for (int i = 0; i < Nrm.Count; i++) Nrm[i] = Nrm[i].LengthSquared() > 0 ? Vector3.Normalize(Nrm[i]) : Vector3.UnitY;
+    }
 }
 
 /// <summary>

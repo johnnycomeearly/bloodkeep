@@ -30,6 +30,10 @@ instance uniform float seed = 0.0;
 
 void vertex() {
 	vec4 v = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+#ifdef MANY
+	// many copies in one go: keeps the light right on copies stretched to other sizes
+	NORMAL /= vec3(dot(MODEL_MATRIX[0].xyz, MODEL_MATRIX[0].xyz), dot(MODEL_MATRIX[1].xyz, MODEL_MATRIX[1].xyz), dot(MODEL_MATRIX[2].xyz, MODEL_MATRIX[2].xyz));
+#endif
 	w_nrm = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 #ifdef BLOODY
 	w_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;

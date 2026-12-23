@@ -226,6 +226,15 @@ public sealed partial class EnemyView : Node3D
                     }
                     break;
                 }
+                case "g_jaw":
+                {
+                    // the head is hauled up and back by the jaw, arms clawing at the air
+                    double up = Smooth(ex.T / .22);
+                    hX += 1.05 * up + .3 * jolt; tX += .4 * up + .15 * jolt;
+                    aLX += .8 * up + Math.Sin(time * 16) * .15 * up; aRX += .75 * up + Math.Sin(time * 15 + 1) * .15 * up;
+                    aLZ = -.35 * up; aRZ = .35 * up;
+                    break;
+                }
                 case "curbstomp":
                 {
                     double flail = Math.Sin(time * 24) * (1 - .3 * ex.Hits);
@@ -383,10 +392,10 @@ public sealed partial class EnemyView : Node3D
                 case "claw" or "rake":
                     static double Swing(double t) => t < .5 ? Lerp(.55, 2.5, t / .5) : Lerp(2.5, 0, (t - .5) / .25);
                     prim = Swing(at); sec = Swing(at - .12); tX = -.45 * arc; break;
-                case "bite" or "snap": tX = -.65 * arc; hX = .5; prim = sec = 1.1; break;
+                case "bite" or "snap" or "peck": tX = -.65 * arc; hX = .5; prim = sec = 1.1; break;
                 case "shoot": { double sp = Smooth(at / .35); prim = Lerp(.05, 1.5, sp); sec = Lerp(.05, 1.28, sp); aLZ = Lerp(0, .25, sp); tX = -.05 * sp; hX = Lerp(0, -.05, sp); break; }
                 case "sword": prim = at < .55 ? Lerp(0, 2.9, at / .55) : Lerp(2.9, .2, (at - .55) / .25); sec = .2; tX = at >= .55 ? -.35 : .15; break;
-                case "roar": { double rp = Smooth(at * 3); hX = .75 * rp; tX = .25 * rp; tY = Math.Sin(time * 45) * .05 * rp; aLZ = -1.15 * rp; aRZ = 1.15 * rp; aLX = aRX = .2 * rp; break; }
+                case "roar" or "howl" or "screech": { double rp = Smooth(at * 3); hX = .75 * rp; tX = .25 * rp; tY = Math.Sin(time * 45) * .05 * rp; aLZ = -1.15 * rp; aRZ = 1.15 * rp; aLX = aRX = .2 * rp; break; }
                 case "charge": tX = -.65; hX = .45; lLX = Math.Sin(phase); lRX = -lLX; aLX = -.95 + lLX * .3; aRX = -.95 - lLX * .3; bob = Math.Abs(lLX) * .08; break;
                 case "swipe": prim = at < .5 ? Lerp(0, 2.6, at / .5) : Lerp(2.6, -.2, (at - .5) / .2); sec = Lerp(0, 1, at / .5); aRZ = at < .5 ? Lerp(0, .4, at / .5) : Lerp(.4, -.5, (at - .5) / .2); tX = -.4 * arc; break;
                 case "slam":
@@ -394,8 +403,14 @@ public sealed partial class EnemyView : Node3D
                     if (at < .62) { double up = Smooth(at / .62); prim = Lerp(.2, 3.05, up); sec = Lerp(.2, 2.6, up); tX = .22 * up; }
                     else { double dn = Smooth((at - .62) / .16); prim = Lerp(3.05, -.35, dn); sec = Lerp(2.6, -.1, dn); tX = Lerp(.22, -.62, dn); }
                     break;
+                case "haymaker":
+                    // one huge swing from high behind the shoulder
+                    if (at < .5) { double up = Smooth(at / .5); prim = Lerp(.2, 2.9, up); sec = Lerp(.2, 1.6, up); aRZ = 1.1 * up; tY = .7 * up; }
+                    else { double dn = Smooth((at - .5) / .22); prim = Lerp(2.9, .3, dn); sec = 1.6; aRZ = Lerp(1.1, -.6, dn); tY = Lerp(.7, -.8, dn); tX = -.3 * dn; }
+                    break;
+                case "pound": { double beat = Math.Abs(Math.Sin(time * 7)); aLX = aRX = 1.4 + .5 * beat; aLZ = -.5 + .3 * beat; aRZ = .5 - .3 * beat; tX = .25 + .1 * beat; hX = -.3; bob = -.05 * beat; break; }
                 case "buffet": aLZ = -1.2 * arc; aRZ = 1.2 * arc; aLX = aRX = .3; tX = -.25 * arc; break;
-                case "dive":
+                case "dive" or "swoop":
                     if (e.LeapY > .4) { tX = -.85; hX = .55; prim = sec = 2.25; aLZ = -.75; aRZ = .75; lLX = lRX = -.65; } else { tX = -.5; prim = sec = 1.6; }
                     break;
                 case "combo":
@@ -408,7 +423,7 @@ public sealed partial class EnemyView : Node3D
                         double wp = at < .65 ? Smooth(at / .65) : 1 - Smooth((at - .65) / .25); prim = Lerp(.3, 2.85, wp); sec = Lerp(.3, 2.65, wp); aLZ = -.85 * wp; aRZ = .85 * wp;
                         tX = at < .65 ? .25 * wp : -.55; bob = at < .65 ? .22 * wp : -.1; break;
                     }
-                case "headbutt": tX = -.55 * arc; hX = .35 * arc; break;
+                case "headbutt" or "bodycheck": tX = -.55 * arc; hX = .35 * arc; break;
                 case "spit": { double sp = Smooth(at / .4); hX = .45 * arc; tX = -.25 * sp; prim = sec = .9 * sp; aLZ = -.6 * sp; aRZ = .6 * sp; break; }
                 case "stun": hX = .3 + Math.Sin(time * 14) * .35; hZ = Math.Sin(time * 11) * .3; tX = .3 + Math.Sin(time * 5) * .1; aLX = aRX = .2; lLX = lRX = 0; break;
                 case "lunge" or "pounce":
@@ -479,7 +494,7 @@ public sealed partial class EnemyView : Node3D
         else
         {
             if (e.Alert && e.AttackKind == null) jaw = Math.Max(jaw, .16 + .14 * Math.Max(0, Math.Sin(time * 7 + e.Id)));
-            if (e.AttackKind == "roar") jaw = Math.Max(jaw, .75 * Smooth(at * 4)); else if (e.AttackKind is "bite" or "snap") jaw = Math.Max(jaw, at < .45 ? .8 * Smooth(at / .3) : .8 * (1 - Smooth((at - .45) / .12))); else if (e.AttackKind != null) jaw = Math.Max(jaw, .7 * Math.Sin(Math.Min(1, at) * Math.PI));
+            if (e.AttackKind is "roar" or "howl" or "screech") jaw = Math.Max(jaw, .75 * Smooth(at * 4)); else if (e.AttackKind is "bite" or "snap" or "peck") jaw = Math.Max(jaw, at < .45 ? .8 * Smooth(at / .3) : .8 * (1 - Smooth((at - .45) / .12))); else if (e.AttackKind != null) jaw = Math.Max(jaw, .7 * Math.Sin(Math.Min(1, at) * Math.PI));
             if (e.AttackKind is "lunge" or "pounce") kL = kR = at > .4 && at < .8 ? -.15 : -.7 * Math.Sin(Math.Min(1, at) * Math.PI); else if (e.AttackKind == "slam") kL = kR = -.35 * Math.Sin(Math.Min(1, at) * Math.PI);
             jaw = Math.Max(jaw, Math.Max(.55 * Math.Min(1, e.Flinch / .2), e.HurtFlash > .05 ? .45 : 0));
         }

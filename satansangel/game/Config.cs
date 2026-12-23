@@ -60,6 +60,13 @@ public sealed class EnemyDef
             Base = "weave", Masked = true, LeanBody = -.34, LeanHead = .3, ArmsOut = .72, HoldRing = 6, Leash = 34, GiveUp = 14, TacticMinDist = 4, Tactics = new[] { ("flank", 4.0), ("cover", 2) } },
         ["warlock"] = new() { Type = "warlock", Name = "Pyre Warlock", Speed = 4.2, CrawlSpeed = 1.5, Radius = .48, Head = 30, Torso = 78, Arm = 25, Leg = 28, GibAt = 48, Scale = 1.1, Bulk = .96, Pain = 20,
             Base = "hover", Ranged = true, Masked = true, Floats = true, Leash = double.PositiveInfinity, GiveUp = double.PositiveInfinity }, // guards its post: no territory to leave
+        ["wolf"] = new() { Type = "wolf", Name = "Demon Wolf", Speed = 7.6, CrawlSpeed = 2.6, Radius = .46, Head = 24, Torso = 52, Arm = 20, Leg = 22, GibAt = 38, Scale = .95, Bulk = .86, Pain = 15,
+            Base = "prowl", LeanBody = -.62, LeanHead = .5, ArmsOut = .95, HoldRing = 6.5, Leash = 30, GiveUp = 10, TacticMinDist = 4, Tactics = new[] { ("flank", 4.0), ("lurk", 2), ("cover", 1) } },
+        ["owl"] = new() { Type = "owl", Name = "Demon Owl", Speed = 6.6, CrawlSpeed = 2, Radius = .5, Head = 28, Torso = 60, Arm = 22, Leg = 24, GibAt = 44, Scale = 1.02, Bulk = .9, Pain = 18,
+            Base = "fly", Wanderer = true, LeanBody = -.24, LeanHead = .22, ArmsOut = .45, Leash = 28, GiveUp = 7 },
+        ["sasquatch"] = new() { Type = "sasquatch", Name = "Demon Sasquatch", Speed = 4.3, CrawlSpeed = 1.6, Radius = .72, Head = 170, Torso = 520, Arm = 140, Leg = 165, GibAt = 260, Scale = 1.52, Bulk = 1.34, Pain = 48,
+            Base = "roam", Finisher = "g_jaw", Slump = .34, LeanBody = -.2, LeanHead = .16, ArmsOut = .3,
+            HoldRing = 6.5, Leash = 24, GiveUp = 7, TacticMinDist = 5, Tactics = new[] { ("lurk", 3.0), ("flank", 2) } },
     };
 }
 

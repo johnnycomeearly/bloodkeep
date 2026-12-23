@@ -5,7 +5,7 @@ namespace Bloodkeep;
 /// <summary>What only winged enemies need: how high they like to fly, where they are headed, and their wings.</summary>
 public sealed class Flight
 {
-    public double Cruise, Orbit, RoutineT, Hover, FlybyX, FlybyZ, Wait, RouteT, StuckT, DiveX, DiveZ, FlapRate = 14, FlapPhase, PrevUp = double.NaN; public string Routine = "orbit"; public int Strafe = 1; public bool Diving;
+    public double Cruise, Orbit, RoutineT, Hover, FlybyX, FlybyZ, Wait, RouteT, StuckT, DiveX, DiveZ, FlapRate = 14, FlapPhase, PrevUp = double.NaN, FromH, FromD; public string Routine = "orbit"; public int Strafe = 1; public bool Diving;
     public List<(double X, double Z)>? Route;
     /// <summary>Left and right wing: health left, and shot off or not.</summary>
     public readonly double[] WingHp = { 16, 16 }; public readonly bool[] Lost = new bool[2];

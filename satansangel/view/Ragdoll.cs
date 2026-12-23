@@ -8,7 +8,7 @@ public sealed partial class EnemyView
 {
     struct Pt { public double X, Y, Z, Px, Py, Pz, W, R; public readonly Vector3 At => new((float)X, (float)Y, (float)Z); }
     struct Tie { public int A, B, Mode; public double Len; } // mode 0 = fixed length, 1 = at least, 2 = at most
-    Node3D? rag; readonly Pt[] rp = new Pt[10]; readonly List<Tie> ties = new(); double ragT, ragAcc, ragScale; bool asleep; readonly Vector3?[] prevX = new Vector3?[6];
+    Node3D? rag; readonly Pt[] rp = new Pt[10]; readonly List<Tie> ties = new(); double ragT, ragAcc, ragScale, sinkY = double.NaN; bool asleep; readonly Vector3?[] prevX = new Vector3?[6];
 
     void RagStart()
     {
@@ -52,8 +52,14 @@ public sealed partial class EnemyView
 
     void RagUpdate(double dt)
     {
-        const double h = 1.0 / 60; var pin = E.ImpaledOn;
-        if (!asleep && (ragT < 6 || pin != null && ragT < 25))
+        const double h = 1.0 / 60; var pin = E.ImpaledOn; bool acid = !double.IsNaN(E.AcidT);
+        if (acid)
+        {
+            // the whole body goes down in the acid
+            asleep = false; double dy = double.IsNaN(sinkY) ? 0 : E.Y - sinkY; sinkY = E.Y;
+            for (int i = 0; i < 10; i++) { rp[i].Y += dy; rp[i].Py += dy; }
+        }
+        if (!asleep && (ragT < 6 || acid || pin != null && ragT < 25))
         {
             ragT += dt; ragAcc = Math.Min(ragAcc + dt, .05);
             while (ragAcc >= h && !asleep)

@@ -4,21 +4,21 @@ using System.Linq;
 using System.Numerics;
 namespace Bloodkeep;
 
-/// <summary>The land around the castle: valley, pine trees, mountains and watchtowers.</summary>
+/// <summary>The land around the castle or forest: valley, pine trees, mountains and watchtowers.</summary>
 public sealed class Outside
 {
     public readonly GeoBuf Valley = new(), Mountains = new(), Towers = new(), Spires = new(), Tree = new();
     public readonly List<(Vector3 At, float Rot, float R, float H, float Tint)> Trees = new();
-    readonly double minX, maxX, minZ, maxZ;
+    readonly double minX, maxX, minZ, maxZ; readonly Level level; readonly bool forest;
 
     public Outside(Level l)
     {
-        double c = Level.Cell, mid = l.Size * c * .5;
+        level = l; forest = l.Forest; double c = Level.Cell, mid = l.Size * c * .5;
         minX = (l.Regions.Min(r => r.X) - 1.2) * c; maxX = (l.Regions.Max(r => r.X + r.W) + 1.2) * c;
         minZ = (l.Regions.Min(r => r.Z) - 1.2) * c; maxZ = (l.Regions.Max(r => r.Z + r.H) + 1.2) * c;
         double cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
         MakeValley(cx, cz); PlantTrees(mid); MakeMountains(cx, cz);
-        foreach (var (x, z) in new[] { (minX - 2, minZ - 2), (maxX + 2, minZ - 2), (minX - 2, maxZ + 2), (maxX + 2, maxZ + 2), (cx, minZ - 4), (minX - 4, cz), (maxX + 4, cz) })
+        if (!forest) foreach (var (x, z) in new[] { (minX - 2, minZ - 2), (maxX + 2, minZ - 2), (minX - 2, maxZ + 2), (maxX + 2, maxZ + 2), (cx, minZ - 4), (minX - 4, cz), (maxX + 4, cz) })
         {
             GeoSet.Cylinder(Towers, GeoSet.Xf(x, 13, z), 5.5, 6.4, 30, 8, flat: true);
             GeoSet.Cylinder(Towers, GeoSet.Xf(x, 29, z), 6.6, 6.2, 3.2, 8, flat: true);
@@ -38,8 +38,9 @@ public sealed class Outside
     double Height(double x, double z)
     {
         double d = M.Hypot(Math.Max(0, Math.Max(minX - x, x - maxX)), Math.Max(0, Math.Max(minZ - z, z - maxZ)));
-        if (d <= .1) return -16;
-        return -1.4 + (Noise.Fbm(x * .011 + 3.1, z * .011 + 7.4, 3) - .35) * 14 * Math.Min(1, d / 22) + Math.Min(28, Math.Max(0, (d - 140) * .1));
+        if (d <= .1 && !forest) return -16;
+        // around the forest the ground stays flat for a while, so it runs on from the forest floor
+        return (forest ? -.06 : -1.4) + (Noise.Fbm(x * .011 + 3.1, z * .011 + 7.4, 3) - .35) * 14 * Math.Clamp(forest ? (d - 12) / 30 : d / 22, 0, 1) + Math.Min(28, Math.Max(0, (d - 140) * .1));
     }
     bool Inside(double x, double z, double pad) => x > minX - pad && x < maxX + pad && z > minZ - pad && z < maxZ + pad;
 
@@ -52,13 +53,14 @@ public sealed class Outside
                 Valley.Vert(new((float)x, (float)y, (float)z), default, new((float)(x / 3.2), (float)(z / 3.2)));
                 Valley.Col.Add(new Vector3((float)(1 - rock * .22), (float)(1 - rock * .16), (float)(1 - rock * .06)) * (float)shade);
             }
-        for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) { int a = j * (n + 1) + i, c = a + n + 1; Valley.Tri(a, c, a + 1); Valley.Tri(c, c + 1, a + 1); }
-        for (int t = 0; t < Valley.Idx.Count; t += 3)
+        // no ground over the acid ravine
+        void Tri(int a, int b, int c)
         {
-            int a = Valley.Idx[t], b = Valley.Idx[t + 1], c = Valley.Idx[t + 2]; var nn = Vector3.Cross(Valley.Pos[b] - Valley.Pos[a], Valley.Pos[c] - Valley.Pos[a]);
-            Valley.Nrm[a] += nn; Valley.Nrm[b] += nn; Valley.Nrm[c] += nn;
+            Vector3 p = Valley.Pos[a], q = Valley.Pos[b], r = Valley.Pos[c], lo = Vector3.Min(p, Vector3.Min(q, r)), hi = Vector3.Max(p, Vector3.Max(q, r)); const double cs = Level.Cell;
+            if (!forest || !level.Regions.Any(g => g.Pit && hi.X > g.X * cs && lo.X < (g.X + g.W) * cs && hi.Z > g.Z * cs && lo.Z < (g.Z + g.H) * cs)) Valley.Tri(a, b, c);
         }
-        for (int i = 0; i < Valley.Nrm.Count; i++) Valley.Nrm[i] = Vector3.Normalize(Valley.Nrm[i]);
+        for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) { int a = j * (n + 1) + i, c = a + n + 1; Tri(a, c, a + 1); Tri(c, c + 1, a + 1); }
+        Valley.Smooth();
     }
 
     void PlantTrees(double mid)

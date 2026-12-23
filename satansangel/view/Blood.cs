@@ -5,7 +5,7 @@ namespace Bloodkeep;
 /// <summary>Draws the flying drops, dust, sparks and mist.</summary>
 public sealed partial class ParticleView : Node3D
 {
-    readonly Particles sim; readonly Cards[] cards = new Cards[5]; readonly ShaderMaterial[] mats = new ShaderMaterial[5];
+    readonly Particles sim; readonly Cards[] cards = new Cards[7]; readonly ShaderMaterial[] mats = new ShaderMaterial[7];
     public ParticleView(Particles p)
     {
         sim = p; var quad = new QuadMesh { Size = Vector2.One };
@@ -13,7 +13,8 @@ public sealed partial class ParticleView : Node3D
         mats[1] = Assets.Make("dot", ("color", new Vector3(.56f, .52f, .47f)), ("soft", .85f), ("light", Vector3.One * .5f));
         mats[2] = Assets.Make("spark", ("color", new Vector3(1, .72f, .28f)), ("soft", .35f), ("light", Vector3.One * 1.2f));
         mats[3] = Assets.Make("dot", ("color", new Vector3(.46f, .025f, .025f)), ("soft", 1f), ("light", Vector3.One * .55f));
-        for (int i = 0; i < 5; i++) AddChild((cards[i] = new Cards(quad, mats[i], Particles.Max)).Node);
+        mats[5] = Assets.Make("dot", ("color", new Vector3(.38f, 1.15f, .16f)), ("soft", .12f), ("light", Vector3.One * 1.1f), ("glint", .35f)); mats[6] = Assets.Make("dot", ("color", new Vector3(.28f, .92f, .16f)));
+        for (int i = 0; i < 7; i++) AddChild((cards[i] = new Cards(quad, mats[i], Particles.Max)).Node);
     }
     public void SetLight(Vector3 l)
     {
@@ -36,6 +37,8 @@ public sealed partial class ParticleView : Node3D
             }
             if (k == 1) { size *= 1 + (1 - q) * 2.2f; a = .52f * q; }
             else if (k == 2) a = q;
+            else if (k == 5) { size *= .9f + .25f * q; a = Math.Min(.96f, q * 3); }
+            else if (k == 6) { size *= 1 + (1 - q) * 2.5f; a = .48f * MathF.Sin(Math.Min(1, q) * MathF.PI); }
             else { size *= 1 + (1 - q) * 2.6f; a = .62f * MathF.Sin(Math.Min(1, q) * MathF.PI * .5f); }
             cards[k].Add(new Transform3D(Basis.Identity, at), size, 0, 0, a);
         }
@@ -128,6 +131,12 @@ public sealed partial class Decals : Node3D
             t0 = Math.Max(t0, a); t1 = Math.Min(t1, b); return t0 <= t1;
         }
     }
+    /// <summary>In the forest trees stand where a wall would be, so nothing sticks there.</summary>
+    bool TreeLine(double x, double z, double nx, double nz)
+    {
+        int cx = M.Fl((x + nx * .3) / Level.Cell), cz = M.Fl((z + nz * .3) / Level.Cell);
+        return L.Forest && L.InBounds(cx, cz) && !L.IsSolid(cx, cz) && L.Theme[L.Idx(cx, cz)] == "forest" && L.IsSolidAt(x - nx * .3, z - nz * .3);
+    }
     (double Lo, double Hi) WallSpan(double x, double z, double nx, double nz)
     {
         double bx = x - nx * .12, bz = z - nz * .12, ox = x + nx * .3, oz = z + nz * .3;
@@ -138,7 +147,7 @@ public sealed partial class Decals : Node3D
     public void Wall(double x, double y, double z, double nx, double nz, double size)
     {
         double nl = M.Hypot(nx, nz); if (nl < 1e-3) return;
-        nx /= nl; nz /= nl; if (!Snap(ref x, ref z, nx, nz)) return;
+        nx /= nl; nz /= nl; if (TreeLine(x, z, nx, nz) || !Snap(ref x, ref z, nx, nz)) return;
         var (lo, hi) = WallSpan(x, z, nx, nz); if (hi - lo < .25) return;
         size = Math.Min(size, (hi - lo) / (1.65 * .82)); double h = size * 1.65 * .5 * .82; y = Math.Max(lo + h, Math.Min(hi - h, y));
         walls[nextWall++ % walls.Length].Put(T(x + nx * .018, y, z + nz * .018, 0, Math.Atan2(nx, nz), (Rnd - .5) * .24, size * 1.65, size * 1.65));
