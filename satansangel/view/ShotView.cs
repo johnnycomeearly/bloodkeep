@@ -1,0 +1,88 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+namespace Bloodkeep;
+
+/// <summary>Draws what enemies shoot: crossbow bolts and gobs of boiling blood (with a glow and a trail), thrown crates, and the ring of green spikes from a ground slam.</summary>
+public sealed partial class ShotView : Node3D
+{
+    sealed class Shot { public Node3D Node = null!; public Node3D? Blob; public readonly List<Vector3> Past = new(); }
+    readonly Dictionary<int, Shot> shots = new(); static ArrayMesh[]? bolt;
+    readonly Cards glows = new(new QuadMesh(), Assets.Make("sprite", ("tex", Assets.Tex("glow"))), 256), smears = new(new QuadMesh(), Assets.Make("sprite_dark", ("tex", Assets.Tex("glow"))), 128);
+    public ShotView() { AddChild(glows.Node); AddChild(smears.Node); AddChild(spikes.Node); AddChild(tips.Node); AddChild(rings.Node); }
+
+    static Cards Cone(Vector3 color) => new(Part(color, g => GeoSet.Cylinder(g, GeoSet.Xf(0, .5, 0), 0, .16, 1, 5)), null!, 320);
+    readonly Cards spikes = Cone(new(.05f, .85f, .04f)), tips = Cone(new(.25f, 1, .1f)), rings = new(Ring(), Assets.Make("flat_glow"), 8);
+    static ArrayMesh Ring()
+    {
+        var v = new List<Vector3>();
+        for (int i = 0; i < 40; i++) foreach (var (k, r) in new[] { (i, .84f), (i, 1f), (i + 1, 1f), (i, .84f), (i + 1, 1f), (i + 1, .84f) }) v.Add(new(MathF.Cos(k * MathF.Tau / 40) * r, 0, MathF.Sin(k * MathF.Tau / 40) * r));
+        var a = new Godot.Collections.Array(); a.Resize((int)Mesh.ArrayType.Max); a[(int)Mesh.ArrayType.Vertex] = v.ToArray();
+        var m = new ArrayMesh(); m.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, a); return m;
+    }
+    /// <summary>Two rings of spikes: the outer one bursts up at the front of the wave, the inner one sinks back behind it.</summary>
+    void Waves(List<Shockwave> list)
+    {
+        spikes.Count = tips.Count = rings.Count = 0;
+        foreach (var s in list)
+        {
+            double r = Math.Max(.25, s.Radius), fade = Math.Max(0, 1 - s.Radius / s.Max); var o = new Vector3((float)s.X, (float)s.Y, (float)s.Z); float wide = (float)(1 + r * .03);
+            for (int ring = 0; ring < 2; ring++) for (int i = 0; i < 40; i++)
+                {
+                    double a = (i + ring * .5) / 40 * Math.PI * 2, j = Math.Sin(i * 12.9898 + ring * 78.233 + s.Id) * 43758.5453, rnd = j - Math.Floor(j), lean = (rnd - .5) * .9;
+                    double rr = ring == 0 ? r : Math.Max(.2, r - 1.1), h = (ring == 0 ? 1.5 : .8) * (.35 + rnd * rnd * 1.4) * (.35 + .65 * fade); if (h <= .05) continue;
+                    ((i + ring) % 4 == 0 ? tips : spikes).Add(new Transform3D(Assets.Rot(Math.Sin(a) * lean, 0, -Math.Cos(a) * lean) * Basis.FromScale(new Vector3(wide, (float)h, wide)), o + new Vector3((float)(Math.Cos(a) * rr), 0, (float)(Math.Sin(a) * rr))), 0, 0, 0, 0);
+                }
+            if (5 * fade * fade > .1) Glow(glows, o + new Vector3(0, .5f, 0), 5 * fade * fade, .1f, .9f, .05f, 1);
+            rings.Add(new Transform3D(Basis.FromScale(new Vector3((float)r, 1, (float)r)), o + new Vector3(0, .06f, 0)), .05f, .8f, .05f, (float)(.2 + .5 * fade));
+        }
+        spikes.Send(); tips.Send(); rings.Send();
+    }
+
+    static ArrayMesh Part(Vector3 color, Action<GeoBuf> make) { var g = new GeoBuf(); make(g); return Assets.FromGeo(g, Assets.Make("lit", ("tint", Vector3.Zero), ("glow", color), ("shine", 0f))); }
+    /// <summary>Wooden shaft, iron head in front, three red feathers at the back.</summary>
+    static ArrayMesh[] Bolt() => new[]
+    {
+        Part(new(.45f, .3f, .16f), g => GeoSet.Cylinder(g, GeoSet.Xf(0, 0, 0, Math.PI / 2), .014, .014, .56, 6)),
+        Part(new(.62f, .64f, .7f), g => GeoSet.Cylinder(g, GeoSet.Xf(0, 0, .33, Math.PI / 2), 0, .035, .12, 4)),
+        Part(new(.7f, .1f, .08f), g => { for (int i = 0; i < 3; i++) { double a = i / 3.0 * Math.PI * 2; GeoSet.Box(g, GeoSet.Xf(Math.Cos(a) * .03, Math.Sin(a) * .03, -.21, 0, 0, a + Math.PI / 2), .004, .055, .13); } }),
+    };
+    static readonly SphereMesh ball = new() { RadialSegments = 10, Rings = 8 }; static ShaderMaterial? gore, wet;
+    static MeshInstance3D Ball(Node3D on, Material mat, double r, double x, double y, double z)
+    {
+        var n = new MeshInstance3D { Mesh = ball, MaterialOverride = mat, Scale = Vector3.One * (float)(r * 2), Position = new((float)x, (float)y, (float)z), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+        on.AddChild(n); return n;
+    }
+    /// <summary>A wobbling blob with a wet shine, and three drops flying after it.</summary>
+    static Node3D Gob(Node3D on)
+    {
+        gore ??= Assets.Make("lit", ("tint", Vector3.Zero), ("glow", new Vector3(.42f, .02f, .03f)), ("shine", 0f)); wet ??= Assets.Make("lit", ("tint", Vector3.Zero), ("glow", new Vector3(1, .55f, .5f)), ("shine", 0f));
+        var blob = new Node3D(); on.AddChild(blob); Ball(blob, gore, .15, 0, 0, 0); Ball(blob, wet, .04, -.05, .07, .06);
+        for (int i = 0; i < 3; i++) Ball(on, gore, .05 * (.6 + i * .2), (i - 1) * .1, -.06 + i % 2 * .1, -.16 - i * .05);
+        return blob;
+    }
+    public void Remove(Projectile p) { if (shots.Remove(p.Id, out var s)) s.Node.QueueFree(); }
+    public void Update(Projectiles all, double time)
+    {
+        var list = all.List; glows.Count = smears.Count = 0; Waves(all.Waves);
+        foreach (var p in list)
+        {
+            var at = new Vector3((float)p.X, (float)p.Y, (float)p.Z); var dir = new Vector3((float)p.Vx, (float)p.Vy, (float)p.Vz).Normalized();
+            bool blood = p.Kind == "gob";
+            if (!shots.TryGetValue(p.Id, out var s))
+            {
+                shots[p.Id] = s = new Shot { Node = new Node3D() }; AddChild(s.Node);
+                if (p.Box) s.Node.AddChild(CrateView.Build(p.Kind == "barrel")); else if (blood) s.Blob = Gob(s.Node); else foreach (var m in bolt ??= Bolt()) s.Node.AddChild(Assets.Node(m, false));
+            }
+            if (p.Box) { s.Node.Transform = new Transform3D(Assets.Rot(p.Life * 7, p.Life * 5, p.Life * 3), at); continue; }
+            s.Node.Transform = new Transform3D(Basis.LookingAt(-dir, Math.Abs(dir.Y) > .99f ? Vector3.Right : Vector3.Up), at); // its point is at +z
+            if (s.Blob != null) { float k = (float)(Math.Sin(time * 18 + p.Id * 2.3) * .12); s.Blob.Scale = new(1 + k, 1 - k, 1 + k * .5f); }
+            if (blood) Glow(glows, at, .7, .7f, .04f, .05f, .55); else Glow(glows, at + dir * .3f, .3, .9f, .75f, .5f, .35);
+            int len = blood ? 7 : 6;
+            s.Past.Insert(0, at); if (s.Past.Count > len + 1) s.Past.RemoveAt(len + 1);
+            for (int i = 1; i < s.Past.Count; i++) { double k = 1 - (i - 1) / (double)len; if (blood) Glow(smears, s.Past[i] - new Vector3(0, (i - 1) * .015f, 0), .08 + .16 * k, .35f, .01f, .02f, .8 * k); else Glow(glows, s.Past[i], .05 + .1 * k, .8f, .72f, .6f, .3 * k); }
+        }
+        glows.Send(); smears.Send();
+    }
+    static void Glow(Cards on, Vector3 at, double size, float r, float g, float b, double strength) => on.Add(new Transform3D(Basis.FromScale(Vector3.One * (float)size), at), r, g, b, (float)strength);
+}

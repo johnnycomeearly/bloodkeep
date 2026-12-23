@@ -1,0 +1,554 @@
+using System;
+using System.Collections.Generic;
+namespace Bloodkeep;
+
+public sealed class HurtEvent { public double Dmg, Rel; public string Kind = ""; }
+public sealed class SeverEvent { public Enemy E = null!; public Part Part; public V3 At; }
+public sealed class WoundEvent { public Enemy E = null!; public Wound W = null!; }
+public sealed class WingEvent { public Enemy E = null!; public int Side; }
+public sealed class DieEvent { public Enemy E = null!; public string Cause = ""; }
+public struct FootprintEvent { public double X, Y, Z, Yaw, Alpha; public int Side; public bool Silent; }
+public sealed class BloodPool { public double X, Y, Z, Radius, Target, Age; }
+
+/// <summary>One run of the castle: the player, the enemies, shooting, dismemberment and blood.</summary>
+public sealed partial class World
+{
+    public readonly uint Seed; public readonly Level Level; public readonly Physics Physics; public readonly NavGrid Nav; public readonly Rng Rng;
+    public readonly Bus Bus; public readonly Player Player; public readonly Shotgun Gun; public readonly Particles Particles; public readonly Gibs Gibs; public readonly EnemyAI AI; public readonly Crates Crates; public readonly Projectiles Shots;
+    public readonly List<Enemy> Enemies = new(); public readonly List<BloodPool> BloodPools = new();
+    public double Time, Hitstop, BloodyBoots; public bool Dead;
+    /// <summary>Loose randomness for looks only (never changes the game's own dice).</summary>
+    public static Func<double> Loose = new Random().NextDouble;
+    int poolCursor, footSide = -1; double drownT;
+
+    public World(uint seed, Bus? bus = null)
+    {
+        Seed = seed; Bus = bus ?? new Bus();
+        Level = new Level(Rng.LevelSeed(seed, 1)); Physics = new Physics(Level); Nav = new NavGrid(Level, Physics); Rng = new Rng(seed);
+        Player = new Player(Level, Physics, Bus); Gun = new Shotgun(Bus);
+        Particles = new Particles(Level, Bus, Rng); Gibs = new Gibs(Level, Physics, Particles, Bus, Rng); AI = new EnemyAI(this); Crates = new Crates(this); Shots = new Projectiles(this);
+        Bus.On("player:bloodEnter", d => { var v = (V3)d!; Particles.Blood(Player.X, v.Y + .1, Player.Z, 0, 2 + Math.Min(4, v.X * .4), 0, 18, 3, 1.4); });
+        Bus.On("player:step", _ => Footprint(false, false));
+        Bus.On("player:land", d =>
+        {
+            var l = (LandEvent)d!;
+            if (BloodyBoots > .14) Footprint(true, l.FromFlight || l.Heavy);
+            if (l.Heavy) Particles.DustRing(l.X, l.Y, l.Z, l.Intensity);
+        });
+        Bus.On("player:wingStart", _ => WingGust(true));
+        Bus.On("player:wingFlap", _ => WingGust(false));
+        Bus.On("player:pitfall", d =>
+        {
+            if (!Player.Alive) return;
+            Player.Health = Math.Max(1, Player.Health - 12);
+            Bus.Emit("player:hurt", new HurtEvent { Dmg = 12, Kind = "pitfall" });
+        });
+        int id = 1;
+        foreach (var s in Level.EnemySpawns)
+        {
+            // enemies join the Godot game one at a time; the ones that are not rebuilt yet are left out
+            if (!EnemyDef.All.TryGetValue(s.Type, out var def)) continue;
+            var e = new Enemy(id++, def, s.X, s.Z, s.Yaw) { Y = s.Y ?? Level.FloorAt(s.X, s.Z) };
+            AI.Init(e);
+            Enemies.Add(e);
+        }
+        Crates.Scatter(Level);
+    }
+
+    public void Update(double dt, PlayerInput input)
+    {
+        if (Hitstop > 0)
+        {
+            Hitstop = Math.Max(0, Hitstop - dt);
+            foreach (var e in Enemies) e.HurtFlash = Math.Max(0, e.HurtFlash - dt);
+            return;
+        }
+        if (Dead) input = default;
+        UpdateSlowMo(dt, input);
+        dt *= TimeScale;
+        Time += dt;
+        Player.Update(dt, input);
+        Drown(dt);
+        foreach (var p in BloodPools)
+        {
+            if (p.Age >= 2) continue;
+            p.Age = Math.Min(2, p.Age + dt);
+            p.Radius = Math.Max(p.Radius, .24 + (p.Target - .24) * (1 - Math.Pow(1 - p.Age / 2, 3)));
+        }
+        if (InBloodPool()) BloodyBoots = 1; else if (BloodyBoots > 0) BloodyBoots = Math.Max(0, BloodyBoots - dt * .032);
+        Crates.Update(dt);
+        HarpoonInput(input);
+        UpdateSword(dt, input.Sword);
+        if (!Dead && Gun.Update(dt, input.Fire, Player)) FireShotgun();
+        UpdateHarpoon(dt);
+        UpdateRope(dt);
+        UpdateAimLock();
+        Nav.Tick(dt);
+        foreach (var e in Enemies)
+        {
+            if (!e.Alive)
+            {
+                e.Flung = false;
+                if (e.Harpooned) { e.Harpooned = false; if (Hook.Target == e) ReleaseHarpoon(); }
+                UpdateCorpse(e, dt);
+            }
+            else if (e.Flung) UpdateFlung(e, dt);
+            else
+            {
+                if (e.HarpoonedT > 0 && !e.Harpooned)
+                {
+                    e.HarpoonedT = Math.Max(0, e.HarpoonedT - dt);
+                    if (e.HarpoonedT <= 0) { e.Alert = true; e.Stunned = false; e.LastKnown = (Player.X, Player.Z); }
+                }
+                if (e.Def.Giant && !e.Slumped && e[Part.Torso].Hp <= e[Part.Torso].Max * SlumpAt) Slump(e);
+                if (!e.Harpooned && Math.Abs(e.X - Player.X) + Math.Abs(e.Z - Player.Z) <= 110) AI.Run(e, dt);
+                if (e.Fly != null) AI.Flap(e, dt);
+            }
+            e.HurtFlash = Math.Max(0, e.HurtFlash - dt);
+            e.Flinch = Math.Max(0, e.Flinch - dt);
+            UpdateStumps(e, dt);
+        }
+        Enemies.RemoveAll(e => e.Removed);
+        Shots.Update(dt);
+        Particles.Update(dt);
+        Gibs.Update(dt);
+        SpikeImpales(dt);
+    }
+
+    void Drown(double dt)
+    {
+        if (!Player.BloodDrown || !Player.Alive) { drownT = 0; return; }
+        drownT += dt;
+        if (drownT < .6) return;
+        drownT = 0;
+        HurtPlayer(6, Player.X, Player.Z, 0, "drown");
+        Particles.Blood(Player.X, Player.Y + PlayerCfg.Eye + .3, Player.Z, 0, 1.5, 0, 4, 1.5, .8);
+    }
+    bool InBloodPool()
+    {
+        if (!Player.Alive || !Player.OnGround) return false;
+        foreach (var b in BloodPools) if (Math.Abs(Player.Y - b.Y) <= .75 && M.Hypot(Player.X - b.X, Player.Z - b.Z) <= b.Radius + Player.Radius * .5) return true;
+        return false;
+    }
+
+    void Footprint(bool both, bool silent)
+    {
+        var p = Player;
+        if (!p.Alive || BloodyBoots <= .08 || !Level.IsOnRoofAt(p.X, p.Z, p.Y) && Level.IsPitAt(p.X, p.Z)) return;
+        bool inPool = InBloodPool();
+        double yaw = M.Hypot(p.Vx, p.Vz) > .75 ? Math.Atan2(-p.Vx, -p.Vz) : p.Yaw, fy = Level.FloorAtForY(p.X, p.Z, p.Y, PlayerCfg.StepHeight);
+        void Stamp(int side)
+        {
+            double x = p.X + Math.Cos(yaw) * side * .155, z = p.Z - Math.Sin(yaw) * side * .155;
+            if (!Level.IsOnRoofAt(x, z, fy) && (Level.IsSolidAt(x, z) || Level.IsPitAt(x, z))) return;
+            Bus.Emit("blood:footprint", new FootprintEvent { X = x, Y = fy, Z = z, Yaw = yaw, Side = side, Alpha = Math.Min(1, BloodyBoots), Silent = silent });
+        }
+        if (both) { Stamp(-1); Stamp(1); } else { Stamp(footSide); footSide = -footSide; }
+        if (!inPool) BloodyBoots = Math.Max(0, BloodyBoots - (both ? .14 : .102));
+    }
+
+    /// <summary>Beating wings blow nearby blood pools apart.</summary>
+    void WingGust(bool start)
+    {
+        var p = Player;
+        if (!p.Alive || Dead) return;
+        foreach (var pool in BloodPools)
+        {
+            double up = p.Y - pool.Y;
+            if (up < -.8 || up > 11.5) continue;
+            double dx = pool.X - p.X, dz = pool.Z - p.Z, hd = M.Hypot(dx, dz), reach = 8.5 + pool.Radius;
+            if (hd > reach) continue;
+            double gust = Math.Max(.22, 1 - hd / reach) * Math.Max(.22, 1 - Math.Max(0, up) / 11.5) * (start ? 1.25 : 1);
+            bool over = hd < .45;
+            double dirX = over ? 0 : dx / hd, dirZ = over ? 0 : dz / hd;
+            double Ang(double r) => over ? Rng.Next() * Math.PI * 2 : Math.Atan2(dirZ, dirX) + Rng.Range(-r, r);
+            int n = Math.Max(8, (int)M.Round((start ? 24 : 16) * gust));
+            for (int k = 0; k < n; k++)
+            {
+                double a = Ang(.95), r = Rng.Next() * Math.Max(.35, pool.Radius * .92), o = Rng.Range(4.2, 9.4) * gust, u = Rng.Range(1.6, 4.4) * gust;
+                Particles.Spawn(0, pool.X + Math.Cos(a) * r, pool.Y + .06, pool.Z + Math.Sin(a) * r, Math.Cos(a) * o + Rng.Range(-1, 1), u, Math.Sin(a) * o + Rng.Range(-1, 1), Rng.Range(.65, 1.45), Rng.Range(.075, .165));
+            }
+            n = Math.Max(4, (int)M.Round((start ? 12 : 8) * gust));
+            for (int k = 0; k < n; k++)
+            {
+                double a = Ang(1.1), o = Rng.Range(2.6, 6.2) * gust, w = pool.Radius * .7;
+                Particles.Spawn(3, pool.X + Rng.Range(-w, w), pool.Y + Rng.Range(.08, .35), pool.Z + Rng.Range(-w, w), Math.Cos(a) * o, Rng.Range(.8, 2.2) * gust, Math.Sin(a) * o, Rng.Range(.42, .85), Rng.Range(.22, .4));
+            }
+            n = Math.Max(2, (int)M.Round((start ? 7 : 4) * gust));
+            for (int k = 0; k < n; k++)
+            {
+                double a = Ang(.85), o = Rng.Range(3.8, 7.8) * gust;
+                Particles.Spawn(4, pool.X + Math.Cos(a) * pool.Radius * .55, pool.Y + .08, pool.Z + Math.Sin(a) * pool.Radius * .55, Math.Cos(a) * o, Rng.Range(1.4, 3.4) * gust, Math.Sin(a) * o, Rng.Range(.75, 1.5), Rng.Range(.11, .19));
+            }
+            for (int k = 0; k < (start ? 3 : 2); k++)
+            {
+                double a = Ang(.75), push = pool.Radius * Rng.Range(.85, 1.55) + gust * Rng.Range(.4, 1.35), x = pool.X + Math.Cos(a) * push, z = pool.Z + Math.Sin(a) * push;
+                if (!Level.IsSolidAt(x, z) && !Level.IsPitAt(x, z)) Bus.Emit("blood:splat", new SplatEvent { X = x, Y = pool.Y, Z = z, Size = Rng.Range(.45, .95) * Math.Min(1.25, gust + .3) });
+            }
+            pool.Target = Math.Min(2.35, pool.Target + .08 * gust);
+            pool.Radius = Math.Min(pool.Target, pool.Radius + .05 * gust);
+        }
+        Particles.BlowAway(p, start);
+    }
+
+    // ---------- shooting ----------
+    void FireShotgun()
+    {
+        var f = Player.Forward();
+        double rx = Math.Cos(Player.Yaw), rz = -Math.Sin(Player.Yaw), ux = -rz * f.Y, uy = rz * f.X - rx * f.Z, uz = rx * f.Y;
+        double ox = Player.X, oy = Player.EyeY, oz = Player.Z;
+        Bus.Emit("weapon:fire", f);
+        Player.KickPitch += ShotgunCfg.Kick;
+        Player.Vx -= f.X * 1.2; Player.Vz -= f.Z * 1.2;
+        bool flesh = false, critical = false;
+        for (int p = 0; p < ShotgunCfg.Pellets; p++)
+        {
+            double sx = (Rng.Next() + Rng.Next() - 1) * ShotgunCfg.SpreadX * 1.6, sy = (Rng.Next() + Rng.Next() - 1) * ShotgunCfg.SpreadY * 1.6;
+            double dx = f.X + rx * sx + ux * sy, dy = f.Y + uy * sy, dz = f.Z + rz * sx + uz * sy, len = M.Hypot(dx, dy, dz);
+            dx /= len; dy /= len; dz /= len;
+            bool hitWall = Physics.Raycast(ox, oy, oz, dx, dy, dz, ShotgunCfg.Range, out var wall);
+            double maxT = hitWall ? wall.T : ShotgunCfg.Range;
+            Enemy? target = null; PartHit best = default;
+            foreach (var e in Enemies)
+            {
+                if (e.Gibbed || M.Hypot(e.X - ox, e.Z - oz) > maxT + 3.5) continue;
+                if (e.Raycast(ox, oy, oz, dx, dy, dz, maxT, out var h, true) && (target == null || h.T < best.T)) { best = h; target = e; }
+            }
+            if (Crates.Raycast(ox, oy, oz, dx, dy, dz, target != null ? best.T : maxT, .04, out var crate))
+            {
+                double fall = M.Clamp((crate.T - ShotgunCfg.NearDist) / (ShotgunCfg.FarDist - ShotgunCfg.NearDist), 0, 1);
+                if (!Crates.Damage(crate, ShotgunCfg.DmgNear + (ShotgunCfg.DmgFar - ShotgunCfg.DmgNear) * fall, new V3(dx, dy, dz)) && Rng.Next() < .5) Particles.Sparks(crate.Px, crate.Py, crate.Pz, crate.Nx, crate.Ny, crate.Nz, 2);
+            }
+            else if (target != null)
+            {
+                flesh = true;
+                double fall = M.Clamp((best.T - ShotgunCfg.NearDist) / (ShotgunCfg.FarDist - ShotgunCfg.NearDist), 0, 1);
+                if (HitEnemy(target, best, new V3(dx, dy, dz), ShotgunCfg.DmgNear + (ShotgunCfg.DmgFar - ShotgunCfg.DmgNear) * fall)) critical = true;
+            }
+            else if (hitWall)
+            {
+                Bus.Emit("pellet:wall", wall);
+                Particles.Dust(wall.X, wall.Y, wall.Z, wall.Nx, wall.Ny, wall.Nz, 1);
+                if (Rng.Next() < .5) Particles.Sparks(wall.X, wall.Y, wall.Z, wall.Nx, wall.Ny, wall.Nz, 2);
+            }
+        }
+        if (flesh) Bus.Emit("player:hitconfirm", critical);
+    }
+
+    bool HitEnemy(Enemy e, PartHit h, V3 d, double dmg, WoundKind kind = WoundKind.Blast)
+    {
+        if (h.Wing > 0) { HitWing(e, h, d, dmg); return false; }
+        if (e.Stunned || e.ParriedT > 0) dmg *= 1.5;
+        bool wasAlive = e.Alive;
+        double hurt = Wear(e, h.Part, dmg, out bool struck, out bool broke);
+        if (wasAlive && !e.Alert) { e.Alert = true; e.LastKnown = (Player.X, Player.Z); }
+        if (struck) Particles.Sparks(h.Px, h.Py, h.Pz, h.Nx * .7 - d.X * .3, h.Ny * .6 + .45, h.Nz * .7 - d.Z * .3, broke ? 16 : 8);
+        if (!struck || broke)
+        {
+        Bus.Emit("pellet:flesh", e);
+        Particles.Blood(h.Px, h.Py, h.Pz, h.Nx * .65 - d.X * .25, h.Ny * .6 + .32, h.Nz * .65 - d.Z * .25, 3 + (int)Math.Floor(dmg / 2.5), 4.5, 1.8);
+        Particles.Mist(h.Px, h.Py, h.Pz, h.Nx * .4 - d.X * .35, .28, h.Nz * .4 - d.Z * .35, 2, 2.2, 1.2);
+        if (dmg >= 6) Particles.Clots(h.Px, h.Py, h.Pz, d.X * .6 + h.Nx * .3, .55, d.Z * .6 + h.Nz * .3, 2, 4.2, 1.7);
+        if (e.Wounds.Count < 24) AddWound(e, h, .035 + dmg * .004, kind);
+        }
+        if (wasAlive)
+        {
+            e.Vx += d.X * dmg * .04 / (e.Radius * 2 * e.Def.Scale);
+            e.Vz += d.Z * dmg * .04 / (e.Radius * 2 * e.Def.Scale);
+            e.Flinch = .2; e.PainAcc += dmg;
+            if (e.PainAcc >= e.Def.Pain && e.PainCool <= 0)
+            {
+                e.PainAcc = 0; e.PainCool = .7; e.Stagger = e.Def.PainStagger;
+                // shot out of its dive: it hangs in the air, dazed
+                if (e.State == "dive" && e.LeapY > .5) { e.State = "fly"; e.AttackKind = null; e.Stagger = .9; e.Stunned = true; e.LeapVy = 0; }
+                Bus.Emit("enemy:pain", e);
+            }
+        }
+        if (broke) BreakArmor(e, h.Part, d);
+        return PartHurt(e, h.Part, hurt, d) || broke;
+    }
+    /// <summary>A shot in the wing. Losing one brings the enemy down.</summary>
+    void HitWing(Enemy e, PartHit h, V3 d, double dmg)
+    {
+        var f = e.Fly!; int side = h.Wing - 1;
+        f.WingHp[side] -= dmg; e.HurtFlash = .15;
+        if (!e.Alert) { e.Alert = true; e.LastKnown = (Player.X, Player.Z); }
+        Bus.Emit("pellet:flesh", e);
+        Particles.Blood(h.Px, h.Py, h.Pz, h.Nx * .65 - d.X * .25, h.Ny * .6 + .32, h.Nz * .65 - d.Z * .25, 3 + (int)Math.Floor(dmg / 2.5), 4.5, 1.8);
+        if (f.WingHp[side] > 0 || f.Lost[side]) return;
+        f.Lost[side] = true;
+        Particles.Blood(h.Px, h.Py, h.Pz, -d.X * .3, .6, -d.Z * .3, 22, 5.5, 2.2);
+        Particles.Clots(h.Px, h.Py, h.Pz, h.Nx * .4, .7, h.Nz * .4, 4, 4.5, 1.8);
+        Bus.Emit("enemy:wingLost", new WingEvent { E = e, Side = side });
+        e.Stagger = Math.Max(e.Stagger, .6);
+        if (e.LeapY > 0) e.LeapVy = 0;
+    }
+    void AddWound(Enemy e, PartHit h, double size, WoundKind kind)
+    {
+        var wound = new Wound { Part = h.Part, Lx = h.Lx, Ly = h.Ly, Lz = h.Lz, Size = size, Kind = kind };
+        e.Wounds.Add(wound);
+        Bus.Emit("enemy:wound", new WoundEvent { E = e, W = wound });
+    }
+    void DamagePart(Enemy e, Part p, double dmg, V3 d) { dmg = Wear(e, p, dmg, out _, out bool broke); if (broke) BreakArmor(e, p, d); PartHurt(e, p, dmg, d); }
+    /// <summary>Takes a hit off a body part. Armour lets only a quarter through until it breaks. Returns the damage that reached the body.</summary>
+    static double Wear(Enemy e, Part which, double dmg, out bool struck, out bool broke)
+    {
+        var p = e[which]; struck = p.Armor > 0; broke = false; e.HurtFlash = .15;
+        if (struck)
+        {
+            double had = p.Armor; p.Armor -= dmg; broke = p.Armor <= 0;
+            dmg = broke ? had * .35 - p.Armor : dmg * .25;
+            if (broke) p.Armor = 0;
+        }
+        p.Hp -= dmg;
+        return dmg;
+    }
+    /// <summary>A broken plate flies off with a few shards and a shower of sparks.</summary>
+    void BreakArmor(Enemy e, Part part, V3 d)
+    {
+        var c = e.PartCenter(part); double s = e.Def.Scale, speed = 4.8 + Rng.Range(0, 3.6), y = Math.Max(c.Y, e.Y + .25);
+        double vx = d.X * speed + Rng.Range(-2.6, 2.6), vy = 3.4 + Rng.Range(0, 3.2) + Math.Max(0, d.Y) * 2.5, vz = d.Z * speed + Rng.Range(-2.6, 2.6);
+        Gibs.Spawn(part, e.Def.Type, c.X, y, c.Z, vx, vy, vz, Math.Max(.14, Skeleton.Get(e.Def, part).H.X * s * 1.35), 1, true);
+        for (int i = 0; i < (part == Part.Torso ? 3 : 2); i++)
+        {
+            double x = c.X + Rng.Range(-.15, .15); y = Math.Max(c.Y + Rng.Range(-.1, .15), e.Y + .2); double z = c.Z + Rng.Range(-.15, .15);
+            vx = d.X * (speed * .85) + Rng.Range(-4.5, 4.5); vy = 2.8 + Rng.Range(0, 4.2); vz = d.Z * (speed * .85) + Rng.Range(-4.5, 4.5);
+            Gibs.Spawn(null, e.Def.Type, x, y, z, vx, vy, vz, Rng.Range(.08, .13) * s, .85, true);
+        }
+        Particles.Sparks(c.X, c.Y, c.Z, -d.X * .6, .65, -d.Z * .6, 20);
+        Hitstop = Math.Max(Hitstop, .024);
+        Bus.Emit("enemy:armorBreak", new SeverEvent { E = e, Part = part, At = c });
+    }
+    /// <summary>What a hit leads to: a torn-off limb, death, or a burst body. True for a telling hit.</summary>
+    bool PartHurt(Enemy e, Part which, double dmg, V3 d)
+    {
+        var part = e[which];
+        if (which == Part.Torso)
+        {
+            if (part.Hp <= -e.Def.GibAt || part.Hp <= 0 && dmg > e.Def.GibAt * 1.5) { GibEnemy(e, d); return true; }
+            if (part.Hp <= 0 && e.Alive) { KillEnemy(e, "torso", d); return true; }
+            return false;
+        }
+        if (part.Hp <= 0)
+        {
+            part.Severed = true;
+            SeverPart(e, which, d);
+            if (which == Part.Head && e.Alive) KillEnemy(e, "decapitated", d);
+            return true;
+        }
+        return which == Part.Head;
+    }
+
+    void SeverPart(Enemy e, Part part, V3 d, bool keep = false)
+    {
+        V3 c = e.PartCenter(part), j = e.JointPos(part);
+        double speed = 4 + Rng.Range(0, 4);
+        if (!keep)
+        {
+            double vx = d.X * speed + Rng.Range(-2, 2), vy = 3 + Rng.Range(0, 3.5) + Math.Max(0, d.Y) * 3, vz = d.Z * speed + Rng.Range(-2, 2);
+            Gibs.Spawn(part, e.Def.Type, c.X, Math.Max(c.Y, e.Y + .2), c.Z, vx, vy, vz, Math.Max(.13, Skeleton.Get(e.Def, part).H.X * e.Def.Scale * 1.4));
+        }
+        Particles.Blood(j.X, j.Y, j.Z, d.X * .45, .9, d.Z * .45, 28, 6.2, 2.8);
+        Particles.Mist(j.X, j.Y, j.Z, d.X * .3, .5, d.Z * .3, 12, 2.8, 1.9);
+        Particles.Clots(j.X, j.Y, j.Z, d.X * .5, 1, d.Z * .5, 9, 5.2, 2.4);
+        e.Stumps.Add(new Stump { Part = part, T = part == Part.Head ? 5.2 : 4 });
+        Hitstop = Math.Max(Hitstop, .032);
+        Bus.Emit("enemy:sever", new SeverEvent { E = e, Part = part, At = j });
+        if (!e.Alive) return;
+        if (part >= Part.LegL) { e.Stagger = e.Legs == 0 ? .7 : .5; e.PainCool = .3; }
+        else if (part != Part.Head) e.Stagger = Math.Max(e.Stagger, .25);
+        e.AttackKind = null; e.Charging = false;
+        if (e.State is not ("idle" or "flee" or "stunned")) e.Set(e.Def.Base);
+        if (e.Fly != null && e.LeapY > 0) e.LeapVy = 0; else e.LeapY = 0; // a flyer stays up, or falls by itself
+    }
+
+    const double SlumpAt = .15; // share of its body health at which a giant goes down on its knees
+    /// <summary>A giant that is almost dead drops to its knees instead of dying, once. Not when its head is gone.</summary>
+    bool SlumpInstead(Enemy e)
+    {
+        if (!e.Alive || e.Slumped || !e.Def.Giant || e[Part.Head].Severed) return false;
+        Slump(e);
+        return true;
+    }
+    void Slump(Enemy e)
+    {
+        Crates.DropHeld(e); e.Slumped = true; e.SlumpT = e.SlumpDrop = 0;
+        var t = e[Part.Torso]; t.Hp = Math.Max(1, Math.Min(t.Hp, t.Max * SlumpAt));
+        e.AttackKind = null; e.Charging = e.Stunned = false; e.Stagger = 0; e.LeapY = Math.Max(0, e.LeapY); e.LeapVy = Math.Min(0, e.LeapVy);
+        if (Hook.Target == e) ReleaseHarpoon();
+        e.Flinch = .3; e.HurtFlash = .2;
+        Bus.Emit("enemy:pain", e); Bus.Emit("enemy:slump", e);
+    }
+
+    void KillEnemy(Enemy e, string cause, V3 d)
+    {
+        if (!e.Alive || cause != "impaled" && SlumpInstead(e)) return;
+        Crates.DropHeld(e); e.Alive = e.Charging = false;
+        if (e.LeapY < .3) ClearFromWalls(e);
+        e.LeapVy = Math.Min(0, e.LeapVy); e.DeathT = 0; e.AttackKind = null;
+        e.DeathDir = d.X * -Math.Sin(e.Yaw) + d.Z * -Math.Cos(e.Yaw) < 0 ? 1 : -1;
+        bool headless = cause == "decapitated";
+        e.State = headless ? "headless" : "dead";
+        e.HeadlessT = headless ? .7 + Rng.Range(0, .7) : 0;
+        e.StumbleYaw = e.Yaw + Rng.Range(-1.2, 1.2);
+        Player.Kills++;
+        AddBloodPool(e.X, e.Y, e.Z, e.Def.BloodPool);
+        Bus.Emit("enemy:die", new DieEvent { E = e, Cause = cause });
+    }
+
+    void GibEnemy(Enemy e, V3 d)
+    {
+        if (e.Gibbed || SlumpInstead(e)) return;
+        Crates.DropHeld(e); bool wasAlive = e.Alive;
+        if (wasAlive) { e.Alive = false; Player.Kills++; }
+        e.Gibbed = e.Removed = true; e.AttackKind = null;
+        double s = e.Def.Scale, ex = e.X, ey = e.Y + e.LeapY, ez = e.Z;
+        foreach (var part in Skeleton.Parts)
+        {
+            if (e[part].Severed || part == Part.Torso) continue;
+            e[part].Severed = true;
+            var c = e.PartCenter(part);
+            double vx = d.X * 3 + (c.X - ex) * 6 + Rng.Range(-3, 3), vy = 4 + Rng.Range(0, 5), vz = d.Z * 3 + (c.Z - ez) * 6 + Rng.Range(-3, 3);
+            Gibs.Spawn(part, e.Def.Type, c.X, Math.Max(c.Y, ey + .25), c.Z, vx, vy, vz, Math.Max(.13, Skeleton.Get(e.Def, part).H.X * s * 1.4));
+        }
+        int n = 13 + (int)Math.Floor(s * 5);
+        for (int i = 0; i < n; i++)
+        {
+            double x = ex + Rng.Range(-.35, .35), y = ey + .55 + Rng.Range(0, 1.15), z = ez + Rng.Range(-.35, .35);
+            double vx = d.X * 3.2 + Rng.Range(-7.5, 7.5), vy = 3.2 + Rng.Range(0, 8.5), vz = d.Z * 3.2 + Rng.Range(-7.5, 7.5);
+            Gibs.Spawn(null, e.Def.Type, x, y, z, vx, vy, vz, Rng.Range(.09, .19) * s, .9);
+        }
+        Particles.Blood(ex, ey + 1.1, ez, 0, .7, 0, 75, 8.6, 5);
+        Particles.Mist(ex, ey + 1.15, ez, 0, .4, 0, 28, 3.6, 2.9);
+        Particles.Clots(ex, ey + 1.05, ez, d.X * .35, .85, d.Z * .35, 22, 6.8, 3.8);
+        double ground = Level.FloorAtForY(ex, ez, ey + .1, .6);
+        for (int i = 0; i < 9; i++) { double x = ex + Rng.Range(-1.9, 1.9), z = ez + Rng.Range(-1.9, 1.9); FloorDecal(x, z, ground, Rng.Range(1.3, 2.8) * s); }
+        Hitstop = Math.Max(Hitstop, .052);
+        AddBloodPool(ex, ground, ez, 2.75);
+        Bus.Emit("enemy:gib", e);
+        if (wasAlive) Bus.Emit("enemy:die", new DieEvent { E = e, Cause = "gib" });
+    }
+
+    /// <summary>Blood on the floor, only where there really is floor at that height.</summary>
+    void FloorDecal(double x, double z, double refY, double size)
+    {
+        if (!Level.IsOnRoofAt(x, z, refY + .1) && (Level.IsSolidAt(x, z) || Level.IsPitAt(x, z))) return;
+        double fy = Level.FloorAtForY(x, z, refY + .1, .6);
+        if (Math.Abs(fy - refY) <= .9) Bus.Emit("blood:splat", new SplatEvent { X = x, Y = fy, Z = z, Size = size });
+    }
+    void AddBloodPool(double x, double y, double z, double dia)
+    {
+        if (Level.IsPitAt(x, z)) return;
+        var p = new BloodPool { X = x, Y = Level.FloorAtForY(x, z, y, .5), Z = z, Radius = Math.Max(.28, dia * .16), Target = Math.Max(.55, dia * .46) };
+        if (BloodPools.Count < 80) BloodPools.Add(p); else { BloodPools[poolCursor] = p; poolCursor = (poolCursor + 1) % 80; }
+    }
+    void ClearFromWalls(Enemy e)
+    {
+        double len = 1.35 * e.Def.Scale;
+        for (int k = 0; k < 16; k++)
+        {
+            double a = k % 8 * Math.PI / 4, dx = Math.Cos(a), dz = Math.Sin(a);
+            if (Physics.Raycast(e.X, e.Y + e.LeapY + .6, e.Z, dx, 0, dz, len, out var r) && r.Kind == Surface.Wall && r.T < len)
+                (e.X, e.Z) = Physics.MoveCircle(e.X, e.Z, -dx * (len - r.T), -dz * (len - r.T), e.Radius, e.Y + e.LeapY, .35, false);
+        }
+    }
+
+    // ---------- bodies ----------
+    void UpdateCorpse(Enemy e, double dt)
+    {
+        e.DeathT += dt;
+        if (e.LeapY > 0)
+        {
+            e.LeapVy -= 24 * dt; e.LeapY += e.LeapVy * dt;
+            if (e.LeapY <= 0) { e.LeapY = e.LeapVy = 0; Bus.Emit("blood:splat", new SplatEvent { X = e.X, Y = e.Y, Z = e.Z, Size = 1.4 }); }
+        }
+        if (e.State == "headless" && e.DeathT < e.HeadlessT)
+        {
+            e.Vx += (-Math.Sin(e.StumbleYaw) * 1.6 - e.Vx) * Math.Min(1, 6 * dt);
+            e.Vz += (-Math.Cos(e.StumbleYaw) * 1.6 - e.Vz) * Math.Min(1, 6 * dt);
+            AI.StepBody(e, dt);
+            e.Yaw += Math.Sin(e.DeathT * 9) * dt * 2.5;
+            return;
+        }
+        EnemyAI.Damp(e, dt);
+        AI.StepBody(e, dt);
+        e.SpeedNow *= .5;
+        e.Pitch += ((e.Legs == 0 ? -1.56 : e.DeathDir * 1.56) - e.Pitch) * Math.Min(1, 7.5 * dt);
+    }
+    void UpdateStumps(Enemy e, double dt)
+    {
+        if (e.Gibbed || e.Removed) return;
+        double ratio = e[Part.Torso].Hp / e[Part.Torso].Max;
+        bool clipped = e.Fly is { Clipped: true };
+        if (e.Alive && (ratio < .55 || clipped) && (e.BleedT -= dt) <= 0)
+        {
+            double sev = Math.Max(clipped ? .5 : 0, (.55 - ratio) / .55);
+            e.BleedT = .42 - .22 * sev + Rng.Range(0, .2);
+            var c = e.PartCenter(Part.Torso);
+            double bx = c.X + (Rng.Next() - .5) * .28, bz = c.Z + (Rng.Next() - .5) * .28;
+            Particles.Blood(bx, c.Y - .15, bz, 0, -.3, 0, 1, 1.3, 1.1);
+            if (e.SpeedNow > .4 && e.LeapY < .4 && Rng.Next() < .45)
+            {
+                double x = e.X + (Rng.Next() - .5) * .35, z = e.Z + (Rng.Next() - .5) * .35;
+                Bus.Emit("blood:splat", new SplatEvent { X = x, Y = e.Y, Z = z, Size = .32 + sev * .24 });
+            }
+        }
+        for (int i = e.Stumps.Count - 1; i >= 0; i--)
+        {
+            var s = e.Stumps[i]; bool head = s.Part == Part.Head;
+            s.T -= dt; s.Next -= dt;
+            if (s.Next <= 0)
+            {
+                s.Next = .05;
+                var p = e.JointPos(s.Part);
+                double pulse = Math.Pow(Math.Max(0, Math.Sin(s.T * 14)), 2), press = Math.Min(1, s.T / 3.5) * (.45 + .95 * pulse);
+                Particles.Blood(p.X, p.Y, p.Z, 0, (head ? 1.25 : .65) * (.7 + .7 * pulse), 0, pulse > .65 ? 3 : 1, (head ? 4.4 : 2.8) * press, 1.4);
+                if (pulse > .75) Particles.Mist(p.X, p.Y, p.Z, 0, .45, 0, 1, 1.4, .85);
+            }
+            if (s.T <= 0) e.Stumps.RemoveAt(i);
+        }
+    }
+    /// <summary>Bodies that end up in a blood pit are run through by the nearest spike and stay there, bleeding.</summary>
+    void SpikeImpales(double dt)
+    {
+        foreach (var e in Enemies)
+        {
+            if (e.ImpaledOn is { } on)
+            {
+                e.X = on.X; e.Z = on.Z; e.Y = on.Y - on.Drop; e.Vx = e.Vz = e.LeapY = e.LeapVy = 0; e.Pitch = -1.45; e.ImpaleT += dt;
+                double t = e.ImpaleT, k = Math.Exp(-t * .5);
+                if (Math.Abs(Player.X - e.X) + Math.Abs(Player.Z - e.Z) <= 60 && Loose() < dt * (3 + 12 * k))
+                    Particles.Blood(e.X + (Loose() - .5) * .2, on.Y, e.Z + (Loose() - .5) * .2, 0, -.2, 0, 2 + (t < 2 ? 2 : 0), 1 + k * 1.5, .5);
+                continue;
+            }
+            var pool = Level.BloodPoolAt(e.X, e.Z);
+            if (pool == null || !Level.IsPitAt(e.X, e.Z) || e.Y + e.LeapY > pool.Y + 1.1) continue;
+            PitSpike? best = null; double bd = 1.6;
+            foreach (var s in Level.PitSpikes) { double dd = M.Hypot(s.X - e.X, s.Z - e.Z); if (dd < bd) { bd = dd; best = s; } }
+            if (best == null) continue;
+            double l = M.Hypot(best.Tx, 1, best.Tz), tx = best.X + best.Tx / l * best.H, ty = best.Y0 + best.H / l, tz = best.Z + best.Tz / l * best.H;
+            e.ImpaledOn = (tx, ty, tz, .55 * e.Def.Scale); e.ImpaleT = 0; e.Flung = false;
+            if (e.Harpooned) { e.Harpooned = false; if (Hook.Target == e) ReleaseHarpoon(); }
+            KillEnemy(e, "impaled", default);
+            Particles.Blood(tx, ty + .3, tz, 0, 3, 0, 30, 4, 2);
+            Particles.Mist(tx, ty + .4, tz, 0, 1, 0, 6, 2, 1.4);
+            Bus.Emit("enemy:splat", e);
+            Hitstop = Math.Max(Hitstop, .06);
+        }
+    }
+
+    public void HurtPlayer(double dmg, double sx, double sz, double knock, string kind = "melee")
+    {
+        if (!Player.Alive || Dead) return;
+        double dx = Player.X - sx, dz = Player.Z - sz, dist = M.Hypot(dx, dz);
+        if (dist == 0) dist = 1;
+        double rel = M.AngleDiff(Player.Yaw, M.YawToward(sx - Player.X, sz - Player.Z));
+        Player.Health -= dmg; Player.HurtFlash = .24;
+        Player.Vx += dx / dist * knock; Player.Vz += dz / dist * knock;
+        Player.KickPitch += .04 + dmg * .002; Player.KickRoll += (Rng.Next() - .5) * .12;
+        Bus.Emit("player:hurt", new HurtEvent { Dmg = dmg, Rel = rel, Kind = kind });
+        if (Player.Health > 0) return;
+        Player.Health = 0; Player.Alive = false; Player.WingFlying = false; Dead = true;
+        Bus.Emit("player:die");
+    }
+}

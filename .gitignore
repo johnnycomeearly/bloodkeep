@@ -2,3 +2,5 @@ node_modules/
 __pycache__/
 dist/
 release/
+# third-party Godot add-on: its licence does not allow sharing it
+satansangel/addons/ziva_agent/

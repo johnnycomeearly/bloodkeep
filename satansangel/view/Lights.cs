@@ -1,0 +1,133 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Godot;
+namespace Bloodkeep;
+
+/// <summary>All the lights: torches, fire bowls, moonbeams, the moon, the player's own soft glow and gun flashes.</summary>
+public sealed partial class Lights : Node3D
+{
+    const int PointPool = 16, SpotPool = 14, ShadowPoints = 4, ShadowSpots = 6;
+    public static readonly Vector3 Cool = new(.478f, .659f, 1f), Warm = new(1f, .416f, .102f);
+    static readonly Vector3 MoonDir = new Vector3(-5.2f, 20, -11.9f).Normalized();
+    struct Glow { public Vector3 At, Rgb; public float I, Range; }
+    sealed class Flash { public Vector3 At, Rgb; public float I, Range, Dur, T; public OmniLight3D Light = null!; }
+    readonly Level level; readonly List<Grate> grates;
+    readonly OmniLight3D[] bowls; readonly SpotLight3D[] spots; // spots: wall torches first, then grates
+    readonly Torch[] bowlOf; readonly Torch[] wallOf;
+    readonly OmniLight3D lantern; readonly DirectionalLight3D moon;
+    readonly List<Glow> active = new(); readonly List<Flash> flashes = new(); readonly List<(int I, double D)> near = new(), nearSpots = new();
+    double moonBlend = double.NaN;
+
+    static Color C(Vector3 v) => new Color(v.X, v.Y, v.Z).LinearToSrgb();
+    public static Vector3 ColorOf(Torch t) => t.G > t.R ? new((float)t.R, (float)t.G, (float)t.B) : Warm;
+    public static double Flicker(double time, double seed) { double t = time * 9 + seed; return .85 + .15 * Math.Sin(t) + .08 * Math.Sin(t * 2.7 + 1.3) + .05 * Math.Sin(t * 5.1); }
+
+    public Lights(Level l, List<Grate> g)
+    {
+        level = l; grates = g;
+        bowlOf = l.Torches.Where(t => t.Brazier).ToArray(); wallOf = l.Torches.Where(t => !t.Brazier).ToArray();
+        bowls = bowlOf.Select(t =>
+        {
+            var o = new OmniLight3D { Position = new((float)t.X, (float)(t.BaseY + 1.7), (float)t.Z), LightColor = C(ColorOf(t)), OmniRange = 90, OmniAttenuation = 2, Visible = false };
+            AddChild(Soft(o)); return o;
+        }).ToArray();
+        spots = wallOf.Select(t =>
+        {
+            var at = new Vector3((float)(t.X + t.Nx * .45), (float)(t.Y + .35), (float)(t.Z + t.Nz * .45));
+            return Spot(at, new Vector3((float)t.Nx * 1.6f, -2.6f, (float)t.Nz * 1.6f), 1.3f, 1.2f, 90, ColorOf(t));
+        }).Concat(g.Select(t => Spot(new((float)t.X, (float)t.Y, (float)t.Z), new((float)t.Tx, -6, (float)t.Tz), .42f, 1.5f, (float)t.Dist, Cool))).ToArray();
+        lantern = new OmniLight3D { LightColor = C(new(1, .82f, .62f)), LightEnergy = 2.6f / MathF.PI, OmniRange = 90, OmniAttenuation = 1, LightSpecular = 1 };
+        AddChild(lantern);
+        moon = new DirectionalLight3D
+        {
+            LightColor = C(Cool), Basis = Basis.LookingAt(-MoonDir), ShadowEnabled = true, DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel2Splits,
+            DirectionalShadowMaxDistance = 110, DirectionalShadowSplit1 = .25f, ShadowBias = .03f, ShadowNormalBias = 1f, LightSpecular = 1, SkyMode = DirectionalLight3D.SkyModeEnum.LightOnly,
+        };
+        AddChild(moon);
+    }
+    static T Soft<T>(T l) where T : Light3D { l.LightSpecular = 1; l.ShadowBias = .04f; l.ShadowNormalBias = 1f; return l; }
+    SpotLight3D Spot(Vector3 at, Vector3 dir, float angle, float cone, float range, Vector3 rgb)
+    {
+        var s = new SpotLight3D { Position = at, Basis = Basis.LookingAt(dir, Math.Abs(dir.Normalized().Y) > .97f ? Vector3.Forward : Vector3.Up), SpotAngle = Mathf.RadToDeg(angle), SpotAngleAttenuation = cone, SpotRange = range, SpotAttenuation = 2, LightColor = C(rgb), Visible = false };
+        AddChild(Soft(s)); return s;
+    }
+
+    /// <summary>A short burst of light.</summary>
+    public void Burst(double x, double y, double z, Vector3 rgb, float intensity, float range, float dur)
+    {
+        var f = new Flash { At = new((float)x, (float)y, (float)z), Rgb = rgb, I = intensity, Range = range, Dur = dur, Light = new OmniLight3D { LightColor = C(rgb), OmniRange = range, OmniAttenuation = 2, LightSpecular = 1 } };
+        f.Light.Position = f.At; AddChild(f.Light); flashes.Add(f);
+    }
+
+    public void Update(double time, double dt, Player p)
+    {
+        active.Clear();
+        double px = p.X, pz = p.Z, py = p.EyeY, fx = -Math.Sin(p.Yaw), fz = -Math.Cos(p.Yaw);
+        for (int k = flashes.Count - 1; k >= 0; k--)
+        {
+            var f = flashes[k]; f.T += (float)dt;
+            if (f.T >= f.Dur) { f.Light.QueueFree(); flashes.RemoveAt(k); continue; }
+            float fade = 1 - f.T / f.Dur; f.Light.LightEnergy = f.I * fade * fade / MathF.PI;
+            active.Add(new Glow { At = f.At, Rgb = f.Rgb, I = f.I * fade * fade, Range = f.Range });
+        }
+        // things behind you count as a little further away
+        double View(double x, double z, double d) => d * ((x - px) * fx + (z - pz) * fz > -2 ? 1 : 1.15);
+        near.Clear(); nearSpots.Clear();
+        for (int i = 0; i < bowlOf.Length; i++) { var t = bowlOf[i]; double d = M.Hypot(t.X - px, t.Z - pz); bowls[i].Visible = false; if (d <= 120) near.Add((i, View(t.X, t.Z, d))); }
+        for (int i = 0; i < wallOf.Length; i++) { var t = wallOf[i]; double d = M.Hypot(t.X - px, t.Z - pz); if (d <= 120) nearSpots.Add((i, View(t.X, t.Z, d))); }
+        for (int i = 0; i < grates.Count; i++) { var g = grates[i]; double d = M.Hypot(g.X - px, g.Z - pz) + Math.Abs(g.Y - py) * .5; if (d < 64) nearSpots.Add((wallOf.Length + i, View(g.X, g.Z, d) * .42)); }
+        foreach (var s in spots) s.Visible = false;
+        near.Sort((a, b) => a.D.CompareTo(b.D)); nearSpots.Sort((a, b) => a.D.CompareTo(b.D));
+        static double Fade(List<(int I, double D)> l, int n, int k) => n < l.Count ? M.Clamp((l[n].D - l[k].D) / 4, 0, 1) : 1;
+        int nb = Math.Min(near.Count, PointPool - Math.Min(4, flashes.Count));
+        for (int k = 0; k < nb; k++)
+        {
+            var t = bowlOf[near[k].I]; var l = bowls[near[k].I];
+            float it = (float)(46 * t.Intensity * Flicker(time, t.X * .37 + t.Z * .71) * Fade(near, nb, k));
+            Show(l, it, k < ShadowPoints); active.Add(new Glow { At = l.Position, Rgb = ColorOf(t), I = it, Range = 36 });
+        }
+        int ns = Math.Min(nearSpots.Count, SpotPool);
+        for (int k = 0; k < ns; k++)
+        {
+            int i = nearSpots[k].I; var l = spots[i]; float fade = (float)Fade(nearSpots, ns, k);
+            if (i >= wallOf.Length) { Show(l, 70 * fade, k < ShadowSpots); active.Add(new Glow { At = l.Position + Vector3.Down * 2, Rgb = Cool, I = 70 * fade * .35f, Range = 12 }); continue; }
+            var t = wallOf[i]; float it = (float)(52 * t.Intensity * Flicker(time, t.X * .37 + t.Z * .71)) * fade;
+            Show(l, it, k < ShadowSpots); active.Add(new Glow { At = l.Position, Rgb = ColorOf(t), I = it * .55f, Range = 36 });
+        }
+        double roof = level.CeilAtForY(px, pz, py);
+        lantern.Position = new((float)px, (float)Math.Max(py + .3, Math.Min(py + 2.2, roof - .35)), (float)pz);
+        active.Add(new Glow { At = new((float)px, (float)py + .15f, (float)pz), Rgb = new(1, .82f, .62f), I = 24, Range = 26 });
+        // the moon shines whenever any open-air part of the castle is near enough to see
+        bool open = level.IsOutdoorAt(px, pz);
+        if (!open) foreach (var r in level.Regions)
+            {
+                if (!r.Outdoor) continue;
+                double c = Level.Cell, dx = Math.Max(Math.Max(r.X * c - px, 0), px - (r.X + r.W) * c), dz = Math.Max(Math.Max(r.Z * c - pz, 0), pz - (r.Z + r.H) * c);
+                if (dx * dx + dz * dz < 8100) { open = true; break; }
+            }
+        double want = open ? 1 : 0; if (double.IsNaN(moonBlend)) moonBlend = want;
+        moonBlend += (want - moonBlend) * Math.Min(1, dt * 6);
+        moon.LightEnergy = (float)(2.8 * moonBlend) / MathF.PI; moon.Visible = moonBlend > .004;
+    }
+    static void Show(Light3D l, float intensity, bool shadow)
+    {
+        l.Visible = intensity > .001f; l.LightEnergy = intensity / MathF.PI;
+        if (l.ShadowEnabled != shadow) l.ShadowEnabled = shadow;
+    }
+
+    /// <summary>How bright it is somewhere, for things that cannot catch real light (particles, pools of blood).</summary>
+    public Vector3 Sample(double x, double y, double z)
+    {
+        var at = new Vector3((float)x, (float)y, (float)z); var sum = Vector3.Zero;
+        foreach (var s in active)
+        {
+            float d = Math.Max(.01f, s.At.DistanceTo(at)); if (d > s.Range) continue;
+            float w = Math.Max(0, 1 - MathF.Pow(d / s.Range, 4));
+            sum += s.Rgb * (s.I / Math.Max(d * d, .01f) * w * w / MathF.PI);
+        }
+        if (level.IsOutdoorAt(x, z)) sum += Cool * (float)(2.8 * (double.IsNaN(moonBlend) ? 1 : moonBlend)) / MathF.PI;
+        sum += new Vector3(.21f, .2f, .24f) * 1.7f / MathF.PI;
+        return new(Math.Min(1.6f, sum.X), Math.Min(1.6f, sum.Y), Math.Min(1.6f, sum.Z));
+    }
+}
