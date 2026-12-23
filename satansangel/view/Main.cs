@@ -68,6 +68,7 @@ public partial class Main : Node
         bus.On("enemy:sever", d => { var v = (SeverEvent)d!; Of(v.E)?.Sever(v.Part); });
         bus.On("enemy:armorBreak", d => { var v = (SeverEvent)d!; ShakeFrom(v.At.X, v.At.Z, .14); });
         bus.On("enemy:wingLost", d => { var v = (WingEvent)d!; Of(v.E)?.SeverWing(v.Side); });
+        bus.On("projectile:impact", d => { var s = (Projectile)d!; if (s.Kind == "fireorb") lights.Burst(s.X, s.Y, s.Z, Lights.Fire, 30, 9, .35f); });
         bus.On("projectile:remove", d => shots.Remove((Projectile)d!));
         bus.On("enemy:die", d =>
         {
@@ -138,7 +139,7 @@ public partial class Main : Node
         shake = Math.Max(0, shake - real * 1.6); double s = Math.Min(.6, shake), dead = p.Alive ? 0 : Math.Min(1, p.DeathT * 1.5);
         cam.Transform = new Transform3D(Basis.FromEuler(new Vector3((float)(p.Pitch + p.KickPitch - dead * .25 + Rnd() * s * .02), (float)p.Yaw, (float)(p.KickRoll + Math.Sin(p.BobPhase) * .004 * p.BobAmp + dead * .55 + Rnd() * s * .02))),
             new((float)(p.X + Rnd() * s * .05), (float)(p.EyeY + Math.Abs(Math.Sin(p.BobPhase)) * .05 * p.BobAmp + Rnd() * s * .05), (float)p.Z));
-        lights.Update(time, dt, p);
+        lights.Update(time, dt, p, World.Shots.List);
         if ((lightT -= dt) <= 0) { lightT = .12; pLight = lights.Sample(p.X, p.Y + 1.4, p.Z); }
         flashT = Math.Max(0, flashT - dt); float f = (float)(flashT / .14 * 3.4); particles.SetLight(pLight + new Vector3(.38f, .26f, .14f) * f); particles.Update();
         decals.Update(dt); double range = World.Level.IsOutdoorAt(p.X, p.Z) ? 130 : 72; scenery.Update(time, range);

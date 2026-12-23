@@ -31,8 +31,8 @@ public sealed class EnemyDef
     public string Base = "chase"; public bool Wanderer, Ranged;
     /// <summary>Giants (Slump above 0) are too heavy to reel in; almost dead, they sink this far down onto their knees.</summary>
     public double Slump, PainStagger = .35, BloodPool = 1.9; public bool Giant => Slump > 0;
-    /// <summary>How it stands: body bent, head tilted, arms held forward. Masked = its head shows more bone and cloth than skin.</summary>
-    public double HeadUp, HeadForward, LeanBody, LeanHead, ArmsOut = .08; public bool Masked;
+    /// <summary>How it stands: body bent, head tilted, arms held forward. Masked = its head shows more bone and cloth than skin. Floats = hovers just above the ground.</summary>
+    public double HeadUp, HeadForward, LeanBody, LeanHead, ArmsOut = .08; public bool Masked, Floats;
     /// <summary>Metal plates that soak up hits until they break off (knight).</summary>
     public double ArmorHead, ArmorTorso, ArmorArm, ArmorLeg;
     public double Armor(Part p) => p switch { Part.Head => ArmorHead, Part.Torso => ArmorTorso, Part.ArmL or Part.ArmR => ArmorArm, _ => ArmorLeg };
@@ -56,6 +56,8 @@ public sealed class EnemyDef
             Base = "fly", Wanderer = true, LeanBody = -.24, LeanHead = .22, ArmsOut = .45, Leash = 26, GiveUp = 7 },
         ["stalker"] = new() { Type = "stalker", Name = "Bone Stalker", Speed = 7.4, CrawlSpeed = 2.5, Radius = .42, Head = 26, Torso = 62, Arm = 22, Leg = 24, GibAt = 42, Scale = 1.02, Bulk = .78, Pain = 16,
             Base = "weave", Masked = true, LeanBody = -.34, LeanHead = .3, ArmsOut = .72, HoldRing = 6, Leash = 34, GiveUp = 14, TacticMinDist = 4, Tactics = new[] { ("flank", 4.0), ("cover", 2) } },
+        ["warlock"] = new() { Type = "warlock", Name = "Pyre Warlock", Speed = 4.2, CrawlSpeed = 1.5, Radius = .48, Head = 30, Torso = 78, Arm = 25, Leg = 28, GibAt = 48, Scale = 1.1, Bulk = .96, Pain = 20,
+            Base = "hover", Ranged = true, Masked = true, Floats = true, Leash = double.PositiveInfinity, GiveUp = double.PositiveInfinity }, // guards its post: no territory to leave
     };
 }
 

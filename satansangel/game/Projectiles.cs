@@ -15,11 +15,12 @@ public sealed class Projectiles
     readonly World w; int nextId = 1, nextWave = 1;
     public Projectiles(World world) { w = world; }
 
-    public void Spawn(string kind, double x, double y, double z, double vx, double vy, double vz, double dmg, Enemy? owner, double gravity = 0)
+    public Projectile Spawn(string kind, double x, double y, double z, double vx, double vy, double vz, double dmg, Enemy? owner, double gravity = 0)
     {
-        var p = new Projectile { Id = nextId++, Kind = kind, X = x, Y = y, Z = z, Vx = vx, Vy = vy, Vz = vz, Dmg = dmg, Owner = owner, Gravity = gravity, Life = kind is "crate" or "barrel" ? 4.5 : 4 };
+        var p = new Projectile { Id = nextId++, Kind = kind, X = x, Y = y, Z = z, Vx = vx, Vy = vy, Vz = vz, Dmg = dmg, Owner = owner, Gravity = gravity, Life = kind is "crate" or "barrel" or "fireorb" ? 4.5 : 4 };
         List.Add(p);
         w.Bus.Emit("projectile:spawn", p);
+        return p;
     }
     public void SpawnWave(double x, double y, double z, double max, double speed, double dmg)
     {
@@ -35,8 +36,9 @@ public sealed class Projectiles
         {
             var p = List[i];
             p.Life -= dt; p.Vy -= p.Gravity * dt;
+            if (p.Kind == "fireorb" && p.Life > 2.2 && w.Player.Alive) Curve(p, dt);
             double nx = p.X + p.Vx * dt, ny = p.Y + p.Vy * dt, nz = p.Z + p.Vz * dt; var pl = w.Player;
-            if (pl.Alive && M.Hypot(nx - pl.X, nz - pl.Z) < (p.Box ? .82 : .56) && ny > pl.Y && ny < pl.Y + 1.85)
+            if (pl.Alive && M.Hypot(nx - pl.X, nz - pl.Z) < (p.Box ? .82 : p.Kind == "fireorb" ? .68 : .56) && ny > pl.Y && ny < pl.Y + 1.85)
             {
                 w.HurtPlayer(p.Dmg, p.X - p.Vx * .1, p.Z - p.Vz * .1, p.Box ? 6 : 3.2, "projectile");
                 if (p.Box) Smash(p);
@@ -69,6 +71,12 @@ public sealed class Projectiles
             }
             if (s.Radius >= s.Max) { Waves.RemoveAt(i); w.Bus.Emit("shockwave:remove", s); }
         }
+    }
+    /// <summary>A young fireball bends towards you.</summary>
+    void Curve(Projectile p, double dt)
+    {
+        double x = w.Player.X - p.X, y = w.Player.Y + 1.15 - p.Y, z = w.Player.Z - p.Z, len = M.Hypot(x, y, z), speed = M.Hypot(p.Vx, p.Vy, p.Vz), pull = 1.65 * dt; if (len == 0) len = 1; if (speed == 0) speed = 1;
+        p.Vx += (x / len * speed - p.Vx) * pull; p.Vy += (y / len * speed - p.Vy) * pull; p.Vz += (z / len * speed - p.Vz) * pull;
     }
     void Smash(Projectile p) => w.Bus.Emit("crate:smash", new SmashEvent { X = p.X, Y = p.Y, Z = p.Z, Barrel = p.Kind == "barrel", Dir = new V3(0, .4, 0) });
     bool Blocked(Projectile p, double nx, double ny, double nz)

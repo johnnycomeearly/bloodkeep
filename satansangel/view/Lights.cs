@@ -8,12 +8,12 @@ namespace Bloodkeep;
 public sealed partial class Lights : Node3D
 {
     const int PointPool = 16, SpotPool = 14, ShadowPoints = 4, ShadowSpots = 6;
-    public static readonly Vector3 Cool = new(.478f, .659f, 1f), Warm = new(1f, .416f, .102f);
+    public static readonly Vector3 Cool = new(.478f, .659f, 1f), Warm = new(1f, .416f, .102f), Fire = new(1, .45f, .12f);
     static readonly Vector3 MoonDir = new Vector3(-5.2f, 20, -11.9f).Normalized();
     struct Glow { public Vector3 At, Rgb; public float I, Range; }
     sealed class Flash { public Vector3 At, Rgb; public float I, Range, Dur, T; public OmniLight3D Light = null!; }
     readonly Level level; readonly List<Grate> grates;
-    readonly OmniLight3D[] bowls; readonly SpotLight3D[] spots; // spots: wall torches first, then grates
+    readonly OmniLight3D[] balls = new OmniLight3D[4]; readonly List<Projectile> burning = new(); readonly OmniLight3D[] bowls; readonly SpotLight3D[] spots; // spots: wall torches first, then grates
     readonly Torch[] bowlOf; readonly Torch[] wallOf;
     readonly OmniLight3D lantern; readonly DirectionalLight3D moon;
     readonly List<Glow> active = new(); readonly List<Flash> flashes = new(); readonly List<(int I, double D)> near = new(), nearSpots = new();
@@ -37,6 +37,7 @@ public sealed partial class Lights : Node3D
             var at = new Vector3((float)(t.X + t.Nx * .45), (float)(t.Y + .35), (float)(t.Z + t.Nz * .45));
             return Spot(at, new Vector3((float)t.Nx * 1.6f, -2.6f, (float)t.Nz * 1.6f), 1.3f, 1.2f, 90, ColorOf(t));
         }).Concat(g.Select(t => Spot(new((float)t.X, (float)t.Y, (float)t.Z), new((float)t.Tx, -6, (float)t.Tz), .42f, 1.5f, (float)t.Dist, Cool))).ToArray();
+        for (int i = 0; i < balls.Length; i++) AddChild(Soft(balls[i] = new OmniLight3D { LightColor = C(Fire), OmniRange = 8, OmniAttenuation = 2, Visible = false }));
         lantern = new OmniLight3D { LightColor = C(new(1, .82f, .62f)), LightEnergy = 2.6f / MathF.PI, OmniRange = 90, OmniAttenuation = 1, LightSpecular = 1 };
         AddChild(lantern);
         moon = new DirectionalLight3D
@@ -60,7 +61,7 @@ public sealed partial class Lights : Node3D
         f.Light.Position = f.At; AddChild(f.Light); flashes.Add(f);
     }
 
-    public void Update(double time, double dt, Player p)
+    public void Update(double time, double dt, Player p, List<Projectile> shots)
     {
         active.Clear();
         double px = p.X, pz = p.Z, py = p.EyeY, fx = -Math.Sin(p.Yaw), fz = -Math.Cos(p.Yaw);
@@ -71,6 +72,16 @@ public sealed partial class Lights : Node3D
             float fade = 1 - f.T / f.Dur; f.Light.LightEnergy = f.I * fade * fade / MathF.PI;
             active.Add(new Glow { At = f.At, Rgb = f.Rgb, I = f.I * fade * fade, Range = f.Range });
         }
+        // the nearest fireballs light up their surroundings
+        burning.Clear(); foreach (var s in shots) if (s.Kind == "fireorb") burning.Add(s);
+        burning.Sort((a, b) => M.Hypot(a.X - px, a.Z - pz).CompareTo(M.Hypot(b.X - px, b.Z - pz)));
+        int lit = Math.Min(burning.Count, Math.Max(0, balls.Length - flashes.Count));
+        for (int i = 0; i < balls.Length; i++)
+        {
+            balls[i].Visible = i < lit; if (i >= lit) continue;
+            var s = burning[i]; float it = (float)(9 * Flicker(time * 2, s.Id)); balls[i].Position = new((float)s.X, (float)s.Y, (float)s.Z); balls[i].LightEnergy = it / MathF.PI;
+            active.Add(new Glow { At = balls[i].Position, Rgb = Fire, I = it, Range = 8 });
+        }
         // things behind you count as a little further away
         double View(double x, double z, double d) => d * ((x - px) * fx + (z - pz) * fz > -2 ? 1 : 1.15);
         near.Clear(); nearSpots.Clear();
@@ -80,7 +91,7 @@ public sealed partial class Lights : Node3D
         foreach (var s in spots) s.Visible = false;
         near.Sort((a, b) => a.D.CompareTo(b.D)); nearSpots.Sort((a, b) => a.D.CompareTo(b.D));
         static double Fade(List<(int I, double D)> l, int n, int k) => n < l.Count ? M.Clamp((l[n].D - l[k].D) / 4, 0, 1) : 1;
-        int nb = Math.Min(near.Count, PointPool - Math.Min(4, flashes.Count));
+        int nb = Math.Min(near.Count, PointPool - Math.Min(4, flashes.Count + lit));
         for (int k = 0; k < nb; k++)
         {
             var t = bowlOf[near[k].I]; var l = bowls[near[k].I];

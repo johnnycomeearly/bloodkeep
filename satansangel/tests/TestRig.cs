@@ -15,15 +15,15 @@ public partial class TestRig : Node
     void Pose(string s) { var n = Nums(s); var p = main.World.Player; p.X = n[0]; p.Y = n[1]; p.Z = n[2]; p.Yaw = n[3]; p.Pitch = n[4]; p.Vx = p.Vz = p.Vy = 0; if (n.Length > 5) { main.World.Hitstop = 1; main.World.Blade.T = n[5] > 0 ? n[5] : -1; main.World.Hook.Carry = n[6] > 0 ? carried ??= new Carried { Part = n[6] == 1 ? Part.Head : n[6] == 2 ? Part.ArmR : Part.LegL, Type = OS.GetEnvironment("FOE") is "fiend" or "juggernaut" or "gargoyle" ? OS.GetEnvironment("FOE") : "ghoul", Seed = .3, Dmg = .5 } : null; }
         if (n.Length > 7 && n[7] > 0)
         {
-            // a knight right in front of you: 1 standing, 2 aiming, 3 sword, 4 armour gone, 5 closer, 6 turned, 7 bolt; a fiend: 10 spit, 11 swipe, 12 headbutt, 13 roar, 14 charge, 15 dazed, 16 on its knees, 17 blood gob; a juggernaut: 18 slam, 19 holding a crate, 20 its spikes (n[8] = how wide), 21 flying crate; a gargoyle: 22 in the air (n[8] = wing beat), 23 dive, 24 wing buffet, 25 left wing gone; a stalker: 26 double slash, 27 sidestep
+            // a knight right in front of you: 1 standing, 2 aiming, 3 sword, 4 armour gone, 5 closer, 6 turned, 7 bolt; a fiend: 10 spit, 11 swipe, 12 headbutt, 13 roar, 14 charge, 15 dazed, 16 on its knees, 17 blood gob; a juggernaut: 18 slam, 19 holding a crate, 20 its spikes (n[8] = how wide), 21 flying crate; a gargoyle: 22 in the air (n[8] = wing beat), 23 dive, 24 wing buffet, 25 left wing gone; a stalker: 26 double slash, 27 sidestep; a warlock: 28 throwing, 29 ring of fire, 30 a fireball
             var e = Foe(); double d = n[7] == 5 ? 1.7 : n[7] >= 10 ? 3.4 : 2.6; e.X = p.X - Math.Sin(p.Yaw) * d; e.Z = p.Z - Math.Cos(p.Yaw) * d; e.Y = p.Y; e.Yaw = p.Yaw + Math.PI + (n[7] == 6 ? 1.1 : 0); e.Alert = true;
             var sh = main.World.Shots; sh.Waves.Clear(); foreach (var c in main.World.Crates.List) c.Held = null; e.ThrowArm = double.NaN;
             e.LeapY = n[7] is 22 or 23 ? 1.2 : 0; if (e.Fly != null) e.Fly.FlapPhase = n[7] == 22 ? n[8] : 0; if (n[7] == 25) main.World.Bus.Emit("enemy:wingLost", new WingEvent { E = e });
             if (n[7] == 19) { main.World.Crates.List[0].Held = e; e.ThrowArm = 2.6; }
             if (n[7] == 20) sh.Waves.Add(new Shockwave { Id = 1, X = e.X, Y = e.Y + .08, Z = e.Z, Max = 12.5, Radius = n[8] });
             if (n[7] == 21) { e.X += 50; sh.Spawn("crate", p.X - Math.Sin(p.Yaw) * 2, p.Y + 1.6, p.Z - Math.Cos(p.Yaw) * 2, 0, 0, 0, 1, null, 14); }
-            if (n[7] is 7 or 17) { e.X += 50; bool gob = n[7] == 17; if (main.World.Shots.List.Count == 0) main.World.Shots.Spawn(gob ? "gob" : "bolt", p.X - Math.Sin(p.Yaw) * 1.2, p.Y + 1.55, p.Z - Math.Cos(p.Yaw) * 1.2, -Math.Cos(p.Yaw) * 20, 3, Math.Sin(p.Yaw) * 20, 1, null); }
-            e.AttackKind = n[7] == 2 ? "shoot" : n[7] == 3 ? "sword" : n[7] == 18 ? "slam" : n[7] == 19 ? "throw" : n[7] == 23 ? "dive" : n[7] == 24 ? "buffet" : n[7] == 26 ? "combo" : n[7] == 27 ? "blink" : n[7] is >= 10 and < 16 ? new[] { "spit", "swipe", "headbutt", "roar", "charge", "stun" }[(int)n[7] - 10] : null;
+            if (n[7] is 7 or 17 or 30) { e.X += 50; bool gob = n[7] == 17; if (main.World.Shots.List.Count == 0) main.World.Shots.Spawn(n[7] == 30 ? "fireorb" : gob ? "gob" : "bolt", p.X - Math.Sin(p.Yaw) * 1.2, p.Y + 1.55, p.Z - Math.Cos(p.Yaw) * 1.2, -Math.Cos(p.Yaw) * 20, 3, Math.Sin(p.Yaw) * 20, 1, null); }
+            e.AttackKind = n[7] == 2 ? "shoot" : n[7] == 3 ? "sword" : n[7] == 18 ? "slam" : n[7] == 19 ? "throw" : n[7] == 23 ? "dive" : n[7] == 24 ? "buffet" : n[7] == 26 ? "combo" : n[7] == 27 ? "blink" : n[7] == 28 ? "cast" : n[7] == 29 ? "wavecast" : n[7] is >= 10 and < 16 ? new[] { "spit", "swipe", "headbutt", "roar", "charge", "stun" }[(int)n[7] - 10] : null;
             e.Slumped = n[7] == 16; e.SlumpDrop = e.Slumped ? e.Def.Slump * n[8] : 0; e[Part.Torso].Hp = e[Part.Torso].Max * (e.Slumped ? .15 : 1); e.AttackT = n[8]; foreach (var q in e.Parts) q.Armor = n[7] == 4 ? 0 : q.ArmorMax;
         }
     }
@@ -51,8 +51,8 @@ public partial class TestRig : Node
         else if (arg[0] == "bolts")
         {
             // stand in front of a knight and let it shoot; pictures while bolts are in the air
-            var w = main.World; var p = w.Player; var e = aim ??= Foe(); double d = Nums(arg[2])[0]; bool fly = e.Fly != null || e.Sneak != null, big = fly || e.Def.Type == "juggernaut", far = d > 6;
-            bool Look() => fly ? e.State is "dive" or "combo" : big ? far ? e.Throw is { Phase: 2 } || w.Shots.List.Exists(s => s.Box) : e.State == "slam" && e.AttackT >= .5 || w.Shots.Waves.Count > 0 : w.Shots.List.Count > 0;
+            var w = main.World; var p = w.Player; var e = aim ??= Foe(); double d = Nums(arg[2])[0]; bool fly = e.Fly != null || e.Sneak != null || e.Def.Floats, big = fly || e.Def.Type == "juggernaut", far = d > 6;
+            bool Look() => fly ? e.State is "dive" or "combo" || e.State is "cast" or "wavecast" && e.AttackT > .4 || w.Shots.List.Exists(s => s.Kind == "fireorb") : big ? far ? e.Throw is { Phase: 2 } || w.Shots.List.Exists(s => s.Box) : e.State == "slam" && e.AttackT >= .5 || w.Shots.Waves.Count > 0 : w.Shots.List.Count > 0;
             if (frame == 1) { (p.X, p.Z) = w.Physics.MoveCircle(e.X, e.Z, -Math.Sin(e.Yaw) * d, -Math.Cos(e.Yaw) * d, p.Radius, e.Y); p.Y = e.Y; if (big && far) e.Reload = .01; }
             p.Health = 100; p.Yaw = Math.Atan2(-(e.X - p.X), -(e.Z - p.Z)); p.Pitch = -.05; main.Script = new PlayerInput { Sword = frame > 60 && !big && w.Shots.List.Count > 0 };
             for (int i = 0; i < (big ? 6000 : 900) && !Look() && !((e.State == "aim" && e.AttackT >= .9 || e.State == "spit" && e.AttackT >= .42)); i++) { p.Health = 100; w.Update(1 / 120.0, default); }
@@ -65,8 +65,8 @@ public partial class TestRig : Node
             var p = main.World.Player; var e = Foe(); var n = Nums(arg[2]); int every = (int)n[1];
             if (frame == 1) { p.X = e.X - Math.Sin(e.Yaw) * n[0]; p.Z = e.Z - Math.Cos(e.Yaw) * n[0]; p.Y = e.Y; }
             p.Health = 100; p.Shells = 8; p.Yaw = Math.Atan2(-(e.X - p.X), -(e.Z - p.Z)); double d = M.Hypot(e.X - p.X, e.Z - p.Z); p.Pitch = Math.Atan2(e.Y + e.LeapY + (e.Alive ? 1.1 : .4) - p.EyeY, d);
-            // same for a flyer, until it has lost a wing or is nearly dead
-            for (int i = 0; e.Fly != null && frame == 4 && i < 6000 && e.Alive && !e.Fly.Clipped && e[Part.Torso].Hp > 25; i++) { p.Health = 100; p.Shells = 8; p.Yaw = Math.Atan2(-(e.X - p.X), -(e.Z - p.Z)); p.Pitch = Math.Atan2(e.Y + e.LeapY + 1.5 - p.EyeY, M.Hypot(e.X - p.X, e.Z - p.Z)); main.World.Update(1 / 120.0, new PlayerInput { Fire = i % 60 < 4 }); }
+            // same for a flyer or the warlock, until it has lost a wing or is nearly dead
+            for (int i = 0; (e.Fly != null || e.Def.Floats) && frame == 4 && i < 6000 && e.Alive && e.Fly is not { Clipped: true } && e[Part.Torso].Hp > 25; i++) { p.Health = 100; p.Shells = 8; p.Yaw = Math.Atan2(-(e.X - p.X), -(e.Z - p.Z)); p.Pitch = Math.Atan2(e.Y + e.LeapY + 1.5 - p.EyeY, M.Hypot(e.X - p.X, e.Z - p.Z)); main.World.Update(1 / 120.0, new PlayerInput { Fire = i % 60 < 4 }); }
             // a giant takes many shots: hurry through the fight until it drops to its knees
             for (int i = 0; e.Def.Giant && frame == 4 && i < 6000 && e.Alive && !e.Slumped; i++) { p.Health = 100; p.Shells = 8; p.Yaw = Math.Atan2(-(e.X - p.X), -(e.Z - p.Z)); p.Pitch = Math.Atan2(e.Y + 1.6 - p.EyeY, M.Hypot(e.X - p.X, e.Z - p.Z)); main.World.Update(1 / 120.0, new PlayerInput { Fire = i % 60 < 4 }); }
             main.Script = new PlayerInput { Fire = e.Alive && (e.Slumped ? frame % 10 < 2 && frame > 28 : frame % 30 < 3 && frame > 5), MoveZ = e.Alive ? d < n[0] - 2 ? -1 : 0 : d > 3 ? 1 : 0 };

@@ -3,13 +3,28 @@ using System.Collections.Generic;
 using Godot;
 namespace Bloodkeep;
 
-/// <summary>Draws what enemies shoot: crossbow bolts and gobs of boiling blood (with a glow and a trail), thrown crates, and the ring of green spikes from a ground slam.</summary>
+/// <summary>Draws what enemies shoot: crossbow bolts, fireballs and gobs of boiling blood (with a glow and a trail), thrown crates, and the ring of green spikes from a ground slam.</summary>
 public sealed partial class ShotView : Node3D
 {
     sealed class Shot { public Node3D Node = null!; public Node3D? Blob; public readonly List<Vector3> Past = new(); }
     readonly Dictionary<int, Shot> shots = new(); static ArrayMesh[]? bolt;
-    readonly Cards glows = new(new QuadMesh(), Assets.Make("sprite", ("tex", Assets.Tex("glow"))), 256), smears = new(new QuadMesh(), Assets.Make("sprite_dark", ("tex", Assets.Tex("glow"))), 128);
-    public ShotView() { AddChild(glows.Node); AddChild(smears.Node); AddChild(spikes.Node); AddChild(tips.Node); AddChild(rings.Node); }
+    readonly Cards glows = new(new QuadMesh(), Assets.Make("sprite", ("tex", Assets.Tex("glow"))), 512), smears = new(new QuadMesh(), Assets.Make("sprite_dark", ("tex", Assets.Tex("glow"))), 128);
+    public ShotView() { AddChild(glows.Node); AddChild(smears.Node); AddChild(spikes.Node); AddChild(tips.Node); AddChild(rings.Node); AddChild(cores.Node); AddChild(shells.Node); AddChild(flames.Node); }
+
+    // a fireball: hot core, two glowing skins, seven tongues of flame streaming backwards
+    readonly Cards cores = new(new SphereMesh { Radius = .1f, Height = .2f, RadialSegments = 10, Rings = 7, Material = Assets.Make("lit", ("tint", Vector3.Zero), ("glow", new Vector3(1, .97f, .75f)), ("shine", 0f)) }, null!, 64),
+        shells = new(new SphereMesh { Radius = .17f, Height = .34f, RadialSegments = 12, Rings = 8 }, Assets.Make("shell_glow"), 128), flames = new(Part(Vector3.Zero, g => GeoSet.Cylinder(g, GeoSet.Xf(0, 0, -.21, -Math.PI / 2), 0, .075, .42, 6)), Assets.Make("shell_glow"), 448);
+    void Fireball(Projectile p, Vector3 at, Basis turn)
+    {
+        double t = p.Life, seed = p.Id * 1.7, pulse = 1.4 + .25 * Math.Sin(t * 31 + seed); turn *= Assets.Rot(0, 0, t * 9);
+        cores.Add(new Transform3D(turn, at), 0, 0, 0, 0); shells.Add(new Transform3D(turn, at), 1, .45f, .08f, .8f); shells.Add(new Transform3D(turn.Scaled(Vector3.One * 1.35f), at), .9f, .16f, .03f, .55f);
+        for (int i = 0; i < 7; i++)
+        {
+            double a = i / 7.0 * Math.PI * 2, c = Math.Cos(a), s = Math.Sin(a); float k = (float)(.75 + .45 * Math.Abs(Math.Sin(t * 23 + i * 1.9 + seed)));
+            flames.Add(new Transform3D(turn * Assets.Rot(s * .5, -c * .5, 0) * Basis.FromScale(new Vector3(1, 1, k)), at + turn * new Vector3((float)(c * .09), (float)(s * .09), -.04f)), 1.8f, .99f, .18f, .75f);
+        }
+        Glow(glows, at, pulse, 1, .42f, .1f, 1); Glow(glows, at, .6, 1.6f, 1.36f, .72f, 1);
+    }
 
     static Cards Cone(Vector3 color) => new(Part(color, g => GeoSet.Cylinder(g, GeoSet.Xf(0, .5, 0), 0, .16, 1, 5)), null!, 320);
     readonly Cards spikes = Cone(new(.05f, .85f, .04f)), tips = Cone(new(.25f, 1, .1f)), rings = new(Ring(), Assets.Make("flat_glow"), 8);
@@ -64,25 +79,25 @@ public sealed partial class ShotView : Node3D
     public void Remove(Projectile p) { if (shots.Remove(p.Id, out var s)) s.Node.QueueFree(); }
     public void Update(Projectiles all, double time)
     {
-        var list = all.List; glows.Count = smears.Count = 0; Waves(all.Waves);
+        var list = all.List; glows.Count = smears.Count = cores.Count = shells.Count = flames.Count = 0; Waves(all.Waves);
         foreach (var p in list)
         {
             var at = new Vector3((float)p.X, (float)p.Y, (float)p.Z); var dir = new Vector3((float)p.Vx, (float)p.Vy, (float)p.Vz).Normalized();
-            bool blood = p.Kind == "gob";
+            bool blood = p.Kind == "gob", fire = p.Kind == "fireorb";
             if (!shots.TryGetValue(p.Id, out var s))
             {
                 shots[p.Id] = s = new Shot { Node = new Node3D() }; AddChild(s.Node);
-                if (p.Box) s.Node.AddChild(CrateView.Build(p.Kind == "barrel")); else if (blood) s.Blob = Gob(s.Node); else foreach (var m in bolt ??= Bolt()) s.Node.AddChild(Assets.Node(m, false));
+                if (p.Box) s.Node.AddChild(CrateView.Build(p.Kind == "barrel")); else if (blood) s.Blob = Gob(s.Node); else if (!fire) foreach (var m in bolt ??= Bolt()) s.Node.AddChild(Assets.Node(m, false));
             }
             if (p.Box) { s.Node.Transform = new Transform3D(Assets.Rot(p.Life * 7, p.Life * 5, p.Life * 3), at); continue; }
             s.Node.Transform = new Transform3D(Basis.LookingAt(-dir, Math.Abs(dir.Y) > .99f ? Vector3.Right : Vector3.Up), at); // its point is at +z
             if (s.Blob != null) { float k = (float)(Math.Sin(time * 18 + p.Id * 2.3) * .12); s.Blob.Scale = new(1 + k, 1 - k, 1 + k * .5f); }
-            if (blood) Glow(glows, at, .7, .7f, .04f, .05f, .55); else Glow(glows, at + dir * .3f, .3, .9f, .75f, .5f, .35);
-            int len = blood ? 7 : 6;
+            if (fire) Fireball(p, at, s.Node.Basis); else if (blood) Glow(glows, at, .7, .7f, .04f, .05f, .55); else Glow(glows, at + dir * .3f, .3, .9f, .75f, .5f, .35);
+            int len = fire ? 12 : blood ? 7 : 6;
             s.Past.Insert(0, at); if (s.Past.Count > len + 1) s.Past.RemoveAt(len + 1);
-            for (int i = 1; i < s.Past.Count; i++) { double k = 1 - (i - 1) / (double)len; if (blood) Glow(smears, s.Past[i] - new Vector3(0, (i - 1) * .015f, 0), .08 + .16 * k, .35f, .01f, .02f, .8 * k); else Glow(glows, s.Past[i], .05 + .1 * k, .8f, .72f, .6f, .3 * k); }
+            for (int i = 1; i < s.Past.Count; i++) { double k = 1 - (i - 1) / (double)len; if (fire) Glow(glows, s.Past[i] + new Vector3(0, (i - 1) * .01f, 0), .25 + .7 * k, 1, (float)(.75 - .6 * (1 - k)), (float)(.3 - .28 * (1 - k)), .85 * k); else if (blood) Glow(smears, s.Past[i] - new Vector3(0, (i - 1) * .015f, 0), .08 + .16 * k, .35f, .01f, .02f, .8 * k); else Glow(glows, s.Past[i], .05 + .1 * k, .8f, .72f, .6f, .3 * k); }
         }
-        glows.Send(); smears.Send();
+        glows.Send(); smears.Send(); cores.Send(); shells.Send(); flames.Send();
     }
     static void Glow(Cards on, Vector3 at, double size, float r, float g, float b, double strength) => on.Add(new Transform3D(Basis.FromScale(Vector3.One * (float)size), at), r, g, b, (float)strength);
 }

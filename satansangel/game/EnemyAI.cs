@@ -259,7 +259,7 @@ public sealed partial class EnemyAI
     }
 
     // ---------- one frame of one enemy ----------
-    public void Init(Enemy e) { e.HomeX = e.PostX = e.X; e.HomeZ = e.PostZ = e.Z; if (e.Def.Type == "knight") InitKnight(e); else if (e.Def.Type == "fiend") InitFiend(e); else if (e.Def.Type == "gargoyle") InitGargoyle(e); else if (e.Def.Type == "stalker") InitStalker(e); else if (e.Def.Type == "juggernaut") { e.Cool = R.Range(.8, 1.8); e.Reload = double.NaN; } else e.Cool = R.Range(0, .5); }
+    public void Init(Enemy e) { e.HomeX = e.PostX = e.X; e.HomeZ = e.PostZ = e.Z; if (e.Def.Type == "knight") InitKnight(e); else if (e.Def.Type == "fiend") InitFiend(e); else if (e.Def.Type == "gargoyle") InitGargoyle(e); else if (e.Def.Type == "stalker") InitStalker(e); else if (e.Def.Type == "warlock") InitWarlock(e); else if (e.Def.Type == "juggernaut") { e.Cool = R.Range(.8, 1.8); e.Reload = double.NaN; } else e.Cool = R.Range(0, .5); }
     public void Run(Enemy e, double dt)
     {
         RefreshTurns();
@@ -272,8 +272,8 @@ public sealed partial class EnemyAI
         if (e.Slumped) { Slumped(e, dt); return; }
         if (e.Returning) { if (!ReturnHome(e, dt)) Fight(e, dt); }
         else { CheckGiveUp(e); if (e.Returning) ReturnHome(e, dt); else Fight(e, dt); }
-        if (e.AttackKind != null && e.AttackKind != was) { if (e.AttackKind is "shoot" or "spit" or "throw") lastShot = w.Time; else if (e.AttackKind is not ("roar" or "stun")) lastMelee = w.Time; }
-        if (was is not (null or "shoot" or "spit" or "throw" or "roar") && e.AttackKind == null && e.HasTurn) Release(e, R.Range(1.2, 2.6));
+        if (e.AttackKind != null && e.AttackKind != was) { if (e.AttackKind is "shoot" or "spit" or "throw" or "cast" or "wavecast") lastShot = w.Time; else if (e.AttackKind is not ("roar" or "stun")) lastMelee = w.Time; }
+        if (was is not (null or "shoot" or "spit" or "throw" or "cast" or "wavecast" or "roar") && e.AttackKind == null && e.HasTurn) Release(e, R.Range(1.2, 2.6));
     }
     void Fight(Enemy e, double dt)
     {
@@ -282,9 +282,10 @@ public sealed partial class EnemyAI
         bool pointBlank = e.DistP < 2.1 && w.Time - lastMelee > 1.1;
         if (!e.HasTurn && !pointBlank || w.Time - lastMelee < MeleeGap) e.Cool = Math.Max(e.Cool, .2);
         if (e.Def.Type is not ("ghoul" or "gargoyle" or "stalker") && w.Time - lastShot < RangedGap && !(e.Reload >= .15)) e.Reload = R.Range(.2, .7);
+        if (e.Def.Type == "warlock" && w.Time - lastShot < RangedGap && e.Cool < .15) e.Cool = R.Range(.2, .7);
         if (e.Def.Type == "juggernaut" && RunThrow(e, dt)) return;
         if (ShouldWait(e)) WaitTurn(e, dt);
-        else if (!RunTactics(e, dt)) { if (e.Def.Type == "knight") Knight(e, dt); else if (e.Def.Type == "fiend") Fiend(e, dt); else if (e.Def.Type == "juggernaut") Juggernaut(e, dt); else if (e.Def.Type == "gargoyle") Gargoyle(e, dt); else if (e.Def.Type == "stalker") Stalker(e, dt); else Ghoul(e, dt); }
+        else if (!RunTactics(e, dt)) { if (e.Def.Type == "knight") Knight(e, dt); else if (e.Def.Type == "fiend") Fiend(e, dt); else if (e.Def.Type == "juggernaut") Juggernaut(e, dt); else if (e.Def.Type == "gargoyle") Gargoyle(e, dt); else if (e.Def.Type == "stalker") Stalker(e, dt); else if (e.Def.Type == "warlock") Warlock(e, dt); else Ghoul(e, dt); }
     }
     /// <summary>Walks back to its post. True while still on the way.</summary>
     bool ReturnHome(Enemy e, double dt)

@@ -241,6 +241,12 @@ public sealed partial class EnemyView : Node3D
                     prim = at < .38 ? Lerp(.4, 2.7, at / .38) : Lerp(2.7, -.3, (at - .38) / .2); sec = at < .4 ? .5 : at < .72 ? Lerp(.5, 2.8, (at - .4) / .32) : Lerp(2.8, -.2, (at - .72) / .2);
                     tY = Math.Sin(at * Math.PI * 2) * .55; tX = -.48; break;
                 case "blink": tX = -.7; aLX = aRX = -.8; aLZ = -.5; aRZ = .5; break;
+                case "cast": { double cp = Smooth(at / .45); prim = Lerp(.2, 2.25, cp); sec = Lerp(.2, 1.45, cp); aLZ = -.45 * cp; tX = .18 * cp; bob = .12 * Math.Sin(time * 5); break; }
+                case "wavecast":
+                    {
+                        double wp = at < .65 ? Smooth(at / .65) : 1 - Smooth((at - .65) / .25); prim = Lerp(.3, 2.85, wp); sec = Lerp(.3, 2.65, wp); aLZ = -.85 * wp; aRZ = .85 * wp;
+                        tX = at < .65 ? .25 * wp : -.55; bob = at < .65 ? .22 * wp : -.1; break;
+                    }
                 case "headbutt": tX = -.55 * arc; hX = .35 * arc; break;
                 case "spit": { double sp = Smooth(at / .4); hX = .45 * arc; tX = -.25 * sp; prim = sec = .9 * sp; aLZ = -.6 * sp; aRZ = .6 * sp; break; }
                 case "stun": hX = .3 + Math.Sin(time * 14) * .35; hZ = Math.Sin(time * 11) * .3; tX = .3 + Math.Sin(time * 5) * .1; aLX = aRX = .2; lLX = lRX = 0; break;
@@ -252,6 +258,7 @@ public sealed partial class EnemyView : Node3D
             }
             if (!double.IsNaN(prim)) { if (armR) { aRX = prim; if (armL) aLX = sec; } else if (armL) aLX = prim; }
         }
+        if (e.Alive && e.Def.Floats) bob += .16 + Math.Sin(time * 3.4 + e.Id) * .08;
         if (e.Alive && e.Fly != null && e.LeapY > .2) bob += Math.Sin(time * 16) * .06;
         if (e.Alive)
         {
