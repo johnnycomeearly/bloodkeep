@@ -7,7 +7,7 @@ namespace Bloodkeep;
 /// <summary>Only for checking the game: takes pictures from fixed spots or measures speed. Never runs in normal play.</summary>
 public partial class TestRig : Node
 {
-    readonly Main main; Carried? carried; Enemy? aim; readonly string[] arg; int frame, shot; double t, flash; readonly System.Collections.Generic.List<double> ms = new();
+    readonly Main main; Carried? carried; Enemy? aim; readonly string[] arg; int frame, shot; double t, flash, tilt; V3 from; int buzz; readonly System.Collections.Generic.List<double> ms = new();
     public TestRig(Main m, string a) { main = m; arg = a.Split('@'); ProcessPriority = -10; main.Script = default(PlayerInput); }
     readonly int wait = int.TryParse(OS.GetEnvironment("WAIT"), out int n) ? n : 10; // frames before each picture
     static double[] Nums(string s) => Array.ConvertAll(s.Split(','), x => double.Parse(x, CultureInfo.InvariantCulture));
@@ -156,6 +156,50 @@ public partial class TestRig : Node
                 case 874: Btn(MouseButton.Left, true); break;
                 case 878: Btn(MouseButton.Left, false); GD.Print($"frames keys restart in the forest: forest {w.Level.Forest}, alive {w.Player.Alive}"); Key_(Key.Key1, true); break;
                 case 882: GD.Print($"frames keys 1: forest {w.Level.Forest}"); GetTree().Quit(); break;
+            }
+        }
+        else if (arg[0] == "pad")
+        {
+            // press every controller button and push both sticks (run without a window)
+            var w = main.World; var p = w.Player; main.Script = null; main.Pad.Test = 0;
+            void B(JoyButton b, bool on) => Input.ParseInputEvent(new InputEventJoypadButton { Device = 0, ButtonIndex = b, Pressed = on });
+            void A(JoyAxis a, double v) => Input.ParseInputEvent(new InputEventJoypadMotion { Device = 0, Axis = a, AxisValue = (float)v });
+            void Tell(string what) => GD.Print($"frames pad {what}: moved {M.Hypot(p.X - from.X, p.Z - from.Z):F2} turned {p.Yaw - from.Y:F3} up {p.Pitch - tilt:F3} sword {w.Blade.T >= 0} harpoon {w.Hook.Phase} wings {p.WingFlying} slow {w.SlowMo:F2} shells {p.Shells} alive {p.Alive} used {main.Pad.Used} buzz {buzz}");
+            void Mark() { from = new(p.X, p.Yaw, p.Z); tilt = p.Pitch; buzz = 0; }
+            if (frame == 1) main.Pad.Shaken = (_, _, _) => buzz++;
+            if (p.Alive && frame < 990) p.Health = 100;
+            switch (frame)
+            {
+                case 5: Mark(); A(JoyAxis.LeftY, -.12); A(JoyAxis.RightX, .12); break;
+                case 35: Tell("sticks barely touched (nothing may move)"); Mark(); A(JoyAxis.RightX, 0); A(JoyAxis.LeftY, -1); break;
+                case 65: Tell("left stick forward half a second"); A(JoyAxis.LeftY, 0); break;
+                case 95: Mark(); A(JoyAxis.RightX, 1); break;
+                case 125: Tell("right stick right half a second"); Mark(); A(JoyAxis.RightX, 0); A(JoyAxis.RightY, -1); break;
+                case 140: Tell("right stick up a quarter second"); A(JoyAxis.RightY, 0); p.Pitch = 0; break;
+                case 150: B(JoyButton.X, true); break;
+                case 154: Tell("X"); break;
+                case 210: Tell("X still held (one swing only)"); B(JoyButton.X, false); Mark(); A(JoyAxis.TriggerRight, 1); break;
+                case 214: Tell("right trigger"); A(JoyAxis.TriggerRight, 0); break;
+                case 280: Mark(); B(JoyButton.RightShoulder, true); break;
+                case 284: Tell("RB"); B(JoyButton.RightShoulder, false); break;
+                case 870: { var e = w.Enemies.FindLast(q => q.Def.Type == "ghoul")!; Mark(); e.X = p.X - Math.Sin(p.Yaw) * 7; e.Z = p.Z - Math.Cos(p.Yaw) * 7; e.Y = p.Y; p.Pitch = 0; B(JoyButton.RightShoulder, true); break; }
+                case 879: B(JoyButton.RightShoulder, false); break;
+                case 888: Tell("RB again"); B(JoyButton.B, true); break;
+                case 892: Tell("B pulls the harpoon back"); B(JoyButton.B, false); break;
+                case 398: { var e = w.Enemies.Find(q => q.Def.Type == "knight" && q.Alive)!; double yaw = p.Yaw, tilted = p.Pitch, d = 8; e.X = p.X - Math.Sin(yaw) * d; e.Z = p.Z - Math.Cos(yaw) * d; e.Y = p.Y; double drop = p.EyeY - e.Y - e.LeapY - 1.05 * e.Def.Scale; p.Pitch = -Math.Atan2(drop, d); double on = w.AimFriction(); p.Yaw += .05; double near = w.AimFriction(); p.Yaw = yaw + .4; double off = w.AimFriction(); GD.Print($"frames pad aim speed on an enemy {on:F2}, at its edge {near:F2}, beside it {off:F2}"); p.Yaw = yaw; p.Pitch = tilted; break; }
+                case 400: A(JoyAxis.TriggerLeft, 1); break;
+                case 425: Tell("left trigger"); A(JoyAxis.TriggerLeft, 0); break;
+                case 470: Mark(); B(JoyButton.LeftShoulder, true); break;
+                case 480: Tell("LB"); B(JoyButton.LeftShoulder, false); break;
+                case 560: { var e = aim = w.Enemies.Find(q => q.Def.Type == "ghoul")!; e.X = p.X - Math.Sin(p.Yaw) * 1.8; e.Z = p.Z - Math.Cos(p.Yaw) * 1.8; e.Y = p.Y; e[Part.Torso].Hp = e[Part.Torso].Max * .3; B(JoyButton.RightStick, true); break; }
+                case 565: GD.Print($"frames pad R3: finisher {w.Exec?.Kind}"); B(JoyButton.RightStick, false); break;
+                case 1000: Mark(); w.HurtPlayer(500, p.X + 1, p.Z, 1); break;
+                case 1010: Tell("dead"); B(JoyButton.A, true); break;
+                case 1015: B(JoyButton.A, false); GD.Print($"frames pad A too early: still dead {!main.World.Player.Alive}"); break;
+                case 1150: A(JoyAxis.TriggerRight, 1); break;
+                case 1180: Tell("restarted with the trigger held (no shot: 8 shells)"); A(JoyAxis.TriggerRight, 0); break;
+                case 1190: Input.ParseInputEvent(new InputEventKey { PhysicalKeycode = Key.W, Pressed = true }); break;
+                case 1194: Tell("keyboard takes over"); GetTree().Quit(); break;
             }
         }
         else if (arg[0] == "bench")

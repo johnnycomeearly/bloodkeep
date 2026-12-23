@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using Godot;
 namespace Bloodkeep;
 
-/// <summary>Runs the game: reads mouse and keyboard, moves the world forward and draws it at the chunky low resolution.</summary>
+/// <summary>Runs the game: reads mouse, keyboard and controller, moves the world forward and draws it at the chunky low resolution.</summary>
 public partial class Main : Node
 {
     const double Step = 1.0 / 120, Sens = .0021; const int Rows = 270;
@@ -15,6 +15,7 @@ public partial class Main : Node
     /// <summary>1 = the castle, 2 = the demon forest.</summary>
     public int Place = 1;
     public World World = null!; public PlayerInput? Script; public Camera3D Cam => cam; public SubViewport View => view;
+    public readonly Pad Pad = new();
     double acc, lookX, lookY, shake, dip, flashT, lightT, time; Finisher? filmed; int side = 1; Vector3 pLight = Vector3.One * .5f;
 
     public override void _Ready()
@@ -60,8 +61,9 @@ public partial class Main : Node
         stage.AddChild(decals = new Decals(World.Level)); stage.AddChild(gibs = new GibView()); stage.AddChild(hook = new HarpoonView()); stage.AddChild(crates = new CrateView(World)); stage.AddChild(shots = new ShotView()); stage.AddChild(body = new PlayerView()); stage.AddChild(particles = new ParticleView(World.Particles));
         foreach (var e in World.Enemies) { var v = new EnemyView(e, World); enemies.Add(v); stage.AddChild(v); }
         gun?.QueueFree(); cam.AddChild(gun = new GunView());
-        Listen(World.Bus);
+        Listen(World.Bus); Pad.Stop(); Pad.Listen(World);
     }
+    void Again() { NewRun((uint)Random.Shared.Next(1, int.MaxValue)); ignoreFire = true; }
     EnemyView? Of(Enemy e) => enemies.Find(v => v.E == e);
     void ShakeFrom(double x, double z, double amp) => shake += amp * Math.Max(0, 1 - M.Hypot(x - World.Player.X, z - World.Player.Z) / 22);
     void Listen(Bus bus)
@@ -107,18 +109,19 @@ public partial class Main : Node
     public override void _Input(InputEvent ev)
     {
         if (Script != null) return;
+        if (ev is InputEventMouse or InputEventKey) Pad.Used = false;
         if (ev is InputEventMouseMotion m && Held) { lookX -= m.ScreenRelative.X * Sens; lookY -= m.ScreenRelative.Y * Sens; }
         else if (ev is InputEventMouseButton { Pressed: true })
         {
             if (!Held) { Input.MouseMode = Input.MouseModeEnum.Captured; ignoreFire = true; }
-            else if (!World.Player.Alive && World.Player.DeathT > 1.2) { NewRun((uint)Random.Shared.Next(1, int.MaxValue)); ignoreFire = true; }
+            else if (!World.Player.Alive && World.Player.DeathT > 1.2) Again();
         }
         else if (ev is InputEventKey { Pressed: true, Echo: false } k)
         {
             if (k.PhysicalKeycode == Key.Escape) { if (Held) Input.MouseMode = Input.MouseModeEnum.Visible; else GetTree().Quit(); }
-            if (k.PhysicalKeycode == Key.E) sword = true;
-            if (k.PhysicalKeycode == Key.Q) finish = true;
-            if (k.PhysicalKeycode == Key.B) letGo = true;
+            if (k.PhysicalKeycode == Key.E && Held) sword = true;
+            if (k.PhysicalKeycode == Key.Q && Held) finish = true;
+            if (k.PhysicalKeycode == Key.B && Held) letGo = true;
             if (k.PhysicalKeycode is Key.Key1 or Key.Key2) { Place = k.PhysicalKeycode == Key.Key1 ? 1 : 2; NewRun((uint)Random.Shared.Next(1, int.MaxValue)); } // castle or forest
             if (k.PhysicalKeycode == Key.F11) DisplayServer.WindowSetMode(DisplayServer.WindowGetMode() == DisplayServer.WindowMode.Fullscreen ? DisplayServer.WindowMode.Windowed : DisplayServer.WindowMode.Fullscreen);
         }
@@ -126,17 +129,25 @@ public partial class Main : Node
     public bool TestMouse; // only for the key test, which has no window
     bool Held => TestMouse || Input.MouseMode == Input.MouseModeEnum.Captured;
     bool ignoreFire, sword, letGo, finish;
-    PlayerInput Read()
+    PlayerInput Read(double dt)
+    {
+        var input = Hands(); input.LookYaw = lookX; input.LookPitch = lookY;
+        bool go = Pad.Read(dt, World, ref input, ref sword, ref letGo, ref finish);
+        if (go && !World.Player.Alive && World.Player.DeathT > 1.2) Again();
+        if (!input.Fire && !input.Harpoon) ignoreFire = false; else if (ignoreFire) input.Fire = input.Harpoon = false;
+        hud.Pad = Pad.Used; return input;
+    }
+    PlayerInput Hands()
     {
         static double K(Key a, Key b) => Input.IsPhysicalKeyPressed(a) || Input.IsPhysicalKeyPressed(b) ? 1 : 0;
-        bool fire = Input.IsMouseButtonPressed(MouseButton.Left), pull = Input.IsMouseButtonPressed(MouseButton.Right); if (!fire && !pull) ignoreFire = false;
-        if (!Held) { sword = letGo = finish = false; return default; }
-        return new PlayerInput { MoveX = K(Key.D, Key.Right) - K(Key.A, Key.Left), MoveZ = K(Key.W, Key.Up) - K(Key.S, Key.Down), Fire = fire && !ignoreFire, Fly = Input.IsPhysicalKeyPressed(Key.Shift), Harpoon = pull && !ignoreFire, SlowMo = Input.IsPhysicalKeyPressed(Key.Ctrl), Sword = sword, LetGo = letGo, Execute = finish };
+        bool fire = Input.IsMouseButtonPressed(MouseButton.Left), pull = Input.IsMouseButtonPressed(MouseButton.Right);
+        if (!Held) return new PlayerInput { Sword = sword, LetGo = letGo, Execute = finish };
+        return new PlayerInput { MoveX = K(Key.D, Key.Right) - K(Key.A, Key.Left), MoveZ = K(Key.W, Key.Up) - K(Key.S, Key.Down), Fire = fire, Fly = Input.IsPhysicalKeyPressed(Key.Shift), Harpoon = pull, SlowMo = Input.IsPhysicalKeyPressed(Key.Ctrl), Sword = sword, LetGo = letGo, Execute = finish };
     }
 
     public override void _Process(double dt)
     {
-        dt = Math.Min(dt, .1); var input = Script ?? Read(); if (Script == null) { input.LookYaw = lookX; input.LookPitch = lookY; }
+        dt = Math.Min(dt, .1); var input = Script ?? Read(dt);
         double yaw = input.LookYaw, pitch = input.LookPitch; lookX = lookY = 0;
         acc += dt; int n = 0;
         while (acc >= Step && n < 6) { bool frozen = World.Hitstop > 0; World.Update(Step, input); input.LookYaw = input.LookPitch = 0; if (!frozen) input.Sword = input.LetGo = input.Execute = sword = letGo = finish = false; acc -= Step; n++; }

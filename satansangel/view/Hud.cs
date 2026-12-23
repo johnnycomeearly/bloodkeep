@@ -5,7 +5,7 @@ namespace Bloodkeep;
 /// <summary>The few things on screen: aim cross, health, shells, wings, and the red flash when you are hurt.</summary>
 public sealed partial class Hud : Control
 {
-    public World? W; double hitT, msgT; bool crit; float hurt, gap = 5; string msg = "";
+    public World? W; public bool Pad; double hitT, msgT; bool crit; float hurt, gap = 5; string msg = "";
     static readonly Color Cross = new("f1d6a7"), Number = new("f1d4a4"), Label = new("b49678"), Low = new("e2573d"), Bar = new("d8b473"), Lock = new("f6c343"), Note = new("f3d9a8");
     public Hud() { MouseFilter = MouseFilterEnum.Ignore; SetAnchorsPreset(LayoutPreset.FullRect); }
     public void Hit(bool c) { crit = c; hitT = c ? .22 : .14; }
@@ -39,6 +39,6 @@ public sealed partial class Hud : Control
         Text("HEALTH", new(28, by - 44), 12, Label); Text(hp.ToString(), new(28, by), 44, hp <= 30 ? Low : Number);
         Text("AMMO", new(z.X - 28, by - 44), 12, Label, HorizontalAlignment.Right); Text(p.Shells.ToString(), new(z.X - 28, by), 44, p.Shells <= 3 ? Low : Number, HorizontalAlignment.Right);
         Text("WINGS", new(m.X, by - 12), 12, Label, HorizontalAlignment.Center); DrawRect(new Rect2(m.X - 88, by - 6, 176, 6), new Color(.055f, .035f, .03f, .85f)); DrawRect(new Rect2(m.X - 88, by - 6, 176 * (float)(p.WingEnergy / WingCfg.MaxEnergy), 6), Bar);
-        if (!p.Alive) { DrawRect(new Rect2(Vector2.Zero, z), new Color(.12f, 0, 0, (float)Math.Min(.6, p.DeathT * .4))); if (p.DeathT > 1.2) { Text("YOU DIED", new(m.X, m.Y - 10), 64, Low, HorizontalAlignment.Center); Text("Click to try again", new(m.X, m.Y + 34), 20, Label, HorizontalAlignment.Center); } }
+        if (!p.Alive) { DrawRect(new Rect2(Vector2.Zero, z), new Color(.12f, 0, 0, (float)Math.Min(.6, p.DeathT * .4))); if (p.DeathT > 1.2) { Text("YOU DIED", new(m.X, m.Y - 10), 64, Low, HorizontalAlignment.Center); Text(Pad ? "Press A to try again" : "Click to try again", new(m.X, m.Y + 34), 20, Label, HorizontalAlignment.Center); } }
     }
 }

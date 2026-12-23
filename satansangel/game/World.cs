@@ -547,6 +547,23 @@ public sealed partial class World
         }
     }
 
+    /// <summary>1 = normal look speed, down to half when the cross is on or near a living enemy you can see (controller only).</summary>
+    public double AimFriction()
+    {
+        var p = Player; if (!p.Alive || Dead) return 1;
+        double cp = Math.Cos(p.Pitch), fx = -Math.Sin(p.Yaw) * cp, fy = Math.Sin(p.Pitch), fz = -Math.Cos(p.Yaw) * cp, ey = p.EyeY, best = 1;
+        foreach (var e in Enemies)
+        {
+            if (!e.Alive || e.Removed) continue;
+            double my = e.Y + e.LeapY + 1.05 * e.Def.Scale, tx = e.X - p.X, ty = my - ey, tz = e.Z - p.Z, d = Math.Sqrt(tx * tx + ty * ty + tz * tz);
+            if (d < 1.5 || d > 38) continue;
+            double dot = (tx * fx + ty * fy + tz * fz) / d; if (dot < .9) continue;
+            double ang = Math.Acos(Math.Min(1, dot)), cone = Math.Max(.052, Math.Atan2(e.Radius + .35, d));
+            if (ang > cone || !Physics.HasLOS(p.X, ey, p.Z, e.X, my, e.Z)) continue;
+            best = Math.Min(best, .5 + .5 * (ang / cone));
+        }
+        return best;
+    }
     public void HurtPlayer(double dmg, double sx, double sz, double knock, string kind = "melee")
     {
         if (!Player.Alive || Dead) return;
