@@ -26,15 +26,38 @@ uniform sampler2D gore : filter_nearest, repeat_enable;
 instance uniform float dmg = 0.0;
 instance uniform float hurt = 0.0;
 instance uniform float seed = 0.0;
+instance uniform vec4 torn = vec4(0.0); // the opened chest: middle and size of the hole in the skin
+varying vec3 l_pos;
+#endif
+
+#ifdef BENDS
+// elbows, knees and ankles: everything beyond the joint turns with it (joint y and z, angle, how soft the fold is)
+instance uniform vec4 bend = vec4(0.0);
+instance uniform vec4 bend2 = vec4(0.0);
+void fold(inout vec3 v, inout vec3 n, vec4 b, vec2 along) {
+	if (b.z == 0.0) return;
+	vec2 q = v.yz - b.xy;
+	float a = b.z * smoothstep(-b.w, b.w, dot(q, along));
+	float c = cos(a), s = sin(a);
+	v.yz = b.xy + vec2(q.x * c - q.y * s, q.x * s + q.y * c);
+	n.yz = vec2(n.y * c - n.z * s, n.y * s + n.z * c);
+}
 #endif
 
 void vertex() {
+#ifdef BENDS
+	fold(VERTEX, NORMAL, bend2, vec2(-1.0, 0.0));
+	fold(VERTEX, NORMAL, bend, length(bend.xy) > 0.0 ? normalize(bend.xy) : vec2(-1.0, 0.0));
+#endif
 	vec4 v = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
 #ifdef MANY
 	// many copies in one go: keeps the light right on copies stretched to other sizes
 	NORMAL /= vec3(dot(MODEL_MATRIX[0].xyz, MODEL_MATRIX[0].xyz), dot(MODEL_MATRIX[1].xyz, MODEL_MATRIX[1].xyz), dot(MODEL_MATRIX[2].xyz, MODEL_MATRIX[2].xyz));
 #endif
 	w_nrm = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+#ifdef DAMAGE
+	l_pos = VERTEX;
+#endif
 #ifdef BLOODY
 	w_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 #endif
@@ -56,6 +79,9 @@ void vertex() {
 void fragment() {
 	vec4 t = texture(tex, UV);
 	if (t.a < cut) discard;
+#ifdef DAMAGE
+	if (torn.z > 0.0 && l_pos.z < 0.02) { vec2 q = (l_pos.xy - torn.xy) / torn.zw; if (dot(q, q) < 1.0) discard; }
+#endif
 	vec3 col = t.rgb * tint * COLOR.rgb;
 #ifdef BLOODY
 	{
@@ -86,27 +112,28 @@ void fragment() {
 	float wet = 0.0; // fresh wounds shine
 #ifdef DAMAGE
 	if (dmg > 0.001) {
+		float worn = dmg * 0.66; // some skin always stays
 		vec2 uv = vec2(UV.x, 1.0 - UV.y);
 		float g0 = texture(gore, uv * 1.55 + vec2(seed, seed * 0.73)).r;
 		float g1 = texture(gore, uv * 3.4 + vec2(seed * 1.9, 0.37)).r;
 		float drip_n = texture(gore, vec2(uv.x * 4.4 + seed * 2.3, uv.y * 0.42 + seed)).r;
-		float drip = smoothstep(1.0 - dmg * 0.95, 1.0 - dmg * 0.45, drip_n) * smoothstep(0.08, 0.55, dmg);
-		float thr = 1.0 - dmg * 1.08;
-		float bruise = smoothstep(thr - 0.16, thr + 0.02, g0) * smoothstep(0.04, 0.3, dmg);
+		float drip = smoothstep(1.0 - worn * 0.95, 1.0 - worn * 0.45, drip_n) * smoothstep(0.08, 0.55, worn);
+		float thr = 1.0 - worn * 1.08;
+		float bruise = smoothstep(thr - 0.16, thr + 0.02, g0) * smoothstep(0.04, 0.3, worn);
 		col = mix(col, col * vec3(0.55, 0.32, 0.38) + vec3(0.04, 0.004, 0.01), bruise * 0.62);
 		float tear = smoothstep(thr - 0.02, thr + 0.07, g0 + (g1 - 0.5) * 0.14);
 		float fiber = texture(gore, vec2(uv.x * 5.2 + seed, uv.y * 1.8)).r;
 		vec3 muscle = mix(vec3(0.28, 0.014, 0.014), vec3(0.11, 0.005, 0.005), smoothstep(0.32, 0.82, fiber));
 		float lip = smoothstep(thr - 0.03, thr + 0.01, g0) * (1.0 - smoothstep(thr + 0.02, thr + 0.08, g0));
 		muscle = mix(muscle, vec3(0.05, 0.002, 0.003), lip * 0.75);
-		float core = smoothstep(thr + 0.16, thr + 0.34, g0) * smoothstep(0.42, 0.85, dmg);
+		float core = smoothstep(thr + 0.16, thr + 0.34, g0) * smoothstep(0.42, 0.85, worn);
 		float grain = smoothstep(0.68, 0.86, g1) * smoothstep(0.55, 0.88, fiber);
 		vec3 cavity = mix(vec3(0.038, 0.002, 0.002), vec3(0.46, 0.36, 0.28), grain * 0.82);
 		vec3 meat = mix(muscle, cavity, core * 0.88);
 		vec3 drip_c = mix(vec3(0.16, 0.004, 0.005), vec3(0.06, 0.001, 0.002), g1);
 		float glint = step(0.87, g1) * max(tear, drip * 0.5);
 		col = mix(col, mix(drip_c, meat, tear), max(tear * 0.95, drip * 0.68)) + glint * vec3(0.16, 0.018, 0.018);
-		wet = clamp(max(tear, drip * 0.75), 0.0, 1.0);
+		wet = clamp(max(tear * 0.7, drip * 0.6), 0.0, 1.0);
 	}
 	em += vec3(0.85, 0.1, 0.06) * hurt * 0.65;
 #endif

@@ -8,6 +8,10 @@ public static class Gore
 {
     static readonly Dictionary<(int, float, float, float), ArrayMesh> bits = new();
     public static MeshInstance3D Model(string name) => Assets.Node(Assets.ModelMesh("gore|" + name, Assets.GoreMat));
+    /// <summary>Which torn end fits: an arm, a thigh with its thick bone, or a neck with spine and windpipe.</summary>
+    public static string Stump(Part p) => p switch { Part.Head => "stump_neck", Part.LegL or Part.LegR => "stump_leg", _ => "stump" };
+    /// <summary>How thick a torn arm, thigh or neck of this enemy is.</summary>
+    public static float Wide(EnemyDef d, Part p) => (float)d.Bulk * p switch { Part.Head => .165f, Part.LegL or Part.LegR => .215f, _ => .155f };
     static MeshInstance3D Bit(int kind, double a, double b, double c, string mat, Action<GeoBuf> make)
     {
         var key = (kind + mat[0] * 8, (float)a, (float)b, (float)c);
@@ -24,10 +28,10 @@ public static class Gore
             m.SetInstanceShaderParameter("dmg", dmg); m.SetInstanceShaderParameter("seed", seed); into.AddChild(m);
         }
     }
-    public static MeshInstance3D Cap(V3 half, bool flip, V3 joint, V3 mid)
+    public static MeshInstance3D Cap(V3 half, bool flip, V3 joint, V3 mid, Part part = Part.ArmL, string? type = null)
     {
-        double w = half.X * 2.1, d = half.Z * 2.1; var cap = Model("stump");
-        cap.Transform = new Transform3D((flip ? Assets.Rot(Math.PI, 0, 0) : Basis.Identity) * Basis.FromScale(new((float)(w * .95), (float)(Math.Min(w, d) * .5), (float)(d * .95))), new((float)(joint.X - mid.X), (float)(joint.Y - mid.Y), (float)(joint.Z - mid.Z)));
+        double w = half.X * 2.1, d = half.Z * 2.1; if (type != null) w = d = Wide(EnemyDef.All[type], part); var cap = Model(Stump(part));
+        cap.Transform = new Transform3D((flip ? Assets.Rot(Math.PI, 0, 0) : Basis.Identity) * Basis.FromScale(new((float)(w * .95), (float)(Math.Min(w, d) * .7), (float)(d * .95))), new((float)(joint.X - mid.X), (float)(joint.Y - mid.Y), (float)(joint.Z - mid.Z)));
         return cap;
     }
     /// <summary>A limb or head held on the spear: centred, arms and legs lying along it. fit = longest side in metres (0 = use scale).</summary>
@@ -39,7 +43,7 @@ public static class Gore
             var o = new Node3D(); o.AddChild(HellView.Lying(spike.R, spike.Len, 0)); o.Scale = Vector3.One * (float)(fit > 0 ? Math.Min(1, fit * 1.6 / spike.Len) : 1); return o;
         }
         var inner = new Node3D(); var outer = new Node3D(); outer.AddChild(inner);
-        if (c.Type == "player") OwnLimb(inner, c.Part); else { var d = EnemyView.Draw(EnemyDef.All[c.Type], c.Part); Limb(inner, c.Type, c.Part, (float)c.Dmg, (float)c.Seed); inner.AddChild(Cap(d.Rh, d.J.Y < d.Rc.Y, d.J, d.Rc)); }
+        if (c.Type == "player") OwnLimb(inner, c.Part); else { var d = EnemyView.Draw(EnemyDef.All[c.Type], c.Part); Limb(inner, c.Type, c.Part, (float)c.Dmg, (float)c.Seed); inner.AddChild(Cap(d.Rh, d.J.Y < d.Rc.Y, d.J, d.Rc, c.Part, c.Type)); }
         if (c.Part != Part.Head) inner.Rotation = new(MathF.PI / 2, 0, 0);
         float longest = Centre(inner); outer.Scale = Vector3.One * (float)(fit > 0 ? fit / Math.Max(.01, longest) : scale);
         return outer;
@@ -78,11 +82,11 @@ public sealed partial class GibView : Node3D
         }
         else if (b.Armor) { Gore.Limb(g, b.Type, b.Part!.Value, .22f, b.Id * .31f, true); g.Scale = Vector3.One * (float)EnemyDef.All[b.Type].Scale; }
         else if (b.Type == "player") { g.AddChild(Gore.OwnLimb(b.Part!.Value)); g.Scale = Vector3.One * (float)Gore.Size(b.Type); }
-        else if (b.Part is not Part part) { var c = Gore.Model("chunk" + b.Id % 4); c.Scale = Vector3.One * (float)(b.Radius * 2.15 * 1.1); g.AddChild(c); }
+        else if (b.Part is not Part part) { var c = Gore.Model("chunk" + b.Id % 6); c.Scale = Vector3.One * (float)(b.Radius * 2.15 * 1.1); g.AddChild(c); }
         else
         {
             var def = EnemyDef.All[b.Type]; var box = Skeleton.Get(def, part); Gore.Limb(g, b.Type, part, .55f, b.Id * .31f);
-            var d = EnemyView.Draw(def, part); g.AddChild(Gore.Cap(d.Rh, box.J.Y < box.C.Y, box.J, box.C));
+            var d = EnemyView.Draw(def, part); g.AddChild(Gore.Cap(d.Rh, box.J.Y < box.C.Y, box.J, box.C, part, b.Type));
             g.Scale = Vector3.One * (float)def.Scale;
         }
         AddChild(g); nodes[b.Id] = g; Place(g, b);

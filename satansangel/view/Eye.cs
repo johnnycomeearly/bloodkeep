@@ -52,6 +52,7 @@ public sealed partial class Eye : Control
     static double Rnd() => Random.Shared.NextDouble() - .5;
 
     /// <summary>During a finisher the view swings out to your side and back, never through a wall. True while your body should be seen.</summary>
+    public Vector3[] Joints => body.Joints();
     bool Film(Finisher? x, double s)
     {
         if (x == null || x.FirstPerson) { filmed = null; return false; }
@@ -70,10 +71,10 @@ public sealed partial class Eye : Control
             "throat_cleave" => (1.34 + .44 * Sm(.2, .7, p), 2.45 - .28 * Sm(.3, .62, p), 1.3, .12),
             "gut_impale" => (1.54 - .24 * Sm(.2, .82, p), 2.66 - .18 * Sm(.2, .65, p), 1.06, .08),
             "point_blank" => (1.32 + .34 * Sm(.55, .8, p), 2.38 + .32 * Sm(.58, .78, p), 1.18, .06),
-            "g_heart" => (1.36 + .52 * Sm(.25, .88, p), 3.55 + .55 * Sm(.68, .92, p), 1.52 + .3 * Sm(.68, .86, p), -.08 + .4 * Sm(.65, .9, p)),
-            "g_jaw" => (1.32 + .42 * p, 3.38 - .25 * Sm(.25, .78, p), 1.5, -.2 + .35 * Sm(.55, .82, p)),
-            "g_devil" => (1.18 + .78 * p, 4.55 - .4 * Sm(.55, .85, p), 2.12 + .35 * Sm(.6, .76, p), .52 + .35 * Sm(.6, .76, p)),
-            _ => (1.3 + .38 * p, 3.75 - .3 * Sm(.55, .8, p), 1.55 + leap * .72, .25 + leap * .48),
+            "g_heart" => (1.44 + .40 * Sm(.25, .88, p), 3.0 + .5 * Sm(.68, .92, p), 1.52 + .3 * Sm(.68, .86, p), -.08 + .4 * Sm(.65, .9, p)),
+            "g_jaw" => (1.50 + .34 * p, 3.05 - .25 * Sm(.25, .78, p), 1.5, -.2 + .35 * Sm(.55, .82, p)),
+            "g_devil" => (1.92 + .3 * p, 4.3 - .3 * Sm(.55, .85, p), 2.3 + .4 * Sm(.6, .76, p), 1.45 + .3 * Sm(.6, .76, p)),
+            _ => (1.42 + .34 * p, 3.3 - .3 * Sm(.55, .8, p), 1.55 + leap * .72, .25 + leap * .48),
         };
         double fy = low + focus, vx = (Math.Sin(ang) * side * rx + Math.Cos(ang) * fx) * dist, vz = (Math.Sin(ang) * side * rz + Math.Cos(ang) * fz) * dist, len = Math.Sqrt(vx * vx + up * up + vz * vz), t = Clear(vx / len, up / len, vz / len, fy, len + .38), k = t < len + .34 ? Math.Max(1.05, t - .36) / len : 1;
         double cx = mx + vx * k, cz = mz + vz * k, cy = Math.Max(low + .35, Math.Min(world.Level.CeilAtForY(cx, cz, low) - .28, fy + up * k));

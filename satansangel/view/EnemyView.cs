@@ -8,12 +8,12 @@ public sealed partial class EnemyView : Node3D
 {
     const double Hang = 1.07 - .74; // head and arms hang from the chest, this much higher than their hit boxes
     static readonly Vector3 Hip = new(0, .74f, 0);
-    sealed class Hole { public Part Part; public bool Lower; public Vector3 At; public Node3D Node = null!, Torn = null!; public float S; public int Depth = 1; public WoundKind Kind; }
+    sealed class Hole { public Part Part; public bool Lower; public Vector3 At; public Node3D Node = null!; public MeshInstance3D Torn = null!; public float S; public int Depth = 1; public WoundKind Kind; }
     public readonly Enemy E; readonly World w;
     readonly Node3D root = new(), pivot = new(), inner = new(); readonly Node3D[] g = new Node3D[6]; readonly Node3D?[] hinge = new Node3D?[6];
-    readonly List<MeshInstance3D>[] skins = new List<MeshInstance3D>[6]; readonly float[] shown = new float[6]; float shownHurt;
+    readonly List<MeshInstance3D>[] skins = new List<MeshInstance3D>[6]; readonly List<MeshInstance3D> webs = new(); readonly float[] shown = new float[6]; float shownHurt;
     readonly List<MeshInstance3D>[] plates = new List<MeshInstance3D>[6]; readonly double[] shownArmor = new double[6]; readonly Vector3 ribSize;
-    readonly Node3D[] wings = new Node3D[2]; readonly MeshInstance3D spot; static PlaneMesh? spotMesh; readonly MeshInstance3D ribs; readonly List<Hole> holes = new(); double headTurn, now;
+    readonly Node3D[] wings = new Node3D[2]; readonly MeshInstance3D spot; static PlaneMesh? spotMesh; readonly MeshInstance3D ribs; readonly List<Hole> holes = new(); double headTurn, now, shownRatio = -1;
 
     public static string PartName(Part p) => p switch { Part.Head => "head", Part.Torso => "torso", Part.ArmL => "armL", Part.ArmR => "armR", Part.LegL => "legL", _ => "legR" };
     /// <summary>Middle and half size of the drawn body part, and its joint.</summary>
@@ -35,7 +35,7 @@ public sealed partial class EnemyView : Node3D
 
     public EnemyView(Enemy e, World world)
     {
-        E = e; w = world; double scale = e.Def.Scale;
+        E = e; w = world; Of.AddOrUpdate(e, this); double scale = e.Def.Scale;
         AddChild(root); root.Scale = Vector3.One * (float)scale; root.AddChild(pivot); pivot.AddChild(inner);
         root.AddChild(spot = Assets.Node(spotMesh ??= new PlaneMesh { Size = new(1.1f, 1.1f), Material = Assets.Make("foot_shadow") }, false));
         foreach (var p in Skeleton.Parts)
@@ -66,15 +66,16 @@ public sealed partial class EnemyView : Node3D
             // each wing beats on its own hinge behind the shoulder
             float k = (float)e.Def.Bulk; var at = new Vector3((i * 2 - 1) * .45f * k, .42f, .22f * k);
             var wing = Assets.Node(Assets.ModelMesh($"{e.Def.Type}|{(i == 0 ? "wingL" : "wingR")}|main", slot => Assets.BodyMat(e.Def.Type, slot)));
-            wing.CastShadow = GeometryInstance3D.ShadowCastingSetting.DoubleSided; wing.Position = -at; wing.SetInstanceShaderParameter("seed", (float)(e.Id * .137 + .5)); skins[1].Add(wing);
+            wing.CastShadow = GeometryInstance3D.ShadowCastingSetting.DoubleSided; wing.Position = -at; wing.SetInstanceShaderParameter("seed", (float)(e.Id * .137 + .5)); webs.Add(wing);
             wings[i] = new Node3D { Position = Shoulder + at }; wings[i].AddChild(wing); g[1].AddChild(wings[i]);
         }
-        ribs = Gore.Model("ribcage"); (ribSize, var ribAt) = Assets.Rib(e.Def.Type); ribs.Position = V(Draw(e.Def, Part.Torso).Rc) - Hip + ribAt; ribs.Visible = false; g[1].AddChild(ribs);
+        ribs = Gore.Model("ribcage"); (ribSize, var ribAt) = Assets.Rib(e.Def.Type); ribs.Position = Shoulder + ribAt; ribs.Visible = false; g[1].AddChild(ribs);
     }
 
     static double Smooth(double t) { t = M.Clamp(t, 0, 1); return t * t * (3 - 2 * t); }
     static double Lerp(double a, double b, double t) => a + (b - a) * M.Clamp(t, 0, 1);
 
+    static float Big(WoundKind k) => k switch { WoundKind.Slash => 1.3f, WoundKind.Puncture => 1.45f, _ => 1.5f };
     public void AddWound(Wound wd)
     {
         if (E[wd.Part].Severed) return;
@@ -94,17 +95,14 @@ public sealed partial class EnemyView : Node3D
         {
             if (h.Part != wd.Part || h.Lower != lower || h.At.DistanceTo(at) >= merge) continue;
             // hit in the same place again: the hole grows deeper
-            h.Depth = Math.Min(4, h.Depth + 1); h.Torn.Scale = (h.Kind == WoundKind.Slash ? new Vector3(2.35f, .68f, 1.2f) : new Vector3(1.5f, 1.5f, 1.25f)) * h.S * (1 + (h.Depth - 1) * .22f);
-            if (h.Depth == 2) { var core = Gore.Lump("organ"); core.Scale = new Vector3(.52f, .45f, .28f) * h.S; core.Position = new(0, 0, .003f); h.Node.AddChild(core); }
-            if (h.Depth == 3) { var shard = Gore.Rod(.005, .013, h.S * .95, 5, "bone"); shard.Transform = new Transform3D(Assets.Rot(.95, 0, (at.X * 11 + at.Y * 7) % 3), new(0, 0, h.S * .14f)); h.Node.AddChild(shard); }
+            h.Depth = Math.Min(4, h.Depth + 1); h.Torn.Scale = Vector3.One * Big(h.Kind) * h.S * (1 + (h.Depth - 1) * .22f);
+            if (h.Depth == 2) { h.Torn.Mesh = Gore.Model("wound_deep").Mesh; h.Kind = WoundKind.Blast; } // now it goes down to the bone
             return;
         }
-        var node = new Node3D(); var torn = Gore.Model("wound");
+        var node = new Node3D(); var torn = Gore.Model(wd.Kind switch { WoundKind.Slash => "gash", WoundKind.Puncture => "hole", _ => "wound" });
         // a sword leaves a long gash, a thrown limb a round hole, shot a ragged crater
         var turn = new Basis(Vector3.Back, wd.Kind == WoundKind.Slash ? .55f : (at.X * 19 + at.Y * 13 + at.Z * 11) % MathF.Tau);
-        torn.Transform = new Transform3D(turn * Basis.FromScale((wd.Kind switch { WoundKind.Slash => new Vector3(2.35f, .62f, 1.12f), WoundKind.Puncture => new(1.35f, 1.35f, 1.45f), _ => new(1.5f, 1.5f, 1.2f) }) * size), Vector3.Zero); node.AddChild(torn);
-        if (wd.Kind == WoundKind.Slash) { var cut = Assets.Node(new BoxMesh { Size = new Vector3(1.55f, .14f, .18f) * size, Material = Assets.GoreMat("wound") }); cut.Transform = new Transform3D(turn, new(0, 0, .004f)); node.AddChild(cut); }
-        else if (wd.Kind == WoundKind.Puncture) { var hole = Gore.Rod(size * .28, size * .18, size * .25, 6, "wound"); hole.Transform = new Transform3D(Assets.Rot(Math.PI / 2, 0, 0), new(0, 0, .003f)); node.AddChild(hole); }
+        torn.Transform = new Transform3D(turn * Basis.FromScale(Vector3.One * Big(wd.Kind) * size), Vector3.Zero); node.AddChild(torn);
         node.Quaternion = n.Z < -.9999f ? new Quaternion(Vector3.Up, MathF.PI) : new Quaternion(Vector3.Back, n);
         if (lower && hinge[pi] != null) { node.Position = at - HingeAt(wd.Part, E.Def.Bulk); hinge[pi]!.AddChild(node); } else { node.Position = at + V(d.Rc) - V(d.J); g[pi].AddChild(node); }
         holes.Add(new Hole { Part = wd.Part, Lower = lower, At = at, Node = node, Torn = torn, S = size, Kind = wd.Kind });
@@ -112,6 +110,10 @@ public sealed partial class EnemyView : Node3D
 
     /// <summary>Middle of the chest, seen from the hips.</summary>
     Vector3 Shoulder { get { var d = Draw(E.Def, Part.Torso); return V(d.Rc) - V(d.J); } }
+    /// <summary>The body that is drawn for each enemy, for whoever wants to get hold of it.</summary>
+    public static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Enemy, EnemyView> Of = new();
+    /// <summary>Where a spot of a body part is right now: right, up and back from its middle, in its own size.</summary>
+    public Vector3 Spot(Part p, double x, double y, double z) { var d = Draw(E.Def, p); float k = (float)E.Def.Bulk; return g[(int)p].GlobalTransform * (V(d.Rc) - V(d.J) + new Vector3((float)x * k, (float)y, (float)z * k)); }
     public void SeverWing(int side)
     {
         if (!wings[side].Visible) return;
@@ -124,26 +126,21 @@ public sealed partial class EnemyView : Node3D
     {
         if (!g[(int)p].Visible) return;
         g[(int)p].Visible = false;
-        double k = E.Def.Bulk; var j = V(Draw(E.Def, p).J); var stump = new Node3D(); var torn = Gore.Model("stump");
-        void Bone(double top, double bot, double len, Vector3 at, Basis turn)
-        {
-            var b = Gore.Rod(top * k, bot * k, len * k, 6, "bone"); b.Transform = new Transform3D(turn, at); stump.AddChild(b);
-            var tip = Gore.Rod(top * k * .62, top * k * .62, .012, 6, "wound"); tip.Position = new(0, (float)(len * k * .5), 0); b.AddChild(tip);
-        }
-        float f = (float)k;
+        double k = E.Def.Bulk; var j = V(Draw(E.Def, p).J); var stump = new Node3D(); var torn = Gore.Model(Gore.Stump(p));
+        float f = (float)k, wide = Gore.Wide(E.Def, p) * 1.25f;
         if (p is Part.ArmL or Part.ArmR)
         {
-            float s = Math.Sign(j.X); torn.Transform = new Transform3D(Assets.Rot(0, 0, -s * Math.PI / 2) * Basis.FromScale(Vector3.One * .3f * f), new(s * .33f * f, 0, 0));
-            Bone(.026, .036, .15, new(s * .37f * f, -.01f, 0), Assets.Rot(0, 0, -s * (Math.PI / 2 + .18))); stump.Position = new(0, j.Y - Hip.Y - .1f, 0); g[1].AddChild(stump);
+            float s = Math.Sign(j.X); torn.Transform = new Transform3D(Assets.Rot(0, 0, -s * Math.PI / 2) * Basis.FromScale(new Vector3(wide, wide * .8f, wide)), new(s * .285f * f, .06f, 0));
+            stump.Position = new(0, j.Y - Hip.Y - .1f, 0); g[1].AddChild(stump);
         }
         else if (p == Part.Head)
         {
-            torn.Scale = Vector3.One * .3f * f; torn.Position = new(0, .1f, 0); Bone(.032, .042, .13, new(0, .15f, .02f * f), Assets.Rot(-.12, 0, 0));
-            var pipe = Gore.Rod(.024 * k, .024 * k, .05, 7, "wound"); pipe.Position = new(0, .12f, -.035f * f); stump.AddChild(pipe); stump.Position = new(0, j.Y - Hip.Y + .02f, 0); g[1].AddChild(stump);
+            torn.Scale = new Vector3(wide, wide * .9f, wide); torn.Position = new(0, .07f, 0);
+            stump.Position = new(0, j.Y - Hip.Y + .02f, 0); g[1].AddChild(stump);
         }
         else
         {
-            torn.Transform = new Transform3D(Assets.Rot(Math.PI, 0, 0) * Basis.FromScale(Vector3.One * .42f * f), new(0, -.24f, 0)); Bone(.038, .048, .18, new(0, -.3f, 0), Assets.Rot(Math.PI + .1, 0, j.X < 0 ? -.12 : .12));
+            torn.Transform = new Transform3D(Assets.Rot(Math.PI, 0, 0) * Basis.FromScale(new Vector3(wide, wide * .8f, wide)), new(0, -.09f, 0));
             stump.Position = j; if (rag != null) { stump.Position = new(0, 0, 0); g[(int)p].GetParent().AddChild(stump); stump.Transform = g[(int)p].Transform; } else inner.AddChild(stump);
         }
         stump.AddChild(torn);
@@ -152,22 +149,25 @@ public sealed partial class EnemyView : Node3D
     void Refresh()
     {
         bool burning = !double.IsNaN(E.LavaT); // charred black, with a flickering hot glow
-        float hurt = burning ? (float)Math.Max(0, .45 + .35 * Math.Sin(now * 23 + E.Id) * Math.Sin(now * 7.3)) : E.HurtFlash > 0 ? (float)Math.Min(1, E.HurtFlash / .15) : 0;
+        float hurt = burning ? (float)Math.Max(0, .45 + .35 * Math.Sin(now * 23 + E.Id) * Math.Sin(now * 7.3)) : E.HurtFlash > 0 ? (float)Math.Min(E.Exec != null ? .03 : 1, E.HurtFlash / .15) : 0;
         for (int i = 0; i < 6; i++)
         {
-            float dmg = burning ? 1 : (float)M.Clamp(1 - E.Parts[i].Hp / E.Parts[i].Max, 0, 1);
-            if (dmg != shown[i]) { shown[i] = dmg; foreach (var m in skins[i]) m.SetInstanceShaderParameter("dmg", dmg); }
-            if (hurt != shownHurt) { foreach (var m in skins[i]) m.SetInstanceShaderParameter("hurt", hurt); foreach (var m in plates[i]) m.SetInstanceShaderParameter("hurt", hurt * .6f); }
+            float dmg = burning ? 1 : (float)M.Clamp(1 - E.Parts[i].Hp / E.Parts[i].Max, 0, 1) * (E.Def.Boss ? .5f : E.Def.Giant ? .75f : 1); // so much blood would hide a giant
+            if (dmg != shown[i]) { shown[i] = dmg; foreach (var m in skins[i]) m.SetInstanceShaderParameter("dmg", dmg); if (i == 1) foreach (var m in webs) m.SetInstanceShaderParameter("dmg", burning ? 1 : dmg * .5f); }
+            if (hurt != shownHurt) { if (i == 1) foreach (var m in webs) m.SetInstanceShaderParameter("hurt", hurt); foreach (var m in skins[i]) m.SetInstanceShaderParameter("hurt", hurt); foreach (var m in plates[i]) m.SetInstanceShaderParameter("hurt", hurt * .6f); }
             // armour gets scarred, then it is gone
             double armor = E.Parts[i].Armor;
             if (plates[i].Count > 0 && armor != shownArmor[i]) { shownArmor[i] = armor; foreach (var m in plates[i]) { m.Visible = armor > 0; m.SetInstanceShaderParameter("dmg", (float)M.Clamp((1 - armor / E.Parts[i].ArmorMax) * .72, 0, 1)); } }
         }
         shownHurt = hurt;
-        double ratio = E[Part.Torso].Hp / Math.Max(1, E[Part.Torso].Max); ribs.Visible = ratio < .6;
-        if (!ribs.Visible) return;
+        double ratio = E[Part.Torso].Hp / Math.Max(1, E[Part.Torso].Max); if (ribs.Visible != ratio < .6) { ribs.Visible = !ribs.Visible; if (!ribs.Visible) foreach (var m in skins[1]) m.SetInstanceShaderParameter("torn", Vector4.Zero); }
+        if (!ribs.Visible || ratio == shownRatio && !E.Alive) return;
         double open = Smooth((.6 - ratio) / .45), sc = .58 + .48 * open, z = .7 + .35 * open;
         if (E.Alive && ratio < .48) z *= 1 + .045 * Math.Sin(w.Time * 8.5 + E.Id);
         ribs.Scale = ribSize * new Vector3((float)sc, (float)(.65 + .38 * open), (float)z);
+        if (ratio == shownRatio) return;
+        // the skin over it is really gone
+        shownRatio = ratio; foreach (var m in skins[1]) m.SetInstanceShaderParameter("torn", new Vector4(0, ribs.Position.Y - Shoulder.Y, ribs.Scale.X * .58f, ribs.Scale.Y * .58f));
     }
 
     readonly List<GeometryInstance3D> dark = new(); bool far;
@@ -184,7 +184,8 @@ public sealed partial class EnemyView : Node3D
         var e = E; Visible = !e.Removed; if (e.Removed) return; now = time;
         Refresh();
         if (!e.Alive && !e.Gibbed && rag != null) { RagUpdate(dt); return; }
-        root.Position = new((float)e.X, (float)(e.Y + e.LeapY), (float)e.Z); root.Rotation = new(0, (float)e.Yaw, 0);
+        double air = e.LeapY; if (e.Alive && e.Exec is { } dying) air *= 1 - Smooth(dying.Sec / .3); // a flyer is pulled down to the ground to be finished off
+        root.Position = new((float)e.X, (float)(e.Y + air), (float)e.Z); root.Rotation = new(0, (float)e.Yaw, 0);
         spot.Visible = e.Alive && Math.Abs(e.Pitch) < .85; spot.Position = new(0, (float)(-e.LeapY / e.Def.Scale + .012), 0); spot.Scale = Vector3.One * (float)(e.Def.Bulk * 1.15 * Math.Max(.35, 1 - e.LeapY * .12));
         pivot.Position = new(0, (float)Enemy.GroundedPivotY(e.Pitch), 0); pivot.Rotation = new((float)e.Pitch, 0, 0);
         bool legL = !e[Part.LegL].Severed, legR = !e[Part.LegR].Severed, armL = !e[Part.ArmL].Severed, armR = !e[Part.ArmR].Severed; int legs = e.Legs;
@@ -197,179 +198,11 @@ public sealed partial class EnemyView : Node3D
         }
         else if (e.Exec is { } ex)
         {
-            // being finished off: each blow gives a sharp jolt that rings out like a spring, plus a slower ache
-            double since = ex.HitSec >= 0 ? ex.Sec - ex.HitSec : 9, jolt = Math.Exp(-since * 8) * Math.Cos(since * 24), ache = Math.Exp(-since * 4);
             if (e.Slumped) Kneel();
-            switch (ex.Kind)
+            else if (ex.Kind == "curbstomp")
             {
-                case "g_heart":
-                {
-                    // jolted upright by each thrust, claws come up to the chest, then folds over dead as the heart comes out
-                    double clutch = Smooth(ex.Hits / 1.2);
-                    tX += .32 * jolt + .12 * clutch;
-                    hX += .4 * jolt + .25 * ache;
-                    aLX += .95 * clutch + Math.Sin(time * 14) * .12 * clutch;
-                    aRX += .9 * clutch + Math.Sin(time * 12 + 1) * .12 * clutch;
-                    aLZ = -.4 * clutch;
-                    aRZ = .4 * clutch;
-                    if (ex.Hits >= 3) {
-                    double fall = Smooth(since / .3);
-                    tX = tX * (1 - fall) - .95 * fall;
-                    hX = hX * (1 - fall) - .85 * fall;
-                    aLX = aLX * (1 - fall) + .2 * fall;
-                    aRX = aRX * (1 - fall) + .2 * fall;
-                    }
-                    break;
-                }
-                case "g_helm":
-                {
-                    // the helm is hammered down twice, the body reels; the last blow goes straight down through it
-                    hX -= .4 * jolt + .2 * ache;
-                    tX -= .18 * jolt;
-                    tZ += .16 * jolt * (ex.Hits % 2 == 1 ? 1 : -1);
-                    aLX += .25 * ache;
-                    aRX += .2 * ache;
-                    if (ex.Hits >= 3) {
-                    tZ = Math.Sin(time * 38) * .06 * ache;
-                    aLX = .3 + Math.Sin(time * 30) * .2 * ache;
-                    aRX = .25 - Math.Sin(time * 27) * .2 * ache;
-                    }
-                    break;
-                }
-                case "g_jaw":
-                {
-                    // the head is hauled up and back by the jaw, arms clawing at the air
-                    double up = Smooth(ex.T / .22);
-                    hX += 1.05 * up + .3 * jolt; tX += .4 * up + .15 * jolt;
-                    aLX += .8 * up + Math.Sin(time * 16) * .15 * up; aRX += .75 * up + Math.Sin(time * 15 + 1) * .15 * up;
-                    aLZ = -.35 * up; aRZ = .35 * up;
-                    break;
-                }
-                case "g_devil":
-                {
-                    // ridden on the shoulders and slashed, then the head is driven down for the last plunge
-                    double wrench = Smooth((ex.T - .58) / .14), haul = Smooth(ex.T / .16) * (1 - wrench);
-                    hX += .16 * haul - .44 * wrench + .24 * jolt; tX -= .14 * wrench; tZ += .16 * jolt * (ex.Hits % 2 == 1 ? 1 : -1);
-                    aLX += Math.Sin(time * 12) * .15 * ache; aRX -= Math.Sin(time * 11) * .15 * ache;
-                    if (ex.Hits >= 4) { double sag = Smooth(since / .32); tX -= .34 * sag; bob -= .14 * sag; }
-                    break;
-                }
-                case "curbstomp":
-                {
-                    double flail = Math.Sin(time * 24) * (1 - .3 * ex.Hits);
-                    aLX = Math.PI * .8 + flail * .55;
-                    aRX = Math.PI * .8 - flail * .55;
-                    aLZ = -.9;
-                    aRZ = .9;
-                    hX = .6 - .5 * jolt;
-                    tY = flail * .08;
-                    tZ = Math.Sin(time * 17) * .06;
-                    squash = Math.Min(.6, .2 * ex.Hits + .3 * ache);
-                    break;
-                }
-                case "stab":
-                {
-                    // 3 beats: (1) blade driven straight through back out chest, (2) twisted inside, (3) yanked free & collapse
-                    double impaled = ex.Hits >= 1 ? 1 : 0;
-                    double twisted = ex.Hits >= 2 ? 1 : 0;
-                    double yanked = ex.Hits >= 3 ? Smooth(since / .22) : 0;
-                    tX = (.22 * impaled + .28 * jolt) * (1 - yanked) - .52 * yanked;
-                    hX = (.45 * impaled + .3 * jolt) * (1 - yanked) - .42 * yanked;
-                    tY = twisted * (1 - yanked) * (.22 * Math.Sin(time * 26) + .18 * ache);
-                    tZ = .14 * jolt + twisted * (1 - yanked) * .08 * Math.Sin(time * 34);
-                    aLX = (.6 + .55 * impaled + Math.Sin(time * 16) * .18) * (1 - yanked) + .25 * yanked;
-                    aRX = (.6 + .55 * impaled + Math.Sin(time * 14 + 1) * .18) * (1 - yanked) + .25 * yanked;
-                    aLZ = -.55 * impaled;
-                    aRZ = .55 * impaled;
-                    lLX = .28 * yanked;
-                    lRX = .22 * yanked;
-                    bob = -.06 * impaled - .22 * yanked;
-                    break;
-                }
-                case "gut_impale":
-                {
-                    // 3 beats: (1) sword driven straight through gut out back, (2) wrenched steeply upward, (3) boot kick blasts chest back
-                    double impaled = ex.Hits >= 1 ? 1 : 0;
-                    double wrench = ex.Hits >= 2 && ex.Hits < 3 ? Smooth(since / .14) : 0;
-                    double kicked = ex.Hits >= 3 ? Smooth(since / .14) : 0;
-                    tX = (-.42 * impaled + .32 * wrench - .22 * jolt) * (1 - kicked) + (.68 + .35 * jolt) * kicked;
-                    hX = (-.38 * impaled + .42 * wrench - .2 * jolt) * (1 - kicked) + (.58 + .3 * jolt) * kicked;
-                    tZ = .12 * jolt * (ex.Hits % 2 == 1 ? 1 : -1);
-                    aLX = (1.35 * impaled + Math.Sin(time * 15) * .16) * (1 - kicked) + (.65 + .45 * ache) * kicked;
-                    aRX = (1.35 * impaled + Math.Sin(time * 13 + 1) * .16) * (1 - kicked) + (.65 + .45 * ache) * kicked;
-                    aLZ = -.45 * (1 - kicked) - .85 * kicked;
-                    aRZ = .45 * (1 - kicked) + .85 * kicked;
-                    lLX = .22 * impaled * (1 - kicked) - .28 * kicked;
-                    lRX = -.12 * impaled * (1 - kicked) + .2 * kicked;
-                    bob = -.1 * impaled * (1 - kicked) - .14 * kicked;
-                    break;
-                }
-                case "decap":
-                {
-                    // grabbed by shoulder & neck exposed; after the 0.52 horizontal cleave, body reels sideways and folds
-                    double pulled = Smooth(ex.T / .36);
-                    double after = ex.Hits >= 1 ? Smooth(since / .28) : 0;
-                    tX = .18 * pulled * (1 - after) - .58 * after;
-                    hX = .62 * pulled;
-                    tY = ex.Hits >= 1 ? -.55 * jolt : 0;
-                    aLX = (1.15 + Math.Sin(time * 16) * .2) * (1 - after) + .2 * after;
-                    aRX = (1.05 + Math.Sin(time * 14 + 1) * .2) * (1 - after) + .2 * after;
-                    aLZ = -.5;
-                    aRZ = .5;
-                    lLX = .32 * after;
-                    lRX = .36 * after;
-                    bob = -.26 * after;
-                    tZ = .18 * jolt;
-                    break;
-                }
-                case "throat_cleave":
-                {
-                    // beat 1 (0.26): palm strike snaps head back; beat 2 (0.58): low horizontal cleave spins torso
-                    double bashed = ex.Hits >= 1 ? 1 : 0;
-                    double cleaved = ex.Hits >= 2 ? Smooth(since / .24) : 0;
-                    hX = .68 * ache * bashed + .22 * bashed * (1 - cleaved);
-                    tX = .3 * ache * bashed + .12 * bashed * (1 - cleaved) - .42 * cleaved;
-                    aLX = bashed == 1 ? (1.95 + Math.Sin(time * 19) * .15) * (1 - cleaved) + .45 * cleaved : pA;
-                    aRX = bashed == 1 ? (1.85 + Math.Sin(time * 17) * .15) * (1 - cleaved) + .45 * cleaved : pA;
-                    aLZ = -.28 - .35 * cleaved;
-                    aRZ = .28 + .35 * cleaved;
-                    tY = ex.Hits >= 2 ? .62 * jolt : 0;
-                    tZ = ex.Hits >= 2 ? .18 * jolt : 0;
-                    bob = -.06 * bashed - .2 * cleaved;
-                    break;
-                }
-                case "point_blank":
-                {
-                    // beat 1 (0.26): shoulder gripped & shotgun barrel jammed in chest; beat 2 (0.62): blasted violently back
-                    double jammed = ex.Hits >= 1 ? 1 : 0;
-                    double blasted = ex.Hits >= 2 ? Smooth(since / .15) : 0;
-                    tX = (.22 * jammed + .2 * ache) * (1 - blasted) + (.82 + .42 * jolt) * blasted;
-                    hX = (.32 * jammed + .24 * ache) * (1 - blasted) + (.75 + .35 * jolt) * blasted;
-                    tZ = .16 * jolt;
-                    aLX = (.65 * jammed + .35 * ache) * (1 - blasted) + (1.15 + .5 * ache) * blasted;
-                    aRX = (.65 * jammed + .35 * ache) * (1 - blasted) + (1.15 + .5 * ache) * blasted;
-                    aLZ = -.55 - .45 * blasted;
-                    aRZ = .55 + .45 * blasted;
-                    bob = -.04 * jammed - .16 * blasted;
-                    break;
-                }
-                case "spine_rip":
-                {
-                    // beat 1 (0.34): plunged through lower back -> arches hard; beat 2 (0.68): ripped vertically up spine -> collapses
-                    double impaled = ex.Hits >= 1 ? Smooth(since / .18) : Smooth(ex.T / .34) * .25;
-                    double torn = ex.Hits >= 2 ? Smooth(since / .2) : 0;
-                    tX = (.65 * impaled + .22 * jolt) * (1 - torn) - .56 * torn;
-                    hX = .88 * impaled * (1 - torn) - .45 * torn;
-                    tZ = Math.Sin(time * 42) * .08 * impaled * (1 - torn);
-                    aLX = -.45 * impaled * (1 - torn) + .3 * torn;
-                    aRX = -.45 * impaled * (1 - torn) + .3 * torn;
-                    aLZ = -.9;
-                    aRZ = .9;
-                    lLX = .32 * torn;
-                    lRX = .32 * torn;
-                    bob = -.22 * torn;
-                    break;
-                }
+                double since = ex.HitSec >= 0 ? ex.Sec - ex.HitSec : 9, flail = Math.Sin(time * 24) * (1 - .3 * ex.Hits), up = Smooth(ex.Sec / .2);
+                aLX = Math.PI * .8 + flail * .55 * up; aRX = Math.PI * .8 - flail * .55 * up; aLZ = -.9; aRZ = .9; hX = .6 * up - .5 * Math.Exp(-since * 8) * Math.Cos(since * 24); tY = flail * .08 * up; tZ = Math.Sin(time * 17) * .06 * up; squash = Math.Min(.6, .2 * ex.Hits + .3 * Math.Exp(-since * 4));
             }
         }
         else if (e.Slumped) Kneel();
@@ -459,7 +292,7 @@ public sealed partial class EnemyView : Node3D
         if (e.Alive && e.Exec == null && e.Boss != null && e.LeapY > .3) { double beat = Math.Sin(e.Boss.Flap); bob += beat * .14; tX += .16 + beat * .07; lLX = .36 + beat * .12; lRX = .26 - beat * .12; }
         if (e.Alive)
         {
-            double flinch = Math.Min(1, e.Flinch / .2); tX += .35 * flinch; hX += .45 * flinch;
+            double flinch = e.Exec != null ? 0 : Math.Min(1, e.Flinch / .2); tX += .35 * flinch; hX += .45 * flinch;
             double Ratio(Part p) => e[p].Hp / Math.Max(1, e[p].Max);
             double tr = Ratio(Part.Torso); if (tr < .48 && e.Exec == null) tX += .18 * (.48 - tr) / .48;
             if (e.AttackKind == null && !e.Flung)
@@ -487,17 +320,26 @@ public sealed partial class EnemyView : Node3D
             }
         }
         if (!double.IsNaN(e.ThrowArm)) { if (armL) { aLX = e.ThrowArm; aLZ = -.25; } if (armR) { aRX = e.ThrowArm; aRZ = .25; } tX = -.25 * Math.Min(1, e.ThrowArm / 2.6); }
+        // a finisher takes over from however it stood
+        bool held = e.Alive && e.Exec is { Kind: not "curbstomp" }; double back = 0;
+        if (held)
+        {
+            var kneel = new Stand { TX = tX, TY = tY, TZ = tZ, HX = hX, HY = hY, HZ = hZ, AL = aLX, AR = aRX, OL = aLZ, OR = aRZ, LL = lLX, LR = lRX, KL = -.14 - 1.42 * SlumpK, KR = -.14 - 1.42 * SlumpK, Up = bob };
+            var q = Stand.Mix(stood, Finished(e.Exec!, kneel, time), Smooth(e.Exec!.Sec / .24)); (tX, tY, tZ, hX, hY, hZ, aLX, aRX, aLZ, aRZ, lLX, lRX, bob, back) = (q.TX, q.TY, q.TZ, q.HX, q.HY, q.HZ, q.AL, q.AR, q.OL, q.OR, q.LL, q.LR, q.Up, q.Back); pose = q;
+        }
         g[4].Rotation = new((float)lLX, 0, 0); g[5].Rotation = new((float)lRX, 0, 0);
         g[2].Basis = Assets.Rot(aLX, 0, aLZ); g[3].Basis = Assets.Rot(aRX, 0, aRZ); g[1].Basis = Assets.Rot(tX, tY, tZ); g[0].Basis = Assets.Rot(hX, hY, hZ);
         if (e.Fly != null)
         {
             // big beats in the air, small breathing ones on the ground, hanging when dead
-            double flap = !e.Alive || e.Exec != null ? -.3 : e.LeapY > .3 ? .15 + .75 * Math.Sin(e.Fly.FlapPhase) : -.05 + .1 * Math.Sin(time * 2.2 + e.Id);
+            double flap = !e.Alive || e.Exec != null ? -.3 - .75 * Smooth((e.Exec?.Sec ?? 0) / .35) : e.LeapY > .3 ? .15 + .75 * Math.Sin(e.Fly.FlapPhase) : -.05 + .1 * Math.Sin(time * 2.2 + e.Id);
             wings[0].Rotation = new(0, 0, (float)-flap); wings[1].Rotation = new(0, 0, (float)flap);
         }
         root.Scale = new Vector3(1, (float)(1 - squash), 1) * (float)e.Def.Scale;
         PoseHinges(aLX, aRX, pA, phase, walk, time);
-        inner.Rotation = new(0, 0, (float)roll); inner.Position = new((float)(shift * (1 - Math.Cos(roll))), (float)(-Skeleton.PivotY + bob - shift * Math.Sin(roll)), 0);
+        if (held) { Hinge(Part.ArmL, pose.EL); Hinge(Part.ArmR, pose.ER); Hinge(Part.LegL, pose.KL); Hinge(Part.LegR, pose.KR); Hinge(Part.Head, -pose.Jaw); }
+        else { double Now(Part p) => hinge[(int)p] is Node3D h ? h.Rotation.X : 0; stood = new() { TX = tX, TY = tY, TZ = tZ, HX = hX, HY = hY, HZ = hZ, AL = aLX, AR = aRX, OL = aLZ, OR = aRZ, LL = lLX, LR = lRX, Up = bob, EL = Now(Part.ArmL), ER = Now(Part.ArmR), KL = Now(Part.LegL), KR = Now(Part.LegR), Jaw = -Now(Part.Head) }; }
+        inner.Rotation = new(0, 0, (float)roll); inner.Position = new((float)(shift * (1 - Math.Cos(roll))), (float)(-Skeleton.PivotY + bob - shift * Math.Sin(roll)), (float)back);
         if (!e.Alive && !e.Gibbed) { RagStart(); RagUpdate(dt); }
     }
 
@@ -521,7 +363,7 @@ public sealed partial class EnemyView : Node3D
             jaw = Math.Max(jaw, Math.Max(.55 * Math.Min(1, e.Flinch / .2), e.HurtFlash > .05 ? .45 : 0));
         }
         if (e.Alive && e.Flung) { eL = .8 + Math.Sin(time * 25 + e.Id) * .6; eR = .8 - Math.Sin(time * 23 + e.Id) * .6; kL = -.6 - Math.Sin(time * 21) * .4; kR = -.6 + Math.Sin(time * 21) * .4; jaw = .65; }
-        void Set(Part p, double x) { if (hinge[(int)p] is Node3D h) h.Rotation = new((float)x, 0, 0); }
-        Set(Part.ArmL, eL); Set(Part.ArmR, eR); Set(Part.LegL, kL); Set(Part.LegR, kR); Set(Part.Head, -jaw);
+        Hinge(Part.ArmL, eL); Hinge(Part.ArmR, eR); Hinge(Part.LegL, kL); Hinge(Part.LegR, kR); Hinge(Part.Head, -jaw);
     }
+    void Hinge(Part p, double x) { if (hinge[(int)p] is Node3D h) h.Rotation = new((float)x, 0, 0); }
 }

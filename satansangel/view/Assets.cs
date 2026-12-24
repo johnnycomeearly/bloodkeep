@@ -9,7 +9,7 @@ namespace Bloodkeep;
 public static class Assets
 {
     /// <summary>One piece of a model that uses one material. Corners are kept for finding where wounds go.</summary>
-    public sealed class Piece { public string Mat = ""; public Vector3[] Pos = null!, Nrm = null!; public Vector2[] Uv = null!; public int[] Idx = null!; }
+    public sealed class Piece { public string Mat = ""; public Vector3[] Pos = null!, Nrm = null!; public Vector2[] Uv = null!; public int[] Idx = null!; public Color[]? Col; }
     static readonly Dictionary<string, Texture2D> texs = new();
     static readonly Dictionary<string, ShaderMaterial> mats = new();
     static readonly Dictionary<string, Piece[]> models = new();
@@ -62,7 +62,7 @@ public static class Assets
     {
         if (mats.TryGetValue("cloak:" + name, out var m)) return m;
         Open(); var i = info.GetProperty("avatar").GetProperty(name); float N(string k) => i.GetProperty(k).GetSingle();
-        m = Make(N("side") == 2 ? "lit_two_sided" : "lit", ("tint", V(i.GetProperty("tint"))), ("glow", V(i.GetProperty("glow"))), ("rough", N("rough")), ("metal", N("metal")), ("shine", i.GetProperty("flat").GetBoolean() ? 0f : .5f));
+        m = Make(N("side") == 2 ? "cloak_two_sided" : "cloak", ("tint", V(i.GetProperty("tint"))), ("glow", V(i.GetProperty("glow"))), ("rough", N("rough")), ("metal", N("metal")), ("shine", i.GetProperty("flat").GetBoolean() ? 0f : .5f));
         if (i.GetProperty("tex").GetString() is { } tex) m.SetShaderParameter("tex", Tex(tex));
         return mats["cloak:" + name] = m;
     }
@@ -80,7 +80,7 @@ public static class Assets
         Open(); var name = info.GetProperty("slots").GetProperty(type).GetProperty(slot).GetString()!;
         if (mats.TryGetValue("body:" + name, out var m)) return m;
         var tex = Tex(name);
-        return mats["body:" + name] = slot == "eye" ? Make("lit", ("tex", tex), ("full", 1f)) : Make("body", ("tex", tex), ("gore", Tex("gore")), ("ember", name == "fiend_skin" ? 1f : 0f));
+        return mats["body:" + name] = slot is "eye" or "glow" ? Make("lit", ("tex", tex), ("full", 1f)) : Make("body", ("tex", tex), ("gore", Tex("gore")), ("ember", name == "foe_ember" ? 1f : 0f));
     }
 
     /// <summary>One half (main or lower) of an enemy's body part, or of the armour over it.</summary>
@@ -108,6 +108,7 @@ public static class Assets
             int nv = e.GetProperty("nv").GetInt32(), ni = e.GetProperty("ni").GetInt32(), p = e.GetProperty("pos").GetInt32(), n = e.GetProperty("nrm").GetInt32(), u = e.GetProperty("uv").GetInt32(), x = e.GetProperty("idx").GetInt32();
             var pc = new Piece { Mat = e.GetProperty("mat").GetString()!, Pos = new Vector3[nv], Nrm = new Vector3[nv], Uv = new Vector2[nv], Idx = new int[ni] };
             float R(int at) => BitConverter.ToSingle(bin, at);
+            if (e.TryGetProperty("col", out var cx)) { int c = cx.GetInt32(); pc.Col = new Color[nv]; for (int i = 0; i < nv; i++) pc.Col[i] = new(bin[c + i * 4] / 255f, bin[c + i * 4 + 1] / 255f, bin[c + i * 4 + 2] / 255f); } // soft shadows, blood and dirt
             for (int i = 0; i < nv; i++)
             {
                 pc.Pos[i] = new(R(p + i * 12), R(p + i * 12 + 4), R(p + i * 12 + 8)); pc.Nrm[i] = new(R(n + i * 12), R(n + i * 12 + 4), R(n + i * 12 + 8));
@@ -134,7 +135,7 @@ public static class Assets
     {
         if (meshes.TryGetValue(name, out var m)) return m;
         m = new ArrayMesh();
-        foreach (var p in Model(name)) Add(m, p.Pos, p.Nrm, p.Uv, p.Idx, null, look(p.Mat));
+        foreach (var p in Model(name)) Add(m, p.Pos, p.Nrm, p.Uv, p.Idx, p.Col, look(p.Mat));
         return meshes[name] = m;
     }
     public static ArrayMesh FromGeo(GeoBuf b, Material mat) { var m = new ArrayMesh(); Append(m, b, mat); return m; }

@@ -229,6 +229,8 @@ public partial class Main : Node
         Daylight(); lights.Update(tour, dt, x, y, z, Math.Atan2(x - lx, z - lz), World.Shots.List, day); scenery.Update(tour, 95, lights.Veil, Eyes);
         foreach (var v in enemies) if (M.Hypot(v.E.X - x, v.E.Z - z) is var d && d < 95) { v.Shadow(d < 40); v.Update(tour, dt); } else v.Visible = false;
     }
+    /// <summary>For the tests: joints of your own body and of an enemy.</summary>
+    public System.Collections.Generic.IEnumerable<Vector3> Bodies(Enemy e) { foreach (var j in eyes[0].Joints) yield return j; if (EnemyView.Of.TryGetValue(e, out var v)) foreach (var (p, y) in new[] { (Part.Head, .1), (Part.ArmL, -.2), (Part.ArmR, -.2), (Part.Torso, .2) }) yield return v.Spot(p, 0, y, 0); }
     public void Draw(double dt, double yaw, double pitch, double yaw2 = 0, double pitch2 = 0)
     {
         double real = dt; dt *= World.TimeScale; time += dt; var level = World.Level;

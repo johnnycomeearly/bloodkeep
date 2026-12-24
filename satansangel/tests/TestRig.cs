@@ -14,11 +14,12 @@ public partial class TestRig : Node
     static double[] Nums(string s) => Array.ConvertAll(s.Split(','), x => double.Parse(x, CultureInfo.InvariantCulture));
     /// <summary>The enemy type to test, from the FOE setting (normally the first one there is).</summary>
     Enemy Foe() { var type = OS.GetEnvironment("FOE"); return main.World.Enemies.Find(e => e.Def.Type == type) ?? main.World.Enemies[0]; }
+    int hurt;
     void Pose(string s) { var n = Nums(s); var p = main.World.Player; p.X = n[0]; p.Y = n[1]; p.Z = n[2]; p.Yaw = n[3]; p.Pitch = n[4]; p.Vx = p.Vz = p.Vy = 0; if (n.Length > 5) { main.World.Hitstop = 1; main.World.Blade.T = n[5] > 0 ? n[5] : -1; main.World.Hook.Carry = n[6] > 0 ? carried ??= new Carried { Part = n[6] == 1 ? Part.Head : n[6] == 2 ? Part.ArmR : Part.LegL, Type = OS.GetEnvironment("FOE") is not ("" or "ghoul") ? OS.GetEnvironment("FOE") : "ghoul", Seed = .3, Dmg = .5 } : null; }
         if (n.Length > 7 && n[7] > 0)
         {
             // a knight right in front of you: 1 standing, 2 aiming, 3 sword, 4 armour gone, 5 closer, 6 turned, 7 bolt; a fiend: 10 spit, 11 swipe, 12 headbutt, 13 roar, 14 charge, 15 dazed, 16 on its knees, 17 blood gob; a juggernaut: 18 slam, 19 holding a crate, 20 its spikes (n[8] = how wide), 21 flying crate; a gargoyle: 22 in the air (n[8] = wing beat), 23 dive, 24 wing buffet, 25 left wing gone; a stalker: 26 double slash, 27 sidestep; a warlock: 28 throwing, 29 ring of fire, 30 a fireball; the forest: 31 howl, 32 rake, 33 snap, 34 pounce, 35 swoop, 36 screech, 37 peck, 38 haymaker, 39 bodycheck, 40 chest pound
-            var e = Foe(); double d = e.Def.Boss ? 9 : n[7] == 5 ? 1.7 : n[7] >= 10 ? 3.4 : 2.6; e.X = p.X - Math.Sin(p.Yaw) * d; e.Z = p.Z - Math.Cos(p.Yaw) * d; e.Y = p.Y; e.Yaw = p.Yaw + Math.PI + (n[7] == 6 ? 1.1 : 0); e.Alert = true;
+            var e = Foe(); double d = e.Def.Boss ? 9 : n[7] >= 43 ? 1.5 * e.Def.Scale : n[7] == 5 ? 1.7 : n[7] >= 10 ? 3.4 : 2.6; e.X = p.X - Math.Sin(p.Yaw) * d; e.Z = p.Z - Math.Cos(p.Yaw) * d; e.Y = p.Y; e.Yaw = p.Yaw + Math.PI + (n[7] == 6 ? 1.1 : 0); e.Alert = true;
             var sh = main.World.Shots; sh.Waves.Clear(); foreach (var c in main.World.Crates.List) c.Held = null; e.ThrowArm = double.NaN;
             e.LeapY = n[7] is 22 or 23 or 34 or 35 ? 1.2 : 0; if (e.Fly != null) e.Fly.FlapPhase = n[7] == 22 ? n[8] : 0; if (n[7] == 25) main.World.Bus.Emit("enemy:wingLost", new WingEvent { E = e });
             if (n[7] == 19) { main.World.Crates.List[0].Held = e; e.ThrowArm = 2.6; }
@@ -32,7 +33,17 @@ public partial class TestRig : Node
             if (n[7] == 21) { e.X += 50; sh.Spawn("crate", p.X - Math.Sin(p.Yaw) * 2, p.Y + 1.6, p.Z - Math.Cos(p.Yaw) * 2, 0, 0, 0, 1, null, 14); }
             if (n[7] is 7 or 17 or 30 or 41) { e.X += 50; bool gob = n[7] == 17; if (main.World.Shots.List.Count == 0) main.World.Shots.Spawn(n[7] == 30 ? "fireorb" : gob ? "gob" : n[7] == 41 ? "arrow" : "bolt", p.X - Math.Sin(p.Yaw) * 1.2, p.Y + 1.55, p.Z - Math.Cos(p.Yaw) * 1.2, -Math.Cos(p.Yaw) * 20, 3, Math.Sin(p.Yaw) * 20, 1, null); }
             e.AttackKind = n[7] == 2 ? "shoot" : n[7] == 3 ? "sword" : n[7] == 18 ? "slam" : n[7] == 19 ? "throw" : n[7] == 23 ? "dive" : n[7] == 24 ? "buffet" : n[7] == 26 ? "combo" : n[7] == 27 ? "blink" : n[7] == 28 ? "cast" : n[7] == 29 ? "wavecast" : n[7] is >= 31 and <= 40 ? new[] { "howl", "rake", "snap", "pounce", "swoop", "screech", "peck", "haymaker", "bodycheck", "pound" }[(int)n[7] - 31] : n[7] is >= 10 and < 16 ? new[] { "spit", "swipe", "headbutt", "roar", "charge", "stun" }[(int)n[7] - 10] : null;
-            e.Slumped = n[7] == 16; e.SlumpDrop = e.Slumped ? e.Def.Slump * n[8] : 0; e[Part.Torso].Hp = e[Part.Torso].Max * (e.Slumped ? .15 : 1); e.AttackT = n[8]; foreach (var q in e.Parts) q.Armor = n[7] == 4 ? 0 : q.ArmorMax;
+            e.Slumped = n[7] == 16; e.SlumpDrop = e.Slumped ? e.Def.Slump * n[8] : 0; e[Part.Torso].Hp = e[Part.Torso].Max * (e.Slumped ? .15 : 1); e.AttackT = n[8]; foreach (var q in e.Parts) q.Armor = n[7] is 4 or >= 43 ? 0 : q.ArmorMax;
+            if (n[7] >= 43)
+            {
+                // damage: 43 fresh wounds, 44 chest open (n[8] = what is left of it) and an arm off, 45 a leg and the head off as well, 46 the same from behind
+                var w = main.World; e.Yaw = p.Yaw + Math.PI + (n[7] == 46 ? Math.PI : .35); e[Part.Torso].Hp = e[Part.Torso].Max * n[8]; e.AttackT = 0;
+                void Hit(Part q, double x, double y, WoundKind k, double size) { var c = Skeleton.Get(e.Def, q).C; w.Bus.Emit("enemy:wound", new WoundEvent { E = e, W = new Wound { Part = q, Lx = c.X + x, Ly = c.Y + y, Lz = c.Z - .3, Size = size, Kind = k } }); }
+                if (hurt == 0) { Hit(Part.Torso, -.07, .32, WoundKind.Slash, .07); Hit(Part.Torso, .07, .12, WoundKind.Blast, .08); Hit(Part.Torso, -.05, -.02, WoundKind.Puncture, .07); Hit(Part.ArmL, 0, .1, WoundKind.Blast, .06); Hit(Part.LegR, 0, .15, WoundKind.Slash, .06); Hit(Part.Head, .03, .04, WoundKind.Blast, .05); for (int i = 0; i < 2; i++) Hit(Part.LegL, 0, .15, WoundKind.Blast, .07); }
+                void Off(Part q) { if (!e[q].Severed) { e[q].Hp = 0; e[q].Severed = true; w.SeverPart(e, q, new V3(0, 1, 0)); } }
+                if (n[7] >= 44) Off(Part.ArmR); if (n[7] >= 45) { Off(Part.LegL); Off(Part.Head); }
+                hurt++;
+            }
         }
     }
     void Save(string name, bool whole = false) { GD.Print($"picture {name} frame {frame} ghouls near {main.World.Particles.Count} drops, {main.World.Gibs.Bodies.Count} pieces"); if (DisplayServer.GetName() == "headless") return; (whole ? GetViewport() : main.View).GetTexture().GetImage().SavePng(Path.Combine(arg[1], name + ".png")); }
@@ -123,6 +134,34 @@ public partial class TestRig : Node
             }
             w.Hitstop = 1; aim!.HurtFlash = flash; if (frame % 6 == 2) t = Time.GetTicksUsec(); if (frame % 6 != 0) return;
             GD.Print($"frames {list[shot + 1]}: {(Time.GetTicksUsec() - t) / 4000:F0} ms each, draws {RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalDrawCallsInFrame)}"); Save("fin" + shot++);
+        }
+        else if (arg[0] == "smooth")
+        {
+            // every finisher on every enemy, 120 steps a second: where does a hand, foot, hip or the head of either body jump? (no pictures: head.sh)
+            var w = main.World; var p = w.Player; Vector3[] was = [], speed = []; double worst = 0; string what = "";
+            foreach (var type in new[] { "ghoul", "knight", "stalker", "warlock", "gargoyle", "fiend", "juggernaut", "sasquatch", "satan", "wolf", "owl", "archer", "angel", "cherub", "husk", "brute", "crawler" })
+            {
+                var e = w.Enemies.Find(q => q.Def.Type == type && q.Alive); if (e == null) { GD.Print("smooth: no " + type); continue; }
+                foreach (var kind in e.Def.Giant ? new[] { e.Def.Finisher! } : ["stab", "decap", "spine_rip", "throat_cleave", "gut_impale", "point_blank"])
+                {
+                    if (!e.Alive || e.Gibbed) { e = w.Enemies.Find(q => q.Def.Type == type && q.Alive); if (e == null) break; }
+                    e.X = p.X - Math.Sin(p.Yaw) * 2; e.Z = p.Z - Math.Cos(p.Yaw) * 2; e.Y = p.Y; e.LeapY = 0; e.Yaw = p.Yaw + (kind is "stab" or "decap" or "spine_rip" ? 0 : Math.PI); if (e.Def.Giant) { e.Slumped = true; e.SlumpDrop = e.Def.Slump; }
+                    main.Draw(1 / 120.0, 0, 0); w.StartFinisher(e, kind); was = speed = []; worst = 0; int step = 0; double sink = 9;
+                    while (w.Exec is { } x && step < 600)
+                    {
+                        w.Hitstop = 0; w.Update(1 / 120.0, default); if (w.Exec == null) break; main.Draw(1 / 120.0, 0, 0); step++;
+                        var all = new List<Vector3>(main.Bodies(e)); var now = all.ToArray(); if (!e.Alive) Array.Resize(ref now, 7); sink = Math.Min(sink, Math.Min(now[4].Y, now[5].Y) - p.Y);
+                        if (was.Length == now.Length)
+                        {
+                            var v = new Vector3[now.Length]; for (int i = 0; i < v.Length; i++) { v[i] = (now[i] - was[i]) * 120; if (speed.Length == v.Length && x.P > .07 && x.P < .95 && (v[i] - speed[i]).Length() is var jump && jump > (i == 3 ? 2.5 : 1) * worst) { worst = jump / (i == 3 ? 2.5 : 1); what = $"{new[] { "hips", "left hand", "right hand", "blade", "left foot", "right foot", "head", "its head", "its left arm", "its right arm", "its chest" }[i]} at {x.P:F3}, {v[i].Length():F1} m/s"; } }
+                            speed = v;
+                        }
+                        else speed = []; was = now;
+                    }
+                    GD.Print($"smooth {type,-10} {kind,-13} worst kick {worst,5:F2} m/s: {what}; lowest foot {sink:F2}");
+                }
+            }
+            GetTree().Quit(); return;
         }
         else if (arg[0] == "coop")
         {
