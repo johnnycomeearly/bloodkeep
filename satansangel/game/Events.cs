@@ -7,6 +7,8 @@ public sealed class Bus
 {
     readonly Dictionary<string, List<Action<object?>>> map = new();
     public Action<string, object?>? Tap;
+    /// <summary>Above 0 while something happens that every PC in an online game works out for itself, so it need not be sent.</summary>
+    public int Quiet;
     public void On(string name, Action<object?> fn)
     {
         if (!map.TryGetValue(name, out var l)) map[name] = l = new();

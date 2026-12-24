@@ -7,12 +7,18 @@ public sealed class Platform { public int X, Z, W, H; public double Y; public st
 public sealed class Region
 {
     public string Id = "", Theme = "stone", Name = "";
-    public int X, Z, W, H;
-    public double Floor, Ceil, PitFloor = -6, Carpet;
+    public int X, Z, W, H, Level;
+    public double Floor, FloorEnd, Ceil, PitFloor = -6, Carpet;
     public bool Outdoor, Pit, Corridor, Banner, Chains;
+    /// <summary>Only in the towers: part of a round tower (no square walls), or a bridge in the sky.</summary>
+    public bool NoWalls, NoTorches, Bridge;
+    /// <summary>Only in hell: a pit of lava, a cave, Satan's pit, or a floor that climbs north from Floor to FloorEnd.</summary>
+    public bool Lava, Cave, Arena, SlopesNorth;
+    /// <summary>The way from the level before.</summary>
+    public bool Passage;
     public Platform[]? Platforms;
 }
-public sealed class CatwalkSpec { public string Id = "", Theme = "stone"; public double Cx0, Cz0, Cx1, Cz1, Y0, Y1, Thickness = .6; public int Slope; public bool Stairs, Railings = true, Pillars = true, Canopy, Branch; }
+public sealed class CatwalkSpec { public string Id = "", Theme = "stone"; public double Cx0, Cz0, Cx1, Cz1, Y0, Y1, Thickness = .6; public int Slope; public bool Stairs, Railings = true, Pillars = true, Canopy, Branch, Cage; }
 public sealed class ObstacleSpec { public string Id = "", Kind = "", Theme = "stone"; public bool Cover; public double Cx0, Cz0, Cx1, Cz1, MinY, MaxY; }
 public sealed class PropSpec { public string Kind = ""; public double Cx, Cz, Rot, W, D; public bool Solid = true; }
 public sealed class SpawnSpec { public string Type = ""; public double Cx, Cz, Yaw; public double? Y; public bool Perch; }
@@ -31,7 +37,12 @@ public sealed class CastlePlan
     public readonly List<(double Cx, double Cz)> Bones = new();
     /// <summary>Hanging lanterns, in metres.</summary>
     public readonly List<V3> Lanterns = new();
-    public (double Cx, double Cz) KeyPos; public string StartId = "drawbridge";
+    /// <summary>The light rising off the lava, in metres.</summary>
+    public readonly List<V3> Glows = new();
+    public readonly List<Tower> Towers = new(); public readonly List<SkyBridge> Bridges = new();
+    public (double Cx, double Cz) KeyPos; public string StartId = "drawbridge", ExitId = "exit_room";
+    /// <summary>Only in the clouds: the temples, the height the key lies at, and the throne.</summary>
+    public readonly List<Temple> Temples = new(); public double? KeyY; public V3 Throne;
 }
 
 /// <summary>Makes a random castle, or a demon forest: both have the same flow of rooms. What only the forest has is in ForestGenerator.cs.</summary>

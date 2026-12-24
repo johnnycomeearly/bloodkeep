@@ -1,30 +1,66 @@
-diff -ru a/src/game/rng.js b/src/game/rng.js
---- a/src/game/rng.js
-+++ b/src/game/rng.js
-@@ -1340,3 +1340,7 @@
- }
- 
- export { Rng, slopeCode, Level, LEVEL_COUNT, smoothNoise2 };
-+export function castleOnly(seed){if(seed>=5000||globalThis.FOREST){const L=new Level(2,(Math.imul(seed,2654435761)+81006)>>>0||1);L.enemySpawns=L.enemySpawns.filter(e=>['wolf','owl','sasquatch'].includes(e.type)).map(e=>({...e,level:2}));for(const r of L.regions)r.level=2;
-+L.subs=[null,null,{index:2,info:L.info,start:L.playerStart,exit:L.exit,offset:{dx:0,dz:0},forest:true}];L.gates=[{level:2,x:1e6,z:1e6,y:0,nx:0,nz:1,unlocked:false,open:0,style:'iron'}];L.fogVeils=[];L.pickupSpawns=[];return L}
-+const L=new Level(1,(Math.imul(seed,2654435761)+40503)>>>0||1);L.enemySpawns=L.enemySpawns.filter(e=>e.type==='ghoul'||e.type==='knight'||e.type==='fiend'||e.type==='juggernaut'||e.type==='gargoyle'||e.type==='stalker'||e.type==='warlock').map(e=>({...e,level:1}));for(const r of L.regions)r.level=1;
-+L.subs=[null,{index:1,info:L.info,start:L.playerStart,exit:L.exit,offset:{dx:0,dz:0}}];L.gates=[{level:1,x:1e6,z:1e6,y:0,nx:0,nz:1,unlocked:false,open:0,style:'iron'}];L.fogVeils=[];L.pickupSpawns=[];return L}
+diff -ru a/src/game/props.js b/src/game/props.js
+--- a/src/game/props.js
++++ b/src/game/props.js
+@@ -294,7 +294,7 @@
+ 			if (broken) continue;
+ 			if (!bumped && p.enemyBump > 0) p.enemyBump = Math.max(0, p.enemyBump - dt * 2);
+ 			// solid for the player
+-			if (player.alive && Math.abs(player.y - p.y) < 1.1) this._push(player, p, player.radius, true);
++			for (const player of w.players) if (player.alive && Math.abs(player.y - p.y) < 1.1) this._push(player, p, player.radius, true);
+ 		}
+ 	}
+ 	_push(ent, p, radius, isPlayer) {
 diff -ru a/src/game/world.js b/src/game/world.js
 --- a/src/game/world.js
 +++ b/src/game/world.js
-@@ -1,6 +1,6 @@
- import { SLUMP_CFG, ENEMY_SCALE, FLYERS, HARPOON_CFG, MAX_LEVEL, PAIN_THRESHOLD, PART_NAMES, PLAYER_CFG, SHOTGUN_CFG } from "./constants.js";
- import { EventBus } from "./events.js";
--import { Rng, buildWorld } from "./rng.js";
-+import { Rng, castleOnly as buildWorld } from "./rng.js";
- import { collectDeathmatchCandidates, selectDeathmatchSpawns, selectDeathmatchRespawn, chooseClearSpawnYaw } from "./dmSpawns.js";
- import { findCatchableProjectile } from "./satanBoss.js";
- import { Physics } from "./physics.js";
+@@ -526,7 +526,7 @@
+ 	}
+ 	_withPlayer(pl, fn) {
+ 		const idx = pl && typeof pl.id === "number" && pl.id >= 0 && pl.id < 4 ? pl.id : 0;
+-		if (idx === 0) {
++		if (idx === 0 && this.player === this._p1) {
+ 			const prevCtx = this.ctx.player;
+ 			this.ctx.player = this._p1;
+ 			try {
+@@ -1590,6 +1590,7 @@
+ 						fallen.health = 75;
+ 						fallen.shells = Math.max(fallen.shells, 6);
+ 						fallen.burnT = 0;
++						fallen.deathT = 0;
+ 						fallen.inBlood = false;
+ 						fallen.inAcid = false;
+ 						fallen.bloodDrown = false;
+@@ -1697,7 +1698,7 @@
+ 			if (enemy.alive && soloExecFreeze && this.exec.active?.enemy !== enemy) {
+ 				// solo assassination in progress: everyone else is frozen
+ 			} else if (enemy.alive) {
+-				if (enemy.flung) this._updateFlungEnemy(enemy, enemyDt);
++				if (enemy.flung) this._withPlayer(enemy.flungBy || this._p1, () => this._updateFlungEnemy(enemy, enemyDt));
+ 				else {
+ 					if ((enemy.harpoonedT ?? 0) > 0 && !enemy.harpooned) {
+ 						enemy.harpoonedT = Math.max(0, (enemy.harpoonedT ?? 0) - enemyDt);
+@@ -3241,6 +3242,7 @@
+ 			const sp = Math.hypot(h.tVx || 0, h.tVz || 0);
+ 			const k = sp > 30 ? 30 / sp : 1;
+ 			e.flung = true;
++			e.flungBy = this.player;
+ 			e.flungT = 0;
+ 			e.flungVy = 0;
+ 			e.flungRoll = 0;
+@@ -3303,6 +3305,7 @@
+ 		// a little natural arc when thrown level; none when thrown straight up or down
+ 		const upVy = ay * speed + HARPOON_CFG.flingUpVy * .4 * (1 - Math.abs(ay)) * massScale + Math.max(0, player.vy * .35);
+ 		enemy.flung = true;
++		enemy.flungBy = this.player;
+ 		enemy.flungT = 0;
+ 		enemy.flungVy = upVy;
+ 		enemy.flungRoll = 0;
 diff -ru a/src/visuals.js b/src/visuals.js
 --- a/src/visuals.js
 +++ b/src/visuals.js
-@@ -17618,3 +17618,4 @@
+@@ -17618,3 +17618,5 @@
  }
  
  export { GREYBOX_MODE, PlayerAvatarView, createVisuals, disposeVisuals, createEntityVisual, updateVisualTransform, setVisualColor, setVisualVisible, removeVisual };
 +export { getTextures as xTextures, EnemyView as xEnemyView, Viewmodel as xViewmodel, buildGoreModel as xGore, getPartSegments as xSegs,getPartGeometries as xPart, SLOT_TEXTURES as xSlots, buildLevelMesh as xLevelMesh, buildCeilingGrates as xGrates, makeShaftGradientTexture as xShaft, getContactShadowResources as xContact, GameRenderer as xRenderer, SKY_FRAG as xSky, SKY_VERT as xSkyV, LIQUID_WAVES as xWaves, LAVA_VERT as xLavaV, ExteriorWorld as xExterior, bloodTexture as xBlood, PropsView as xProps };
++export const xGod = () => Object.fromEntries(["robe","skin","hair","sash","eye","dark"].filter((k) => ENEMY_MESHES[`god|body|main|${k}`]).map((k) => [k, decodeBakedMesh(ENEMY_MESHES[`god|body|main|${k}`], 1.2)]));

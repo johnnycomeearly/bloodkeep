@@ -1,3 +1,3 @@
-# Compares the random layouts of level 1 and 2 for many seeds: bash lay.sh <how many>
-cd $(dirname $0); for l in 1 2; do (cd js/jsw; node layout.mjs ../../out/L$l.js.txt $l $1 2>/dev/null) & ./csf/bin/Release/net10.0/fight.exe out/L$l.cs.txt layout $l $1 & done; wait
-for l in 1 2; do echo "level $l lines $(wc -l < out/L$l.js.txt) differing $(diff out/L$l.js.txt out/L$l.cs.txt | grep -c '^[<>]')"; diff out/L$l.js.txt out/L$l.cs.txt | head -${H:-8}; done
+# Compares the joined world of the browser game and the C# code: bash lay.sh <how many seeds> (4 parts at a time)
+cd $(dirname $0); n=$1; for p in 0 1 2 3; do a=$((p*n/4+1)); b=$(((p+1)*n/4)); (cd js/jsw; node layout.mjs ../../out/L$p.js.txt $a $b 2>/dev/null) & ./csf/bin/Release/net10.0/fight.exe out/L$p.cs.txt layout $a $b & done; wait
+for p in 0 1 2 3; do echo "part $p lines $(wc -l < out/L$p.js.txt) differing $(diff out/L$p.js.txt out/L$p.cs.txt | grep -c '^[<>]')"; diff out/L$p.js.txt out/L$p.cs.txt | head -${H:-8}; done

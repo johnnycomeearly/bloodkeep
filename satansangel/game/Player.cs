@@ -3,7 +3,7 @@ namespace Bloodkeep;
 
 public struct PlayerInput { public double MoveX, MoveZ, LookYaw, LookPitch; public bool Fire, Fly, Sword, Harpoon, HarpoonPad, LetGo, SlowMo, Execute; }
 public sealed class LandEvent { public double X, Y, Z, Speed, Drop, Intensity; public bool FromFlight, Heavy; }
-public sealed class PitfallEvent { public double FromX, FromZ; }
+public sealed class PitfallEvent { public double FromX, FromZ; /* height of the lava you fell into, NaN = none */ public double LavaY = double.NaN; }
 public sealed class FlapEvent { public bool Takeoff; public double SpeedMult; }
 
 /// <summary>Walking, falling and flying, with the same formulas and numbers as the browser game.</summary>
@@ -17,9 +17,17 @@ public sealed class Player
     public double BobPhase, BobAmp, KickPitch, KickRoll;
     /// <summary>Head tilt and lean forward during a finisher.</summary>
     public double ExecRoll, ExecPush;
+    /// <summary>On fire: seconds left, and how long it was set for.</summary>
+    public double BurnT, BurnMax;
+    public bool InfFly; // a cheat
+    // only in a deathmatch: arms and legs can come off. How far you are down on the floor (0 to 1), the sway of the head on one leg, and seconds of safety after coming back
+    public readonly double[] Limbs = new double[6]; public readonly bool[] Gone = new bool[6]; public int Deaths, LimbsTaken;
+    public double Crawl, Limp, Protect;
+    public bool Lost(Part p) => Gone[(int)p]; public bool HasArmL => !Lost(Part.ArmL); public bool HasArmR => !Lost(Part.ArmR); public bool Crawling => Lost(Part.LegL) && Lost(Part.LegR);
+    double Step => Crawling ? .22 : PlayerCfg.StepHeight;
     public double WingEnergy, WingUnfurl, WingFlapPhase;
     public bool WingFlying, WingExhausted;
-    double airPeakY, wingRechargeWait, wingBeatTimer, wingTakeoffT, safeX, safeY, safeZ;
+    double airPeakY, wingRechargeWait, wingBeatTimer, wingTakeoffT, safeX, safeY, safeZ; public double SafeX => safeX;
     bool flewWhileAirborne;
     readonly Level level; readonly Physics physics; readonly Bus bus;
 
@@ -29,24 +37,36 @@ public sealed class Player
         var s = level.PlayerStart;
         X = safeX = s.X; Y = safeY = airPeakY = s.Y; Z = safeZ = s.Z;
         Vx = Vy = Vz = Yaw = Pitch = DeathT = HurtFlash = 0;
-        Health = PlayerCfg.MaxHealth; Shells = PlayerCfg.MaxShells; Kills = 0;
+        Health = PlayerCfg.MaxHealth; Shells = PlayerCfg.MaxShells; Kills = Deaths = LimbsTaken = 0; Protect = Limp = 0; Whole();
         Alive = OnGround = true; InBlood = BloodDrown = InAcid = AcidSubmerged = false;
-        BobPhase = BobAmp = KickPitch = KickRoll = ExecRoll = ExecPush = 0;
+        BobPhase = BobAmp = KickPitch = KickRoll = ExecRoll = ExecPush = BurnT = BurnMax = 0;
         WingEnergy = WingCfg.MaxEnergy; WingUnfurl = WingFlapPhase = 0; WingFlying = WingExhausted = flewWhileAirborne = false;
         wingRechargeWait = wingBeatTimer = wingTakeoffT = 0;
     }
-    public double EyeY => Alive ? Y + PlayerCfg.Eye : Y + Math.Max(.26, PlayerCfg.Eye - Math.Min(1.2, DeathT * 2));
+    void Whole() { Array.Clear(Gone); Limbs[(int)Part.ArmL] = Limbs[(int)Part.ArmR] = 36; Limbs[(int)Part.LegL] = Limbs[(int)Part.LegR] = 40; Crawl = 0; }
+    /// <summary>Back in the match: new body, full gun, and safe for a moment.</summary>
+    public void ComeBack(Spot s, double yaw)
+    {
+        PutAt(s.X, s.Y, s.Z, yaw); airPeakY = s.Y; Whole(); Health = PlayerCfg.MaxHealth; Shells = PlayerCfg.MaxShells; Protect = 1.5; DeathT = HurtFlash = 0;
+        Alive = OnGround = true; InBlood = BloodDrown = InAcid = AcidSubmerged = false; BurnT = BurnMax = 0;
+        WingEnergy = WingCfg.MaxEnergy; WingUnfurl = 0; WingFlying = WingExhausted = flewWhileAirborne = false;
+    }
+    /// <summary>Puts you down somewhere, standing still; also the spot you return to after a fall.</summary>
+    public void PutAt(double x, double y, double z, double yaw) { X = safeX = x; Y = safeY = y; Z = safeZ = z; Yaw = yaw; Pitch = Vx = Vy = Vz = 0; }
+    /// <summary>Put somewhere else by another PC: whatever fall was going on is forgotten.</summary>
+    public void Moved() { airPeakY = Y; flewWhileAirborne = false; }
+    public double EyeY => Alive ? Y + PlayerCfg.Eye - 1.24 * Crawl : Y + Math.Max(.26, PlayerCfg.Eye - 1.24 * Crawl - Math.Min(1.2, DeathT * 2));
     public V3 Forward() { double cp = Math.Cos(Pitch); return new V3(-Math.Sin(Yaw) * cp, Math.Sin(Pitch), -Math.Cos(Yaw) * cp); }
 
     public void Update(double dt, PlayerInput input)
     {
-        HurtFlash = Math.Max(0, HurtFlash - dt * 3.5);
+        HurtFlash = Math.Max(0, HurtFlash - dt * 3.5); Protect = Math.Max(0, Protect - dt); Crawl += ((Crawling ? 1 : 0) - Crawl) * Math.Min(1, dt * 8);
         if (!Alive)
         {
             WingFlying = false;
-            WingUnfurl = Math.Max(0, WingUnfurl - dt * 4);
+            WingUnfurl = Math.Max(0, WingUnfurl - dt * 4); BurnT = Math.Max(0, BurnT - dt * 2.5);
             DeathT += dt; Vx *= .9; Vz *= .9;
-            Move(dt);
+            Move(dt, PlayerCfg.StepHeight);
             double fl = level.FloorAtForY(X, Z, Y + .05, .3);
             if (Y > fl) { Vy -= 24 * dt; Y = Math.Max(fl, Y + Vy * dt); }
             return;
@@ -56,7 +76,7 @@ public sealed class Player
         double mx = M.Clamp(input.MoveX, -1, 1), mz = M.Clamp(input.MoveZ, -1, 1), sy = Math.Sin(Yaw), cy = Math.Cos(Yaw);
         double wishX = -sy * mz + cy * mx, wishZ = -cy * mz + -sy * mx, wishLen = M.Hypot(wishX, wishZ);
         if (wishLen > 1) { wishX /= wishLen; wishZ /= wishLen; }
-        double flyMult = WingFlying ? WingCfg.AirSpeedMult : 1, accel = OnGround ? PlayerCfg.Accel : WingFlying ? WingCfg.AirAccel : PlayerCfg.AirAccel;
+        bool one = Lost(Part.LegL) != Lost(Part.LegR); double legs = Crawling ? .28 : one ? .5 : 1, flyMult = legs * (WingFlying ? WingCfg.AirSpeedMult : 1), accel = OnGround ? PlayerCfg.Accel * (Crawling ? .65 : 1) : WingFlying ? WingCfg.AirAccel : PlayerCfg.AirAccel;
         double dvx = wishX * PlayerCfg.Speed * flyMult - Vx, dvz = wishZ * PlayerCfg.Speed * flyMult - Vz, dv = M.Hypot(dvx, dvz);
         if (dv > 1e-6) { double add = Math.Min(dv, accel * dt); Vx += dvx / dv * add; Vz += dvz / dv * add; }
         if (OnGround && wishLen < .01) { double damp = Math.Max(0, 1 - 12 * dt); Vx *= damp; Vz *= damp; }
@@ -74,9 +94,9 @@ public sealed class Player
             if (inAcid && !InAcid) bus.Emit("player:acidEnter", new V3(-Vy, pool!.Y, 0));
         }
         InBlood = inBlood; InAcid = inAcid;
-        Move(dt);
-        double floor = level.FloorAtForY(X, Z, Y, PlayerCfg.StepHeight), ceil = level.CeilAtForY(X, Z, Y);
-        if (OnGround && !WingFlying && floor <= Y + PlayerCfg.StepHeight && floor >= Y - .65)
+        Move(dt, Step);
+        double floor = level.FloorAtForY(X, Z, Y, Step), ceil = level.CeilAtForY(X, Z, Y);
+        if (OnGround && !WingFlying && floor <= Y + Step && floor >= Y - .65)
         {
             Y = airPeakY = floor; Vy = 0; flewWhileAirborne = false;
         }
@@ -96,22 +116,25 @@ public sealed class Player
         double cap = ceil;
         if (onRoof) cap = level.RoofAt(X, Z) + WingCfg.MaxFlightHeight;
         else if (isOut) cap = Math.Max(ground, level.WallTopAt(M.Fl(X / Level.Cell), M.Fl(Z / Level.Cell)) - 8) + WingCfg.MaxFlightHeight;
-        double headMax = Math.Min(ceil, cap) - (PlayerCfg.Eye + .18);
+        double headMax = Math.Min(ceil, cap) - (PlayerCfg.Eye - 1.24 * Crawl + .18);
         if (Y > headMax) { Y = headMax; if (Vy > 0) Vy = 0; }
         bool pit = level.IsPitAt(X, Z);
         if (OnGround && (!pit || onRoof)) { safeX = X; safeY = Y; safeZ = Z; }
         bool under = inPool && EyeY < pool!.Y - .05; BloodDrown = under && inBlood; AcidSubmerged = under && inAcid;
-        // every pit so far holds blood or acid; this only catches a pit without any
-        if (!onRoof && pool == null && pit && Y <= floor + .45)
+        double lava = level.LavaSurfaceAt(X, Z);
+        if (Y <= lava + .08) bus.Emit("player:lavaTouch", new V3(X, lava, Z));
+        // blood and acid hold you until you fly out; lava swallows you
+        if (!onRoof && pool == null && pit && Y <= (double.IsNaN(lava) ? floor + .45 : lava - 1.6))
         {
-            var ev = new PitfallEvent { FromX = X, FromZ = Z };
+            var ev = new PitfallEvent { FromX = X, FromZ = Z, LavaY = lava - 1.3 };
             X = safeX; Y = airPeakY = safeY + .1; Z = safeZ; Vx = Vy = Vz = 0; OnGround = true; flewWhileAirborne = false;
             bus.Emit("player:pitfall", ev);
         }
-        double speed = M.Hypot(Vx, Vz), bobTarget = OnGround ? Math.Min(1, speed / PlayerCfg.Speed) : 0, prev = BobPhase;
+        double speed = M.Hypot(Vx, Vz), bobTarget = OnGround ? Math.Min(1, speed / Math.Max(1.2, PlayerCfg.Speed * legs)) : 0, prev = BobPhase;
         BobAmp += (bobTarget - BobAmp) * Math.Min(1, 10 * dt);
-        BobPhase += speed * dt * 1.55;
+        BobPhase += speed * dt * (Crawling ? 2.6 : 1.55);
         if (OnGround && speed > .6 && Math.Floor(BobPhase / Math.PI) != Math.Floor(prev / Math.PI)) bus.Emit("player:step");
+        double limp = one ? (Lost(Part.LegL) ? 1 : -1) * (.045 + .032 * Math.Max(0, Math.Sin(BobPhase)) * BobAmp) : Crawling ? Math.Sin(BobPhase) * .055 * BobAmp : 0; Limp += (limp - Limp) * Math.Min(1, 9 * dt);
         KickPitch *= Math.Max(0, 1 - 9 * dt);
         KickRoll *= Math.Max(0, 1 - 8 * dt);
     }
@@ -128,8 +151,8 @@ public sealed class Player
 
     void Wings(double dt, bool fly)
     {
-        bool was = WingFlying;
-        if (fly && (was && WingEnergy > 0 || !WingExhausted && WingEnergy >= WingCfg.MinActivate))
+        bool was = WingFlying; if (InfFly) { WingEnergy = WingCfg.MaxEnergy; WingExhausted = false; }
+        if (fly && !Crawling && (was && WingEnergy > 0 || !WingExhausted && WingEnergy >= WingCfg.MinActivate))
         {
             WingFlying = flewWhileAirborne = true;
             airPeakY = Math.Max(airPeakY, Y);
@@ -176,9 +199,9 @@ public sealed class Player
         if (WingUnfurl < .002 && !WingFlying) WingUnfurl = 0;
     }
 
-    void Move(double dt)
+    void Move(double dt, double step)
     {
-        var n = physics.MoveCircle(X, Z, Vx * dt, Vz * dt, Radius, Y, PlayerCfg.StepHeight, false);
+        var n = physics.MoveCircle(X, Z, Vx * dt, Vz * dt, Radius, Y, step, false);
         if (Math.Abs(n.X - (X + Vx * dt)) > 1e-4) Vx *= .2;
         if (Math.Abs(n.Z - (Z + Vz * dt)) > 1e-4) Vz *= .2;
         X = n.X; Z = n.Z;

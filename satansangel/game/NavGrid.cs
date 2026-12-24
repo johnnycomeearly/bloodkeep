@@ -15,7 +15,7 @@ public sealed class NavGrid
     public NavGrid(Level l, Physics p)
     {
         level = l; physics = p; S = l.Size; blocked = new byte[S * S]; queue = new int[S * S]; dist = new short[S * S];
-        for (int z = 0; z < S; z++) for (int x = 0; x < S; x++) blocked[z * S + x] = (byte)(l.IsSolid(x, z) || l.IsPit(x, z) ? 1 : 0);
+        for (int z = 0; z < S; z++) for (int x = 0; x < S; x++) blocked[z * S + x] = (byte)(l.IsSolid(x, z) || l.IsPit(x, z) || l.InTowerShell((x + .5) * Level.Cell, (z + .5) * Level.Cell) ? 1 : 0);
         foreach (var o in l.Obstacles)
         {
             if (!o.Cover) continue;

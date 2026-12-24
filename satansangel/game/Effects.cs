@@ -3,8 +3,9 @@ using System.Collections.Generic;
 namespace Bloodkeep;
 
 public struct SplatEvent { public double X, Y, Z, Nx, Nz, Size; }
+public struct PoolEvent { public double X, Y, Z, Dia; }
 
-/// <summary>Blood drops, mist, clots, dust and sparks. Kinds: 0 blood, 1 dust, 2 spark, 3 mist, 4 clot, 5 acid, 6 acid mist.</summary>
+/// <summary>Blood drops, mist, clots, dust and sparks. Kinds: 0 blood, 1 dust, 2 spark, 3 mist, 4 clot, 5 acid, 6 acid mist, 7 fire.</summary>
 public sealed class Particles
 {
     public const int Max = 1500;
@@ -21,35 +22,59 @@ public sealed class Particles
         X[i] = (float)x; Y[i] = (float)y; Z[i] = (float)z; Vx[i] = (float)vx; Vy[i] = (float)vy; Vz[i] = (float)vz;
         Life[i] = MaxLife[i] = (float)life; Size[i] = (float)size; Kind[i] = kind;
     }
+    /// <summary>Online: everything that is thrown into the air, to throw it up on the other PCs as well.</summary>
+    public delegate void Puff(int kind, double x, double y, double z, double dx, double dy, double dz, int count, double speed, double spread); public Puff? Sent;
+    public void Again(int kind, double x, double y, double z, double dx, double dy, double dz, int count, double speed, double spread)
+    {
+        switch (kind)
+        {
+            case 0: Blood(x, y, z, dx, dy, dz, count, speed, spread); break; case 1: Mist(x, y, z, dx, dy, dz, count, speed, spread); break; case 2: Clots(x, y, z, dx, dy, dz, count, speed, spread); break;
+            case 3: Dust(x, y, z, dx, dy, dz, count); break; case 4: Sparks(x, y, z, dx, dy, dz, count); break; case 5: Acid(x, y, z, dy, count, speed, spread); break; case 6: AcidMist(x, y, z, dy, count, speed, spread); break;
+            case 7: Fire(x, y, z, dx, dy, dz, count, speed, spread); break;
+        }
+    }
     double J(double r) => rng.Range(-r, r);
     public void Blood(double x, double y, double z, double dx, double dy, double dz, int count, double speed, double spread)
     {
+        Sent?.Invoke(0, x, y, z, dx, dy, dz, count, speed, spread);
         for (int i = 0; i < count; i++) { double s = speed * rng.Range(.42, 1.25); Spawn(0, x + J(.04), y + J(.04), z + J(.04), dx * s + J(spread), dy * s + rng.Range(-spread * .25, spread * 1.25), dz * s + J(spread), rng.Range(.75, 2), rng.Range(.065, .165)); }
     }
     public void Mist(double x, double y, double z, double dx, double dy, double dz, int count, double speed, double spread)
     {
+        Sent?.Invoke(1, x, y, z, dx, dy, dz, count, speed, spread);
         for (int i = 0; i < count; i++) { double s = speed * rng.Range(.3, 1); Spawn(3, x + J(.08), y + J(.08), z + J(.08), dx * s + J(spread), dy * s + rng.Range(-.2, spread * .8), dz * s + J(spread), rng.Range(.35, .72), rng.Range(.18, .34)); }
     }
     public void Clots(double x, double y, double z, double dx, double dy, double dz, int count, double speed, double spread)
     {
+        Sent?.Invoke(2, x, y, z, dx, dy, dz, count, speed, spread);
         for (int i = 0; i < count; i++) { double s = speed * rng.Range(.5, 1.2); Spawn(4, x + J(.05), y + J(.05), z + J(.05), dx * s + J(spread), dy * s + rng.Range(.2, spread * 1.15), dz * s + J(spread), rng.Range(.9, 2.2), rng.Range(.13, .24)); }
     }
     public void Dust(double x, double y, double z, double nx, double ny, double nz, int count)
     {
+        Sent?.Invoke(3, x, y, z, nx, ny, nz, count, 0, 0);
         for (int i = 0; i < count; i++) Spawn(1, x, y, z, nx * 1.2 + J(.8), ny * 1.2 + rng.Range(0, 1.2), nz * 1.2 + J(.8), rng.Range(.4, .9), rng.Range(.15, .3));
     }
     public void Sparks(double x, double y, double z, double nx, double ny, double nz, int count)
     {
+        Sent?.Invoke(4, x, y, z, nx, ny, nz, count, 0, 0);
         for (int i = 0; i < count; i++) Spawn(2, x, y, z, nx * 3 + J(2), ny * 3 + rng.Range(0, 2), nz * 3 + J(2), rng.Range(.2, .5), .07);
     }
 
     public void Acid(double x, double y, double z, double up, int count, double speed, double spread)
     {
+        Sent?.Invoke(5, x, y, z, 0, up, 0, count, speed, spread);
         for (int i = 0; i < count; i++) { double s = speed * rng.Range(.45, 1.25); Spawn(5, x + J(.06), y + rng.Range(-.04, .06), z + J(.06), J(spread), up * s + rng.Range(.2, spread * 1.15), J(spread), rng.Range(.45, 1.1), rng.Range(.07, .15)); }
     }
     public void AcidMist(double x, double y, double z, double up, int count, double speed, double spread)
     {
+        Sent?.Invoke(6, x, y, z, 0, up, 0, count, speed, spread);
         for (int i = 0; i < count; i++) { double s = speed * rng.Range(.4, 1.1); Spawn(6, x + J(.14), y + rng.Range(0, .14), z + J(.14), J(spread), up * s + rng.Range(.35, 1.25), J(spread), rng.Range(.55, 1.25), rng.Range(.2, .42)); }
+    }
+
+    public void Fire(double x, double y, double z, double dx, double dy, double dz, int count, double speed, double spread)
+    {
+        Sent?.Invoke(7, x, y, z, dx, dy, dz, count, speed, spread);
+        for (int i = 0; i < count; i++) { double s = speed * rng.Range(.35, 1.15); Spawn(7, x + J(.18), y + rng.Range(-.08, .18), z + J(.18), dx * s + J(spread), dy * s + rng.Range(.55, 1.9), dz * s + J(spread), rng.Range(.28, .68), rng.Range(.16, .34)); }
     }
 
     /// <summary>A wing beat pushes blood already in the air away from the player.</summary>
@@ -101,8 +126,8 @@ public sealed class Particles
         if (k is 0 or 4 or 2 or 5) Vy[i] = (float)(Vy[i] - (k == 0 ? 14.5 : k == 4 ? 18 : k == 5 ? 13.5 : 9) * dt);
         else
         {
-            double damp = Math.Max(0, 1 - (k == 3 ? 4.2 : k == 6 ? 2.2 : 2.5) * dt);
-            Vx[i] = (float)(Vx[i] * damp); Vy[i] = (float)(k == 3 ? Vy[i] * damp - 1.2 * dt : Vy[i] * damp + (k == 6 ? 1.15 : .4) * dt); Vz[i] = (float)(Vz[i] * damp);
+            double damp = Math.Max(0, 1 - (k == 3 ? 4.2 : k == 6 ? 2.2 : k == 7 ? 2.6 : 2.5) * dt);
+            Vx[i] = (float)(Vx[i] * damp); Vy[i] = (float)(k == 3 ? Vy[i] * damp - 1.2 * dt : Vy[i] * damp + (k == 6 ? 1.15 : k == 7 ? 3.4 : .4) * dt); Vz[i] = (float)(Vz[i] * damp);
         }
         double ox = X[i], oy = Y[i], oz = Z[i], nx = ox + Vx[i] * dt, ny = oy + Vy[i] * dt, nz = oz + Vz[i] * dt;
         bool keep = true;
@@ -129,8 +154,12 @@ public sealed class Particles
 }
 
 public sealed class Gib { public int Id; public Part? Part; public string Type = ""; public double Size = 1, X, Y, Z, Vx, Vy, Vz, Rx, Ry, Rz, Wx, Wy, Wz, Radius, RestT, Trail, Age; public bool Rest, Armor;
+    /// <summary>How hard it last hit something (for the sound).</summary>
+    public double Knock;
     /// <summary>In acid: seconds spent melting (NaN = not in it). Bone = "skull", "ribcage" or "bone", floating on the surface.</summary>
-    public double AcidT = double.NaN, AcidY, Phase, Spin; public string? Bone; }
+    public double AcidT = double.NaN, AcidY, Phase, Spin; public string? Bone;
+    /// <summary>In lava: seconds spent burning (NaN = not in it), and the height of the surface.</summary>
+    public double LavaT = double.NaN, LavaY; }
 
 /// <summary>Torn-off limbs and meat chunks (Part = null) that fly, bounce and come to rest.</summary>
 public sealed class Gibs
@@ -168,11 +197,27 @@ public sealed class Gibs
         bus.Emit("gib:spawn", g);
     }
 
+    /// <summary>Online: a piece the host tore off. The numbers of a guest's own pieces start far higher, so the two never mix.</summary>
+    public void Put(Gib g) { nextId = Math.Max(nextId, 1 << 20); Add(g); }
     public void Take(Gib g) { Bodies.Remove(g); bus.Emit("gib:remove", g); }
 
     public void Update(double dt)
     {
-        for (int i = Bodies.Count - 1; i >= 0; i--) { var g = Bodies[i]; if (g.Bone != null) Bob(g, dt); else if (!Melt(g, dt) && !g.Rest) Step(g, dt); }
+        for (int i = Bodies.Count - 1; i >= 0; i--) { var g = Bodies[i]; if (g.Bone != null) Bob(g, dt); else if (!Melt(g, dt) && !Burn(g, dt) && !g.Rest) Step(g, dt); }
+    }
+    /// <summary>A piece that lands in lava catches fire and sinks. True while that is going on.</summary>
+    bool Burn(Gib g, double dt)
+    {
+        if (double.IsNaN(g.LavaT))
+        {
+            double y = g.Y < 1.2 || g.Rest ? level.LavaSurfaceAt(g.X, g.Z) : double.NaN;
+            if (double.IsNaN(y) || g.Y - g.Radius > y + .05) return false;
+            g.LavaT = 0; g.LavaY = y; particles.Sparks(g.X, y + .2, g.Z, 0, 1, 0, 14); bus.Emit("lava:burn", new V3(g.X, y, g.Z));
+        }
+        double surf = g.LavaY; g.LavaT += dt; g.Rest = true; g.Vx = g.Vy = g.Vz = 0; g.Y = surf + g.Radius - g.LavaT * .45; g.Trail -= dt;
+        if (g.Trail <= 0) { g.Trail = .08; particles.Sparks(g.X, surf + .15, g.Z, 0, 1, 0, 2); particles.Dust(g.X, surf + .3, g.Z, 0, 1.5, 0, 1); }
+        if (g.Y < surf - g.Radius - .2) Take(g);
+        return true;
     }
     static void Bob(Gib g, double dt)
     {
@@ -183,7 +228,7 @@ public sealed class Gibs
     /// <summary>A torn-off piece that lands in acid sizzles away and leaves a bone. True while that is going on.</summary>
     bool Melt(Gib g, double dt)
     {
-        if (g.Armor || !level.Forest) return false;
+        if (g.Armor) return false;
         if (double.IsNaN(g.AcidT))
         {
             if (!level.IsPitAt(g.X, g.Z) || level.AcidPoolAt(g.X, g.Z) is not { } pool || g.Y - g.Radius > pool.Y + .08) return false;
@@ -214,7 +259,7 @@ public sealed class Gibs
             if (physics.Raycast(ox, g.Y, oz, (nx - ox) / move, 0, (nz - oz) / move, reach, out var r) && r.Kind == Surface.Wall && r.T < t) { t = r.T; wnx = r.Nx; wnz = r.Nz; }
             if (t < reach)
             {
-                double vn = g.Vx * wnx + g.Vz * wnz;
+                double vn = g.Vx * wnx + g.Vz * wnz; g.Knock = Math.Abs(vn);
                 g.Vx -= 1.45 * vn * wnx; g.Vz -= 1.45 * vn * wnz;
                 g.Wx *= .6; g.Wy *= .6; g.Wz *= .6;
                 nx = ox + wnx * .02; nz = oz + wnz * .02;
@@ -235,7 +280,7 @@ public sealed class Gibs
         double floor = level.FloorAtForY(nx, nz, g.Y, .5);
         if (ny < floor + g.Radius)
         {
-            ny = floor + g.Radius;
+            ny = floor + g.Radius; g.Knock = -g.Vy;
             if (g.Armor)
             {
                 if (g.Vy < -2) { bus.Emit("armor:impact", g); particles.Sparks(nx, ny + .04, nz, 0, 1, 0, 5); }

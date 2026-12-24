@@ -21,14 +21,19 @@ public sealed class Crates
     /// <summary>Whoever holds it, or was on the way to it, forgets about it.</summary>
     public static void Free(Crate c)
     {
-        foreach (var e in new[] { c.Held, c.Claimed }) if (e?.Throw?.C == c) { e.Throw = null; e.ThrowArm = double.NaN; if (e.AttackKind == "throw") e.AttackKind = null; }
+        foreach (var e in new[] { c.Held, c.Claimed })
+        {
+            if (e == null || e.Throw?.C != c && e.Boss?.Task?.Box != c) continue;
+            e.Throw = null; if (e.Boss?.Task is { } t) t.Box = null;
+            e.ThrowArm = double.NaN; if (e.AttackKind == "throw") e.AttackKind = null;
+        }
         c.Held = c.Claimed = null;
     }
     public void Remove(Crate c) { c.Removed = true; List.Remove(c); }
     /// <summary>What an enemy was carrying falls at its feet.</summary>
     public void DropHeld(Enemy e)
     {
-        if (e.Throw?.C is { } c)
+        foreach (var c in List)
         {
             if (c.Held == e) { c.Held = null; c.X = e.X; c.Z = e.Z; c.Y = e.Y; }
             if (c.Claimed == e) c.Claimed = null;
@@ -87,14 +92,14 @@ public sealed class Crates
     {
         if (c.Removed) return;
         var m = Mid(c); Free(c);
-        if (w.Hook.Reel == c) w.Hook.Reel = null;
+        foreach (var s in w.Seats) if (s.Hook.Reel == c) s.Hook.Reel = null;
         c.Harpooned = false; Remove(c);
         w.Particles.Dust(m.X, m.Y, m.Z, d.X * .3, .6, d.Z * .3, 6);
         w.Particles.Sparks(m.X, m.Y, m.Z, d.X * .4, .6, d.Z * .4, 8);
         w.Bus.Emit("crate:smash", new SmashEvent { X = m.X, Y = m.Y, Z = m.Z, Barrel = c.Barrel, Dir = d });
         if (!byPlayer || !w.Player.Alive) return;
         int gain = Math.Min(PlayerCfg.MaxShells - w.Player.Shells, c.Caught ? 4 : 3);
-        w.Player.Shells += gain;
+        w.Player.Shells += gain; if (gain > 0) w.Bus.Emit("ammo:gain");
         w.Bus.Emit("hud:message", (c.Caught ? "Mid-air catch! " : "") + (gain > 0 ? $"Shotgun shells +{gain}" : c.Caught ? "Shells full" : "Shotgun shells full"));
     }
 
@@ -125,7 +130,7 @@ public sealed class Crates
             bool bumped = false;
             foreach (var e in w.Enemies)
             {
-                if (!e.Alive || e.Exec != null || e.Throw?.C == c || Math.Abs(e.Y + e.LeapY - c.Y) > 1.5) continue; // it may walk up to the crate it wants
+                if (!e.Alive || e.Exec != null || e.Throw?.C == c || e.Boss?.Task?.Box == c || Math.Abs(e.Y + e.LeapY - c.Y) > 1.5) continue; // it may walk up to the crate it wants
                 double dx = c.X - e.X, dz = c.Z - e.Z, dist = M.Hypot(dx, dz), dl = dist == 0 ? 1 : dist;
                 bool melee = e.AttackKind is not (null or "shoot" or "spit" or "throw" or "cast" or "wavecast" or "roar" or "stun" or "screech" or "howl" or "pound"), fast = e.Charging || e.Flung || e.Harpooned || e.LeapY > .25 || M.Hypot(e.Vx, e.Vz) > 5.2;
                 if (dist < e.Radius + .52 && (fast || melee || e.Def.Giant && e.Alert)) { Break(c, new V3(dx / dl, .35, dz / dl), e.Flung || e.Harpooned); break; }
@@ -141,10 +146,11 @@ public sealed class Crates
             }
             if (c.Removed) continue;
             if (!bumped && c.Bump > 0) c.Bump = Math.Max(0, c.Bump - dt * 2);
-            var p = w.Player;
-            if (p.Alive && Math.Abs(p.Y - c.Y) < 1.1) Push(ref p.X, ref p.Z, c, p.Radius, p.Y);
+            foreach (var s in w.Seats) Stop(c, s.P);
         }
     }
+    /// <summary>You cannot walk through a crate.</summary>
+    public void Stop(Crate c, Player p) { if (p.Alive && Math.Abs(p.Y - c.Y) < 1.1) Push(ref p.X, ref p.Z, c, p.Radius, p.Y); }
     void Push(ref double x, ref double z, Crate c, double radius, double y)
     {
         double dx = x - c.X, dz = z - c.Z, r = radius + .38, d = M.Hypot(dx, dz);
@@ -153,52 +159,75 @@ public sealed class Crates
         w.Physics.Resolve(ref x, ref z, radius, y, .95, false);
     }
 
-    /// <summary>Places 3 near every juggernaut, 18 around the castle floor, plus up to 5 on the walkways.</summary>
-    public void Scatter(Level l)
+    /// <summary>Places 3 near every juggernaut and 8 in Satan's pit. Then in each level 18 around the floor (20 in hell), plus up to 5 on the walkways. In the towers: 2 on every floor and top deck first, 16 in all, plus 4. In the clouds up to 8 on the floating ones.</summary>
+    public void Scatter(Level l, bool match = false)
     {
-        var rng = w.Rng; int crates = 0, barrels = 0, count = 0;
+        var rng = w.Rng; var crates = new int[6]; var barrels = new int[6]; int count = 0;
         bool Clear(double x, double z, double y)
         {
-            if (M.Hypot(x - l.PlayerStart.X, z - l.PlayerStart.Z) < 6 && Math.Abs(y - l.PlayerStart.Y) < 3 || M.Hypot(x - l.Exit.X, z - l.Exit.Z) < 3.5 && Math.Abs(y - l.Exit.Y) < 3) return false;
+            bool Near(V3 p, double d, double h) => M.Hypot(x - p.X, z - p.Z) < d && Math.Abs(y - p.Y) < h;
+            for (int n = 1; n <= 5; n++) if (Near(l.Stages[n].Start, 6, 3) || Near(l.Stages[n].Exit, 3.5, 3)) return false;
+            if (Near(l.Stages[4].Throne, 10, 4)) return false;
             foreach (var p in l.Props) if (M.Hypot(x - p.X, z - p.Z) < Math.Max(p.W == 0 ? 1.4 : p.W, p.D == 0 ? 1.4 : p.D) * .6 + .9 && Math.Abs(y - p.Y) < 1.5) return false;
             foreach (var o in l.Obstacles) if (y + .85 > o.MinY && y < o.MaxY - .05 && x > o.X0 - .6 && x < o.X1 + .6 && z > o.Z0 - .6 && z < o.Z1 + .6) return false;
             foreach (var c in List) if (Math.Abs(y - c.Y) < 1.8 && M.Hypot(x - c.X, z - c.Z) < 2.2) return false;
             return true;
         }
-        void Add(double x, double z, double y)
+        bool Ground(double x, double z) => !l.IsSolid(M.Fl(x / Level.Cell), M.Fl(z / Level.Cell)) && w.Nav.IsWalkableAt(x, z) && !l.IsPit(M.Fl(x / Level.Cell), M.Fl(z / Level.Cell)) && !l.Slopes(M.Fl(x / Level.Cell), M.Fl(z / Level.Cell)) && Clear(x, z, l.FloorAt(x, z));
+        void Add(double x, double z, double y, int lv)
         {
-            bool barrel = crates == 0 && barrels >= 2 ? false : barrels == 0 && crates >= 2 ? true : rng.Next() >= .52;
-            if (barrel) barrels++; else crates++;
+            bool barrel = crates[lv] == 0 && barrels[lv] >= 2 ? false : barrels[lv] == 0 && crates[lv] >= 2 ? true : rng.Next() >= .52;
+            if (barrel) barrels[lv]++; else crates[lv]++;
             Spawn(barrel, x, z, y); count++;
         }
-        foreach (var s in l.EnemySpawns)
+        if (!match) foreach (var s in l.EnemySpawns)
         {
-            if (s.Type != "juggernaut" || !EnemyDef.All.ContainsKey(s.Type)) continue;
-            for (int t = 0, n = 0; t < 80 && n < 3; t++)
+            bool boss = s.Type == "satan"; if (!boss && s.Type != "juggernaut") continue;
+            for (int t = 0, n = 0; t < 80 && n < (boss ? 8 : 3); t++)
             {
-                double a = rng.Range(0, 6.28), d = rng.Range(2.5, 6.5), x = s.X + Math.Cos(a) * d, z = s.Z + Math.Sin(a) * d;
-                if (l.IsSolidAt(x, z) || !w.Nav.IsWalkableAt(x, z) || l.IsPitAt(x, z) || !Clear(x, z, l.FloorAt(x, z)) || Math.Abs(l.FloorAt(x, z) - (s.Y ?? l.FloorAt(s.X, s.Z))) > .6) continue;
-                Add(x, z, l.FloorAt(x, z)); n++;
+                double a = rng.Range(0, 6.28), d = boss ? rng.Range(5.5, 30) : rng.Range(2.5, 6.5), x = s.X + Math.Cos(a) * d, z = s.Z + Math.Sin(a) * d;
+                if (boss && l.RegionAt(x, z) is not { Arena: true }) continue;
+                if (!Ground(x, z) || Math.Abs(l.FloorAt(x, z) - (s.Y ?? l.FloorAt(s.X, s.Z))) > .6) continue;
+                Add(x, z, l.FloorAt(x, z), s.Level); n++;
             }
         }
-        count = 0;
-        var regs = l.Regions.Where(r => !r.Pit && r.W >= 3 && r.H >= 3).ToList();
-        double total = 0; foreach (var r in regs) total += Math.Max(1, r.W * r.H);
-        for (int t = 0; t < 400 && count < 18 && regs.Count > 0; t++)
+        for (int lv = 1; lv <= 5; lv++)
         {
-            double pick = rng.Next() * total; var reg = regs[0];
-            foreach (var r in regs) { pick -= Math.Max(1, r.W * r.H); if (pick <= 0) { reg = r; break; } }
-            double x = rng.Range((reg.X + .45) * Level.Cell, (reg.X + reg.W - .45) * Level.Cell), z = rng.Range((reg.Z + .45) * Level.Cell, (reg.Z + reg.H - .45) * Level.Cell);
-            if (l.IsSolidAt(x, z) || !w.Nav.IsWalkableAt(x, z) || l.IsPitAt(x, z) || !Clear(x, z, l.FloorAt(x, z))) continue;
-            Add(x, z, l.FloorAt(x, z));
-        }
-        var walks = l.Catwalks.Where(c => c.Slope == 0 && c.X1 - c.X0 >= 2.2 && c.Z1 - c.Z0 >= 2.2 && l.RegionAt((c.X0 + c.X1) * .5, (c.Z0 + c.Z1) * .5) != null).ToList();
-        count = 0;
-        for (int t = 0; t < 80 && count < 5 && walks.Count > 0; t++)
-        {
-            var c = walks[M.Fl(rng.Next() * walks.Count) % walks.Count];
-            double x = rng.Range(c.X0 + .9, c.X1 - .9), z = rng.Range(c.Z0 + .9, c.Z1 - .9);
-            if (Clear(x, z, c.Y0)) Add(x, z, c.Y0);
+            count = 0; int want = lv == 3 ? 16 : lv == 5 ? 20 : 18;
+            if (lv == 3) foreach (var T in l.Towers)
+            {
+                for (int t = 0, n = 0; t < 40 && n < 2; t++)
+                {
+                    double a = rng.Range(0, 6.28), r = rng.Range(1.6, Tower.R - 3.6), x = T.X + Math.Cos(a) * r, z = T.Z + Math.Sin(a) * r;
+                    if (M.Hypot(x - (T.X - 3), z - (T.Z + 3)) < 1.8 || M.Hypot(x - (T.X + 3), z - (T.Z - 3)) < 1.8 || !Clear(x, z, T.Base)) continue;
+                    Add(x, z, T.Base, lv); n++;
+                }
+                for (int t = 0, n = 0; t < 40 && n < 2; t++)
+                {
+                    double x = rng.Range(T.X - 5.5, T.X + Tower.R - 3.5), z = rng.Range(T.Z - Tower.R + 3.5, T.Z + Tower.R - 3.5);
+                    if (M.Hypot(x - T.X, z - T.Z) > Tower.R - 3.2 || M.Hypot(x - (T.X + 4), z - (T.Z + 4)) < 1.8 || M.Hypot(x - (T.X + 8), z - (T.Z - 6)) < 1.8) continue;
+                    if (!l.Catwalks.Any(c => c.Slope == 0 && Math.Abs(c.Y0 - T.Top) <= .25 && x >= c.X0 + .7 && x <= c.X1 - .7 && z >= c.Z0 + .7 && z <= c.Z1 - .7) || !Clear(x, z, T.Top)) continue;
+                    Add(x, z, T.Top, lv); n++;
+                }
+            }
+            var regs = l.Regions.Where(r => r.Level == lv && !r.Pit && !r.SlopesNorth && !r.NoWalls && r.Id != "throne_room" && r.W >= 3 && r.H >= 3).ToList();
+            double total = 0; foreach (var r in regs) total += Math.Max(1, r.W * r.H);
+            for (int t = 0; t < 400 && count < want && regs.Count > 0; t++)
+            {
+                double pick = rng.Next() * total; var reg = regs[0];
+                foreach (var r in regs) { pick -= Math.Max(1, r.W * r.H); if (pick <= 0) { reg = r; break; } }
+                double x = rng.Range((reg.X + .45) * Level.Cell, (reg.X + reg.W - .45) * Level.Cell), z = rng.Range((reg.Z + .45) * Level.Cell, (reg.Z + reg.H - .45) * Level.Cell);
+                if (!Ground(x, z)) continue;
+                Add(x, z, l.FloorAt(x, z), lv);
+            }
+            var walks = l.Catwalks.Where(c => c.Slope == 0 && !c.Cage && c.X1 - c.X0 >= 2.2 && c.Z1 - c.Z0 >= 2.2 && l.RegionAt((c.X0 + c.X1) * .5, (c.Z0 + c.Z1) * .5)?.Level == lv).ToList();
+            count = 0;
+            for (int t = 0; t < 80 && count < (lv == 4 ? 8 : lv == 3 ? 4 : 5) && walks.Count > 0; t++)
+            {
+                var c = walks[M.Fl(rng.Next() * walks.Count) % walks.Count];
+                double x = rng.Range(c.X0 + .9, c.X1 - .9), z = rng.Range(c.Z0 + .9, c.Z1 - .9);
+                if (Clear(x, z, c.Y0)) Add(x, z, c.Y0, lv);
+            }
         }
     }
 }

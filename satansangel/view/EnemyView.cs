@@ -13,7 +13,7 @@ public sealed partial class EnemyView : Node3D
     readonly Node3D root = new(), pivot = new(), inner = new(); readonly Node3D[] g = new Node3D[6]; readonly Node3D?[] hinge = new Node3D?[6];
     readonly List<MeshInstance3D>[] skins = new List<MeshInstance3D>[6]; readonly float[] shown = new float[6]; float shownHurt;
     readonly List<MeshInstance3D>[] plates = new List<MeshInstance3D>[6]; readonly double[] shownArmor = new double[6]; readonly Vector3 ribSize;
-    readonly Node3D[] wings = new Node3D[2]; readonly MeshInstance3D spot; static PlaneMesh? spotMesh; readonly MeshInstance3D ribs; readonly List<Hole> holes = new(); double headTurn;
+    readonly Node3D[] wings = new Node3D[2]; readonly MeshInstance3D spot; static PlaneMesh? spotMesh; readonly MeshInstance3D ribs; readonly List<Hole> holes = new(); double headTurn, now;
 
     public static string PartName(Part p) => p switch { Part.Head => "head", Part.Torso => "torso", Part.ArmL => "armL", Part.ArmR => "armR", Part.LegL => "legL", _ => "legR" };
     /// <summary>Middle and half size of the drawn body part, and its joint.</summary>
@@ -151,10 +151,11 @@ public sealed partial class EnemyView : Node3D
 
     void Refresh()
     {
-        float hurt = E.HurtFlash > 0 ? (float)Math.Min(1, E.HurtFlash / .15) : 0;
+        bool burning = !double.IsNaN(E.LavaT); // charred black, with a flickering hot glow
+        float hurt = burning ? (float)Math.Max(0, .45 + .35 * Math.Sin(now * 23 + E.Id) * Math.Sin(now * 7.3)) : E.HurtFlash > 0 ? (float)Math.Min(1, E.HurtFlash / .15) : 0;
         for (int i = 0; i < 6; i++)
         {
-            float dmg = (float)M.Clamp(1 - E.Parts[i].Hp / E.Parts[i].Max, 0, 1);
+            float dmg = burning ? 1 : (float)M.Clamp(1 - E.Parts[i].Hp / E.Parts[i].Max, 0, 1);
             if (dmg != shown[i]) { shown[i] = dmg; foreach (var m in skins[i]) m.SetInstanceShaderParameter("dmg", dmg); }
             if (hurt != shownHurt) { foreach (var m in skins[i]) m.SetInstanceShaderParameter("hurt", hurt); foreach (var m in plates[i]) m.SetInstanceShaderParameter("hurt", hurt * .6f); }
             // armour gets scarred, then it is gone
@@ -169,9 +170,18 @@ public sealed partial class EnemyView : Node3D
         ribs.Scale = ribSize * new Vector3((float)sc, (float)(.65 + .38 * open), (float)z);
     }
 
+    readonly List<GeometryInstance3D> dark = new(); bool far;
+    /// <summary>Far away an enemy throws no shadow: you could not see it, and each shadow means drawing every body part again.</summary>
+    public void Shadow(bool on)
+    {
+        if (on != far) return; far = !on;
+        if (on) { foreach (var g in dark) if (IsInstanceValid(g)) g.CastShadow = GeometryInstance3D.ShadowCastingSetting.DoubleSided; dark.Clear(); return; }
+        void Walk(Node n) { foreach (var c in n.GetChildren()) { if (c is GeometryInstance3D { CastShadow: not GeometryInstance3D.ShadowCastingSetting.Off } g) { g.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off; dark.Add(g); } Walk(c); } }
+        Walk(this);
+    }
     public void Update(double time, double dt)
     {
-        var e = E; Visible = !e.Removed; if (e.Removed) return;
+        var e = E; Visible = !e.Removed; if (e.Removed) return; now = time;
         Refresh();
         if (!e.Alive && !e.Gibbed && rag != null) { RagUpdate(dt); return; }
         root.Position = new((float)e.X, (float)(e.Y + e.LeapY), (float)e.Z); root.Rotation = new(0, (float)e.Yaw, 0);
@@ -233,6 +243,15 @@ public sealed partial class EnemyView : Node3D
                     hX += 1.05 * up + .3 * jolt; tX += .4 * up + .15 * jolt;
                     aLX += .8 * up + Math.Sin(time * 16) * .15 * up; aRX += .75 * up + Math.Sin(time * 15 + 1) * .15 * up;
                     aLZ = -.35 * up; aRZ = .35 * up;
+                    break;
+                }
+                case "g_devil":
+                {
+                    // ridden on the shoulders and slashed, then the head is driven down for the last plunge
+                    double wrench = Smooth((ex.T - .58) / .14), haul = Smooth(ex.T / .16) * (1 - wrench);
+                    hX += .16 * haul - .44 * wrench + .24 * jolt; tX -= .14 * wrench; tZ += .16 * jolt * (ex.Hits % 2 == 1 ? 1 : -1);
+                    aLX += Math.Sin(time * 12) * .15 * ache; aRX -= Math.Sin(time * 11) * .15 * ache;
+                    if (ex.Hits >= 4) { double sag = Smooth(since / .32); tX -= .34 * sag; bob -= .14 * sag; }
                     break;
                 }
                 case "curbstomp":
@@ -357,9 +376,9 @@ public sealed partial class EnemyView : Node3D
         void Kneel()
         {
             // on its knees, bent over, head hanging, heaving for breath
-            double k = SlumpK, heave = Math.Sin(time * 2.6 + e.Id), sway = Math.Sin(time * 1.3 + e.Id) * .05;
-            tX = -.55 * k - .05 * heave * k; hX = -.55 * k + .06 * heave * k; hZ = sway * 1.5 * k; tZ = sway * .6; bob = -e.SlumpDrop;
-            aLX = .55 * k + sway; aRX = .5 * k - sway; aLZ = -.12 * k; aRZ = .12 * k;
+            double k = SlumpK, heave = Math.Sin(time * 2.6 + e.Id), sway = Math.Sin(time * 1.3 + e.Id) * .05; bool fours = e.Def.Boss; // Satan goes down on all fours
+            tX = (fours ? -1.25 : -.55) * k - .05 * heave * k; hX = (fours ? .05 : -.55) * k + .06 * heave * k; hZ = sway * 1.5 * k; tZ = sway * .6; bob = -e.SlumpDrop;
+            aLX = (fours ? 1.3 : .55) * k + sway; aRX = (fours ? 1.25 : .5) * k - sway; aLZ = -.12 * k; aRZ = .12 * k;
         }
         if (!e.Alive || e.Exec != null || e.Slumped) { }
         else if (legs == 0)
@@ -398,6 +417,7 @@ public sealed partial class EnemyView : Node3D
                 case "roar" or "howl" or "screech": { double rp = Smooth(at * 3); hX = .75 * rp; tX = .25 * rp; tY = Math.Sin(time * 45) * .05 * rp; aLZ = -1.15 * rp; aRZ = 1.15 * rp; aLX = aRX = .2 * rp; break; }
                 case "charge": tX = -.65; hX = .45; lLX = Math.Sin(phase); lRX = -lLX; aLX = -.95 + lLX * .3; aRX = -.95 - lLX * .3; bob = Math.Abs(lLX) * .08; break;
                 case "swipe": prim = at < .5 ? Lerp(0, 2.6, at / .5) : Lerp(2.6, -.2, (at - .5) / .2); sec = Lerp(0, 1, at / .5); aRZ = at < .5 ? Lerp(0, .4, at / .5) : Lerp(.4, -.5, (at - .5) / .2); tX = -.4 * arc; break;
+                case "grab": prim = sec = 1; aLZ = .38; aRZ = -.38; tX = -.42; hX = .25; break; // leaning in, both hands clamped round you
                 case "slam":
                     // both fists high over the head, then down into the ground
                     if (at < .62) { double up = Smooth(at / .62); prim = Lerp(.2, 3.05, up); sec = Lerp(.2, 2.6, up); tX = .22 * up; }
@@ -436,6 +456,7 @@ public sealed partial class EnemyView : Node3D
         }
         if (e.Alive && e.Exec == null && e.Def.Floats) bob += .16 + Math.Sin(time * 3.4 + e.Id) * .08;
         if (e.Alive && e.Exec == null && e.Fly != null && e.LeapY > .2) bob += Math.Sin(time * 16) * .06;
+        if (e.Alive && e.Exec == null && e.Boss != null && e.LeapY > .3) { double beat = Math.Sin(e.Boss.Flap); bob += beat * .14; tX += .16 + beat * .07; lLX = .36 + beat * .12; lRX = .26 - beat * .12; }
         if (e.Alive)
         {
             double flinch = Math.Min(1, e.Flinch / .2); tX += .35 * flinch; hX += .45 * flinch;
@@ -461,8 +482,8 @@ public sealed partial class EnemyView : Node3D
             // the head follows you
             if (!e.Flung && !e.Slumped && e.Exec == null)
             {
-            double d = Math.Atan2(-(w.Player.X - e.X), -(w.Player.Z - e.Z)) - e.Yaw; d = Math.Atan2(Math.Sin(d), Math.Cos(d));
-            headTurn += ((e.Alert || e.DistP < 14 ? M.Clamp(d, -1, 1) : Math.Sin(time * .6 + e.Id) * .45) - headTurn) * Math.Min(1, 6 * dt); hY += headTurn;
+            var near = w.Nearest(e.X, e.Z).P; double d = Math.Atan2(-(near.X - e.X), -(near.Z - e.Z)) - e.Yaw; d = Math.Atan2(Math.Sin(d), Math.Cos(d));
+            headTurn += ((e.Alert || !e.Actor && e.DistP < 14 ? M.Clamp(d, -1, 1) : Math.Sin(time * .6 + e.Id) * .45) - headTurn) * Math.Min(1, 6 * dt); hY += headTurn;
             }
         }
         if (!double.IsNaN(e.ThrowArm)) { if (armL) { aLX = e.ThrowArm; aLZ = -.25; } if (armR) { aRX = e.ThrowArm; aRZ = .25; } tX = -.25 * Math.Min(1, e.ThrowArm / 2.6); }
@@ -495,6 +516,7 @@ public sealed partial class EnemyView : Node3D
         {
             if (e.Alert && e.AttackKind == null) jaw = Math.Max(jaw, .16 + .14 * Math.Max(0, Math.Sin(time * 7 + e.Id)));
             if (e.AttackKind is "roar" or "howl" or "screech") jaw = Math.Max(jaw, .75 * Smooth(at * 4)); else if (e.AttackKind is "bite" or "snap" or "peck") jaw = Math.Max(jaw, at < .45 ? .8 * Smooth(at / .3) : .8 * (1 - Smooth((at - .45) / .12))); else if (e.AttackKind != null) jaw = Math.Max(jaw, .7 * Math.Sin(Math.Min(1, at) * Math.PI));
+            if (e.AttackKind == "grab") { eL = eR = .45; jaw = .55 + .15 * Math.Sin(time * 6); }
             if (e.AttackKind is "lunge" or "pounce") kL = kR = at > .4 && at < .8 ? -.15 : -.7 * Math.Sin(Math.Min(1, at) * Math.PI); else if (e.AttackKind == "slam") kL = kR = -.35 * Math.Sin(Math.Min(1, at) * Math.PI);
             jaw = Math.Max(jaw, Math.Max(.55 * Math.Min(1, e.Flinch / .2), e.HurtFlash > .05 ? .45 : 0));
         }

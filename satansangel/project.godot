@@ -53,3 +53,7 @@ lightness={
 "type": "float",
 "value": 1.183
 }
+day={
+"type": "float",
+"value": 0.0
+}

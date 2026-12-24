@@ -18,7 +18,7 @@ public sealed class Enemy
     public string State = "idle"; public double StateT;
     public string? AttackKind; public double AttackT;
     // hanging on the harpoon rope, thrown through the air, or dazed
-    public bool Harpooned, Flung, Stunned, Dropped, ForceSplat;
+    public bool Harpooned, Flung, Stunned, Dropped, ForceSplat; public Seat? FlungBy;
     public double LeapY, LeapVy, ParriedT, HarpoonedT, FlungT, FlungVy, FlungRoll, FlungSpin, DropFrom;
     public double DistP = 99, LostT, Cool, PainAcc, PainCool, Flinch, Stagger, HurtFlash, WalkPhase, SpeedNow;
     public double DeathT, HeadlessT, StumbleYaw, BleedT = .25; public int DeathDir = 1;
@@ -33,11 +33,21 @@ public sealed class Enemy
     // fetching a crate to throw; ThrowArm is how far the arms are raised (NaN = not at all)
     public CrateThrow? Throw; public double ThrowArm = double.NaN;
     // crossbow, or the next blood spit, crate throw, howl, screech or chest pounding
-    public double Reload, StrafeT, BurstCool, PauseT; public int Strafe = 1, BurstLeft; public bool Fired;
+    public double Reload, StrafeT, BurstCool, PauseT, AimH; public int Strafe = 1, BurstLeft; public bool Fired;
     // forest: stationed on a high walkway, stirred up by a howl (faster while above 0), chest beats so far, circling distance
     public bool Perch; public double BuffT, Orbit; public int Beats;
     // melting in acid: seconds so far (NaN = not in it) and the height of the surface
     public double AcidT = double.NaN, AcidY, AcidFx;
+    // burning in lava: seconds so far (NaN = not in it) and the height of the surface
+    public double LavaT = double.NaN, LavaY, BurnFx;
+    // carried or nailed down by a thrown rock spike
+    public Stalactite? Pinned;
+    // a ghoul in a deathmatch: which level it belongs to and the places it walks between
+    public int Home; public System.Collections.Generic.List<Spot>? Roam; public double RoamPause, RoamStuck, RoamX = double.NaN, RoamZ;
+    // playing a part in a scene: not a foe, does nothing by itself
+    public bool Actor;
+    // only the creatures of hell, and only Satan
+    public HellMind? Hell; public BossMind? Boss;
     // only winged enemies have this
     public Flight? Fly;
     // only the bone stalker has this

@@ -25,9 +25,9 @@ public sealed partial class HarpoonView : Node3D
     static Vector3 V(V3 a) => new((float)a.X, (float)a.Y, (float)a.Z);
     public void Update(Harpoon h)
     {
-        Visible = h.Phase != Harpoon.Phases.Idle; if (!Visible) return;
+        Visible = h.Phase is not (Harpoon.Phases.Idle or Harpoon.Phases.Aiming); if (!Visible) return;
         var c = h.Carry ?? h.Thrown;
-        if (c != shown) { shown = c; foreach (var n in held.GetChildren()) n.QueueFree(); if (c != null) held.AddChild(Gore.Held(c, EnemyDef.All[c.Type].Scale * 1.5)); }
+        if (c != shown) { shown = c; foreach (var n in held.GetChildren()) n.QueueFree(); if (c != null) held.AddChild(Gore.Held(c, c.Spike != null ? 1 : Gore.Size(c.Type) * 1.5)); }
         var z = V(new V3(h.Dx, h.Dy, h.Dz)).Normalized(); var x = (Math.Abs(z.Y) > .999f ? Vector3.Right : Vector3.Up).Cross(z).Normalized();
         spear.Transform = new Transform3D(new Basis(x, z.Cross(x), z), new((float)h.X, (float)h.Y, (float)h.Z));
         for (int i = 0; i < rope.Length; i++)
@@ -81,7 +81,7 @@ public sealed partial class CrateView : Node3D
         {
             if (c.Removed) { n.QueueFree(); nodes.Remove(c); continue; }
             var mid = Crates.Mid(c); if (c.Held is { } by) { n.Visible = true; n.Transform = new Transform3D(new Basis(Vector3.Up, (float)by.Yaw), new((float)mid.X, (float)mid.Y, (float)mid.Z)); continue; }
-            n.Visible = M.Hypot(c.X - w.Player.X, c.Z - w.Player.Z) < range; if (!n.Visible) continue;
+            n.Visible = w.Far(c.X, c.Z) < range; if (!n.Visible) continue;
             double jolt = c.HitFlash > 0 ? Math.Sin(c.HitFlash * 60) * .05 : 0;
             if (c.Harpooned) n.Transform = new Transform3D(Assets.Rot(c.Tilt, c.Rot, c.Tilt * .6) * Basis.FromScale(Vector3.One * .92f), new((float)c.X, (float)(c.Y + c.Mid), (float)c.Z));
             else n.Transform = new Transform3D(Assets.Rot(jolt * 1.4, c.Rot, -jolt * 1.4) * Basis.FromScale(Vector3.One * (float)(1 + c.HitFlash * .35)), new((float)(c.X + jolt), (float)(c.Y + c.Mid), (float)(c.Z - jolt)));

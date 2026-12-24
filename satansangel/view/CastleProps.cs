@@ -6,7 +6,7 @@ namespace Bloodkeep;
 
 public sealed class Grate { public double X, Y, Z, Tx, Tz, Dist, Len, RBot; }
 
-/// <summary>Everything standing, lying or hanging in the castle: torches, drawbridge, door, pits, banners, furniture, bones, chains and ceiling grates.</summary>
+/// <summary>Everything standing, lying or hanging in a level: torches, drawbridge, door, pits, banners, furniture, bones, chains and ceiling grates.</summary>
 public sealed class CastleProps
 {
     const double Cs = Level.Cell;
@@ -17,7 +17,7 @@ public sealed class CastleProps
     public CastleProps(Level level)
     {
         L = level;
-        Torches(); if (!L.Forest) Drawbridge(); BloodPits(); Door(); Banners(); Carpets(); Furniture(); Bones(); Chains(); CeilingGrates();
+        Torches(); Drawbridge(); BloodPits(); Door(L.Stages[1].Gate); Door(L.Stages[2].Gate); Banners(); Carpets(); Furniture(); Bones(); Chains(); CeilingGrates();
     }
     static string Tint(string tex, double r, double g, double b) => FormattableString.Invariant($"{tex}*{r},{g},{b}");
     void Box(double w, double h, double d, string mat, double x, double y, double z, double rx = 0, double ry = 0, double rz = 0) =>
@@ -71,12 +71,12 @@ public sealed class CastleProps
         Box(pw * .96, .18, .2, "iron", x, 5.5, pz); Box(pw * .96, .18, .2, "iron", x, 6.65, pz); Box(pw * .96, .22, .22, "iron", x, 7.9, pz);
     }
 
-    void Door()
+    /// <summary>The stone round a door between two levels; the door itself moves.</summary>
+    void Door(Gate g)
     {
-        var e = L.Exit; string frame = Tint("wall_blood", .75, .72, .72);
-        Box(3, 4.2, .32, "door", e.X, e.Y + 2.1, e.Z + .16);
-        foreach (int s in new[] { -1, 1 }) Box(.55, 4.8, .55, frame, e.X + s * 1.72, e.Y + 2.4, e.Z + .22);
-        Box(4, .65, .6, frame, e.X, e.Y + 4.7, e.Z + .22);
+        string frame = Tint("wall_blood", .75, .72, .72); double z = LevelMesh.DoorZ(g) + .06;
+        foreach (int s in new[] { -1, 1 }) Box(.8, 4.8, .92, frame, g.X + s * 1.85, g.Y + 2.4, z);
+        Box(Cs, .8, .96, frame, g.X, g.Y + 4.6, z);
     }
 
     void BloodPits()
@@ -139,7 +139,13 @@ public sealed class CastleProps
         {
             if (r.Carpet <= 0) continue;
             double x = (r.X + r.W * .5) * Cs, len = (r.H - 1) * Cs, z = (r.Z + r.H * .5) * Cs;
-            GeoSet.Box(Geo.At(mat, x, z), GeoSet.Xf(x, r.Floor + .008, z), r.Carpet, .012, len, (p, n, _) => new((Math.Abs(n.X) > .5 ? p.Z : p.X) / 3, (Math.Abs(n.Y) > .5 ? p.Z : p.Y) / 3), bottom: false);
+            // in short pieces: the PS1 wobble would sink one long piece into the floor
+            int across = (int)Math.Ceiling(r.Carpet / 1.6), along = (int)Math.Ceiling(len / 1.6); double w = r.Carpet / across, d = len / along;
+            for (int i = 0; i < across; i++) for (int j = 0; j < along; j++)
+                {
+                    double px = (i + .5) * w - r.Carpet / 2, pz = (j + .5) * d - len / 2;
+                    GeoSet.Box(Geo.At(mat, x + px, z + pz), GeoSet.Xf(x + px, r.Floor + .008, z + pz), w, .012, d, (p, n, _) => new((float)(Math.Abs(n.X) > .5 ? p.Z + pz : p.X + px) / 3, (float)(Math.Abs(n.Y) > .5 ? p.Z + pz : p.Y) / 3), bottom: false);
+                }
         }
     }
 
@@ -223,15 +229,16 @@ public sealed class CastleProps
     {
         uint seed = unchecked(L.Seed * 13 + 5); if (seed == 0) seed = 1;
         double Rnd() { unchecked { seed = (seed ^ seed >> 15) * 2246822519u + 3266489917u; seed ^= seed >> 13; } return seed / 4294967296.0; }
-        var rooms = new List<(string Id, List<(double X, double Z, double Fy, double Cy)> Cells)>();
+        var rooms = new List<(Region Room, List<(double X, double Z, double Fy, double Cy)> Cells)>();
         for (int cz = 1; cz < L.Size - 1; cz++) for (int cx = 1; cx < L.Size - 1; cx++)
             {
-                if (L.IsSolid(cx, cz) || L.IsOutdoor(cx, cz) || L.IsPit(cx, cz)) continue;
+                if (L.IsSolid(cx, cz) || L.IsOutdoor(cx, cz) || L.IsPit(cx, cz) || L.Slopes(cx, cz)) continue;
+                var room = L.RegionOf[L.Idx(cx, cz)]!; if (room.Level is 3 or 5 || room.Theme == "forest") continue; // never in the towers, the forest or hell
                 int i = L.Idx(cx, cz); double x = (cx + .5) * Cs, z = (cz + .5) * Cs, fy = L.FloorY[i], cy = L.Ceil[i];
                 if (!(cy - fy >= 3.4 && cy - fy < 14)) continue;
                 if (L.Catwalks.Any(c => x >= c.X0 - 3.2 && x <= c.X1 + 3.2 && z >= c.Z0 - 3.2 && z <= c.Z1 + 3.2) || L.Torches.Any(t => M.Hypot(t.X - x, t.Z - z) < 3)) continue;
-                string id = L.RegionOf[i]?.Id ?? "?"; int k = rooms.FindIndex(r => r.Id == id);
-                if (k < 0) { k = rooms.Count; rooms.Add((id, new())); }
+                int k = rooms.FindIndex(r => r.Room == room);
+                if (k < 0) { k = rooms.Count; rooms.Add((room, new())); }
                 rooms[k].Cells.Add((x, z, fy, cy));
             }
         foreach (var (_, cells) in rooms) for (int k = cells.Count >= 30 ? 2 : cells.Count >= 6 ? 1 : 0; k > 0; k--)

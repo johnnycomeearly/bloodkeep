@@ -6,12 +6,12 @@ public static class HarpoonCfg
     public const double Speed = 58, RetractSpeed = 64, PullSpeed = 18, MaxRange = 42, StopDist = 1.38, SlowMoScale = .35, ExecScale = .45, SlowMoMax = 3, SlowMoIn = 20, SlowMoOut = 6,
         Dmg = 8, StunDur = 3.4, Kick = .042, FlingSpeed = 26, FlingUpVy = 10.5, SplatMinSpeed = 11, TetherSpring = 55, TetherDamp = 9, TetherMaxSpeed = 46, DropSplatHeight = 6, GiantHeadAt = .3, ThrowDmg = 30, ImpactHeal = 10;
 }
-/// <summary>A torn-off limb or head held on the spear.</summary>
-public sealed class Carried { public Part Part; public string Type = ""; public double Seed, Dmg; }
+/// <summary>A torn-off limb or head, or a rock spike, held on the spear.</summary>
+public sealed class Carried { public Part Part; public string Type = ""; public double Seed, Dmg; public Stalactite? Spike; }
 public sealed class Harpoon
 {
-    public enum Phases { Idle, Flying, Pulling, Retracting }
-    public Phases Phase; public double X, Y, Z, Dx, Dy, Dz = -1, Traveled, Recoil, ReelSpin, ReelTick;
+    public enum Phases { Idle, Aiming, Flying, Pulling, Retracting }
+    public Phases Phase; public double X, Y, Z, Dx, Dy, Dz = -1, Traveled, Recoil, ReelSpin, ReelTick, Cooldown, CooldownMax = .55;
     public Enemy? Target; public Part TargetPart = Part.Torso; public Carried? Carry, Thrown; public Crate? Reel;
     public bool Reeling, FlingHold, AimLock;
     // the rope while an enemy hangs on it
@@ -22,25 +22,32 @@ public sealed class Harpoon
 /// <summary>The harpoon: hook an enemy, reel it in, swing it about, throw it, or tear a limb off and throw that.</summary>
 public sealed partial class World
 {
-    public readonly Harpoon Hook = new(); public double TimeScale = 1, SlowMo; double slowT; bool hookHeld;
-
+    public double TimeScale = 1; public bool InfSlow; public double SlowMo => Me.Slow;
     void UpdateSlowMo(double dt, PlayerInput inp)
     {
-        slowT = inp.SlowMo ? slowT + dt : 0;
-        bool want = Player.Alive && !Dead && (Exec != null || inp.SlowMo && slowT < HarpoonCfg.SlowMoMax || Hook.FlingHold && !inp.HarpoonPad);
+        var s = Me; s.SlowT = inp.SlowMo && !InfSlow ? s.SlowT + dt : 0;
+        bool want = Player.Alive && !Dead && (Exec != null || inp.SlowMo && s.SlowT < HarpoonCfg.SlowMoMax || Hook.FlingHold && !inp.HarpoonPad);
+        if (want && !s.Slowing) Bus.Emit("world:slowmo"); s.Slowing = want;
         if (want) TimeScale += ((Exec != null ? HarpoonCfg.ExecScale : HarpoonCfg.SlowMoScale) - TimeScale) * Math.Min(1, dt * HarpoonCfg.SlowMoIn);
         else { TimeScale += (1 - TimeScale) * Math.Min(1, dt * HarpoonCfg.SlowMoOut); if (TimeScale >= .995) TimeScale = 1; }
-        SlowMo = M.Clamp((1 - TimeScale) / .72, 0, 1);
+        s.Scale = TimeScale; s.Slow = M.Clamp((1 - TimeScale) / .72, 0, 1);
     }
     void HarpoonInput(PlayerInput inp)
     {
-        var h = Hook; bool can = !Dead && Player.Alive, held = can && inp.Harpoon, pressed = held && !hookHeld;
-        hookHeld = held;
+        var h = Hook; bool can = !Dead && Player.Alive && Player.HasArmR && !(Match != null && Won), held = can && inp.Harpoon, pressed = held && !Me.HookHeld;
+        Me.HookHeld = held;
         if (!held) h.Reeling = false;
-        if (!can) { h.FlingHold = false; return; }
-        if (pressed)
+        if (!can) { h.FlingHold = false; if (h.Phase == Harpoon.Phases.Aiming) h.Phase = Harpoon.Phases.Idle; return; }
+        if (Match != null && inp.LetGo)
         {
-            if (h.Phase == Harpoon.Phases.Idle) FireHarpoon();
+            if (h.Phase == Harpoon.Phases.Aiming) h.Phase = Harpoon.Phases.Idle; else if (h.Phase == Harpoon.Phases.Pulling) ReleaseTether(); else if (h.Phase == Harpoon.Phases.Flying) h.Phase = Harpoon.Phases.Retracting;
+        }
+        // in a match: hold to aim, let go to shoot
+        else if (Match != null && pressed && h.Phase == Harpoon.Phases.Idle && h.Cooldown <= 0) { h.Phase = Harpoon.Phases.Aiming; Bus.Emit("harpoon:draw"); }
+        else if (Match != null && h.Phase == Harpoon.Phases.Aiming) { if (!held) FireHarpoon(); }
+        else if (pressed)
+        {
+            if (h.Phase == Harpoon.Phases.Idle) { if (Match == null) FireHarpoon(); }
             else if (h.Phase == Harpoon.Phases.Pulling) { if (ReeledIn()) h.FlingHold = true; else h.Reeling = true; }
         }
         if (h.FlingHold)
@@ -48,7 +55,7 @@ public sealed partial class World
             if (!ReeledIn()) h.FlingHold = false;
             else if (!held) { h.FlingHold = false; FlingReeled(); }
         }
-        if (!inp.LetGo) return;
+        if (!inp.LetGo || Match != null) return;
         if (h.Phase == Harpoon.Phases.Pulling) ReleaseTether(); else if (h.Phase == Harpoon.Phases.Flying) h.Phase = Harpoon.Phases.Retracting;
     }
     /// <summary>Tip of the launcher, pulled back when a wall is in the way.</summary>
@@ -80,16 +87,18 @@ public sealed partial class World
     }
     void FireHarpoon()
     {
-        var p = Player; var h = Hook; var f = p.Forward(); double ox = p.X, oy = p.EyeY, oz = p.Z;
+        var p = Player; var h = Hook; var f = p.Forward(); double ox = p.X, oy = p.EyeY, oz = p.Z; p.Protect = 0;
         double aim = Physics.Raycast(ox, oy, oz, f.X, f.Y, f.Z, HarpoonCfg.MaxRange, out var wall) ? wall.T : HarpoonCfg.MaxRange;
+        bool direct = RivalOnRay(ox, oy, oz, f.X, f.Y, f.Z, aim, AimPad, out _, out var body); if (direct) aim = body.T;
         if (EnemyOnRay(ox, oy, oz, f.X, f.Y, f.Z, aim, out _, out var eh) && eh.T < aim) aim = eh.T;
         if (Crates.Raycast(ox, oy, oz, f.X, f.Y, f.Z, aim, .14, out var ch)) aim = ch.T;
-        aim = Math.Max(1.8, aim);
+        var at = new V3(ox + f.X * Math.Max(1.8, aim), oy + f.Y * Math.Max(1.8, aim), oz + f.Z * Math.Max(1.8, aim));
+        if (!direct && Assist(Math.Min(aim, HarpoonCfg.MaxRange), out var to, out double far)) { far = Math.Max(1.8, far); double B(double from, double dir, double want) { double raw = from + dir * far; return raw + (want - raw) * .78; } at = new V3(B(ox, f.X, to.X), B(oy, f.Y, to.Y), B(oz, f.Z, to.Z)); }
         var m = Muzzle(.68); h.X = m.X; h.Y = m.Y; h.Z = m.Z;
-        double dx = ox + f.X * aim - h.X, dy = oy + f.Y * aim - h.Y, dz = oz + f.Z * aim - h.Z, len = M.Hypot(dx, dy, dz);
+        double dx = at.X - h.X, dy = at.Y - h.Y, dz = at.Z - h.Z, len = M.Hypot(dx, dy, dz);
         if (len == 0) len = 1;
         h.Dx = dx / len; h.Dy = dy / len; h.Dz = dz / len;
-        h.Phase = Harpoon.Phases.Flying; h.Traveled = 0; h.Target = null; h.TargetPart = Part.Torso; h.Recoil = 1; h.ReelTick = 0;
+        h.Phase = Harpoon.Phases.Flying; h.Traveled = 0; h.Target = null; h.TargetPart = Part.Torso; h.Recoil = 1; h.ReelTick = h.Cooldown = 0;
         h.Thrown = h.Carry; h.Carry = null; // a held limb is hurled instead of hooking
         if (h.Thrown != null) Bus.Emit("harpoon:throw", h);
         p.KickPitch += HarpoonCfg.Kick;
@@ -98,17 +107,18 @@ public sealed partial class World
     void UpdateAimLock()
     {
         var h = Hook; var p = Player; h.AimLock = false;
-        if (Dead || !p.Alive || h.Phase != Harpoon.Phases.Idle) return;
+        if (Dead || Match != null && Won || !p.Alive || h.Phase is not (Harpoon.Phases.Idle or Harpoon.Phases.Aiming)) return;
         var f = p.Forward(); double max = Physics.Raycast(p.X, p.EyeY, p.Z, f.X, f.Y, f.Z, HarpoonCfg.MaxRange, out var wall) ? wall.T : HarpoonCfg.MaxRange;
         h.AimLock = EnemyOnRay(p.X, p.EyeY, p.Z, f.X, f.Y, f.Z, max, out _, out _) || h.Carry == null && Crates.Raycast(p.X, p.EyeY, p.Z, f.X, f.Y, f.Z, max, .14, out _);
+        if (Match != null && !h.AimLock) h.AimLock = RivalOnRay(p.X, p.EyeY, p.Z, f.X, f.Y, f.Z, max, AimPad, out _, out _) || Assist(max, out _, out _) || h.Carry == null && (GroundLimb(p.X, p.EyeY, p.Z, f.X, f.Y, f.Z, max) != null || Passing(p.X, p.EyeY, p.Z, f.X, f.Y, f.Z, max, 1.55) != null);
     }
 
-    void UpdateHarpoon(double dt)
+    void UpdateHarpoon(double dt, double real)
     {
-        var h = Hook; var p = Player;
+        var h = Hook; var p = Player; bool waiting = h.Cooldown > 0; h.Cooldown = Math.Max(0, h.Cooldown - real);
         h.Recoil = Math.Max(0, h.Recoil - dt * 5.2);
-        if (h.Phase == Harpoon.Phases.Idle) return;
-        if (!p.Alive) { ReleaseHarpoon(); return; }
+        if (h.Phase is Harpoon.Phases.Idle or Harpoon.Phases.Aiming) { if (waiting && h.Cooldown <= 0) Bus.Emit("harpoon:ready"); return; }
+        if (!p.Alive || !p.HasArmR) { ReleaseHarpoon(); return; }
         if (h.Phase == Harpoon.Phases.Flying) { Fly(h, dt); return; }
         if (h.Phase == Harpoon.Phases.Pulling) { Pull(h, dt); return; }
         // coming back
@@ -119,7 +129,7 @@ public sealed partial class World
         {
             if (h.Reel is { } c) { h.Reel = null; CollectCrate(c); }
             h.Phase = Harpoon.Phases.Idle;
-            Bus.Emit("harpoon:ready");
+            if (h.Cooldown <= 0) Bus.Emit("harpoon:ready");
             return;
         }
         h.X += rx / dist * step; h.Y += ry / dist * step; h.Z += rz / dist * step;
@@ -143,6 +153,8 @@ public sealed partial class World
         double max = blocked ? wall.T : step;
         EnemyOnRay(h.X, h.Y, h.Z, h.Dx, h.Dy, h.Dz, max, out var e, out var hit);
         double near = e != null ? hit.T : max;
+        if (RivalOnRay(h.X, h.Y, h.Z, h.Dx, h.Dy, h.Dz, max, AimPad, out var rival, out var struck) && (e == null || struck.T < hit.T)) { HookRival(h, rival!, struck); return; }
+        if (h.Thrown == null && h.Carry == null && FindSpike(h, near + .3) is { } spike) { GrabSpike(h, spike); return; }
         if (h.Thrown == null && h.Carry == null && GroundHead(h, near) is { } head)
         {
             // a giant's head lying about can be picked up and thrown
@@ -152,8 +164,10 @@ public sealed partial class World
             h.Phase = Harpoon.Phases.Retracting;
             return;
         }
+        if (h.Thrown == null && h.Carry == null && GroundLimb(h.X, h.Y, h.Z, h.Dx, h.Dy, h.Dz, near) is { } limb) { GrabLimb(h, limb); return; }
         if (h.Thrown == null && h.Carry == null && h.Reel == null && Catch(h, near + .35) is { } flying)
         {
+            if (flying.Spike != null) { CatchSpike(h, flying); return; }
             // snatched a thrown crate out of the air
             var c = Crates.Spawn(flying.Kind == "barrel", flying.X, flying.Z, flying.Y); c.Caught = true;
             Shots.List.Remove(flying); Bus.Emit("projectile:remove", flying);
@@ -216,16 +230,17 @@ public sealed partial class World
         Bus.Emit("prop:grab", h); Bus.Emit("player:hitconfirm", false);
         h.Phase = Harpoon.Phases.Retracting;
     }
-    /// <summary>A crate flying past close to the hook (slow motion makes it easier to catch).</summary>
-    Projectile? Catch(Harpoon h, double maxT)
+    /// <summary>A crate or rock spike flying past close to the hook (slow motion makes it easier to catch).</summary>
+    Projectile? Catch(Harpoon h, double maxT) => Passing(h.X, h.Y, h.Z, h.Dx, h.Dy, h.Dz, maxT, TimeScale < .85 || SlowMo > .15 ? 1.7 : 1.25);
+    Projectile? Passing(double ox, double oy, double oz, double dx, double dy, double dz, double maxT, double reach)
     {
-        Projectile? best = null; double reach = TimeScale < .85 || SlowMo > .15 ? 1.7 : 1.25;
+        Projectile? best = null;
         foreach (var p in Shots.List)
         {
-            double x = p.X - h.X, y = p.Y - h.Y, z = p.Z - h.Z, along = x * h.Dx + y * h.Dy + z * h.Dz;
-            if (!p.Box || along < -.35 || along > maxT + reach) continue;
+            double x = p.X - ox, y = p.Y - oy, z = p.Z - oz, along = x * dx + y * dy + z * dz;
+            if (!p.Box && p.Spike == null || along < -.35 || along > maxT + reach) continue;
             double t = Math.Max(0, Math.Min(maxT, along));
-            if (M.Hypot(x - h.Dx * t, y - h.Dy * t, z - h.Dz * t) <= reach && t < maxT) { maxT = t; best = p; }
+            if (M.Hypot(x - dx * t, y - dy * t, z - dz * t) <= reach && t < maxT) { maxT = t; best = p; }
         }
         return best;
     }
@@ -234,7 +249,7 @@ public sealed partial class World
         Gib? best = null;
         foreach (var g in Gibs.Bodies)
         {
-            if (g.Part != Part.Head || g.Armor || !EnemyDef.All[g.Type].Giant) continue;
+            if (g.Part != Part.Head || g.Armor || g.Type == "player" || !EnemyDef.All[g.Type].Giant) continue;
             double x = g.X - h.X, y = g.Y - h.Y, z = g.Z - h.Z, t = x * h.Dx + y * h.Dy + z * h.Dz, r = g.Radius + .3;
             if (t < 0 || t > maxT) continue;
             x -= h.Dx * t; y -= h.Dy * t; z -= h.Dz * t;
@@ -351,7 +366,7 @@ public sealed partial class World
     }
     public bool ReeledIn() { var h = Hook; return h.Phase == Harpoon.Phases.Pulling && h.Target is { } t && h.TetherFor == t && h.Rope <= t.Radius + HarpoonCfg.StopDist + .45 + .2; }
 
-    void Loosen(Enemy e) { e.FlungT = e.FlungVy = e.FlungRoll = 0; e.Stunned = true; e.AttackKind = null; }
+    void Loosen(Enemy e) { e.FlungBy = Me; e.FlungT = e.FlungVy = e.FlungRoll = 0; e.Stunned = true; e.AttackKind = null; }
     /// <summary>Throws a fully reeled-in enemy the way you are looking.</summary>
     void FlingReeled()
     {
@@ -493,7 +508,7 @@ public sealed partial class World
         double j = spread > 0 ? Rng.Range(-spread, spread) : 0;
         if (Physics.Raycast(x - nz * j, y, z + nx * j, -nx, 0, -nz, 2.6, out var r) && r.Kind == Surface.Wall) Bus.Emit("blood:wallsplat", new SplatEvent { X = r.X, Y = y, Z = r.Z, Nx = r.Nx, Nz = r.Nz, Size = size });
     }
-    double lastHeal = double.NegativeInfinity;
+    double lastHeal = double.NegativeInfinity; // shared by both players
     void ImpactHeal()
     {
         if (!Player.Alive || Math.Abs(Time - lastHeal) < .3) return;
@@ -507,6 +522,7 @@ public sealed partial class World
     void ThrowHit(Enemy e, PartHit hit)
     {
         var h = Hook; var dir = new V3(h.Dx, .25, h.Dz);
+        if (h.Thrown?.Spike is { } spike) { h.Thrown = null; SpikeHit(spike, e, hit); h.Phase = Harpoon.Phases.Retracting; return; }
         DamagePart(e, hit.Part, HarpoonCfg.ThrowDmg, dir);
         if (e.Wounds.Count < 24 && !e[hit.Part].Severed) AddWound(e, hit, .075, WoundKind.Puncture);
         e.Alert = true; e.Flinch = .35; e.HurtFlash = .2; e.Stagger = Math.Max(e.Stagger, .45);
@@ -519,7 +535,14 @@ public sealed partial class World
     void DropThrown(double x, double y, double z, double nx, double ny, double nz)
     {
         if (Hook.Thrown is not { } t) return;
-        Hook.Thrown = null; var def = EnemyDef.All[t.Type];
+        Hook.Thrown = null;
+        if (t.Spike is { } s) { s.Fall(x + nx * .3, y + s.Len * .5, z + nz * .3); s.Yours = true; return; } // drops and sticks in the floor
+        if (t.Type == "player")
+        {
+            double px = nx * 3.2 + Rng.Range(-1.8, 1.8), py = 2.2 + Rng.Range(0, 2), pz = nz * 3.2 + Rng.Range(-1.8, 1.8);
+            Gibs.Spawn(t.Part, "player", x + nx * .15, y + ny * .15, z + nz * .15, px, py, pz, .24, .26); return;
+        }
+        var def = EnemyDef.All[t.Type];
         double vx = nx * 2 + Rng.Range(-1.5, 1.5), vy = 2 + Rng.Range(0, 2), vz = nz * 2 + Rng.Range(-1.5, 1.5);
         Gibs.Spawn(t.Part, t.Type, x + nx * .15, y + ny * .15, z + nz * .15, vx, vy, vz, Math.Max(.13, Skeleton.Get(def, t.Part).H.X * def.Scale * 1.4));
     }
@@ -528,7 +551,7 @@ public sealed partial class World
     void UpdateRope(double dt)
     {
         var h = Hook; const int n = Harpoon.RopeN; var x = h.Pts; var prev = h.Prev; var free = h.Free;
-        if (h.Phase == Harpoon.Phases.Idle || !Player.Alive) { h.RopeOn = false; return; }
+        if (h.Phase is Harpoon.Phases.Idle or Harpoon.Phases.Aiming || !Player.Alive) { h.RopeOn = false; return; }
         var m = Muzzle(.56); var end = F(h.X, h.Y, h.Z);
         static V3 F(double x, double y, double z) => new((float)x, (float)y, (float)z); // points are kept in single precision, like the original
         if (!h.RopeOn)

@@ -7,18 +7,17 @@ public sealed class Sword { public const double Dur = .54; public double T = -1,
 /// <summary>The sword: one swing per press, cutting everything in front of you once.</summary>
 public sealed partial class World
 {
-    public readonly Sword Blade = new();
     void UpdateSword(double dt, bool pressed)
     {
         var s = Blade;
         if (s.Cool > 0) s.Cool -= dt;
-        if (Dead || !Player.Alive || Exec != null) { s.T = -1; return; }
+        if (Dead || Won || !Player.Alive || Exec != null || !Player.HasArmL) { s.T = -1; return; }
         if (pressed && s.T < 0 && s.Cool <= 0) { s.T = 0; s.Hit.Clear(); Bus.Emit("sword:swing"); }
         if (s.T < 0) return;
         s.T += dt;
         double p = s.T / Sword.Dur;
-        if (p >= .22 && p <= .62) Strike();
-        if (p >= .12 && p <= .78) Block();
+        if (!Guest && p >= .22 && p <= .62) Aimed(Strike);
+        if (!Guest && p >= .12 && p <= .78) Block();
         if (s.T >= Sword.Dur) { s.T = -1; s.Cool = .1; }
     }
     /// <summary>The swinging blade knocks bolts out of the air.</summary>
@@ -38,10 +37,10 @@ public sealed partial class World
     {
         var p = Player; var f = p.Forward();
         double fl = M.Hypot(f.X, f.Z); if (fl == 0) fl = 1;
-        double fx = f.X / fl, fz = f.Z / fl, tx = p.X + f.X * 1.7, ty = p.EyeY - .35 + f.Y * 1.2, tz = p.Z + f.Z * 1.7;
+        double fx = f.X / fl, fz = f.Z / fl, tx = p.X + f.X * 1.7, ty = p.EyeY - .35 + f.Y * 1.2, tz = p.Z + f.Z * 1.7; StrikeRivals(fx, fz, tx, ty, tz);
         foreach (var e in Enemies)
         {
-            if (!e.Alive || e.Gibbed || Blade.Hit.Contains(e)) continue;
+            if (!e.Alive || e.Gibbed || e.Exec != null || Blade.Hit.Contains(e)) continue;
             double dx = e.X - p.X, dz = e.Z - p.Z, dist = M.Hypot(dx, dz), by = e.Y + e.LeapY;
             if (dist > 2.9 + e.Radius || dist < 1e-3 || (dx * fx + dz * fz) / dist < .35) continue;
             if (by > p.Y + 2.4 || by + 2.2 * e.Def.Scale < p.Y - .2 || !Physics.HasLOS(p.X, p.EyeY, p.Z, e.X, by + 1, e.Z)) continue;

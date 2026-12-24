@@ -52,14 +52,16 @@ public sealed partial class EnemyView
 
     void RagUpdate(double dt)
     {
-        const double h = 1.0 / 60; var pin = E.ImpaledOn; bool acid = !double.IsNaN(E.AcidT);
+        const double h = 1.0 / 60; var pin = E.ImpaledOn; bool acid = !double.IsNaN(E.AcidT) || !double.IsNaN(E.LavaT);
+        // carried off on a thrown rock spike, or nailed to a wall by it: hanging from the shoulders
+        var spike = E.Pinned is { State: Stalactite.Is.Flying or Stalactite.Is.Buried } sp ? sp : null; bool flying = spike?.State == Stalactite.Is.Flying; if (flying) asleep = false; double back1 = E.Def.Radius + .35;
         if (acid)
         {
-            // the whole body goes down in the acid
+            // the whole body goes down in the acid or lava
             asleep = false; double dy = double.IsNaN(sinkY) ? 0 : E.Y - sinkY; sinkY = E.Y;
             for (int i = 0; i < 10; i++) { rp[i].Y += dy; rp[i].Py += dy; }
         }
-        if (!asleep && (ragT < 6 || acid || pin != null && ragT < 25))
+        if (!asleep && (ragT < 6 || acid || (pin != null || spike != null) && ragT < 25))
         {
             ragT += dt; ragAcc = Math.Min(ragAcc + dt, .05);
             while (ragAcc >= h && !asleep)
@@ -87,9 +89,14 @@ public sealed partial class EnemyView
                         double dx = sx - mx, dy = sy - .05 - my, dz = sz - mz;
                         foreach (int i in new[] { 0, 1, 2, 3, 9 }) { ref var q = ref rp[i]; q.X += dx; q.Y += dy; q.Z += dz; q.Px += dx * .7; q.Py += dy * .7; q.Pz += dz * .7; }
                     }
+                    else if (spike != null)
+                    {
+                        double dx = spike.Tip.X - spike.Dir.X * back1 - (rp[0].X + rp[1].X) / 2, dy = spike.Tip.Y - spike.Dir.Y * back1 + .15 - (rp[0].Y + rp[1].Y) / 2, dz = spike.Tip.Z - spike.Dir.Z * back1 - (rp[0].Z + rp[1].Z) / 2;
+                        for (int i = 0; i < 2; i++) { ref var q = ref rp[i]; q.X += dx; q.Y += dy; q.Z += dz; q.Px += dx * .7; q.Py += dy * .7; q.Pz += dz * .7; }
+                    }
                     if (it is 2 or 5) Collide(it == 5);
                 }
-                if (ragT > .55)
+                if (ragT > .55 && !flying)
                 {
                     double max = 0; foreach (var p in rp) max = Math.Max(max, Math.Sqrt((p.X - p.Px) * (p.X - p.Px) + (p.Y - p.Py) * (p.Y - p.Py) + (p.Z - p.Pz) * (p.Z - p.Pz)));
                     asleep = max < .0025;

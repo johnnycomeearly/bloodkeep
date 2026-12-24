@@ -6,7 +6,7 @@ namespace Bloodkeep;
 public sealed partial class GunView : Node3D
 {
     readonly Node3D gun = new(), pump = new(), carry = new() { Position = new(-.07f, -.13f, -.74f), Scale = Vector3.One * .8f }, wingL, wingR, sword, spear, reel, hand, boot, bootBlood; readonly MeshInstance3D flash; readonly ShaderMaterial flashMat = Assets.Make("muzzle", ("tex", Assets.Tex("flash")));
-    double swayX, swayY, inBoot, aside; Carried? shown;
+    double swayX, swayY, inBoot, aside, aimT; Carried? shown;
     static MeshInstance3D Part(string name)
     {
         var n = Assets.Node(Assets.ModelMesh(name, Assets.GunMat), false);
@@ -51,6 +51,7 @@ public sealed partial class GunView : Node3D
         if (c == shown) return; shown = c; foreach (var n in carry.GetChildren()) n.QueueFree(); if (c == null) return;
         var held = Gore.Held(c, 1, c.Part == Bloodkeep.Part.Head ? .4 : c.Part >= Bloodkeep.Part.LegL ? .66 : .55); carry.AddChild(held);
         foreach (var n in held.FindChildren("*", "MeshInstance3D", true, false)) if (n is MeshInstance3D m) { m.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off; m.ExtraCullMargin = 50; for (int i = 0; i < m.Mesh.GetSurfaceCount(); i++) m.SetSurfaceOverrideMaterial(i, Assets.InHand((ShaderMaterial)m.Mesh.SurfaceGetMaterial(i))); }
+        Assets.Layers(held, ((VisualInstance3D)spear).Layers);
     }
     public void Update(double dt, double slowDt, World w, double time, double lookYaw, double lookPitch)
     {
@@ -70,9 +71,14 @@ public sealed partial class GunView : Node3D
             pz = g < .35 ? g / .35 * .15 : g < .6 ? .15 : (1 - (g - .6) / .4) * .15;
         }
         PoseBoot(slowDt, w.Exec); gy -= .55 * Math.Max(inBoot, aside);
-        rx += .2 * h.Recoil; gz += .07 * h.Recoil; spear.Visible = idle; reel.Rotation = new((float)(-h.ReelSpin % Math.Tau), 0, 0); ShowCarried(idle ? h.Carry : null);
+        rx += .2 * h.Recoil; gz += .07 * h.Recoil; 
+        // aiming the harpoon in a deathmatch, a new spear sliding in, and dragging yourself along the floor
+        aimT += ((h.Phase == Harpoon.Phases.Aiming ? 1 : 0) - aimT) * Math.Min(1, 14 * slowDt); double steady = 1 - Math.Pow(1 - aimT, 2.4), left = h.Cooldown / h.CooldownMax; if (h.Phase == Harpoon.Phases.Aiming) idle = true;
+        gy += .018 * steady; rx += .06 * steady; gun.Visible = p.HasArmR; spear.Visible = idle && (left < .3 || h.Carry != null); spear.Position = new(0, 0, (float)(h.Phase == Harpoon.Phases.Aiming ? .045 * steady : left < .3 ? left / .3 * .24 : 0));
+        if (p.Crawl > .01) { gy -= .025 * p.Crawl; rz += Math.Sin(p.BobPhase * 1.3) * .055 * p.BobAmp * p.Crawl; }
+        reel.Rotation = new((float)(-h.ReelSpin % Math.Tau), 0, 0); ShowCarried(idle ? h.Carry : null);
         // the left hand lets go of the pump to swing the sword
-        double sp = w.Blade.T >= 0 && p.Alive ? Math.Min(1, w.Blade.T / Sword.Dur) : -1, off = 0; hand.Visible = (sp < .1 || sp > .89) && w.Exec == null;
+        double sp = w.Blade.T >= 0 && p.Alive && p.HasArmL ? Math.Min(1, w.Blade.T / Sword.Dur) : -1, off = 0; hand.Visible = p.HasArmL && (sp < .1 || sp > .89) && w.Exec == null;
         if (sp >= 0)
         {
             double one = Keys(sp, [0, 0, .1, 1, .89, 1, 1, 0]); gx += .024 * one; gy -= .028 * one; rz -= .12 * one;

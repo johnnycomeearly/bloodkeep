@@ -1,5 +1,6 @@
 // From light values to screen colours, exactly like the browser game (three.js "ACES filmic" + sRGB).
 global uniform float lightness; // the forest is shown a bit brighter than the castle
+global uniform float day; // 0 = night, 1 = the bright day of the Golden Clouds
 vec3 to_srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(0.41666)) - 0.055, step(vec3(0.0031308), c)); }
 vec3 tone(vec3 c) {
 	c *= lightness / 0.6;

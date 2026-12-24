@@ -28,7 +28,7 @@ public sealed class GeoBuf
 /// </summary>
 public sealed class GeoSet
 {
-    const double Chunk = 24;
+    const double Chunk = 36;
     public readonly Dictionary<(string Mat, int Cx, int Cz), GeoBuf> Bufs = new();
     public GeoBuf At(string mat, double x, double z)
     {
@@ -103,6 +103,13 @@ public sealed class GeoSet
         var n = new Vector3((float)(-Math.Cos(a) * Math.Sin(t)), (float)Math.Cos(t), (float)(Math.Sin(a) * Math.Sin(t)));
         return (n * (float)r, n, new((float)u, (float)(1 - v)));
     }, true, true);
+    /// <summary>The upper half of a ball.</summary>
+    public static void Dome(GeoBuf b, Matrix4x4 m, double r, int ws, int hs) => Sheet(b, m, ws, hs, (i, j) =>
+    {
+        double u = (double)i / ws, v = (double)j / hs, a = u * Math.PI * 2, t = v * Math.PI / 2;
+        var n = new Vector3((float)(-Math.Cos(a) * Math.Sin(t)), (float)Math.Cos(t), (float)(Math.Sin(a) * Math.Sin(t)));
+        return (n * (float)r, n, new((float)u, (float)(1 - v)));
+    }, true);
     public static void Torus(GeoBuf b, Matrix4x4 m, double r, double tube, int rs, int ts, double arc) => Sheet(b, m, ts, rs, (i, j) =>
     {
         // rows run the other way round so the outside faces out

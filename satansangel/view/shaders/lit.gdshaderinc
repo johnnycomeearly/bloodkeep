@@ -11,6 +11,7 @@ uniform float rough = 0.9;
 uniform float shine = 0.5; // 0 for things that only glow and catch no light
 uniform float metal = 0.0;
 uniform float far_fade = 1.0;
+uniform float ember = 0.0; // red-hot veins that shine by themselves
 uniform float pull = 0.0; // drawn as if a tiny bit closer, to win from what it lies on
 varying vec3 w_nrm;
 #ifdef BLOODY
@@ -22,7 +23,6 @@ float bk_fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s +
 #endif
 #ifdef DAMAGE
 uniform sampler2D gore : filter_nearest, repeat_enable;
-uniform float ember = 0.0; // red-hot veins that shine by themselves
 instance uniform float dmg = 0.0;
 instance uniform float hurt = 0.0;
 instance uniform float seed = 0.0;
@@ -82,8 +82,9 @@ void fragment() {
 	}
 #endif
 	vec3 em = glow;
-#ifdef DAMAGE
 	em += col * ember * clamp((col.r - 0.35) * 3.5, 0.0, 1.0) * clamp((col.r - col.b - 0.25) * 3.0, 0.0, 1.0) * 2.2;
+	float wet = 0.0; // fresh wounds shine
+#ifdef DAMAGE
 	if (dmg > 0.001) {
 		vec2 uv = vec2(UV.x, 1.0 - UV.y);
 		float g0 = texture(gore, uv * 1.55 + vec2(seed, seed * 0.73)).r;
@@ -105,6 +106,7 @@ void fragment() {
 		vec3 drip_c = mix(vec3(0.16, 0.004, 0.005), vec3(0.06, 0.001, 0.002), g1);
 		float glint = step(0.87, g1) * max(tear, drip * 0.5);
 		col = mix(col, mix(drip_c, meat, tear), max(tear * 0.95, drip * 0.68)) + glint * vec3(0.16, 0.018, 0.018);
+		wet = clamp(max(tear, drip * 0.75), 0.0, 1.0);
 	}
 	em += vec3(0.85, 0.1, 0.06) * hurt * 0.65;
 #endif
@@ -113,12 +115,12 @@ void fragment() {
 	em += vec3(0.30, 0.48, 1.0) * pow(1.0 - clamp(abs(dot(normalize(NORMAL), VIEW)), 0.0, 1.0), 3.0) * rim * 0.5;
 #endif
 	// soft light from the sky above and the ground below, so nothing is ever pure black
-	em += col * (1.0 - metal) * mix(vec3(0.16, 0.11, 0.08), vec3(0.26, 0.29, 0.4), 0.5 * normalize(w_nrm).y + 0.5) * 1.7 / PI;
-	// far away things melt into the night air
-	float ff = far_fade * 0.96 * smoothstep(150.0, 560.0, -VERTEX.z);
+	em += col * (1.0 - metal) * mix(vec3(0.16, 0.11, 0.08), vec3(0.26, 0.29, 0.4), 0.5 * normalize(w_nrm).y + 0.5) * (1.7 + 1.5 * day) / PI;
+	// far away things melt into the night air (by day the finished picture gets a white haze instead)
+	float ff = (1.0 - day) * far_fade * 0.96 * smoothstep(150.0, 560.0, -VERTEX.z);
 	ALBEDO = col * (1.0 - ff);
 	EMISSION = mix(em, vec3(0.0099, 0.0142, 0.0262), ff);
-	ROUGHNESS = rough;
+	ROUGHNESS = mix(rough, 0.14, wet * 0.9);
 	METALLIC = metal;
 	SPECULAR = shine;
 }

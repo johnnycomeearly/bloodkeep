@@ -33,14 +33,33 @@ public static class Gore
     /// <summary>A limb or head held on the spear: centred, arms and legs lying along it. fit = longest side in metres (0 = use scale).</summary>
     public static Node3D Held(Carried c, double scale, double fit = 0)
     {
-        var def = EnemyDef.All[c.Type]; var d = EnemyView.Draw(def, c.Part); var inner = new Node3D(); var outer = new Node3D(); outer.AddChild(inner);
-        Limb(inner, c.Type, c.Part, (float)c.Dmg, (float)c.Seed); inner.AddChild(Cap(d.Rh, d.J.Y < d.Rc.Y, d.J, d.Rc));
+        if (c.Spike is { } spike)
+        {
+            // a broken-off rock spike lies along the harpoon, point first
+            var o = new Node3D(); o.AddChild(HellView.Lying(spike.R, spike.Len, 0)); o.Scale = Vector3.One * (float)(fit > 0 ? Math.Min(1, fit * 1.6 / spike.Len) : 1); return o;
+        }
+        var inner = new Node3D(); var outer = new Node3D(); outer.AddChild(inner);
+        if (c.Type == "player") OwnLimb(inner, c.Part); else { var d = EnemyView.Draw(EnemyDef.All[c.Type], c.Part); Limb(inner, c.Type, c.Part, (float)c.Dmg, (float)c.Seed); inner.AddChild(Cap(d.Rh, d.J.Y < d.Rc.Y, d.J, d.Rc)); }
         if (c.Part != Part.Head) inner.Rotation = new(MathF.PI / 2, 0, 0);
-        Aabb box = default; bool any = false;
-        foreach (var n in inner.GetChildren()) if (n is MeshInstance3D m) { var b = inner.Transform * m.Transform * m.GetAabb(); box = any ? box.Merge(b) : b; any = true; }
-        inner.Position = -box.GetCenter(); outer.Scale = Vector3.One * (float)(fit > 0 ? fit / Math.Max(.01, box.GetLongestAxisSize()) : scale);
+        float longest = Centre(inner); outer.Scale = Vector3.One * (float)(fit > 0 ? fit / Math.Max(.01, longest) : scale);
         return outer;
     }
+    public static double Size(string type) => type == "player" ? 1.18 : EnemyDef.All[type].Scale;
+    /// <summary>A player's own arm or leg: the same sleeve, hand and boot as on the body, torn at the top.</summary>
+    static void OwnLimb(Node3D into, Part part)
+    {
+        void Add(string name, Transform3D at) { var m = Assets.Node(Assets.ModelMesh("body|" + name, Assets.CloakMat)); m.Transform = at; into.AddChild(m); }
+        Add(part.ToString()[..1].ToLowerInvariant() + part.ToString()[1..], Transform3D.Identity); if (part == Part.ArmL) Add("handL", PlayerView.HandL(.45, -.15, 1.45));
+        into.AddChild(Cap(new V3(.085, 0, .085), false, default, default));
+    }
+    /// <summary>Moves the pieces so that the middle is at zero; gives the longest side.</summary>
+    static float Centre(Node3D inner)
+    {
+        Aabb box = default; bool any = false;
+        foreach (var n in inner.GetChildren()) if (n is MeshInstance3D m) { var b = inner.Transform * m.Transform * m.GetAabb(); box = any ? box.Merge(b) : b; any = true; }
+        inner.Position = -box.GetCenter(); return box.GetLongestAxisSize();
+    }
+    public static Node3D OwnLimb(Part part) { var g = new Node3D(); var inner = new Node3D(); g.AddChild(inner); OwnLimb(inner, part); Centre(inner); return g; }
     public static MeshInstance3D Lump(string mat) => Bit(1, 0, 0, 0, mat, g => GeoSet.Ball(g, System.Numerics.Matrix4x4.Identity, .55, 5, 4));
 }
 
@@ -58,6 +77,7 @@ public sealed partial class GibView : Node3D
             m.Scale = new Vector3(1.35f, .28f, .95f) * (float)(b.Radius * 2.2); g.AddChild(m);
         }
         else if (b.Armor) { Gore.Limb(g, b.Type, b.Part!.Value, .22f, b.Id * .31f, true); g.Scale = Vector3.One * (float)EnemyDef.All[b.Type].Scale; }
+        else if (b.Type == "player") { g.AddChild(Gore.OwnLimb(b.Part!.Value)); g.Scale = Vector3.One * (float)Gore.Size(b.Type); }
         else if (b.Part is not Part part) { var c = Gore.Model("chunk" + b.Id % 4); c.Scale = Vector3.One * (float)(b.Radius * 2.15 * 1.1); g.AddChild(c); }
         else
         {
@@ -97,6 +117,6 @@ public sealed partial class GibView : Node3D
     static ArrayMesh Shard() { var g = new GeoBuf(); GeoSet.Ball(g, System.Numerics.Matrix4x4.Identity, .5, 5, 4); return Assets.FromGeo(g, Assets.BodyMat("knight", "metal")); }
     public void Remove(Gib b) { if (nodes.Remove(b.Id, out var n)) n.QueueFree(); }
     // a piece in the acid shrinks away
-    void Place(Node3D n, Gib b) { var s = double.IsNaN(b.AcidT) ? n.Scale : Vector3.One * (float)((b.Part is null ? 1 : EnemyDef.All[b.Type].Scale) * Math.Max(.35, 1 - Math.Min(1, b.AcidT / .75) * .65)); n.Transform = new Transform3D(Assets.Rot(b.Rx, b.Ry, b.Rz) * Basis.FromScale(s), new((float)b.X, (float)b.Y, (float)b.Z)); }
+    void Place(Node3D n, Gib b) { var s = double.IsNaN(b.AcidT) ? n.Scale : Vector3.One * (float)((b.Part is null ? 1 : Gore.Size(b.Type)) * Math.Max(.35, 1 - Math.Min(1, b.AcidT / .75) * .65)); n.Transform = new Transform3D(Assets.Rot(b.Rx, b.Ry, b.Rz) * Basis.FromScale(s), new((float)b.X, (float)b.Y, (float)b.Z)); }
     public void Update(List<Gib> bodies) { foreach (var b in bodies) if (nodes.TryGetValue(b.Id, out var n)) Place(n, b); }
 }

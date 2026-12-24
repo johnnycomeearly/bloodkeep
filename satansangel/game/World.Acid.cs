@@ -5,7 +5,6 @@ namespace Bloodkeep;
 public sealed partial class World
 {
     public const double AcidMelt = 1.35;
-    double acidT;
 
     void AcidSplash(double x, double y, double z, double up, int drops, double speed, double spread, int mist, double mistSpeed, double mistSpread)
     {
@@ -18,15 +17,15 @@ public sealed partial class World
         Particles.Acid(Player.X, v.Y + .12, Player.Z, 2.1 + Math.Min(4, v.X * .35), 22, 3.2, 1.5);
         Particles.AcidMist(Player.X, v.Y + .2, Player.Z, 1.3, 10, 1.2, 1.1);
         Bus.Emit("acid:sizzle", new V3(Player.X, v.Y, Player.Z));
-        acidT = .3;
+        Me.AcidT = .3;
     }
     void AcidBurn(double dt)
     {
         var p = Player;
-        if (!p.InAcid || !p.Alive) { acidT = 0; return; }
-        acidT += dt;
-        if (acidT < .45) return;
-        acidT = 0;
+        if (!p.InAcid || !p.Alive) { Me.AcidT = 0; return; }
+        Me.AcidT += dt;
+        if (Me.AcidT < .45) return;
+        Me.AcidT = 0;
         HurtPlayer(p.AcidSubmerged ? 12 : 8, p.X, p.Z, 0, "acid");
         double y = Level.AcidPoolAt(p.X, p.Z)?.Y ?? p.Y + .6;
         Particles.Acid(p.X, y + .12, p.Z, 1.8, 8, 2.2, 1.1);
@@ -35,7 +34,6 @@ public sealed partial class World
     }
     void AcidMelts(double dt)
     {
-        if (!Level.Forest) return;
         foreach (var e in Enemies)
         {
             if (e.Removed) continue;
@@ -43,7 +41,7 @@ public sealed partial class World
             {
                 if (!Level.IsPitAt(e.X, e.Z) || Level.AcidPoolAt(e.X, e.Z) is not { } pool || e.Y + e.LeapY > pool.Y + .15) continue;
                 e.AcidT = 0; e.AcidY = pool.Y; e.Flung = e.Harpooned = false;
-                if (Hook.Target == e) ReleaseHarpoon();
+                LetGoOf(e);
                 KillEnemy(e, "acid", default);
                 AcidSplash(e.X, pool.Y, e.Z, 2.2, 24, 3.2, 1.6, 10, 1.2, 1.1);
                 Bus.Emit("enemy:pain", e);

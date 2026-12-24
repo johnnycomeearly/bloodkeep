@@ -19,6 +19,6 @@ void fragment() {
 	vec4 t = texture(tex, UV);
 	if (t.a * alpha < hard + spread * bayer4(FRAGCOORD.xy)) discard;
 	ALBEDO = t.rgb * tint;
-	EMISSION = ALBEDO * mix(vec3(0.16, 0.11, 0.08), vec3(0.26, 0.29, 0.4), 0.5 * normalize(w_nrm).y + 0.5) * 1.7 / PI;
+	EMISSION = ALBEDO * mix(vec3(0.16, 0.11, 0.08), vec3(0.26, 0.29, 0.4), 0.5 * normalize(w_nrm).y + 0.5) * (1.7 + 1.5 * day) / PI;
 	ROUGHNESS = 0.9; METALLIC = 0.0; SPECULAR = 0.5;
 }

@@ -3,69 +3,118 @@ using System.Collections.Generic;
 using Godot;
 namespace Bloodkeep;
 
+/// <summary>Which screen is up: the title, the game itself, the pause menu, or one of the two end screens.</summary>
+public enum Mode { Title, Playing, Paused, Dead, Won }
+
 /// <summary>Runs the game: reads mouse, keyboard and controller, moves the world forward and draws it at the chunky low resolution.</summary>
 public partial class Main : Node
 {
-    const double Step = 1.0 / 120, Sens = .0021; const int Rows = 270;
-    readonly SubViewport view = new() { UseHdr2D = true, OwnWorld3D = true, RenderTargetUpdateMode = SubViewport.UpdateMode.Always, PositionalShadowAtlasSize = 4096, HandleInputLocally = false };
-    readonly SubViewport[] glow = { new(), new() }; readonly TextureRect[] glowRect = { new(), new() }; readonly TextureRect screen = new(); readonly Hud hud = new();
-    readonly ShaderMaterial final = Assets.Make("final");
-    readonly Camera3D cam = new() { Fov = 68, Near = .12f, Far = 860 };
-    Node3D? stage; Scenery scenery = null!; Lights lights = null!; GunView gun = null!; ParticleView particles = null!; Decals decals = null!; GibView gibs = null!; HarpoonView hook = null!; CrateView crates = null!; ShotView shots = null!; PlayerView body = null!; readonly ShaderMaterial post = Assets.Make("post"); readonly List<EnemyView> enemies = new();
-    /// <summary>1 = the castle, 2 = the demon forest.</summary>
-    public int Place = 1;
-    public World World = null!; public PlayerInput? Script; public Camera3D Cam => cam; public SubViewport View => view;
-    public readonly Pad Pad = new();
-    double acc, lookX, lookY, shake, dip, flashT, lightT, time; Finisher? filmed; int side = 1; Vector3 pLight = Vector3.One * .5f;
+    const double Step = 1.0 / 120, Sens = .0021;
+    readonly Eye[] eyes = new Eye[2]; readonly ColorRect split = new() { Color = new Color("3a261d"), MouseFilter = Control.MouseFilterEnum.Ignore, Visible = false }; public readonly Menu Menu; public readonly Speaker Speaker = new(); public Sounds Sounds => Speaker.Sounds; public Main() => Menu = new(this);
+    /// <summary>The screens in use: one, or two with two players.</summary>
+    public List<Eye> Eyes { get; } = new(); /// <summary>The screen of the player something is happening to.</summary>
+    void Mine(Action<Eye> act) { if (World.Online) { if (World.Me == World.You) act(eyes[0]); } else if (World.Me.Id < 2 && eyes[World.Me.Id] is { } e) act(e); }
+    Node3D? stage; Scenery scenery = null!; ParticleView particles = null!; Decals decals = null!; GibView gibs = null!; CrateView crates = null!; ShotView shots = null!; BubbleView? bubbles; readonly List<PlayerView> fighters = new(); readonly List<(Seat Of, HarpoonView View)> hooks = new(); readonly List<EnemyView> enemies = new();
+    /// <summary>Where a new run starts: 1 = the castle, 2 = the demon forest, 3 = the moon towers, 4 = the golden clouds, 5 = hell.</summary>
+    public int Place = 1; public Mode Now { get; private set; } = Mode.Title; public int Foes { get; private set; } double endT, tour, tourY = double.NaN; bool testing; /// <summary>Two players, each with half the screen.</summary>
+    public bool Coop { get; private set; } /// <summary>A deathmatch is on: this many computer opponents of this strength. (The choice itself is made in the menu.)</summary>
+    public MatchSetup? Match { get; private set; }
+    /// <summary>The online room you are in, and what is being played there.</summary>
+    public Online? Net { get; private set; } Setup? net;
+    public World World = null!; public PlayerInput? Script; public PlayerInput Script2; public Camera3D Cam => eyes[0].Cam; public SubViewport View => eyes[0].View; public Hud Hud => eyes[0].Hud;
+    /// <summary>The controllers of the first and the second player.</summary>
+    public readonly Pad Pad = new(), Pad2 = new() { Slot = 1 };
+    double acc, lookX, lookY, lookX2, lookY2, lightT, time, day; float light, shownDay; Vector3 pLight = Vector3.One * .5f;
 
     public override void _Ready()
     {
-        view.Name = "World"; AddChild(view); view.AddChild(cam);
-        cam.Environment = new Godot.Environment { BackgroundMode = Godot.Environment.BGMode.Color, BackgroundColor = Colors.Black, AmbientLightSource = Godot.Environment.AmbientSource.Disabled, ReflectedLightSource = Godot.Environment.ReflectionSource.Disabled, TonemapMode = Godot.Environment.ToneMapper.Linear };
-        post.RenderPriority = -128;
-        cam.AddChild(new MeshInstance3D { Mesh = new QuadMesh { Size = Vector2.One * 2, Material = post }, CustomAabb = new Aabb(Vector3.One * -5000, Vector3.One * 10000), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off });
-        // glow: half size, then quarter size
-        for (int i = 0; i < 2; i++)
-        {
-            glow[i].UseHdr2D = true; glow[i].Disable3D = true; glow[i].RenderTargetUpdateMode = SubViewport.UpdateMode.Always; AddChild(glow[i]);
-            var m = Assets.Make("bright", ("src", (i == 0 ? view : glow[0]).GetTexture()), ("keep", i == 0 ? 1f : 0f));
-            glowRect[i].Texture = Assets.Tex("wood"); glowRect[i].ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize; glowRect[i].Material = m; glow[i].AddChild(glowRect[i]);
-        }
-        final.SetShaderParameter("near_glow", glow[0].GetTexture()); final.SetShaderParameter("wide_glow", glow[1].GetTexture());
-        screen.Texture = view.GetTexture(); screen.Material = final; screen.TextureFilter = CanvasItem.TextureFilterEnum.Nearest; screen.ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize; screen.MouseFilter = Control.MouseFilterEnum.Ignore; screen.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        AddChild(screen); AddChild(hud);
-        GetWindow().SizeChanged += Resize; Resize();
+        AddChild(eyes[0] = new Eye(0, null)); eyes[0].SetAnchorsPreset(Control.LayoutPreset.FullRect); Eyes.Add(eyes[0]); AddChild(split); AddChild(Menu); AddChild(Speaker);
         uint seed = (uint)Random.Shared.Next(1, int.MaxValue); TestRig? rig = null;
         foreach (var a in OS.GetCmdlineUserArgs())
         {
             if (a.StartsWith("--seed=")) seed = uint.Parse(a[7..]);
             if (a.StartsWith("--level=")) Place = int.Parse(a[8..]);
+            if (a == "--coop") Coop = true;
+            if (a.StartsWith("--match=")) { var n = a[8..].Split(','); Match = new MatchSetup { Bots = int.Parse(n[0]), Hard = int.Parse(n[1]) }; }
             if (a.StartsWith("--test=")) rig = new TestRig(this, a[7..]);
         }
-        NewRun(seed);
-        if (rig != null) AddChild(rig); else Input.MouseMode = Input.MouseModeEnum.Captured;
+        if (testing = rig != null) Settings.File = ""; Settings.Load(); GetWindow().SizeChanged += Resize; Apply();
+        NewRun(seed); if (rig != null) AddChild(rig); else Now = Mode.Title;
     }
     void Resize()
     {
-        var s = GetWindow().Size; int wide = Math.Max(16, (int)Math.Round((double)Rows * s.X / Math.Max(1, s.Y)));
-        view.Size = new(wide, Rows);
-        for (int i = 0; i < 2; i++) { glow[i].Size = new(wide >> i + 1, Rows >> i + 1); glowRect[i].Size = glow[i].Size; ((ShaderMaterial)glowRect[i].Material).SetShaderParameter("px", new Vector2(1f / glow[i].Size.X, 1f / glow[i].Size.Y)); }
+        var s = GetWindow().Size; int tall = Settings.RowsOn(s.Y), wide = Math.Max(16, (int)Math.Round((double)tall * s.X / Math.Max(1, s.Y))); bool beside = Settings.Beside;
+        if (Eyes.Count < 2) eyes[0].Place(new(0, 0, 1, 1), new(wide, tall));
+        else for (int i = 0; i < 2; i++) eyes[i].Place(beside ? new(i * .5f, 0, .5f, 1) : new(0, i * .5f, 1, .5f), beside ? new(wide / 2, tall) : new(wide, tall / 2));
+        // the line between the two halves
+        split.Visible = Coop && Now != Mode.Title; split.AnchorLeft = split.AnchorRight = beside ? .5f : 0; split.AnchorTop = split.AnchorBottom = beside ? 0 : .5f; if (beside) split.AnchorBottom = 1; else split.AnchorRight = 1;
+        split.OffsetLeft = beside ? -1 : 0; split.OffsetRight = beside ? 1 : 0; split.OffsetTop = beside ? 0 : -1; split.OffsetBottom = beside ? 0 : 1;
     }
+
+    /// <summary>Makes what the settings say come true.</summary>
+    public void Apply()
+    {
+        Resize(); Sounds.SetVolume(Settings.Volume, Settings.Music);
+        if (testing || Engine.IsEmbeddedInEditor()) return; bool full = DisplayServer.WindowGetMode() is DisplayServer.WindowMode.Fullscreen or DisplayServer.WindowMode.ExclusiveFullscreen;
+        if (full != Settings.Fullscreen) DisplayServer.WindowSetMode(Settings.Fullscreen ? DisplayServer.WindowMode.Fullscreen : DisplayServer.WindowMode.Windowed);
+    }
+
+    // ---- what the menus ask for
+    static uint Any => (uint)Random.Shared.Next(1, int.MaxValue);
+    /// <summary>A menu is up and wants the mouse, the keys and the controller. The end screens wait a moment first.</summary>
+    public bool MenuUp => Now is Mode.Title or Mode.Paused || Now == Mode.Dead && endT > .65 || Now == Mode.Won && endT > .9;
+    public string Room => World.Level.RegionAt(World.Player.X, World.Player.Z)?.Name is { Length: > 0 } n ? n : "Castle Drawbridge";
+    /// <summary>From the title straight into the castle that is already there.</summary>
+    public void Start() { Now = Mode.Playing; ignoreFire = ignoreFire2 = true; Eyes.ForEach(e => e.Hud.Banner()); }
+    /// <summary>From the title into a new castle with two players.</summary>
+    public void StartCoop() { Coop = true; Play(1); }
+    public void StartMatch(int level, MatchSetup setup) { Match = setup; Play(level); }
+    public void Play(int level) { if (Net is { Host: true }) { Net.Start(level); return; } Place = level; NewRun(Any); ignoreFire = ignoreFire2 = true; }
+    /// <summary>After dying (or with Restart) you start again in the level you were in; after winning, in the castle.</summary>
+    public void Again() => Play(World.Won && Match == null ? 1 : World.Level.Index);
+    public void Title(uint seed = 0) { Hang(); Place = 1; Coop = false; Match = null; net = null; NewRun(seed > 0 ? seed : Any); Now = Mode.Title; }
+    /// <summary>Opens an online room (where = ""), or knocks on the door of one: a code or an address.</summary>
+    public void Connect(string where)
+    {
+        Hang(); try { Net = new Online(where == "", where == "" ? Finder.NewCode() : where, Finder.OnlyThisPc); } catch (System.Net.Sockets.SocketException) { Menu.Room("THIS PC HAS NO NETWORK."); return; }
+        Net.Begin = s => { net = s; Match = s.Match; Coop = false; Place = s.Level; NewRun(s.Seed); ignoreFire = true; }; Net.Halt = Lobby;
+        Net.Over = why => { Net = null; if (net != null) Title(); Menu.Room(why); };
+    }
+    /// <summary>Everybody back to the room; the castle drifts by behind it again.</summary>
+    void Lobby() { var keep = Net; Net = null; Title(); Net = keep; Menu.Room(""); }
+    public void BackToRoom() { Net!.Stop(); Lobby(); }
+    /// <summary>Leaves the room.</summary>
+    public void Hang() { Net?.Dispose(); Net = null; }
+    public override void _ExitTree() => Hang();
+    public void Pause() { if (Now != Mode.Playing) return; Now = Mode.Paused; Quiet(); Menu.Reset(); }
+    void Quiet() { Pad.Stop(); Pad2.Stop(); }
+    public void Resume() { Now = Mode.Playing; ignoreFire = ignoreFire2 = true; sword = letGo = finish = sword2 = letGo2 = finish2 = false; lookX = lookY = lookX2 = lookY2 = 0; }
 
     public void NewRun(uint seed)
     {
-        stage?.QueueFree(); enemies.Clear(); acc = shake = dip = flashT = time = lightT = 0;
-        World = new World(seed, null, Place); RenderingServer.GlobalShaderParameterSet("lightness", Place == 2 ? 1.5925f : 1.183f); hud.W = World; stage = new Node3D(); view.AddChild(stage);
-        var props = new CastleProps(World.Level);
-        stage.AddChild(lights = new Lights(World.Level, props.Grates)); stage.AddChild(scenery = new Scenery(World, props));
-        stage.AddChild(decals = new Decals(World.Level)); stage.AddChild(gibs = new GibView()); stage.AddChild(hook = new HarpoonView()); stage.AddChild(crates = new CrateView(World)); stage.AddChild(shots = new ShotView()); stage.AddChild(body = new PlayerView()); stage.AddChild(particles = new ParticleView(World.Particles));
+        Now = Mode.Playing; endT = 0; tourY = double.NaN; sword = letGo = finish = sword2 = letGo2 = finish2 = false; lookX = lookY = lookX2 = lookY2 = 0;
+        stage?.Free(); enemies.Clear(); fighters.Clear(); hooks.Clear(); bubbles = null; acc = time = lightT = 0;
+        // the second screen comes and goes with the second player
+        if (Coop && eyes[1] == null) { AddChild(eyes[1] = new Eye(1, eyes[0])); MoveChild(eyes[1], 1); Eyes.Add(eyes[1]); } else if (!Coop && eyes[1] != null) { Eyes.Remove(eyes[1]); eyes[1].Free(); eyes[1] = null!; } Resize();
+        World = new World(seed, null, Place, Coop || net is { Match: null }, Match, net?.Local ?? -1); day = Place == 4 ? 1 : 0; light = shownDay = -1; Daylight(); Menu.Reset(); Foes = World.Enemies.Count; stage = new Node3D(); View.AddChild(stage);
+        var props = new CastleProps(World.Level); stage.AddChild(scenery = new Scenery(World, props));
+        foreach (var e in Eyes) { e.Enter(World, stage, scenery, props.Grates); e.Hud.Banner(); }
+        stage.AddChild(decals = new Decals(World.Level)); stage.AddChild(gibs = new GibView()); stage.AddChild(crates = new CrateView(World)); stage.AddChild(shots = new ShotView()); stage.AddChild(particles = new ParticleView(World.Particles)); if (World.Bubbles) stage.AddChild(bubbles = new BubbleView(World));
+        if (Match != null || World.Online) foreach (var _ in World.Seats) { var v = new PlayerView(); fighters.Add(v); stage.AddChild(v); }
+        if (World.Online) foreach (var s in World.Seats) if (s != World.You && s.Bot == null) { var v = new HarpoonView(); hooks.Add((s, v)); stage.AddChild(v); }
         foreach (var e in World.Enemies) { var v = new EnemyView(e, World); enemies.Add(v); stage.AddChild(v); }
-        gun?.QueueFree(); cam.AddChild(gun = new GunView());
-        Listen(World.Bus); Pad.Stop(); Pad.Listen(World);
+        Listen(World.Bus); Sounds.Listen(World); Quiet(); Pad.Slot = Coop ? 0 : -1; Pad.Listen(World, World.You); if (Coop) Pad2.Listen(World, World.Seats[1]); if (net != null) Net?.Enter(World);
     }
-    void Again() { NewRun((uint)Random.Shared.Next(1, int.MaxValue)); ignoreFire = true; }
+    /// <summary>Each level has its own brightness, and in Heaven it is day; changes only when you get there.</summary>
+    void Daylight()
+    {
+        int n = World.Level.Index; double lift = Now == Mode.Title ? 1.45 : n == 2 ? 1.75 : n is 1 or 3 ? 1.3 : 1.45; float now = (float)(lift * 1.3 * (n == 5 ? 1.55 : 1) * (1 - .5 * day) * Settings.Brightness);
+        if (now != light) RenderingServer.GlobalShaderParameterSet("lightness", light = now);
+        if ((float)day != shownDay) RenderingServer.GlobalShaderParameterSet("day", shownDay = (float)day);
+    }
     EnemyView? Of(Enemy e) => enemies.Find(v => v.E == e);
-    void ShakeFrom(double x, double z, double amp) => shake += amp * Math.Max(0, 1 - M.Hypot(x - World.Player.X, z - World.Player.Z) / 22);
+    void ShakeFrom(double x, double z, double amp) { foreach (var e in Eyes) e.Shake += amp * Math.Max(0, 1 - M.Hypot(x - e.Seat.P.X, z - e.Seat.P.Z) / 22); }
+    void Burst(double x, double y, double z, Vector3 rgb, float intensity, float range, float dur) { foreach (var e in Eyes) e.Lights.Burst(x, y, z, rgb, intensity, range, dur); }
     void Listen(Bus bus)
     {
         static double Rnd() => Random.Shared.NextDouble();
@@ -73,8 +122,13 @@ public partial class Main : Node
         bus.On("enemy:sever", d => { var v = (SeverEvent)d!; Of(v.E)?.Sever(v.Part); });
         bus.On("enemy:armorBreak", d => { var v = (SeverEvent)d!; ShakeFrom(v.At.X, v.At.Z, .14); });
         bus.On("enemy:wingLost", d => { var v = (WingEvent)d!; Of(v.E)?.SeverWing(v.Side); });
-        bus.On("projectile:impact", d => { var s = (Projectile)d!; if (s.Kind == "fireorb") lights.Burst(s.X, s.Y, s.Z, Lights.Fire, 30, 9, .35f); });
-        bus.On("acid:sizzle", d => { var v = (V3)d!; lights.Burst(v.X, v.Y + .9, v.Z, new(.22f, 1, .16f), 42, 13, .4f); });
+        bus.On("projectile:impact", d => { var s = (Projectile)d!; if (s.Kind == "fireorb") Burst(s.X, s.Y, s.Z, Lights.Fire, 30, 9, .35f); });
+        bus.On("acid:sizzle", d => { var v = (V3)d!; Burst(v.X, v.Y + .9, v.Z, new(.22f, 1, .16f), 42, 13, .4f); });
+        bus.On("lava:burn", d => { var v = (V3)d!; Burst(v.X, v.Y + 1, v.Z, new(1, .45f, .08f), 50, 14, .5f); });
+        bus.On("cutscene:fire", d => { var v = (V3)d!; Burst(v.X + (Rnd() - .5) * 6, v.Y + 1.5, v.Z + (Rnd() - .5) * 6, new(1, .25f, .05f), 60, 18, .35f); });
+        bus.On("player:ignite", _ => { var p = World.Player; Burst(p.X, p.Y + 1, p.Z, new(1, .45f, .08f), 48, 13, .45f); Mine(e => e.Shake += .22); });
+        bus.On("enemy:spawn", d => { var v = new EnemyView((Enemy)d!, World); enemies.Add(v); stage!.AddChild(v); });
+        bus.On("level:enter", _ => Eyes.ForEach(e => e.Hud.Banner()));
         bus.On("projectile:remove", d => shots.Remove((Projectile)d!));
         bus.On("enemy:die", d =>
         {
@@ -85,118 +139,121 @@ public partial class Main : Node
         bus.On("gib:spawn", d => gibs.Add((Gib)d!)); bus.On("gib:remove", d => gibs.Remove((Gib)d!));
         bus.On("blood:splat", d => { var s = (SplatEvent)d!; decals.Floor(s.X, s.Z, s.Size, s.Y); });
         bus.On("blood:wallsplat", d => { var s = (SplatEvent)d!; decals.Wall(s.X, s.Y, s.Z, s.Nx, s.Nz, s.Size); });
-        bus.On("blood:winggust", d => { var v = (GustEvent)d!; decals.Push(v); shake += .035 * v.Strength; });
+        bus.On("blood:winggust", d => { var v = (GustEvent)d!; decals.Push(v); Mine(e => e.Shake += .035 * v.Strength); });
         bus.On("blood:footprint", d => decals.Footprint((FootprintEvent)d!));
         bus.On("pellet:wall", d => { var h = (RayHit)d!; decals.Hole(h.X, h.Y, h.Z, h.Nx, h.Ny, h.Nz); });
-        bus.On("weapon:fire", _ => { var p = World.Player; var f = p.Forward(); lights.Burst(p.X + f.X * .9, p.EyeY + f.Y * .9, p.Z + f.Z * .9, new(1, .78f, .45f), 40, 11, .09f); shake += .035; flashT = .14; });
-        bus.On("harpoon:fire", _ => shake += .022);
+        bus.On("weapon:fire", _ => { var p = World.Player; var f = p.Forward(); Burst(p.X + f.X * .9, p.EyeY + f.Y * .9, p.Z + f.Z * .9, new(1, .78f, .45f), 40, 11, .09f); Mine(e => e.Shake += .035); Mine(e => e.FlashT = .14); });
+        bus.On("harpoon:fire", _ => Mine(e => e.Shake += .022));
         foreach (var (name, amp) in new[] { ("harpoon:hook", .16), ("harpoon:fling", .24), ("harpoon:wall", .08) }) bus.On(name, d => { var h = (Harpoon)d!; ShakeFrom(h.X, h.Z, amp); });
         foreach (var (name, amp) in new[] { ("enemy:crash", .35), ("enemy:charge", .08) }) bus.On(name, d => { var e = (Enemy)d!; ShakeFrom(e.X, e.Z, amp); });
-        bus.On("shockwave:spawn", d => { var s = (Shockwave)d!; lights.Burst(s.X, s.Y + 1, s.Z, new(.25f, 1, .15f), 90, 16, .7f); ShakeFrom(s.X, s.Z, .28); });
+        bus.On("shockwave:spawn", d => { var s = (Shockwave)d!; if (!s.Crimson) Burst(s.X, s.Y + 1, s.Z, new(.25f, 1, .15f), 90, 16, .7f); ShakeFrom(s.X, s.Z, .28); });
         bus.On("enemy:splat", d => { var e = (Enemy)d!; ShakeFrom(e.X, e.Z, .52); });
-        bus.On("crate:smash", d => crates.Smash((SmashEvent)d!)); bus.On("hud:message", d => hud.Say((string)d!));
+        bus.On("crate:smash", d => crates.Smash((SmashEvent)d!)); bus.On("hud:message", d => { if (World.Online ? World.ToAll || World.Me == World.You : World.Match == null || World.Me.Bot == null) Eyes.ForEach(e => e.Hud.Say((string)d!)); });
         bus.On("exec:hit", d =>
         {
-            var h = (ExecHitEvent)d!; bool heavy = h.Kind is "curbstomp" or "point_blank"; dip += heavy ? .1 : .04;
-            shake += heavy ? h.Last ? .9 : .5 : h.Last || h.Kind is "decap" or "throat_cleave" ? .45 : .2; if (h.Kind == "point_blank" && h.Last) flashT = Math.Max(flashT, .16);
+            var h = (ExecHitEvent)d!; bool heavy = h.Kind is "curbstomp" or "point_blank"; Mine(e => e.Dip += heavy ? .1 : .04);
+            Mine(e => e.Shake += heavy ? h.Last ? .9 : .5 : h.Last || h.Kind is "decap" or "throat_cleave" ? .45 : .2); if (h.Kind == "point_blank" && h.Last) Mine(e => e.FlashT = Math.Max(e.FlashT, .16));
         });
-        bus.On("player:hitconfirm", d => hud.Hit((bool)d!));
-        bus.On("player:hurt", d => { double v = ((HurtEvent)d!).Dmg; shake += Math.Min(.5, v * .012); hud.Hurt(v); });
-        bus.On("player:pitfall", _ => shake += .35);
-        bus.On("player:land", d => { var l = (LandEvent)d!; shake += l.Heavy ? Math.Min(.28, .12 + l.Intensity * .16) : Math.Min(.12, l.Speed * .008); });
+        bus.On("player:hitconfirm", d => Mine(e => e.Hud.Hit((bool)d!)));
+        bus.On("player:hurt", d => { double v = ((HurtEvent)d!).Dmg; Mine(e => e.Shake += Math.Min(.5, v * .012)); Mine(e => e.Hud.Hurt(v)); });
+        bus.On("player:pitfall", _ => Mine(e => e.Shake += .35));
+        bus.On("player:land", d => { var l = (LandEvent)d!; Mine(e => e.Shake += l.Heavy ? Math.Min(.28, .12 + l.Intensity * .16) : Math.Min(.12, l.Speed * .008)); });
     }
 
     public override void _Input(InputEvent ev)
     {
         if (Script != null) return;
-        if (ev is InputEventMouse or InputEventKey) Pad.Used = false;
-        if (ev is InputEventMouseMotion m && Held) { lookX -= m.ScreenRelative.X * Sens; lookY -= m.ScreenRelative.Y * Sens; }
-        else if (ev is InputEventMouseButton { Pressed: true })
+        if (ev is InputEventMouseMotion { Relative: var by } ? by != Vector2.Zero : ev is InputEventMouse or InputEventKey) Pad.Used = false;
+        if (ev is InputEventKey { Pressed: true, Echo: false, PhysicalKeycode: Key.F11 }) { Settings.Fullscreen = !Settings.Fullscreen; Settings.Save(); Apply(); return; }
+        if (MenuUp) { Menu.Take(ev); return; }
+        if (Now != Mode.Playing) return;
+        // dead in a deathmatch: look through somebody else's eyes until you are back
+        if (Match != null && !World.You.P.Alive && (ev is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } or InputEventKey { Pressed: true, Echo: false, PhysicalKeycode: Key.Right } ? 1 : ev is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Right } or InputEventKey { Pressed: true, Echo: false, PhysicalKeycode: Key.Left } ? -1 : 0) is var dir and not 0) { World.WatchNext(dir); return; }
+        if (ev is InputEventMouseMotion m) { lookX -= m.ScreenRelative.X * Sens * Settings.Mouse * Settings.SideWays; lookY -= m.ScreenRelative.Y * Sens * Settings.Mouse * Settings.UpDown * (Settings.InvertY ? -1 : 1); }
+        else if (Settings.CodeOf(ev) is var k && k != 0)
         {
-            if (!Held) { Input.MouseMode = Input.MouseModeEnum.Captured; ignoreFire = true; }
-            else if (!World.Player.Alive && World.Player.DeathT > 1.2) Again();
-        }
-        else if (ev is InputEventKey { Pressed: true, Echo: false } k)
-        {
-            if (k.PhysicalKeycode == Key.Escape) { if (Held) Input.MouseMode = Input.MouseModeEnum.Visible; else GetTree().Quit(); }
-            if (k.PhysicalKeycode == Key.E && Held) sword = true;
-            if (k.PhysicalKeycode == Key.Q && Held) finish = true;
-            if (k.PhysicalKeycode == Key.B && Held) letGo = true;
-            if (k.PhysicalKeycode is Key.Key1 or Key.Key2) { Place = k.PhysicalKeycode == Key.Key1 ? 1 : 2; NewRun((uint)Random.Shared.Next(1, int.MaxValue)); } // castle or forest
-            if (k.PhysicalKeycode == Key.F11) DisplayServer.WindowSetMode(DisplayServer.WindowGetMode() == DisplayServer.WindowMode.Fullscreen ? DisplayServer.WindowMode.Windowed : DisplayServer.WindowMode.Fullscreen);
+            bool Is(Act a) => Settings.Keys[(int)a] == k;
+            if (k == (int)Key.Escape || Is(Act.Pause)) { Pause(); return; }
+            sword |= Is(Act.Sword); finish |= Is(Act.Execute); letGo |= Is(Act.LetGo); if (Is(Act.Map)) Hud.Map.Big = !Hud.Map.Big;
+            if (k == (int)Key.I && Array.IndexOf(Settings.Keys, k) < 0) { Settings.InvertY = !Settings.InvertY; if (!testing) Settings.Save(); Hud.Say(Settings.InvertY ? "Y axis inverted" : "Y axis normal"); }
         }
     }
-    public bool TestMouse; // only for the key test, which has no window
-    bool Held => TestMouse || Input.MouseMode == Input.MouseModeEnum.Captured;
-    bool ignoreFire, sword, letGo, finish;
+    /// <summary>Switching to another window pauses the game.</summary>
+    public override void _Notification(int what) { if (what == NotificationWMWindowFocusOut && !testing) Pause(); }
+    bool ignoreFire, ignoreFire2, sword, letGo, finish, sword2, letGo2, finish2;
     PlayerInput Read(double dt)
     {
-        var input = Hands(); input.LookYaw = lookX; input.LookPitch = lookY;
-        bool go = Pad.Read(dt, World, ref input, ref sword, ref letGo, ref finish);
-        if (go && !World.Player.Alive && World.Player.DeathT > 1.2) Again();
+        var input = Hands(); input.LookYaw = lookX; input.LookPitch = lookY; Pad.Read(dt, World, ref input, ref sword, ref letGo, ref finish);
         if (!input.Fire && !input.Harpoon) ignoreFire = false; else if (ignoreFire) input.Fire = input.Harpoon = false;
-        hud.Pad = Pad.Used; return input;
+        return input;
+    }
+    /// <summary>The second player only has a controller.</summary>
+    PlayerInput Read2(double dt)
+    {
+        var input = new PlayerInput { LookYaw = lookX2, LookPitch = lookY2, Sword = sword2, LetGo = letGo2, Execute = finish2 }; World.As(World.Seats[1], () => Pad2.Read(dt, World, ref input, ref sword2, ref letGo2, ref finish2));
+        if (!input.Fire && !input.Harpoon) ignoreFire2 = false; else if (ignoreFire2) input.Fire = input.Harpoon = false;
+        return input;
     }
     PlayerInput Hands()
     {
-        static double K(Key a, Key b) => Input.IsPhysicalKeyPressed(a) || Input.IsPhysicalKeyPressed(b) ? 1 : 0;
-        bool fire = Input.IsMouseButtonPressed(MouseButton.Left), pull = Input.IsMouseButtonPressed(MouseButton.Right);
-        if (!Held) return new PlayerInput { Sword = sword, LetGo = letGo, Execute = finish };
-        return new PlayerInput { MoveX = K(Key.D, Key.Right) - K(Key.A, Key.Left), MoveZ = K(Key.W, Key.Up) - K(Key.S, Key.Down), Fire = fire, Fly = Input.IsPhysicalKeyPressed(Key.Shift), Harpoon = pull, SlowMo = Input.IsPhysicalKeyPressed(Key.Ctrl), Sword = sword, LetGo = letGo, Execute = finish };
+        static double K(Act a, Key b) => Settings.Held(a) || Input.IsPhysicalKeyPressed(b) ? 1 : 0;
+        return new PlayerInput { MoveX = K(Act.Right, Key.Right) - K(Act.Left, Key.Left), MoveZ = K(Act.Forward, Key.Up) - K(Act.Backward, Key.Down), Fire = Settings.Held(Act.Fire), Fly = Settings.Held(Act.Fly), Harpoon = Settings.Held(Act.Harpoon), SlowMo = Settings.Held(Act.SlowMo), Sword = sword, LetGo = letGo, Execute = finish };
     }
 
-    public override void _Process(double dt)
+    public override void _Process(double dt) { dt = Math.Min(dt, .1); Net?.Receive(dt); Frame(dt); Net?.Send(); Sounds.Update(dt, Now == Mode.Paused && World.Online ? Mode.Playing : Now); }
+    void Frame(double dt)
     {
-        dt = Math.Min(dt, .1); var input = Script ?? Read(dt);
-        double yaw = input.LookYaw, pitch = input.LookPitch; lookX = lookY = 0;
+        bool playing = Now == Mode.Playing && Script == null; Pad.Slot = Coop && Now == Mode.Playing ? 0 : -1; Pad.Poll(); if (Coop) { Pad2.Poll(); eyes[1].Hud.NoPad = Pad2.Id < 0; } bool Two(Act a) => Coop && Pad2.Hit(a); if (Now is Mode.Dead or Mode.Won) endT += dt;
+        if (MenuUp) Menu.Drive(dt); else if (playing && (Pad.Hit(Act.Pause) || Two(Act.Pause))) { Pause(); Menu.QueueRedraw(); } else Menu.QueueRedraw();
+        if (!testing) { var mouse = Now == Mode.Playing ? Input.MouseModeEnum.Captured : Pad.Used ? Input.MouseModeEnum.Hidden : Input.MouseModeEnum.Visible; if (Input.MouseMode != mouse) Input.MouseMode = mouse; }
+        if (playing && Now == Mode.Playing) { if (Pad.Hit(Act.Map)) Hud.Map.Big = !Hud.Map.Big; if (Two(Act.Map)) eyes[1].Hud.Map.Big = !eyes[1].Hud.Map.Big; if (Match != null) { if (Pad.Hit(JoyButton.DpadRight) || Pad.Hit(Act.Fire)) World.WatchNext(1); else if (Pad.Hit(JoyButton.DpadLeft) || Pad.Hit(Act.Harpoon)) World.WatchNext(-1); } }
+        Hud.Visible = Now != Mode.Title; if (Now == Mode.Title) { Tour(dt); return; }
+        if (Now == Mode.Paused && !World.Online) { Draw(0, 0, 0); return; } // online the others play on
+        if (!World.Guest) { World.InfHealth = Settings.God || Settings.Health; World.InfAmmo = Settings.God || Settings.Ammo; foreach (var q in World.Seats) q.P.InfFly = Match == null && (Settings.God || Settings.Wings); World.InfSlow = Settings.God || Settings.Slow; }
+        var input = Script ?? (Now == Mode.Playing ? Read(dt) : default);
+        var second = !Coop ? default : Script != null ? Script2 : Now == Mode.Playing ? Read2(dt) : default;
+        double yaw = input.LookYaw, pitch = input.LookPitch, yaw2 = second.LookYaw, pitch2 = second.LookPitch; lookX = lookY = lookX2 = lookY2 = 0;
         acc += dt; int n = 0;
-        while (acc >= Step && n < 6) { bool frozen = World.Hitstop > 0; World.Update(Step, input); input.LookYaw = input.LookPitch = 0; if (!frozen) input.Sword = input.LetGo = input.Execute = sword = letGo = finish = false; acc -= Step; n++; }
+        while (acc >= Step && n < 6) { bool frozen = World.Hitstop > 0; if (World.Guest) World.StepGuest(Step, input); else World.Update(Step, input, second); input.LookYaw = input.LookPitch = second.LookYaw = second.LookPitch = 0; if (!frozen) { input.Sword = input.LetGo = input.Execute = sword = letGo = finish = false; second.Sword = second.LetGo = second.Execute = sword2 = letGo2 = finish2 = false; } acc -= Step; n++; }
         if (n >= 6) acc = 0;
-        if (n == 0) { lookX = yaw; lookY = pitch; } // nothing moved yet: keep the mouse movement for the next frame
-        Draw(dt, yaw, pitch);
+        if (n == 0) { lookX = yaw; lookY = pitch; lookX2 = yaw2; lookY2 = pitch2; } // nothing moved yet: keep the mouse movement for the next frame
+        if ((Now == Mode.Playing || Now == Mode.Paused && World.Online) && (World.Won || World.Dead)) { Now = World.Won ? Mode.Won : Mode.Dead; endT = 0; Menu.Reset(); Quiet(); }
+        Draw(dt, yaw, pitch, yaw2, pitch2);
     }
-    /// <summary>During a finisher the view swings out to your side and back, never through a wall. True while your body should be seen.</summary>
-    bool Film(Finisher? x, double s)
+    /// <summary>Behind the title the view drifts slowly over the castle, always just under the ceiling.</summary>
+    void Tour(double dt)
     {
-        if (x == null || x.FirstPerson) { filmed = null; return false; }
-        static double Sm(double a, double b, double v) { double u = M.Clamp((v - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); }
-        var pl = World.Player; var e = x.E; double p = x.P, blend = Sm(0, .13, p) * (1 - Sm(.88, 1, p)), fx = -Math.Sin(pl.Yaw), fz = -Math.Cos(pl.Yaw), rx = -fz, rz = fx, mx = pl.X * .46 + e.X * .54, mz = pl.Z * .46 + e.Z * .54, low = Math.Min(pl.Y, e.Y);
-        double Clear(double dx, double dy, double dz, double y, double max) => World.Physics.Raycast(mx, y, mz, dx, dy, dz, max, out var h) ? h.T : max;
-        // the roomier side, once for each finisher
-        if (filmed != x) { filmed = x; side = Clear(rx, 0, rz, low + 1.25, 3.4) >= Clear(-rx, 0, -rz, low + 1.25, 3.4) - .35 ? 1 : -1; }
-        double leap = Sm(.44, .64, p) * (1 - Sm(.68, .82, p));
-        // angle around the two of you, distance, height of what it looks at, height above that
-        var (ang, dist, focus, up) = x.Kind switch
+        tour += dt; var l = World.Level; var o = l.Stages[1]; double sway = Math.Sin(tour * .19), c = Level.Cell, x = (38 + o.Dx) * c + sway * 14, z = (59 + o.Dz) * c + Math.Sin(tour * .13) * 7.5, free = 11.2 + Math.Sin(tour * .28) * 1.4, roof = l.CeilAt(x, z) - 1.4, want = Math.Min(free, roof);
+        tourY = double.IsNaN(tourY) || Math.Abs(tourY - want) > 6 ? want : tourY + (want - tourY) * Math.Min(1, dt * 2.5); double y = Math.Min(tourY, roof), lx = (36 + o.Dx) * c - sway * 6, lz = (22 + o.Dz) * c;
+        eyes[0].Drift(new((float)x, (float)y, (float)z), new((float)lx, (float)(9.8 - (free - y) * .9), (float)lz)); var lights = eyes[0].Lights;
+        Daylight(); lights.Update(tour, dt, x, y, z, Math.Atan2(x - lx, z - lz), World.Shots.List, day); scenery.Update(tour, 95, lights.Veil, Eyes);
+        foreach (var v in enemies) if (M.Hypot(v.E.X - x, v.E.Z - z) is var d && d < 95) { v.Shadow(d < 40); v.Update(tour, dt); } else v.Visible = false;
+    }
+    public void Draw(double dt, double yaw, double pitch, double yaw2 = 0, double pitch2 = 0)
+    {
+        double real = dt; dt *= World.TimeScale; time += dt; var level = World.Level;
+        for (int i = 0; i < Eyes.Count; i++) eyes[i].Refresh(real, dt, time, i == 0 ? yaw : yaw2, i == 0 ? pitch : pitch2);
+        double target = level.IsHeaven ? 1 : 0; day += (target - day) * Math.Min(1, dt * 1.5); if (Math.Abs(target - day) < .002) day = target;
+        double fire = 0, flash = 0;
+        foreach (var e in Eyes)
         {
-            "stab" => (1.46 - .48 * Sm(.2, .65, p), 2.58 - .36 * Sm(.22, .62, p), 1.12, .16),
-            "decap" => (1.22 + .46 * Sm(.25, .75, p), 2.48 - .22 * Sm(.35, .6, p), 1.38, .2),
-            "spine_rip" => (1.88 - .46 * Sm(.2, .75, p), 2.68 - .28 * Sm(.25, .72, p), 1.15, -.1 + .38 * Sm(.3, .72, p)),
-            "throat_cleave" => (1.34 + .44 * Sm(.2, .7, p), 2.45 - .28 * Sm(.3, .62, p), 1.3, .12),
-            "gut_impale" => (1.54 - .24 * Sm(.2, .82, p), 2.66 - .18 * Sm(.2, .65, p), 1.06, .08),
-            "point_blank" => (1.32 + .34 * Sm(.55, .8, p), 2.38 + .32 * Sm(.58, .78, p), 1.18, .06),
-            "g_heart" => (1.36 + .52 * Sm(.25, .88, p), 3.55 + .55 * Sm(.68, .92, p), 1.52 + .3 * Sm(.68, .86, p), -.08 + .4 * Sm(.65, .9, p)),
-            "g_jaw" => (1.32 + .42 * p, 3.38 - .25 * Sm(.25, .78, p), 1.5, -.2 + .35 * Sm(.55, .82, p)),
-            _ => (1.3 + .38 * p, 3.75 - .3 * Sm(.55, .8, p), 1.55 + leap * .72, .25 + leap * .48),
-        };
-        double fy = low + focus, vx = (Math.Sin(ang) * side * rx + Math.Cos(ang) * fx) * dist, vz = (Math.Sin(ang) * side * rz + Math.Cos(ang) * fz) * dist, len = Math.Sqrt(vx * vx + up * up + vz * vz), t = Clear(vx / len, up / len, vz / len, fy, len + .38), k = t < len + .34 ? Math.Max(1.05, t - .36) / len : 1;
-        double cx = mx + vx * k, cz = mz + vz * k, cy = Math.Max(low + .35, Math.Min(World.Level.CeilAtForY(cx, cz, low) - .28, fy + up * k)); static double Rnd() => Random.Shared.NextDouble() - .5;
-        var at = new Vector3((float)(cx + Rnd() * s * .08), (float)(cy + Rnd() * s * .08), (float)(cz + Rnd() * s * .08)); var look = Basis.LookingAt(new Vector3((float)mx, (float)fy, (float)mz) - at);
-        cam.Transform = new Transform3D(new Basis(cam.Quaternion.Slerp(look.GetRotationQuaternion(), (float)blend)), cam.Position.Lerp(at, (float)blend));
-        return blend > .16;
-    }
-    public void Draw(double dt, double yaw, double pitch)
-    {
-        double real = dt, slow = World.SlowMo; dt *= World.TimeScale; time += dt; var p = World.Player;
-        cam.Fov += (float)((68 - slow * 6.5 - cam.Fov) * Math.Min(1, real * 16)); post.SetShaderParameter("lift", (float)(1 + slow * .068)); static double Rnd() => Random.Shared.NextDouble() - .5;
-        shake = Math.Max(0, shake - real * 1.6); dip *= Math.Max(0, 1 - 7 * dt); double s = Math.Min(.6, shake), dead = p.Alive ? 0 : Math.Min(1, p.DeathT * 1.5);
-        cam.Transform = new Transform3D(Basis.FromEuler(new Vector3((float)(p.Pitch + p.KickPitch - dip - dead * .25 + Rnd() * s * .02), (float)p.Yaw, (float)(p.KickRoll + p.ExecRoll + Math.Sin(p.BobPhase) * .004 * p.BobAmp + dead * .55 + Rnd() * s * .02))),
-            new((float)(p.X - Math.Sin(p.Yaw) * Math.Cos(p.Pitch) * p.ExecPush + Rnd() * s * .05), (float)(p.EyeY + Math.Sin(p.Pitch) * p.ExecPush + Math.Abs(Math.Sin(p.BobPhase)) * .05 * p.BobAmp + Rnd() * s * .05), (float)(p.Z - Math.Cos(p.Yaw) * Math.Cos(p.Pitch) * p.ExecPush)));
-        if (body.Visible = Film(World.Exec, s)) body.Update(p, World.Exec!, time);
-        lights.Update(time, dt, p, World.Shots.List);
-        if ((lightT -= dt) <= 0) { lightT = .12; pLight = lights.Sample(p.X, p.Y + 1.4, p.Z); }
-        flashT = Math.Max(0, flashT - dt); float f = (float)(flashT / .14 * 3.4); particles.SetLight(pLight + new Vector3(.38f, .26f, .14f) * f); particles.Update();
-        decals.Update(dt); double range = World.Level.IsOutdoorAt(p.X, p.Z) ? 130 : 72; scenery.Update(time, range);
-        foreach (var v in enemies) if (M.Hypot(v.E.X - p.X, v.E.Z - p.Z) < range) v.Update(time, dt); else v.Visible = false;
-        gibs.Update(World.Gibs.Bodies); hook.Update(World.Hook); crates.Update(dt, range); shots.Update(World.Shots, time); gun.Update(real, dt, World, time, yaw, pitch); hud.Tick(real);
+            var p = e.Seen.P; flash = Math.Max(flash, e.FlashT); if (!p.Alive || p.BurnT <= 0) continue;
+            fire = Math.Max(fire, (.65 + .35 * Math.Sin(time * 28)) * Math.Min(1, p.BurnT / 1.2)); if (Random.Shared.NextDouble() < dt * 14) Burst(p.X, p.Y + 1.15, p.Z, new(1, .42f, .06f), 26, 9, .14f); // you are on fire
+        }
+        Daylight(); foreach (var e in Eyes) { var p = e.Seen.P; e.Lights.Update(time, dt, p.X, p.EyeY, p.Z, p.Yaw, World.Shots.List, day); }
+        var me = World.Lead.P; if ((lightT -= dt) <= 0) { lightT = .12; pLight = eyes[0].Lights.Sample(me.X, me.Y + 1.4, me.Z); }
+        particles.SetLight(pLight + new Vector3(.38f, .26f, .14f) * (float)(flash / .14 * 3.4) + new Vector3(.85f, .32f, .05f) * (float)fire); particles.Update();
+        double range = 72; foreach (var q in Eyes.ConvertAll(e => e.Seen)) if (level.IsOutdoorAt(q.P.X, q.P.Z) || level.InTowerArea(q.P.X, q.P.Z)) range = 130;
+        decals.Update(dt); scenery.Update(time, range, eyes[0].Lights.Veil, Eyes);
+        // those in Heaven stay out of sight until you are there, just as the clouds do
+        bool sky = Eyes.Exists(e => HeavenView.Shown(level, e.Cam.Position)); double skyZ = level.Stages[3].Gate.Z;
+        foreach (var v in enemies) if (World.Far(v.E.X, v.E.Z) is var d && d < range && (sky || v.E.Z >= skyZ || v.E.Y < 48)) { v.Shadow(d < 40); v.Update(time, dt); } else v.Visible = false;
+        gibs.Update(World.Gibs.Bodies); crates.Update(dt, range); shots.Update(World.Shots, time); bubbles?.Update(World, time);
+        for (int i = 0; i < fighters.Count; i++)
+        {
+            var q = World.Seats[i]; if (!(fighters[i].Visible = !q.Away && (Match != null ? q != World.Lead || !q.P.Alive : q != World.You && q.P.Alive) && World.Far(q.P.X, q.P.Z) < range)) continue;
+            if (q.Exec is { FirstPerson: false } x && q.P.Alive) fighters[i].Update(q.P, x, time); else fighters[i].Walk(q, time);
+        }
+        foreach (var (of, v) in hooks) v.Update(of.Hook);
     }
 }

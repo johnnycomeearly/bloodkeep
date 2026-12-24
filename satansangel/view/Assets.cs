@@ -36,9 +36,12 @@ public static class Assets
     {
         if (mats.TryGetValue(name, out var m)) return m;
         var bar = name.Split('|'); var star = bar[0].Split('*'); string tex = star[0];
+        if (tex is "jewel" or "ruby") return mats[name] = Make("lit", ("tint", Vector3.Zero), ("glow", tex == "ruby" ? new Vector3(1.8f, .45f, .35f) : new Vector3(.75f, .95f, 1.9f)), ("shine", 0f));
+        if (tex == "lava") { m = Make("lava", ("wave_amp", .045f), ("wave_speed", .55f)); m.RenderPriority = -100; return mats[name] = m; }
         m = Make(tex is "wall_blood" or "floor_blood" or "ceil_blood" ? "bloody" : "lit");
         if (tex[0] == '#') { var c = new Color(tex).SrgbToLinear(); m.SetShaderParameter("tint", new Vector3(c.R, c.G, c.B)); }
         else m.SetShaderParameter("tex", Tex(tex));
+        if (tex is "floor_hell" or "floor_rock") m.SetShaderParameter("ember", .45f); // glowing cracks
         if (star.Length > 1) { var p = star[1].Split(','); m.SetShaderParameter("tint", new Vector3(F(p[0]), F(p[1]), F(p[2]))); }
         if (Array.IndexOf(bar, "a") > 0) m.SetShaderParameter("cut", .5f);
         if (Array.IndexOf(bar, "g") > 0) m.SetShaderParameter("full", .14f);
@@ -115,12 +118,15 @@ public static class Assets
         }
         return models[name] = list;
     }
+    static readonly Godot.Collections.Array<Godot.Collections.Array> noBlend = new(); static readonly Godot.Collections.Dictionary noLods = new();
+    /// <summary>Hands a shape over to Godot. The caller must write "using var" for the shape: otherwise C# may throw it away halfway, and now and then a piece of the level is missing.</summary>
+    public static void Give(ArrayMesh mesh, Godot.Collections.Array shape) => mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, shape, noBlend, noLods);
     static void Add(ArrayMesh mesh, Vector3[] pos, Vector3[] nrm, Vector2[] uv, int[] idx, Color[]? col, Material mat)
     {
-        var a = new Godot.Collections.Array(); a.Resize((int)Mesh.ArrayType.Max);
+        using var a = new Godot.Collections.Array(); a.Resize((int)Mesh.ArrayType.Max);
         a[(int)Mesh.ArrayType.Vertex] = pos; a[(int)Mesh.ArrayType.Normal] = nrm; a[(int)Mesh.ArrayType.TexUV] = uv; a[(int)Mesh.ArrayType.Index] = idx;
         if (col != null) a[(int)Mesh.ArrayType.Color] = col;
-        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, a);
+        Give(mesh, a);
         mesh.SurfaceSetMaterial(mesh.GetSurfaceCount() - 1, mat);
     }
     /// <summary>A ready model; look = which set of materials it uses (gun, gore or body).</summary>
@@ -146,6 +152,8 @@ public static class Assets
         Add(m, pos, nrm, uv, idx, col, mat);
     }
     public static MeshInstance3D Node(Mesh m, bool shadow = true) => new() { Mesh = m, CastShadow = shadow ? GeometryInstance3D.ShadowCastingSetting.On : GeometryInstance3D.ShadowCastingSetting.Off };
+    /// <summary>Who may see this thing and everything in it (see Eye).</summary>
+    public static void Layers(Node n, uint mask) { if (n is VisualInstance3D v) v.Layers = mask; foreach (var c in n.GetChildren()) Layers(c, mask); }
     /// <summary>Turn made in x, y, z order, like the browser game.</summary>
     public static Basis Rot(double x, double y, double z) => Basis.FromEuler(new Vector3((float)x, (float)y, (float)z), EulerOrder.Xyz);
 }

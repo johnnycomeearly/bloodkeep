@@ -1,24 +1,28 @@
 using System;
+using System.Linq;
 using System.Numerics;
 namespace Bloodkeep;
 
 /// <summary>Turns the floor plan into walls, floors, ceilings, roofs, walkways and rubble (same shapes as the browser game).</summary>
-public sealed class LevelMesh
+public sealed partial class LevelMesh
 {
     const double Cs = Level.Cell, Uv = 3.2;
     public readonly GeoSet Geo = new();
-    readonly Level L; public readonly ForestPlan? Woods;
+    readonly Level L; public readonly ForestPlan Woods;
     enum U { Wall, Flat, Face, Cap }
 
     public LevelMesh(Level level)
     {
-        L = level; if (L.Forest) Woods = new ForestPlan(L);
+        L = level; Woods = new ForestPlan(L);
         SolidMass();
         for (int cz = 0; cz < L.Size; cz++) for (int cx = 0; cx < L.Size; cx++) if (!L.IsSolid(cx, cz)) Cell(cx, cz);
         for (int i = 0; i < L.Catwalks.Count; i++) Walkway(L.Catwalks[i], (i % 13 + 1) * .004);
         foreach (var o in L.Obstacles) Obstacle(o);
-        if (Woods != null) { AmongTheTrees(Woods); Woods.Grow(); }
+        Towers(); Heaven(); FleshFrame(L.Stages[5].Gate); AmongTheTrees(Woods); Gatehouses(); Woods.Grow();
     }
+
+    /// <summary>Things made of cloud or gold belong to Heaven, which is not drawn while you are outside it.</summary>
+    public static bool OfHeaven(string mat) => mat.Split('*', '|')[0] is "floor_cloud" or "wall_cloud" or "ceil_cloud" or "floor_gold" or "wall_gold" or "ceil_gold";
 
     static Vector2 Tex(U u, double x, double y, double z, Vector3 n) => u switch
     {
@@ -65,7 +69,7 @@ public sealed class LevelMesh
         for (int cz = 0; cz < L.Size; cz++) for (int cx = 0; cx < L.Size; cx++)
             {
                 int i = L.Idx(cx, cz); if (float.IsNaN(L.MassTop[i])) continue;
-                double top = L.MassTop[i] + .03, ground = Math.Min(-2, L.MassBase[i] - 4); string key = "wall_" + L.MassTheme[i];
+                double top = L.MassTop[i] + .03, ground = L.MassTheme[i] == "gold" ? L.MassBase[i] - 4 : Math.Min(-2, L.MassBase[i] - 4); string key = "wall_" + L.MassTheme[i];
                 Grid(key, cx * Cs, top, cz * Cs, 0, Cs, Cs, 0, 0, 1, 1, Vector3.UnitY, U.Flat);
                 foreach (var (dx, dz) in Level.Dirs)
                 {
@@ -98,25 +102,56 @@ public sealed class LevelMesh
         foreach (var (x, z) in w.OuterFloor) Grid("floor_forest", x * Cs, 0, (z + 1) * Cs, Cs, 0, 0, 0, -Cs, 1, 1, Vector3.UnitY, U.Flat);
     }
 
+    /// <summary>Where a stone passage comes out among the trees: a stone front with a cornice, and leaves over the gap above it.</summary>
+    void Gatehouses()
+    {
+        for (int cz = 0; cz < L.Size; cz++) for (int cx = 0; cx < L.Size; cx++)
+            {
+                if (L.IsSolid(cx, cz) || !L.RegionOf[L.Idx(cx, cz)]!.Passage || L.IsOutdoor(cx, cz)) continue;
+                foreach (var (dx, dz) in Level.Dirs)
+                {
+                    int fx = cx + dx, fz = cz + dz; if (L.IsSolid(fx, fz) || L.Theme[L.Idx(fx, fz)] != "forest") continue;
+                    int i = L.Idx(cx, cz); string wall = "wall_" + L.Theme[i]; double floor = L.FloorY[i], roof = L.WallTopAt(cx, cz), behind = roof + 4.2;
+                    foreach (int s in new[] { -1, 1 }) { double m = L.MassTop[L.Idx(cx - dx + (dz != 0 ? s : 0), cz - dz + (dx != 0 ? s : 0))]; if (m > behind) behind = m; }
+                    double top = Math.Min(behind, roof + 6.5); const double Wing = 3.3;
+                    Grid("ceil_forest", cx * Cs, L.WallTopAt(fx, fz), cz * Cs, Cs / 2, 0, 0, 0, Cs / 2, 2, 2, -Vector3.UnitY, U.Flat);
+                    bool ax = dx != 0; int g = dx + dz; double mid = ((ax ? cx : cz) + .5) * Cs, c0 = (ax ? cz : cx) * Cs, c1 = c0 + Cs, mouth = mid + g * Cs / 2, back = mid - g * (Cs / 2 + .55), front = mouth + g * .58, lo = Math.Min(back, front), hi = Math.Max(back, front);
+                    void B(double a0, double a1, double b0, double b1, double y0, double y1) { if (ax) Block(wall, (a0 + a1) / 2, y0, (b0 + b1) / 2, a1 - a0, y1 - y0, b1 - b0, true); else Block(wall, (b0 + b1) / 2, y0, (a0 + a1) / 2, b1 - b0, y1 - y0, a1 - a0, true); }
+                    B(lo, hi, c0 - Wing, c0 - .02, floor - 1.2, top); B(lo, hi, c1 + .02, c1 + Wing, floor - 1.2, top);
+                    B(lo, hi, c0 - Wing, c1 + Wing, roof + .05, top); B(Math.Min(mouth + g * .02, front), Math.Max(mouth + g * .02, front), c0 - .04, c1 + .04, roof - .02, roof + .06);
+                    B(lo - .18, hi + .18, c0 - Wing - .25, c1 + Wing + .25, top, top + .45); B(lo, hi, c0 - Wing, c1 + Wing, floor - 1.2, floor - .02);
+                }
+            }
+    }
+
     void Cell(int cx, int cz)
     {
         int i = L.Idx(cx, cz); string theme = L.Theme[i], wall = "wall_" + theme;
         double top = L.WallTopAt(cx, cz), floor = L.FloorY[i], wx = cx * Cs, wz = cz * Cs, h2 = Cs / 2; bool isOut = L.Outdoor[i] == 1, woods = theme == "forest";
-        Grid(L.Pit[i] == 1 ? "floor_crypt" : "floor_" + theme, wx, floor, wz + Cs, h2, 0, 0, 0, -h2, 2, 2, Vector3.UnitY, U.Flat);
+        var room = L.RegionOf[i]!; if (room.NoWalls && CutByWall(cx, cz, "floor_" + theme, "ceil_" + theme, floor, top)) return;
+        bool lava = L.IsLavaCell(cx, cz), slopes = L.Slopes(cx, cz);
+        if (lava) LavaCell(cx, cz, room.Floor, theme);
+        else if (slopes)
+        {
+            double lo = L.SlopeLow[i], hi = L.SlopeHigh[i];
+            Quad("floor_" + theme, (wx, lo, wz + Cs), (wx + Cs, lo, wz + Cs), (wx + Cs, hi, wz), (wx, hi, wz), Vector3.Normalize(new(0, (float)Cs, (float)(hi - lo))), U.Flat);
+        }
+        else Grid(L.Pit[i] == 1 ? "floor_crypt" : "floor_" + theme, wx, floor, wz + Cs, h2, 0, 0, 0, -h2, 2, 2, Vector3.UnitY, U.Flat);
         if (!isOut)
         {
-            Grid("ceil_" + theme, wx, top, wz, h2, 0, 0, 0, h2, 2, 2, -Vector3.UnitY, U.Flat);
-            if (!woods) Grid(wall, wx, top + .03, wz, 0, Cs, Cs, 0, 0, 1, 1, Vector3.UnitY, U.Flat);
+            if (L.LumpyRoom(cx, cz) > 0) LumpyCeiling("ceil_" + theme, cx, cz, top); else Grid("ceil_" + theme, wx, top, wz, h2, 0, 0, 0, h2, 2, 2, -Vector3.UnitY, U.Flat);
+            if (!woods && !(room.Level == 3 && (room.NoWalls || room.Id == "exit_room" || L.Towers.Any(t => M.Hypot(wx + h2 - t.X, wz + h2 - t.Z) < Tower.Rout + 1)))) Grid(wall, wx, top + .03, wz, 0, Cs, Cs, 0, 0, 1, 1, Vector3.UnitY, U.Flat);
         }
+        if (room.NoWalls || room.Bridge || theme == "cloud") return; // round walls, open bars or banks of cloud instead
         foreach (var (dx, dz) in Level.Dirs)
         {
-            int nx = cx + dx, nz = cz + dz; var n = new Vector3(-dx, 0, -dz); var (sx, sz, ux, uz) = Edge(cx, cz, dx, dz, 2);
+            int nx = cx + dx, nz = cz + dz; var n = new Vector3(-dx, 0, -dz); var (sx, sz, ux, uz) = Edge(cx, cz, dx, dz, 2); if (slopes) { var (a, b) = EdgeFloor(cx, cz, dx, dz); floor = Math.Min(a, b); }
             if (woods && L.IsSolid(nx, nz))
             {
                 // trees instead of a wall; only the ravine has rock sides
                 bool pit = L.Pit[i] == 1;
                 if (pit && floor < -.05) { int seg = Math.Max(1, (int)Math.Ceiling(-floor / 1.4)); Grid("wall_crypt", sx, floor, sz, ux, uz, 0, -floor / seg, 0, 2, seg, n, U.Face); }
-                if (!L.InBounds(nx, nz) || !Woods!.InGiant.Contains(L.Idx(nx, nz))) Woods!.Edges.Add(new() { X = sx, Z = sz, Tx = Math.Sign(ux), Tz = Math.Sign(uz), Nx = dx, Nz = dz, Y0 = pit ? 0 : floor, Y1 = top });
+                if (!L.InBounds(nx, nz) || !Woods.InGiant.Contains(L.Idx(nx, nz))) Woods.Edges.Add(new() { X = sx, Z = sz, Tx = Math.Sign(ux), Tz = Math.Sign(uz), Nx = dx, Nz = dz, Y0 = pit ? 0 : floor, Y1 = top });
                 continue;
             }
             if (L.IsSolid(nx, nz))
@@ -124,12 +159,14 @@ public sealed class LevelMesh
                 double h = top - floor;
                 if (h > .05) { int seg = Math.Max(1, (int)Math.Ceiling(h / .9)); Grid(wall, sx, floor, sz, ux, uz, 0, h / seg, 0, 2, seg, n, U.Face); }
                 double mass = L.InBounds(nx, nz) ? L.MassTop[L.Idx(nx, nz)] : double.NaN;
-                if (isOut && !(mass > top + .05)) Merlons(wall, wx, wz, dx, dz, top + .03);
+                if (isOut && theme != "gold" && !(mass > top + .05)) Merlons(wall, wx, wz, dx, dz, top + .03);
                 continue;
             }
-            int ni = L.Idx(nx, nz); if (woods && L.Theme[ni] != "forest") continue; double nTop = L.WallTopAt(nx, nz), nFloor = L.FloorY[ni];
+            int ni = L.Idx(nx, nz); if (woods && L.Theme[ni] != "forest") continue; double nTop = L.WallTopAt(nx, nz);
             if (L.Outdoor[ni] != 1 && nTop < top - .05) StepUp(cx, cz, dx, dz, wall, top, nTop, isOut);
-            if (nFloor > floor + .04) Quad("wall_" + L.Theme[ni], (sx, floor, sz), (sx + ux * 2, floor, sz + uz * 2), (sx + ux * 2, nFloor, sz + uz * 2), (sx, nFloor, sz), n, U.Face);
+            // a step up to a higher floor next door; along a slope it is higher at one end
+            var (y0, y1) = lava ? (room.Floor, room.Floor) : EdgeFloor(cx, cz, dx, dz); var (n1, n0) = EdgeFloor(nx, nz, -dx, -dz);
+            if (n0 > y0 + .04 || n1 > y1 + .04) Quad("wall_" + L.Theme[ni], (sx, y0, sz), (sx + ux * 2, y1, sz + uz * 2), (sx + ux * 2, Math.Max(y1, n1), sz + uz * 2), (sx, Math.Max(y0, n0), sz), n, U.Face);
         }
     }
     void Merlons(string wall, double wx, double wz, int dx, int dz, double y)
@@ -238,6 +275,7 @@ public sealed class LevelMesh
 
     void Obstacle(Obstacle o)
     {
+        if (o.Kind == "temple_column") return; // drawn round
         double cx = (o.X0 + o.X1) * .5, cz = (o.Z0 + o.Z1) * .5, w = o.X1 - o.X0, d = o.Z1 - o.Z0, h = o.MaxY - o.MinY;
         if (o.Kind == "drawbridge_rail")
         {

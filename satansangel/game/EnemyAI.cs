@@ -12,7 +12,7 @@ public sealed partial class EnemyAI
     readonly List<Enemy> holders = new();
     double frame = -1, lastMelee = -9, lastShot = -9;
     public EnemyAI(World world) { w = world; }
-    Player P => w.Player; Level L => w.Level; Physics Ph => w.Physics; Rng R => w.Rng;
+    Player P => w.Prey; Level L => w.Level; Physics Ph => w.Physics; Rng R => w.Rng;
 
     // ---------- senses and movement ----------
     static void TurnToward(Enemy e, double yaw, double rate, double dt)
@@ -35,8 +35,8 @@ public sealed partial class EnemyAI
         if (e[Part.Head].Severed) { e.SeesPlayer = false; return; }
         // ghouls are dim: they only notice you very close, until something hurts them
         double range = e.Alert ? 54 : e.Def.Notice;
-        bool sees = P.Alive && dist < range && Math.Abs(P.Y - e.Y) < 16
-            && (Facing(e, dx, dz, dist) > (e.Alert ? -.35 : .15) || dist < 5.5)
+        bool sees = P.Alive && dist < range && Math.Abs(P.Y - e.Y) < e.Def.SeeUp
+            && (e.Def.SeesAround && !e.Alert || Facing(e, dx, dz, dist) > (e.Alert ? -.35 : .15) || dist < 5.5)
             && Ph.HasLOS(e.X, e.Y + 1.45, e.Z, P.X, P.EyeY, P.Z);
         if (sees && !e.Alert && OutsideTerritory(e) && dist > 7) sees = false;
         e.SeesPlayer = sees;
@@ -120,6 +120,32 @@ public sealed partial class EnemyAI
         }
         return (hx, hz);
     }
+    /// <summary>In a deathmatch: walks from place to place through the whole level.</summary>
+    void RoamOn(Enemy e, double dt)
+    {
+        if (e.RoamPause > 0) { e.RoamPause -= dt; Halt(e, dt); return; }
+        e.RoamStuck += dt; bool stuck = false; if (double.IsNaN(e.RoamX)) { e.RoamX = e.X; e.RoamZ = e.Z; }
+        if (e.RoamStuck >= 1.6) { stuck = M.Hypot(e.X - e.RoamX, e.Z - e.RoamZ) < .35; e.RoamX = e.X; e.RoamZ = e.Z; e.RoamStuck = 0; }
+        if (e.Patrol == null || stuck || e.StateT > 11) { e.HomeX = e.X; e.HomeZ = e.Z; e.Patrol = PickRoam(e); e.StateT = e.RoamStuck = 0; e.RoamX = e.X; e.RoamZ = e.Z; }
+        if (MoveToward(e, e.Patrol.Value.X, e.Patrol.Value.Z, e.Speed * .54, dt, 1.1, 2.6)) { e.Patrol = null; e.RoamPause = R.Range(.35, 1.35); e.StateT = 0; Halt(e, dt); }
+    }
+    (double, double) PickRoam(Enemy e)
+    {
+        var pool = e.Roam!; Spot? spare = null; double floor = L.FloorAt(e.X, e.Z);
+        for (int i = 0; i < 16; i++)
+        {
+            var s = pool[M.Fl(R.Next() * pool.Count)]; double d = M.Hypot(s.X - e.X, s.Z - e.Z); if (d < 5 || d > 44 || Math.Abs(s.Y - e.Y) > 4.5) continue;
+            if (d >= 9 && d <= 34) return (s.X, s.Z);
+            spare ??= s;
+        }
+        if (spare != null) return (spare.X, spare.Z);
+        for (int i = 0; i < 16; i++)
+        {
+            double a = R.Range(0, Math.PI * 2), r = R.Range(5, 14), x = e.X + Math.Cos(a) * r, z = e.Z + Math.Sin(a) * r;
+            if (L.InBounds(M.Fl(x / Level.Cell), M.Fl(z / Level.Cell)) && !L.IsSolid(M.Fl(x / Level.Cell), M.Fl(z / Level.Cell)) && !L.IsPitAt(x, z) && w.Nav.IsWalkableAt(x, z) && Math.Abs(L.FloorAt(x, z) - floor) <= 1.8) return (x, z);
+        }
+        return PickPatrol(e);
+    }
     static void ScanLook(Enemy e, double dt) => e.Yaw += Math.Sin(e.StateT * 2.1) * dt * 1.4;
     static void CrawlPitch(Enemy e, double dt) => e.Pitch += ((e.Legs == 0 ? -1.42 : 0) - e.Pitch) * Math.Min(1, 8 * dt);
     bool Staggered(Enemy e, double dt)
@@ -138,13 +164,13 @@ public sealed partial class EnemyAI
         frame = w.Time;
         foreach (var e in holders.ToArray())
             if (!w.Enemies.Contains(e) || !e.Alive || e.Removed || e.Flung || e.Harpooned || e.Slumped || !e.Alert || e.Returning || e.TurnT > TurnMax && e.AttackKind == null) Release(e, R.Range(1, 2.2));
-        if (holders.Count >= MeleeSlots || !P.Alive) return;
+        if (holders.Count >= MeleeSlots || !(w.Match != null ? w.AnyAlive : P.Alive)) return;
         var cands = new List<(Enemy E, double Score)>();
         foreach (var e in w.Enemies)
         {
-            if (!e.Alive || e.HasTurn || !e.Alert || e.Returning || e.Flung || e.Harpooned || e.Slumped || e.TurnRest > 0) continue;
-            double dist = M.Hypot(e.X - P.X, e.Z - P.Z);
-            if (dist > 32 || Math.Abs(e.Y - P.Y) > 8) continue;
+            if (!e.Alive || e.Def.Boss || e.Actor || e.HasTurn || !e.Alert || e.Returning || e.Flung || e.Harpooned || e.Slumped || e.TurnRest > 0) continue;
+            var near = w.Match != null ? w.Nearest(e.X, e.Z).P : P; double dist = M.Hypot(e.X - near.X, e.Z - near.Z);
+            if (dist > 32 || Math.Abs(e.Y - near.Y) > 8) continue;
             cands.Add((e, dist - (e.SeesPlayer ? 3 : 0) - Math.Min(6, e.WaitT * 1.2) + (e.Def.Ranged ? 6 : 0)));
         }
         foreach (var (e, _) in cands.OrderBy(c => c.Score))
@@ -260,7 +286,7 @@ public sealed partial class EnemyAI
     }
 
     // ---------- one frame of one enemy ----------
-    public void Init(Enemy e) { e.HomeX = e.PostX = e.X; e.HomeZ = e.PostZ = e.Z; if (e.Def.Type == "knight") InitKnight(e); else if (e.Def.Type == "fiend") InitFiend(e); else if (e.Def.Type == "gargoyle") InitGargoyle(e); else if (e.Def.Type == "stalker") InitStalker(e); else if (e.Def.Type == "warlock") InitWarlock(e); else if (e.Def.Type == "wolf") InitWolf(e); else if (e.Def.Type == "owl") InitOwl(e); else if (e.Def.Type == "sasquatch") InitSasquatch(e); else if (e.Def.Type == "juggernaut") { e.Cool = R.Range(.8, 1.8); e.Reload = double.NaN; } else e.Cool = R.Range(0, .5); }
+    public void Init(Enemy e) { e.HomeX = e.PostX = e.X; e.HomeZ = e.PostZ = e.Z; if (e.Def.Type == "knight") InitKnight(e); else if (e.Def.Type == "fiend") InitFiend(e); else if (e.Def.Type == "gargoyle") InitGargoyle(e); else if (e.Def.Type == "stalker") InitStalker(e); else if (e.Def.Type == "warlock") InitWarlock(e); else if (e.Def.Type == "archer") InitArcher(e); else if (e.Def.Type == "wolf") InitWolf(e); else if (e.Def.Type == "owl") InitOwl(e); else if (e.Def.Type == "angel") InitAngel(e); else if (e.Def.Type == "cherub") InitCherub(e); else if (e.Def.Type == "sasquatch") InitSasquatch(e); else if (e.Def.Type == "husk") InitHusk(e); else if (e.Def.Type == "brute") InitBrute(e); else if (e.Def.Type == "crawler") InitCrawler(e); else if (e.Def.Boss) InitSatan(e); else if (e.Def.Type == "juggernaut") { e.Cool = R.Range(.8, 1.8); e.Reload = double.NaN; } else e.Cool = R.Range(0, .5); }
     public void Run(Enemy e, double dt)
     {
         RefreshTurns();
@@ -271,23 +297,32 @@ public sealed partial class EnemyAI
         string? was = e.AttackKind; double px = e.X, py = e.Y, pz = e.Z;
         if (e.ProvokedT == 7 && e.Returning) { e.Returning = false; e.Alert = true; e.LastKnown = (P.X, P.Z); }
         if (e.Slumped) { Slumped(e, dt); return; }
+        if (L.EnemyForbiddenAt(e.X, e.Z))
+        {
+            // knocked into the throne room: put back out in front of the gate
+            var g = L.Stages[4].Gate; e.X = g.X + (World.Loose() - .5) * 3; e.Z = g.Z + 4; e.Vx = e.Vz = 0; return;
+        }
+        bool guard = e.Fly == null && e.Def.Type != "archer" && L.InTowerArea(e.X, e.Z);
         if (e.Returning) { if (!ReturnHome(e, dt)) Fight(e, dt); }
         else { CheckGiveUp(e); if (e.Returning) ReturnHome(e, dt); else Fight(e, dt); }
+        if (guard) LedgeGuard(e, px, pz, py);
         if (e.Perch) PerchGuard(e, px, pz, py);
+        if (L.EnemyForbiddenAt(e.X, e.Z)) { e.X = px; e.Z = pz; e.Vx = e.Vz = 0; e.Strafe = -e.Strafe; if (e.Fly != null) e.Fly.Strafe = -e.Fly.Strafe; }
         if (e.AttackKind != null && e.AttackKind != was) { if (e.AttackKind is "shoot" or "spit" or "throw" or "cast" or "wavecast" or "screech") lastShot = w.Time; else if (e.AttackKind is not ("roar" or "stun" or "howl" or "pound")) lastMelee = w.Time; }
         if (was is not (null or "shoot" or "spit" or "throw" or "cast" or "wavecast" or "screech" or "roar" or "howl" or "pound") && e.AttackKind == null && e.HasTurn) Release(e, R.Range(1.2, 2.6));
     }
     void Fight(Enemy e, double dt)
     {
+        if (e.Def.Boss) { Satan(e, dt); return; }
         if (e.Alert && !e.HasTurn) e.WaitT += dt;
         // hold back attacks that would pile on
         bool pointBlank = e.DistP < 2.1 && w.Time - lastMelee > 1.1;
         if (!e.HasTurn && !pointBlank || w.Time - lastMelee < MeleeGap) e.Cool = Math.Max(e.Cool, .2);
-        if (e.Def.Type is not ("ghoul" or "gargoyle" or "stalker" or "wolf" or "sasquatch") && w.Time - lastShot < RangedGap && !(e.Reload >= .15)) e.Reload = R.Range(.2, .7);
+        if (e.Def.Type is not ("ghoul" or "gargoyle" or "stalker" or "wolf" or "sasquatch" or "angel" or "husk" or "brute" or "crawler") && w.Time - lastShot < RangedGap && !(e.Reload >= .15)) e.Reload = R.Range(.2, .7);
         if (e.Def.Type == "warlock" && w.Time - lastShot < RangedGap && e.Cool < .15) e.Cool = R.Range(.2, .7);
         if (e.Def.Type == "juggernaut" && RunThrow(e, dt)) return;
         if (ShouldWait(e)) WaitTurn(e, dt);
-        else if (!RunTactics(e, dt)) { if (e.Def.Type == "knight") Knight(e, dt); else if (e.Def.Type == "fiend") Fiend(e, dt); else if (e.Def.Type == "juggernaut") Juggernaut(e, dt); else if (e.Def.Type == "gargoyle") Gargoyle(e, dt); else if (e.Def.Type == "stalker") Stalker(e, dt); else if (e.Def.Type == "warlock") Warlock(e, dt); else if (e.Def.Type == "wolf") Wolf(e, dt); else if (e.Def.Type == "owl") Owl(e, dt); else if (e.Def.Type == "sasquatch") Sasquatch(e, dt); else Ghoul(e, dt); }
+        else if (!RunTactics(e, dt)) { if (e.Def.Type == "knight") Knight(e, dt); else if (e.Def.Type == "fiend") Fiend(e, dt); else if (e.Def.Type == "juggernaut") Juggernaut(e, dt); else if (e.Def.Type == "gargoyle") Gargoyle(e, dt); else if (e.Def.Type == "stalker") Stalker(e, dt); else if (e.Def.Type == "warlock") Warlock(e, dt); else if (e.Def.Type == "archer") Archer(e, dt); else if (e.Def.Type == "wolf") Wolf(e, dt); else if (e.Def.Type == "owl") Owl(e, dt); else if (e.Def.Type == "angel") Angel(e, dt); else if (e.Def.Type == "cherub") Cherub(e, dt); else if (e.Def.Type == "sasquatch") Sasquatch(e, dt); else if (e.Def.Type == "husk") Husk(e, dt); else if (e.Def.Type == "brute") Brute(e, dt); else if (e.Def.Type == "crawler") Crawler(e, dt); else Ghoul(e, dt); }
     }
     /// <summary>Walks back to its post. True while still on the way.</summary>
     bool ReturnHome(Enemy e, double dt)
@@ -305,7 +340,7 @@ public sealed partial class EnemyAI
     }
     void CheckGiveUp(Enemy e)
     {
-        if (e.Perch || !e.Alert || e.AttackKind != null || e.State != e.Def.Base || e.Flung || e.Harpooned) return;
+        if (double.IsInfinity(e.Def.Leash) || e.Perch || !e.Alert || e.AttackKind != null || e.State != e.Def.Base || e.Flung || e.Harpooned) return;
         double leash = e.Def.Leash;
         bool far = e.ProvokedT <= 0 && M.Hypot(e.X - e.PostX, e.Z - e.PostZ) > leash && M.Hypot(P.X - e.PostX, P.Z - e.PostZ) > leash + 4 && e.DistP > 6;
         if (P.Alive && e.LostT <= e.Def.GiveUp && !far) return;
@@ -337,12 +372,14 @@ public sealed partial class EnemyAI
             case "idle":
                 e.AttackKind = null;
                 if (e.Alert) { e.Set("chase"); return; }
+                if (e.Roam != null) { RoamOn(e, dt); return; }
                 if (e.Patrol == null || e.StateT > 6) { e.HomeX = e.X; e.HomeZ = e.Z; e.Patrol = PickPatrol(e); e.StateT = 0; }
                 if (MoveToward(e, e.Patrol.Value.X, e.Patrol.Value.Z, e.Speed * .3, dt, .8, 1.6)) { Halt(e, dt); if (e.StateT > 2) e.StateT = 6; }
                 return;
             case "chase":
                 {
                     e.AttackKind = null;
+                    if (e.Roam != null && (!P.Alive || !e.SeesPlayer && (e.LostT > 4.5 || e.DistP > 20 || e.LastKnown is { } at && e.LostT > 1.8 && M.Hypot(at.X - e.X, at.Z - e.Z) <= 1.4))) { e.Alert = false; e.LastKnown = e.Patrol = null; e.Set("idle"); return; }
                     if (!P.Alive) { Halt(e, dt); return; }
                     double tx = P.X, tz = P.Z;
                     if (!e.SeesPlayer)

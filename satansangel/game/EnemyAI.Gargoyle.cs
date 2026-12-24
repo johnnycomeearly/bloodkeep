@@ -5,8 +5,10 @@ namespace Bloodkeep;
 /// <summary>What only winged enemies need: how high they like to fly, where they are headed, and their wings.</summary>
 public sealed class Flight
 {
-    public double Cruise, Orbit, RoutineT, Hover, FlybyX, FlybyZ, Wait, RouteT, StuckT, DiveX, DiveZ, FlapRate = 14, FlapPhase, PrevUp = double.NaN, FromH, FromD; public string Routine = "orbit"; public int Strafe = 1; public bool Diving;
+    public double Cruise, Orbit, RoutineT, Hover, FlybyX, FlybyZ, Wait, RouteT, StuckT, DiveX, DiveZ, FlapRate = 14, FlapPhase, PrevUp = double.NaN, FromH, FromD; public int Home; public string Routine = "orbit"; public int Strafe = 1; public bool Diving;
     public List<(double X, double Z)>? Route;
+    /// <summary>Angel: height it keeps watch at, side it drifts to, just plunged. Cherub: the spot it darts to next, seconds until it picks another, arrows in this shot.</summary>
+    public double Vigil, SpotT; public int Side = 1, Volley = 1; public bool Dived; public (double X, double Z)? Spot;
     /// <summary>Left and right wing: health left, and shot off or not.</summary>
     public readonly double[] WingHp = { 16, 16 }; public readonly bool[] Lost = new bool[2];
     public bool Clipped => Lost[0] || Lost[1];
@@ -198,7 +200,7 @@ public sealed partial class EnemyAI
     {
         int S = L.Size, sx = M.Fl(e.X / Level.Cell), sz = M.Fl(e.Z / Level.Cell);
         if (!L.InBounds(sx, sz)) return null;
-        int start = L.Idx(sx, sz); var home = L.RegionOf[start]; double body = BodyHeight(e);
+        int start = L.Idx(sx, sz); var home = L.RegionOf[start]; if (e.Fly!.Home == 0 && home != null) e.Fly.Home = home.Level; double body = BodyHeight(e);
         var parent = new Dictionary<int, int> { [start] = -1 }; var depth = new Dictionary<int, int> { [start] = 0 }; var queue = new List<int> { start }; List<int> other = new(), same = new();
         for (int head = 0; head < queue.Count && parent.Count < 240; head++)
         {
@@ -210,6 +212,8 @@ public sealed partial class EnemyAI
             {
                 var (ox, oz) = Dirs[k + off & 3]; int nx = cx + ox, nz = cz + oz;
                 if (L.IsSolid(nx, nz) || parent.ContainsKey(L.Idx(nx, nz))) continue;
+                // it stays in its own level, and out of the passages between them
+                if (L.RegionOf[L.Idx(nx, nz)] is { } to && (to.Passage || e.Fly.Home != 0 && to.Level != e.Fly.Home) || L.InTowerShell((nx + .5) * Level.Cell, (nz + .5) * Level.Cell)) continue;
                 if (Math.Min(ceil, L.CeilAt((nx + .5) * Level.Cell, (nz + .5) * Level.Cell)) - Math.Max(floor, L.FloorAtCell(nx, nz)) < body + .75) continue;
                 int ni = L.Idx(nx, nz); parent[ni] = cur; depth[ni] = d + 1; queue.Add(ni);
             }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 namespace Bloodkeep;
 
@@ -20,14 +21,14 @@ public sealed class ForestPlan
     public readonly HashSet<int> InGiant = new();
     public readonly List<Plant> Trees = new(), Giants = new(), Bushes = new();
     public readonly List<Plant>[] Branches = { new(), new(), new(), new() };
-    readonly List<Giant> giants = new(); readonly Level L;
+    readonly List<Giant> giants = new(); readonly Level L; readonly (int X0, int X1, int Z0, int Z1)[] others; // where the other levels lie
 
     bool Open(int cx, int cz) => L.InBounds(cx, cz) && !L.IsSolid(cx, cz) && L.Theme[L.Idx(cx, cz)] == "forest";
     double Ground(int cx, int cz) => L.IsPit(cx, cz) ? 0 : L.FloorAtCell(cx, cz);
 
     public ForestPlan(Level level)
     {
-        L = level; int S = L.Size; var seen = new HashSet<int>(); int fx0 = S, fx1 = -1, fz0 = S, fz1 = -1;
+        L = level; others = new[] { 1, 3, 4, 5 }.Select(n => L.Regions.Where(r => r.Level == n && !r.Passage).ToList()).Select(l => (l.Min(r => r.X), l.Max(r => r.X + r.W), l.Min(r => r.Z), l.Max(r => r.Z + r.H))).ToArray(); int S = L.Size; var seen = new HashSet<int>(); int fx0 = S, fx1 = -1, fz0 = S, fz1 = -1;
         for (int cz = 0; cz < S; cz++) for (int cx = 0; cx < S; cx++)
             {
                 if (!Open(cx, cz)) continue;
@@ -53,6 +54,7 @@ public sealed class ForestPlan
     }
     bool NearStone(int bx, int bz)
     {
+        foreach (var (x0, x1, z0, z1) in others) if (bx >= x0 - 1 && bx < x1 + 1 && bz >= z0 - 1 && bz < z1 + 1) return true;
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) if (L.InBounds(bx + dx, bz + dz) && !L.IsSolid(bx + dx, bz + dz) && !Open(bx + dx, bz + dz)) return true;
         return false;
     }
