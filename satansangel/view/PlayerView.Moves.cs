@@ -217,8 +217,10 @@ public sealed partial class PlayerView
         // the feet
         void Leg(Node3D leg, Vector3 foot, int side)
         {
-            var to = body.Transform.AffineInverse() * (foot + new Vector3(0, Sole, 0)) - leg.Position; var (t, b) = Reach(knee, ankle, to, new(side * .22f, 0, -1), -1, 1.02f); leg.Basis = t; if (side < 0) bendL = b; else bendR = b;
-            var shin = t * (new Basis(Vector3.Right, (float)b) * Vector3.Down); double lean = Math.Atan2(-shin.Z, -shin.Y), toe = foot.Y > .02f ? -Math.Min(.7, foot.Y * 2.2) * (m.Air ? .8 : 1) : 0; if (x.Kind == "gut_impale" && side > 0 && p > .66 && p < .9) toe = .75; Fold(leg, knee, b, ankle, M.Clamp(-lean + toe, -.9, .9));
+            // a kicking leg points forward like its knee would, so there the knee has to point up: otherwise the leg rolls onto its side
+            double kick = x.Kind == "gut_impale" && side > 0 ? Ease(.62, .74, p) * (1 - Ease(.84, .93, p)) : 0;
+            var to = body.Transform.AffineInverse() * (foot + new Vector3(0, Sole, 0)) - leg.Position; var (t, b) = Reach(knee, ankle, to, new(side * .22f * (float)(1 - kick), (float)kick, -1), -1, 1.02f); leg.Basis = t; if (side < 0) bendL = b; else bendR = b;
+            var shin = t * (new Basis(Vector3.Right, (float)b) * Vector3.Down); double lean = Math.Atan2(-shin.Z, -shin.Y), toe = foot.Y > .02f ? -Math.Min(.7, foot.Y * 2.2) * (m.Air ? .8 : 1) : 0; Fold(leg, knee, b, ankle, Mathf.Lerp(M.Clamp(-lean + toe, -.9, .9), .08, kick)); // kicking: toes up, sole flat against the enemy
         }
         Leg(legL, m.FootL, -1); Leg(legR, m.FootR, 1);
         // head, cloak and wings come a little after the rest
