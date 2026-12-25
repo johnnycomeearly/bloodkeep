@@ -59,30 +59,30 @@ public sealed partial class Hud : Control
     /// <summary>A deathmatch: the clock, who leads, the arms and legs you still have, the harpoon, and whose eyes you look through while you are dead.</summary>
     void Match(Player p, Vector2 z, Vector2 m, float by)
     {
-        const HorizontalAlignment mid = HorizontalAlignment.Center, right = HorizontalAlignment.Right; var w = W!; double left = World.MatchTime - w.Clock;
-        var top = new Rect2(m.X - 104, 10, 208, 30); DrawRect(top, new Color("0d0807") with { A = .82f }); DrawRect(top, new Color(left <= 30 ? "7c2a22" : "4a3526"), false, 1); Text(Clock(left), new(m.X - 62, 31), 18, left <= 30 ? Low : Number, mid); Text($"FIRST TO {World.KillLimit}", new(m.X + 34, 30), 13, Label, mid);
-        float y = 24; Text("DEATHMATCH", new(26, y), 13, Label); Text("K / D", new(236, y), 13, Label, right); int rank = 0;
+        const HorizontalAlignment mid = HorizontalAlignment.Center, right = HorizontalAlignment.Right; var w = W!; double left = World.MatchTime - w.Clock; bool two = w.Shared; float half = two ? 88 : 104, mark = two ? 50 : 62, x0 = two ? 10 : 18, wide = two ? 156 : 226, rim = two ? 18 : 28; // narrower when the screen is shared
+        var top = new Rect2(m.X - half, 10, half * 2, 30); DrawRect(top, new Color("0d0807") with { A = .82f }); DrawRect(top, new Color(left <= 30 ? "7c2a22" : "4a3526"), false, 1); Text(Clock(left), new(m.X - mark, 31), 18, left <= 30 ? Low : Number, mid); Text($"FIRST TO {World.KillLimit}", new(m.X + 34, 30), 13, Label, mid);
+        float y = 24; Text("DEATHMATCH", new(x0 + 8, y), 13, Label); Text("K / D", new(x0 + wide - 8, y), 13, Label, right); int rank = 0;
         foreach (var s in w.Standings)
         {
-            bool me = s == Seat; float a = s.P.Alive ? 1 : .62f; var r = new Rect2(18, y + 8, 226, 24); DrawRect(r, new Color(me ? "30180e" : "0d0807") with { A = .85f * a }); DrawRect(r, new Color(me ? "b48948" : "2c211a") with { A = a }, false, 1);
-            Text($"#{++rank} {World.Label(s)}{(me ? " (YOU)" : "")}", new(26, y + 25), 14, new Color(me ? "f6d99c" : "d6b078") with { A = a }); Text($"{s.P.Kills} / {s.P.Deaths}", new(236, y + 25), 14, new Color("f1d4a4") with { A = a }, right); y += 27;
+            bool me = s == Seat; float a = s.P.Alive ? 1 : .62f; var r = new Rect2(x0, y + 8, wide, 24); DrawRect(r, new Color(me ? "30180e" : "0d0807") with { A = .85f * a }); DrawRect(r, new Color(me ? "b48948" : "2c211a") with { A = a }, false, 1);
+            Text($"#{++rank} {World.Label(s)}{(me ? " (YOU)" : "")}", new(x0 + 8, y + 25), 14, new Color(me ? "f6d99c" : "d6b078") with { A = a }); Text($"{s.P.Kills} / {s.P.Deaths}", new(x0 + wide - 8, y + 25), 14, new Color("f1d4a4") with { A = a }, right); y += 27;
         }
         // arms and legs, struck through when they are gone
-        float x = 28; foreach (var (part, name) in new[] { (Part.ArmL, "L ARM"), (Part.ArmR, "R ARM"), (Part.LegL, "L LEG"), (Part.LegR, "R LEG") })
+        float x = rim; foreach (var (part, name) in new[] { (Part.ArmL, "L ARM"), (Part.ArmR, "R ARM"), (Part.LegL, "L LEG"), (Part.LegR, "R LEG") })
         {
             bool gone = p.Lost(part); var r = new Rect2(x, by - 90, 54, 20); DrawRect(r, new Color(gone ? "2a0b09" : "0d0807") with { A = .85f }); DrawRect(r, new Color(gone ? "a8332b" : "4a3526"), false, 1); Text(name, new(x + 27, by - 75), 12, gone ? Low : Label, mid); if (gone) DrawLine(new(x + 4, by - 80), new(x + 50, by - 80), Low, 2); x += 58;
         }
         var h = Seat!.Hook; bool aim = h.Phase == Harpoon.Phases.Aiming, idle = h.Phase == Harpoon.Phases.Idle; var col = !p.HasArmR ? Low : aim ? Lock : idle && h.Cooldown > 0 ? new Color("c97848") : Bar;
-        double full = !p.HasArmR ? 0 : h.Cooldown > 0 ? 1 - h.Cooldown / h.CooldownMax : aim || idle ? Seat.Focus / World.FocusMax : 1; float bx = z.X - 28 - 130;
-        Text("HARPOON", new(bx, by - 78), 12, Label); Text(!p.HasArmR ? "ARM LOST" : aim ? h.Carry != null ? "LAUNCH LIMB" : "AIMING" : !idle ? "ACTIVE" : h.Carry != null ? "LIMB LOADED" : "READY", new(z.X - 28, by - 94), 12, col, right); DrawRect(new Rect2(bx, by - 72, 130, 6), new Color(.055f, .035f, .03f, .85f)); DrawRect(new Rect2(bx, by - 72, 130 * (float)Math.Clamp(full, 0, 1), 6), col);
-        if (p.Alive || w.Won) return;
+        double full = !p.HasArmR ? 0 : h.Cooldown > 0 ? 1 - h.Cooldown / h.CooldownMax : aim || idle ? Seat.Focus / World.FocusMax : 1; float bx = z.X - rim - 130;
+        Text("HARPOON", new(bx, by - 78), 12, Label); Text(!p.HasArmR ? "ARM LOST" : aim ? h.Carry != null ? "LAUNCH LIMB" : "AIMING" : !idle ? "ACTIVE" : h.Carry != null ? "LIMB LOADED" : "READY", new(z.X - rim, by - 94), 12, col, right); DrawRect(new Rect2(bx, by - 72, 130, 6), new Color(.055f, .035f, .03f, .85f)); DrawRect(new Rect2(bx, by - 72, 130 * (float)Math.Clamp(full, 0, 1), 6), col);
+        if (p.Alive || w.Won || two) return;
         string back = $"RESPAWNING IN {Math.Max(1, Math.Ceiling(Seat.RespawnT))}S", who = w.Lead == Seat ? "" : " · SPECTATING " + World.Label(w.Lead); var box = new Rect2(m.X - 210, z.Y * .7f - 26, 420, 56);
         DrawRect(box, new Color("140908") with { A = .92f }); DrawRect(box, new Color("7c2a22"), false, 1); Text(back + who, new(m.X, box.Position.Y + 24), 17, new Color("f2c98a"), mid); if (who != "") Text("Click or \u25C0 \u25B6 to switch camera", new(m.X, box.Position.Y + 45), 13, Label, mid);
     }
     public override void _Draw() { if (W != null && Seat != null) W.As(Seat, Paint); }
     void Paint()
     {
-        bool two = W!.Coop && !W.Online;
+        bool two = W!.Shared, split = W.Split;
         var p = W.Player; var z = Size; var m = (z / 2).Floor();
         if (p.BloodDrown) DrawRect(new Rect2(Vector2.Zero, z), new Color(.35f, 0, 0, .72f));
         if (p.AcidSubmerged) DrawRect(new Rect2(Vector2.Zero, z), new Color(.247f, .636f, .22f, .84f));
@@ -106,7 +106,7 @@ public sealed partial class Hud : Control
             float bw = two ? Math.Min(360, z.X * .6f) : Math.Min(520, z.X * .7f), x0 = m.X - bw / 2; Text("S A T A N", new(m.X, 56), 13, new Color("e0482e"), HorizontalAlignment.Center);
             DrawRect(new Rect2(x0, 62, bw, 9), new Color(.07f, .03f, .024f, .85f)); DrawRect(new Rect2(x0, 62, bw * (float)Math.Clamp(boss[Part.Torso].Hp / boss[Part.Torso].Max, 0, 1), 9), new Color("bb3818")); DrawRect(new Rect2(x0, 62, bw, 9), new Color("5a1d14"), false, 1);
         }
-        if (msgT > 0) Text(msg, new(m.X, z.Y * .12f + 18), 20, Note with { A = (float)Math.Min(1, msgT * 1.4) }, HorizontalAlignment.Center);
+        if (msgT > 0) Text(msg, new(m.X, z.Y * (split ? .3f : .12f) + 18), split ? 16 : 20, Note with { A = (float)Math.Min(1, msgT * 1.4) }, HorizontalAlignment.Center);
         // everything a bit smaller when the screen is shared
         float rim = two ? 18 : 28, by = z.Y - (two ? 16 : 28), wing = two ? 112 : 176; int hp = (int)Math.Ceiling(p.Health), big = two ? 32 : 44;
         Text("HEALTH", new(rim, by - big), 12, Label); Text(hp.ToString(), new(rim, by), big, hp <= 30 ? Low : Number);
@@ -114,8 +114,8 @@ public sealed partial class Hud : Control
         Text(p.Crawling ? "CRAWLING" : "WINGS", new(m.X, by - 12), 12, Label, HorizontalAlignment.Center); DrawRect(new Rect2(m.X - wing / 2, by - 6, wing, 6), new Color(.055f, .035f, .03f, .85f)); DrawRect(new Rect2(m.X - wing / 2, by - 6, wing * (float)(p.WingEnergy / WingCfg.MaxEnergy), 6), Bar);
         if (two)
         {
-            var tag = new Rect2(12, 10, 34, 20); DrawRect(tag, new Color(id == 0 ? "260e0c" : "0e1826") with { A = .88f }); DrawRect(tag, new Color(id == 0 ? "9e2b22" : "488ab8"), false, 1); Text(id == 0 ? "P1" : "P2", new(29, 25), 13, new Color(id == 0 ? "f6c78d" : "8ad9ff"), HorizontalAlignment.Center);
-            if (NoPad) Text("CONNECT GAMEPAD FOR P2", new(z.X - 12, 25), 13, new Color("e8c68e"), HorizontalAlignment.Right);
+            var tag = split ? new Rect2(z.X - 46, 10, 34, 20) : new Rect2(12, 10, 34, 20); DrawRect(tag, new Color(id == 0 ? "260e0c" : "0e1826") with { A = .88f }); DrawRect(tag, new Color(id == 0 ? "9e2b22" : "488ab8"), false, 1); Text(id == 0 ? "P1" : "P2", new(tag.Position.X + 17, 25), 13, new Color(id == 0 ? "f6c78d" : "8ad9ff"), HorizontalAlignment.Center);
+            if (NoPad) Text("CONNECT GAMEPAD FOR P2", split ? new(m.X, 58) : new(z.X - 12, 25), 13, new Color("e8c68e"), split ? HorizontalAlignment.Center : HorizontalAlignment.Right);
             if (!p.Alive && !W.Dead && !W.Won)
             {
                 string back = $"FALLEN · RESPAWNING IN {Math.Max(1, Math.Ceiling(Seat!.RespawnT))}S"; DrawRect(new Rect2(Vector2.Zero, z), new Color(.05f, .016f, .016f, .6f)); float bw = ThemeDB.FallbackFont.GetStringSize(back, HorizontalAlignment.Left, -1, 17).X + 40; var box = new Rect2(m.X - bw / 2, m.Y - 20, bw, 40);

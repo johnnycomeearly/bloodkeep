@@ -111,7 +111,7 @@ public sealed class Sounds
         }
         foreach (var (t, f) in torches) f.G.G.Ease((t.Brazier ? .3 : .22) * Math.Max(0, 1 - Far(t.X, t.Y, t.Z) / 9), Now, .15);
         // you are on fire yourself
-        double burn = 0; foreach (var q in w.Seats) if (q.P.Alive && (w.Match == null || q == w.Lead)) burn = Math.Max(burn, q.P.BurnT); if (burn <= .05) { Unburn(); return; }
+        double burn = 0; foreach (var q in w.Seats) if (q.P.Alive && (w.Match == null || w.Heard(q))) burn = Math.Max(burn, q.P.BurnT); if (burn <= .05) { Unburn(); return; }
         if (burning == null) { var src = new Tape(S, Fire(), true); src.Speed.Value = 1.12; var g = new Gain(S, 0); src.To(new Filter(S, Pass.Band, 1150, .65)).To(g).To(dry); src.Start(Now, Rnd() * 1.8); burning = (src, g); }
         burning.Value.G.G.Ease(.46 * Math.Min(1, burn / 1.3), Now, .08);
     }
@@ -146,7 +146,7 @@ public sealed class Sounds
         On("world:slowmo", _ => { var o = Out(null, .34, .78); Beep(o, 96, 30, .42, .48, Wave.Sine, .012); Beep(o, 192, 58, .34, .18, Wave.Triangle, .015); Hiss(o, .38, Pass.Band, 680, 110, 1.6, .28, .04); });
         On("harpoon:wall", d => { var o = Out(At(d), .34, .92); Play(o, "armor_clatter", .92, 1.62, .1, .28, high: 1350); Play(o, "bolt_hit", .58, 1.52, .1, .16, high: 1100); Play(o, "shield_parry", .48, 1.94, .08, .18, .008, high: 1750); Beep(o, 2980, 2740, .09, .11, Wave.Sine, .003); Beep(o, 4460, 4210, .065, .07, Wave.Sine, .003); });
         On("harpoon:reel", d => { if (Ok("hreel", .075)) { var h = (Harpoon)d!; var v = h.Target is { } e ? new V3(e.X, e.Y + e.LeapY + 1.1, e.Z) : At(h); Play(Out(v, .18, .48), "shotgun_dry", .56, 1.55, .12, .075, high: 900); } });
-        On("harpoon:draw", _ => { if (w.Me == w.Lead) Play(Out(null, .16, .52), "shotgun_cock", .44, .78, dur: .24, low: 1950); });
+        On("harpoon:draw", _ => { if (w.Heard(w.Me)) Play(Out(null, .16, .52), "shotgun_cock", .44, .78, dur: .24, low: 1950); });
         On("harpoon:ready", _ => Play(Out(null, .14, .52), "shotgun_cock", .58, 1.38, .06, .16));
         Hit("harpoon:fling", d => { var o = Out(At(d), .36, 1.05); Play(o, "dash_whoosh", .94, .78, .08); Play(o, "sword_swing", .62, .86, delay: .015); Hiss(o, .28, Pass.Band, 980, 240, 1.2, .36); });
         Hit("enemy:splat", d => { var o = Out(At(d), .44, 1.18); Play(o, "blunt_smash", 1, .76); Play(o, "bone_break", .96, .88, .08, delay: .008); Play(o, "gore_squish", 1, .82, .08, delay: .016); Play(o, "flesh_hit1", .85, .72, delay: .025); Beep(o, 92, 28, .22, .48, Wave.Sine, .005); });
@@ -164,7 +164,7 @@ public sealed class Sounds
             var o = Out(null, .18, .86); double k = Math.Min(1, .55 + h.Dmg * .02); Play(o, "flesh_hit1", .82 * k, .85); Play(o, "blunt_smash", .55 * k, .9, delay: .01); Grunt(h.Dmg);
         });
         Hit("player:sever", d => { if (!Ok("psever", .06)) return; var o = Out(((LimbEvent)d!).At, .36, .98); Play(o, "bone_break", .92, 1.04, .1); Play(o, "gore_rip", .88, 1.02, .1, delay: .015); Play(o, "gore_splat", .78, 1.08, .12, delay: .03); });
-        On("player:eliminated", d => { var v = (KillEvent)d!; if (v.Victim != w.Lead && v.By != w.Lead) return; var o = Out(Up(w.Lead.P.X, w.Lead.P.Y, w.Lead.P.Z), .45, .75); Beep(o, 130, 42, .65, .22, Wave.Saw, shape: true); Beep(o, 260, 110, .5, .16, Wave.Triangle, delay: .04); });
+        On("player:eliminated", d => { var v = (KillEvent)d!; if (!w.Heard(v.Victim) && !w.Heard(v.By)) return; var o = Out(Up(w.Lead.P.X, w.Lead.P.Y, w.Lead.P.Z), .45, .75); Beep(o, 130, 42, .65, .22, Wave.Saw, shape: true); Beep(o, 260, 110, .5, .16, Wave.Triangle, delay: .04); });
         Hit("player:die", _ => { var o = Out(null, .48, .92); Play(o, "bone_break", .85, .78); Play(o, "gore_squish", .75, .72, delay: .05); Beep(o, 150, 36, 1.25, .26, Wave.Saw, shape: true); });
         On("enemy:alert", d => { var e = (Enemy)d!; if (Ok("alert" + e.Def.Type, .28)) Alert(e); });
         Hit("enemy:pain", d => { var e = (Enemy)d!; if (!Ok("pain" + e.Id, .26)) return; Vocal(e, false); if (e.Def.Type is "knight" or "juggernaut") Play(Out(new V3(e.X, e.Y + 1.4, e.Z), .32, .84), "shield_parry", .45, .9, .06, .22); });

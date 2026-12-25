@@ -12,7 +12,7 @@ public sealed partial class Eye : Control
     public readonly SubViewport View = new() { UseHdr2D = true, RenderTargetUpdateMode = SubViewport.UpdateMode.Always, PositionalShadowAtlasSize = 4096, UseOcclusionCulling = true, HandleInputLocally = false };
     readonly SubViewport[] glow = { new(), new() }; readonly TextureRect[] glowRect = { new(), new() }; readonly TextureRect screen = new(); readonly ShaderMaterial final = Assets.Make("final"), post = Assets.Make("post");
     World world = null!; public Seat Seat = null!; /// <summary>Whose eyes these are: your own, or in a deathmatch somebody else's while you are dead.</summary>
-    public Seat Seen => world.Match != null ? world.Lead : Seat; public Lights Lights = null!; GunView? gun; PlayerView body = null!; HarpoonView hook = null!;
+    public Seat Seen => world.Match != null && !world.Split ? world.Lead : Seat; public Lights Lights = null!; GunView? gun; PlayerView body = null!; HarpoonView hook = null!;
     public double Shake, Dip, FlashT; Finisher? filmed; int side = 1; bool shown;
 
     /// <summary>first = the eye that owns the world; a second one looks into the same world.</summary>

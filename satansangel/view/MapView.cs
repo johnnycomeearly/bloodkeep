@@ -8,7 +8,7 @@ namespace Bloodkeep;
 public sealed partial class MapView : Control
 {
     static readonly Color P2 = new("5ad4ff"), Wall = new("d9bc8c"), Edge = new(.851f, .737f, .549f, .28f), Pit = new("9e3a2c"), Shut = new("ff3b30"), Open = new("3dff5a"), Key = new("ffd23a"), You = new("ff6a4a"), Shadow = new(0, 0, 0, .55f);
-    float Small => W is { Coop: true, Online: false } ? 128 : 176;
+    float Small => W is { Shared: true } ? 128 : 176;
     public World? W; public Seat? Seat; public bool Big;
     // lines in cells, made again only when you step into another cell
     readonly List<Vector2> walls = new(), edges = new(), pits = new(); (World?, int, int, bool, int) made;
@@ -16,7 +16,7 @@ public sealed partial class MapView : Control
     /// <summary>Puts it in its place on a screen of this size, and draws it again.</summary>
     public void Tick(Vector2 screen)
     {
-        Size = Big ? screen : Vector2.One * Small; Position = Big ? Vector2.Zero : W is { Coop: true, Online: false } ? new Vector2(screen.X - 12 - Small, 40) : new Vector2(screen.X - 24 - Small, 56); ShowBehindParent = !Big; QueueRedraw(); // the level banner goes over the small one
+        Size = Big ? screen : Vector2.One * Small; Position = Big ? Vector2.Zero : W is { Shared: true } ? new Vector2(screen.X - 12 - Small, 40) : new Vector2(screen.X - 24 - Small, 56); ShowBehindParent = !Big; QueueRedraw(); // the level banner goes over the small one
     }
     void Make(int cx, int cz, int r)
     {

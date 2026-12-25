@@ -17,7 +17,7 @@ public partial class Main : Node
     Node3D? stage; Scenery scenery = null!; ParticleView particles = null!; Decals decals = null!; GibView gibs = null!; CrateView crates = null!; ShotView shots = null!; BubbleView? bubbles; readonly List<PlayerView> fighters = new(); readonly List<(Seat Of, HarpoonView View)> hooks = new(); readonly List<EnemyView> enemies = new();
     /// <summary>Where a new run starts: 1 = the castle, 2 = the demon forest, 3 = the moon towers, 4 = the golden clouds, 5 = hell.</summary>
     public int Place = 1; public Mode Now { get; private set; } = Mode.Title; public int Foes { get; private set; } double endT, tour, tourY = double.NaN; bool testing; /// <summary>Two players, each with half the screen.</summary>
-    public bool Coop { get; private set; } /// <summary>A deathmatch is on: this many computer opponents of this strength. (The choice itself is made in the menu.)</summary>
+    public bool Coop { get; private set; } /// <summary>A deathmatch is on: this many players and computer opponents of this strength. (The choice itself is made in the menu.)</summary>
     public MatchSetup? Match { get; private set; }
     /// <summary>The online room you are in, and what is being played there.</summary>
     public Online? Net { get; private set; } Setup? net;
@@ -38,7 +38,7 @@ public partial class Main : Node
             if (a.StartsWith("--match=")) { var n = a[8..].Split(','); Match = new MatchSetup { Bots = int.Parse(n[0]), Hard = int.Parse(n[1]) }; }
             if (a.StartsWith("--test=")) rig = new TestRig(this, a[7..]);
         }
-        if (testing = rig != null) Settings.File = ""; Settings.Load(); GetWindow().SizeChanged += Resize; Apply();
+        if (Coop && Match != null) Match.Humans = 2; if (testing = rig != null) Settings.File = ""; Settings.Load(); GetWindow().SizeChanged += Resize; Apply();
         NewRun(seed); if (rig != null) AddChild(rig); else Now = Mode.Title;
     }
     void Resize()
@@ -67,8 +67,8 @@ public partial class Main : Node
     /// <summary>From the title straight into the castle that is already there.</summary>
     public void Start() { Now = Mode.Playing; ignoreFire = ignoreFire2 = true; Eyes.ForEach(e => e.Hud.Banner()); }
     /// <summary>From the title into a new castle with two players.</summary>
-    public void StartCoop() { Coop = true; Play(1); }
-    public void StartMatch(int level, MatchSetup setup) { Match = setup; Play(level); }
+    public void StartCoop() { Coop = true; Match = null; Play(1); } /// <summary>From the title into a deathmatch; with two humans each gets half the screen.</summary>
+    public void StartMatch(int level, MatchSetup setup) { Match = setup; Coop = setup.Humans == 2; Play(level); }
     public void Play(int level) { if (Net is { Host: true }) { Net.Start(level); return; } Place = level; NewRun(Any); ignoreFire = ignoreFire2 = true; }
     /// <summary>After dying (or with Restart) you start again in the level you were in; after winning, in the castle.</summary>
     public void Again() => Play(World.Won && Match == null ? 1 : World.Level.Index);
@@ -96,11 +96,11 @@ public partial class Main : Node
         stage?.Free(); enemies.Clear(); fighters.Clear(); hooks.Clear(); bubbles = null; acc = time = lightT = 0;
         // the second screen comes and goes with the second player
         if (Coop && eyes[1] == null) { AddChild(eyes[1] = new Eye(1, eyes[0])); MoveChild(eyes[1], 1); Eyes.Add(eyes[1]); } else if (!Coop && eyes[1] != null) { Eyes.Remove(eyes[1]); eyes[1].Free(); eyes[1] = null!; } Resize();
-        World = new World(seed, null, Place, Coop || net is { Match: null }, Match, net?.Local ?? -1); day = Place == 4 ? 1 : 0; light = shownDay = -1; Daylight(); Menu.Reset(); Foes = World.Enemies.Count; stage = new Node3D(); View.AddChild(stage);
+        World = new World(seed, null, Place, Match == null && (Coop || net != null), Match, net?.Local ?? -1); day = Place == 4 ? 1 : 0; light = shownDay = -1; Daylight(); Menu.Reset(); Foes = World.Enemies.Count; stage = new Node3D(); View.AddChild(stage);
         var props = new CastleProps(World.Level); stage.AddChild(scenery = new Scenery(World, props));
         foreach (var e in Eyes) { e.Enter(World, stage, scenery, props.Grates); e.Hud.Banner(); }
         stage.AddChild(decals = new Decals(World.Level)); stage.AddChild(gibs = new GibView()); stage.AddChild(crates = new CrateView(World)); stage.AddChild(shots = new ShotView()); stage.AddChild(particles = new ParticleView(World.Particles)); if (World.Bubbles) stage.AddChild(bubbles = new BubbleView(World));
-        if (Match != null || World.Online) foreach (var _ in World.Seats) { var v = new PlayerView(); fighters.Add(v); stage.AddChild(v); }
+        if (Match != null || World.Online) foreach (var s in World.Seats) { var v = new PlayerView(); fighters.Add(v); stage.AddChild(v); if (World.Split && s.Bot == null) Assets.Layers(v, eyes[1 - s.Id].Own); } // your own body is only for the other one to see
         if (World.Online) foreach (var s in World.Seats) if (s != World.You && s.Bot == null) { var v = new HarpoonView(); hooks.Add((s, v)); stage.AddChild(v); }
         foreach (var e in World.Enemies) { var v = new EnemyView(e, World); enemies.Add(v); stage.AddChild(v); }
         Listen(World.Bus); Sounds.Listen(World); Quiet(); Pad.Slot = Coop ? 0 : -1; Pad.Listen(World, World.You); if (Coop) Pad2.Listen(World, World.Seats[1]); if (net != null) Net?.Enter(World);
@@ -148,7 +148,7 @@ public partial class Main : Node
         foreach (var (name, amp) in new[] { ("enemy:crash", .35), ("enemy:charge", .08) }) bus.On(name, d => { var e = (Enemy)d!; ShakeFrom(e.X, e.Z, amp); });
         bus.On("shockwave:spawn", d => { var s = (Shockwave)d!; if (!s.Crimson) Burst(s.X, s.Y + 1, s.Z, new(.25f, 1, .15f), 90, 16, .7f); ShakeFrom(s.X, s.Z, .28); });
         bus.On("enemy:splat", d => { var e = (Enemy)d!; ShakeFrom(e.X, e.Z, .52); });
-        bus.On("crate:smash", d => crates.Smash((SmashEvent)d!)); bus.On("hud:message", d => { if (World.Online ? World.ToAll || World.Me == World.You : World.Match == null || World.Me.Bot == null) Eyes.ForEach(e => e.Hud.Say((string)d!)); });
+        bus.On("crate:smash", d => crates.Smash((SmashEvent)d!)); bus.On("hud:message", d => { if (World.Online ? World.ToAll || World.Me == World.You : World.Match == null || World.Me.Bot == null) { if (World.Split && !World.ToAll) Mine(e => e.Hud.Say((string)d!)); else Eyes.ForEach(e => e.Hud.Say((string)d!)); } });
         bus.On("exec:hit", d =>
         {
             var h = (ExecHitEvent)d!; bool heavy = h.Kind is "curbstomp" or "point_blank"; Mine(e => e.Dip += heavy ? .1 : .04);
@@ -168,7 +168,7 @@ public partial class Main : Node
         if (MenuUp) { Menu.Take(ev); return; }
         if (Now != Mode.Playing) return;
         // dead in a deathmatch: look through somebody else's eyes until you are back
-        if (Match != null && !World.You.P.Alive && (ev is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } or InputEventKey { Pressed: true, Echo: false, PhysicalKeycode: Key.Right } ? 1 : ev is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Right } or InputEventKey { Pressed: true, Echo: false, PhysicalKeycode: Key.Left } ? -1 : 0) is var dir and not 0) { World.WatchNext(dir); return; }
+        if (Match != null && !Coop && !World.You.P.Alive && (ev is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } or InputEventKey { Pressed: true, Echo: false, PhysicalKeycode: Key.Right } ? 1 : ev is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Right } or InputEventKey { Pressed: true, Echo: false, PhysicalKeycode: Key.Left } ? -1 : 0) is var dir and not 0) { World.WatchNext(dir); return; }
         if (ev is InputEventMouseMotion m) { lookX -= m.ScreenRelative.X * Sens * Settings.Mouse * Settings.SideWays; lookY -= m.ScreenRelative.Y * Sens * Settings.Mouse * Settings.UpDown * (Settings.InvertY ? -1 : 1); }
         else if (Settings.CodeOf(ev) is var k && k != 0)
         {
@@ -206,7 +206,7 @@ public partial class Main : Node
         bool playing = Now == Mode.Playing && Script == null; Pad.Slot = Coop && Now == Mode.Playing ? 0 : -1; Pad.Poll(); if (Coop) { Pad2.Poll(); eyes[1].Hud.NoPad = Pad2.Id < 0; } bool Two(Act a) => Coop && Pad2.Hit(a); if (Now is Mode.Dead or Mode.Won) endT += dt;
         if (MenuUp) Menu.Drive(dt); else if (playing && (Pad.Hit(Act.Pause) || Two(Act.Pause))) { Pause(); Menu.QueueRedraw(); } else Menu.QueueRedraw();
         if (!testing) { var mouse = Now == Mode.Playing ? Input.MouseModeEnum.Captured : Pad.Used ? Input.MouseModeEnum.Hidden : Input.MouseModeEnum.Visible; if (Input.MouseMode != mouse) Input.MouseMode = mouse; }
-        if (playing && Now == Mode.Playing) { if (Pad.Hit(Act.Map)) Hud.Map.Big = !Hud.Map.Big; if (Two(Act.Map)) eyes[1].Hud.Map.Big = !eyes[1].Hud.Map.Big; if (Match != null) { if (Pad.Hit(JoyButton.DpadRight) || Pad.Hit(Act.Fire)) World.WatchNext(1); else if (Pad.Hit(JoyButton.DpadLeft) || Pad.Hit(Act.Harpoon)) World.WatchNext(-1); } }
+        if (playing && Now == Mode.Playing) { if (Pad.Hit(Act.Map)) Hud.Map.Big = !Hud.Map.Big; if (Two(Act.Map)) eyes[1].Hud.Map.Big = !eyes[1].Hud.Map.Big; if (Match != null && !Coop) { if (Pad.Hit(JoyButton.DpadRight) || Pad.Hit(Act.Fire)) World.WatchNext(1); else if (Pad.Hit(JoyButton.DpadLeft) || Pad.Hit(Act.Harpoon)) World.WatchNext(-1); } }
         Hud.Visible = Now != Mode.Title; if (Now == Mode.Title) { Tour(dt); return; }
         if (Now == Mode.Paused && !World.Online) { Draw(0, 0, 0); return; } // online the others play on
         if (!World.Guest) { World.InfHealth = Settings.God || Settings.Health; World.InfAmmo = Settings.God || Settings.Ammo; foreach (var q in World.Seats) q.P.InfFly = Match == null && (Settings.God || Settings.Wings); World.InfSlow = Settings.God || Settings.Slow; }
@@ -253,7 +253,7 @@ public partial class Main : Node
         gibs.Update(World.Gibs.Bodies); crates.Update(dt, range); shots.Update(World.Shots, time); bubbles?.Update(World, time);
         for (int i = 0; i < fighters.Count; i++)
         {
-            var q = World.Seats[i]; if (!(fighters[i].Visible = !q.Away && (Match != null ? q != World.Lead || !q.P.Alive : q != World.You && q.P.Alive) && World.Far(q.P.X, q.P.Z) < range)) continue;
+            var q = World.Seats[i]; if (!(fighters[i].Visible = !q.Away && (World.Split || (Match != null ? q != World.Lead || !q.P.Alive : q != World.You && q.P.Alive)) && World.Far(q.P.X, q.P.Z) < range)) continue;
             if (q.Exec is { FirstPerson: false } x && q.P.Alive) fighters[i].Update(q.P, x, time); else fighters[i].Walk(q, time);
         }
         foreach (var (of, v) in hooks) v.Update(of.Hook);

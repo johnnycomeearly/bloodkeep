@@ -18,24 +18,24 @@ public sealed partial class Menu : Control
     static readonly Font mono = new SystemFont { FontNames = new[] { "Consolas", "Cascadia Mono", "DejaVu Sans Mono", "Liberation Mono", "monospace" }, FontWeight = 500 };
     static readonly Dictionary<(Font, int), Font> spaced = new();
     readonly Main main; readonly List<(Rect2 Box, int Focus, Action? Press)> spots = new(); readonly List<Row> rows = new();
-    int focus, lastTop, tab, col, top, catching = -1; int catchCol; bool catchPad => catchCol > 0; bool settings, arena, follow, dirty; string page = "", typed = "", note = ""; double copied; static readonly MatchSetup setup = new(); static int ground = 1; double catchT, time; Row? drag; Rect2 dragBox; GradientTexture2D? shade;
+    int focus, lastTop, tab, col, top, catching = -1; int catchCol; bool catchPad => catchCol > 0; bool settings, arena, duel, follow, dirty; string page = "", typed = "", note = ""; double copied; static readonly MatchSetup alone = new(), pair = new() { Humans = 2, Bots = 0 }; MatchSetup setup => duel ? pair : alone; static int ground = 1; double catchT, time; Row? drag; Rect2 dragBox; GradientTexture2D? shade;
     public Menu(Main m) { main = m; SetAnchorsPreset(LayoutPreset.FullRect); MouseFilter = MouseFilterEnum.Ignore; TextureFilter = TextureFilterEnum.LinearWithMipmaps; }
-    public string State => $"{main.Now}{(settings ? " settings " + tabs[tab] : "")}{(arena ? " deathmatch" : "")}{(page != "" ? $" online {page} [{typed}] {note}" : "")}{(main.Net is { } n ? $" room {(n.In ? n.Players + " in" : "knocking")}{(n.Playing ? " playing" : "")}" : "")} at {focus}{(catching >= 0 ? " waiting for a " + (catchPad ? "button" : "key") : "")}";
+    public string State => $"{main.Now}{(settings ? " settings " + tabs[tab] : "")}{(arena ? duel ? " deathmatch for two" : " deathmatch" : "")}{(page == "two" ? " two players" : page != "" ? $" online {page} [{typed}] {note}" : "")}{(main.Net is { } n ? $" room {(n.In ? n.Players + " in" : "knocking")}{(n.Playing ? " playing" : "")}" : "")} at {focus}{(catching >= 0 ? " waiting for a " + (catchPad ? "button" : "key") : "")}";
 
     /// <summary>A different screen comes up: start at its first button.</summary>
     public void Reset() { arena = false; page = ""; if (settings) Close(); focus = lastTop = 0; catching = -1; drag = null; }
     void Close() { settings = false; catching = -1; drag = null; col = 0; focus = main.Now == Mode.Title ? lastTop : 1; }
     void Open(int t) { settings = true; tab = t; focus = col = top = 0; catching = -1; Fill(); }
 
-    /// <summary>The choices for a deathmatch.</summary>
-    void OpenArena()
+    /// <summary>The choices for a deathmatch: you against the computer, or two players with half the screen each.</summary>
+    void OpenArena(bool two)
     {
-        arena = true; focus = 3; rows.Clear(); void Pick(string name, Func<string> text, Action<int> step) => rows.Add(new Row { Name = name, Text = text, Step = step, Wide = true, Span = 210 });
-        Pick("COMPUTER OPPONENTS", () => setup.Bots.ToString(), d => setup.Bots = Turn(setup.Bots - 1, d, 3) + 1); Pick("DIFFICULTY", () => new[] { "EASY", "MILD", "EXTRA ANGRY" }[setup.Hard], d => setup.Hard = Turn(setup.Hard, d, 3)); Pick("LEVEL", () => levels[ground - 1].Item1, d => ground = Turn(ground - 1, d, 5) + 1);
+        arena = true; duel = two; page = ""; int least = two ? 0 : 1; focus = 3; rows.Clear(); void Pick(string name, Func<string> text, Action<int> step) => rows.Add(new Row { Name = name, Text = text, Step = step, Wide = true, Span = 210 });
+        Pick("COMPUTER OPPONENTS", () => setup.Bots.ToString(), d => setup.Bots = Turn(setup.Bots - least, d, 3) + least); Pick("DIFFICULTY", () => new[] { "EASY", "MILD", "EXTRA ANGRY" }[setup.Hard], d => setup.Hard = Turn(setup.Hard, d, 3)); Pick("LEVEL", () => levels[ground - 1].Item1, d => ground = Turn(ground - 1, d, 5) + 1);
     }
-    void CloseArena() { arena = false; focus = lastTop = 2; }
+    void CloseArena() { arena = false; if (duel) { Show("two"); focus = 1; } else focus = lastTop = 2; }
 
-    // ---- online: "start" = open or join a room, "join" = type the code, "room" = who is there and what will be played
+    // ---- "two" = two players at this PC: together or against each other. Online: "start" = open or join a room, "join" = type the code, "room" = who is there and what will be played
     const string letters = Finder.Letters + "01.:"; Online? Net => main.Net;
     /// <summary>What went wrong is shown above the buttons; without that, the room.</summary>
     public void Room(string wrong) { note = wrong; Show(main.Net != null ? "room" : "start"); }
@@ -51,10 +51,11 @@ public sealed partial class Menu : Control
     void Erase() { if (typed != "") typed = typed[..^1]; note = ""; }
     void Knock() { if (Online.Fits(typed)) { note = ""; main.Connect(typed); if (main.Net != null) Show("room"); } else note = "A CODE HAS 6 CHARACTERS."; }
     /// <summary>How many things there are to choose on this page.</summary>
-    int Count => page == "start" ? 3 : page == "join" ? letters.Length + 4 : Net is { Host: true } ? rows.Count + 3 : 1;
+    int Count => page is "start" or "two" ? 3 : page == "join" ? letters.Length + 4 : Net is { Host: true } ? rows.Count + 3 : 1;
     void PressNet(int i)
     {
-        if (page == "start") { if (i == 0) { note = ""; main.Connect(""); if (main.Net != null) Show("room"); } else if (i == 1) { typed = note = ""; Show("join"); } else { page = ""; focus = lastTop = 3; } }
+        if (page == "two") { if (i == 0) main.StartCoop(); else if (i == 1) OpenArena(true); else { page = ""; focus = lastTop = 1; } }
+        else if (page == "start") { if (i == 0) { note = ""; main.Connect(""); if (main.Net != null) Show("room"); } else if (i == 1) { typed = note = ""; Show("join"); } else { page = ""; focus = lastTop = 3; } }
         else if (page == "join") { int k = i - letters.Length; if (k < 0) Type(letters[i].ToString()); else if (k == 0) Erase(); else if (k == 1) typed = ""; else if (k == 2) Knock(); else Show("start"); }
         else if (Net is not { Host: true } n) Leave(); else if (i < rows.Count) rows[i].Step!(1); else if (i == rows.Count) { DisplayServer.ClipboardSet(n.Code); copied = 1.8; } else if (i == rows.Count + 1) { if (n.CanStart) n.Start(n.Level); } else Leave();
     }
@@ -128,9 +129,9 @@ public sealed partial class Menu : Control
     }
     void Press(int i)
     {
-        if (arena) { if (i < 3) rows[i].Step!(1); else if (i == 3) main.StartMatch(ground, new MatchSetup { Bots = setup.Bots, Hard = setup.Hard }); else CloseArena(); }
+        if (arena) { if (i < 3) rows[i].Step!(1); else if (i == 3) main.StartMatch(ground, new MatchSetup { Bots = setup.Bots, Hard = setup.Hard, Humans = setup.Humans }); else CloseArena(); }
         else if (page != "") PressNet(i);
-        else if (main.Now == Mode.Title) { if (i == 0) main.Start(); else if (i == 1) main.StartCoop(); else if (i == 2) OpenArena(); else if (i == 3) { note = ""; Show("start"); } else if (i == 4) { lastTop = 4; Open(0); } else GetTree().Quit(); }
+        else if (main.Now == Mode.Title) { if (i == 0) main.Start(); else if (i == 1) Show("two"); else if (i == 2) OpenArena(false); else if (i == 3) { note = ""; Show("start"); } else if (i == 4) { lastTop = 4; Open(0); } else GetTree().Quit(); }
         else if (main.Now == Mode.Paused) { if (i == 0) main.Resume(); else if (i == 1) Open(0); else if (Net is { Host: false }) main.Title(); else if (i == 2) main.Again(); else Out(); }
         else if (Net is { Host: false }) main.Title(); else if (i == 0) main.Again(); else Out();
     }
@@ -138,7 +139,7 @@ public sealed partial class Menu : Control
     void Out() { if (Net != null) main.BackToRoom(); else main.Title(); }
     void Back()
     {
-        if (catching >= 0) { catching = -1; return; } Chosen(); if (settings) Close(); else if (arena) CloseArena(); else if (page != "") { if (page == "start") PressNet(2); else if (page == "join") Show("start"); else Leave(); } else if (main.Now == Mode.Paused) main.Resume(); else if (main.Now is Mode.Dead or Mode.Won) Out();
+        if (catching >= 0) { catching = -1; return; } Chosen(); if (settings) Close(); else if (arena) CloseArena(); else if (page != "") { if (page is "start" or "two") PressNet(2); else if (page == "join") Show("start"); else Leave(); } else if (main.Now == Mode.Paused) main.Resume(); else if (main.Now is Mode.Dead or Mode.Won) Out();
     }
 
     /// <summary>Once per frame while a menu is up: the controller, and the clock for choosing a new button.</summary>
@@ -271,7 +272,7 @@ public sealed partial class Menu : Control
     }
     void DrawArena()
     {
-        Shade(new Color(.024f, .016f, .012f, .72f)); var r = Board(520, 288, "DEATHMATCH", ""); float x = r.Position.X + 24, y = r.Position.Y + 74, w = r.Size.X - 48;
+        Shade(new Color(.024f, .016f, .012f, .72f)); var r = Board(520, 288, "DEATHMATCH", duel ? "2 players" : ""); float x = r.Position.X + 24, y = r.Position.Y + 74, w = r.Size.X - 48;
         Text($"FIRST TO {World.KillLimit} KILLS OR TOP SCORE IN 3:00 WINS", r.GetCenter().X, y + 4, 13, new("b89c74"), .04f, HorizontalAlignment.Center); y += 24;
         for (int i = 0; i < 3; i++, y += 38) Line_(rows[i], i, new Rect2(x, y, w, 34));
         Button(new Rect2(x, y + 12, w * .62f - 6, 44), "START", 16, 3, true, () => Press(3)); Button(new Rect2(x + w * .62f + 6, y + 12, w * .38f - 6, 44), "BACK", 14, 4, false, () => Press(4));
@@ -279,7 +280,12 @@ public sealed partial class Menu : Control
     void DrawNet()
     {
         Shade(new Color(.024f, .016f, .012f, .72f)); const HorizontalAlignment mid = HorizontalAlignment.Center; var ink = new Color("b89c74"); var n = Net;
-        if (page == "start")
+        if (page == "two")
+        {
+            var r = Board(440, 266, "2 PLAYERS", "Split screen"); float x = r.Position.X + 24, y = r.Position.Y + 78, w = r.Size.X - 48;
+            Button(new Rect2(x, y, w, 48), "CO-OP", 16, 0, true, () => Press(0)); Button(new Rect2(x, y + 60, w, 48), "DEATHMATCH", 16, 1, true, () => Press(1)); Button(new Rect2(x, y + 124, w, 40), "BACK", 14, 2, false, () => Press(2));
+        }
+        else if (page == "start")
         {
             var r = Board(440, 292, "ONLINE", ""); float x = r.Position.X + 24, y = r.Position.Y + 78, w = r.Size.X - 48;
             Button(new Rect2(x, y, w, 48), "OPEN A ROOM", 16, 0, true, () => Press(0)); Button(new Rect2(x, y + 60, w, 44), "JOIN A ROOM", 15, 1, false, () => Press(1)); Button(new Rect2(x, y + 116, w, 40), "BACK", 14, 2, false, () => Press(2)); Note(r, note);
@@ -317,14 +323,14 @@ public sealed partial class Menu : Control
     /// <summary>The end of a deathmatch: who won and how everybody did.</summary>
     void DrawMatchEnd()
     {
-        var w = main.World; var list = w.Standings; var first = list[0]; bool draw = list.Count > 1 && list[1].P.Kills == first.P.Kills && list[1].P.Deaths == first.P.Deaths, won = !draw && first == w.You; var f = Hud.Bold; const HorizontalAlignment mid = HorizontalAlignment.Center;
+        var w = main.World; var list = w.Standings; var first = list[0]; bool two = w.Split, draw = list.Count > 1 && list[1].P.Kills == first.P.Kills && list[1].P.Deaths == first.P.Deaths, won = !draw && (first == w.You || two && first.Bot == null); var f = Hud.Bold; const HorizontalAlignment mid = HorizontalAlignment.Center;
         Shade(won || draw ? new Color(.035f, .027f, .02f, .76f) : new Color(.094f, .016f, .016f, .78f)); float h = 268 + list.Count * 30; var r = new Rect2(((Size - new Vector2(460, h)) / 2).Floor(), 460, h); float x = r.GetCenter().X, y = r.Position.Y, x0 = r.Position.X + 28;
         DrawRect(r.Grow(8), new Color(0, 0, 0, .35f)); Box(r, new Color(won || draw ? "140f0b" : "120909"), new Color(won || draw ? "b48948" : "781b16"), 2);
-        Text(draw ? "DRAW" : won ? "VICTORY" : "DEFEATED", x, y + 48, 36, new Color(won || draw ? "f3cb74" : "df362b"), .18f, mid, f, new Color(won || draw ? "33210b" : "260706"));
-        Text(draw ? "MATCH ENDED IN A DRAW" : won ? "YOU RULED THE BLOODKEEP" : World.Label(first) + " CLAIMED THE ARENA", x, y + 86, 13, new Color("b89c74"), .12f, mid); y += 108;
+        Text(draw ? "DRAW" : won ? two ? $"PLAYER {first.Id + 1} WINS" : "VICTORY" : "DEFEATED", x, y + 48, 36, new Color(won || draw ? "f3cb74" : "df362b"), .18f, mid, f, new Color(won || draw ? "33210b" : "260706"));
+        Text(draw ? "MATCH ENDED IN A DRAW" : won && !two ? "YOU RULED THE BLOODKEEP" : World.Label(first) + " CLAIMED THE ARENA", x, y + 86, 13, new Color("b89c74"), .12f, mid); y += 108;
         for (int i = 0; i < list.Count; i++, y += 30)
         {
-            bool me = list[i] == w.You; Box(new Rect2(x0, y, 404, 26), new Color(me ? "30180e" : "0d0807"), new Color(me ? "b48948" : "2c211a")); Text($"#{i + 1} {World.Label(list[i])}{(me ? " (YOU)" : "")}", x0 + 14, y + 13, 14, new Color(me ? "f6d99c" : "d6b078"), .06f); Text($"{list[i].P.Kills}K / {list[i].P.Deaths}D", x0 + 390, y + 13, 14, new Color("f1d4a4"), .04f, HorizontalAlignment.Right);
+            bool me = two ? list[i].Bot == null : list[i] == w.You; Box(new Rect2(x0, y, 404, 26), new Color(me ? "30180e" : "0d0807"), new Color(me ? "b48948" : "2c211a")); Text($"#{i + 1} {World.Label(list[i])}{(me && !two ? " (YOU)" : "")}", x0 + 14, y + 13, 14, new Color(me ? "f6d99c" : "d6b078"), .06f); Text($"{list[i].P.Kills}K / {list[i].P.Deaths}D", x0 + 390, y + 13, 14, new Color("f1d4a4"), .04f, HorizontalAlignment.Right);
         }
         int s = (int)Math.Min(w.Clock, World.MatchTime); Text($"TIME {s / 60}:{s % 60:00}", x, y + 14, 13, new Color("9b8062"), .14f, mid); Ends(x0, y + 36, 404, "REMATCH");
     }

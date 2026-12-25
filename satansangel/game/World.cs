@@ -74,7 +74,7 @@ public sealed partial class World
             return;
         }
         // no control while the game is over, in the middle of a finisher or during a scene
-        bool held = Dead || Won || Scene != null; Seats[0].In = held ? default : input; if (Online) TakeHands(dt, held); else if (Coop) Seats[1].In = held ? default : second;
+        bool held = Dead || Won || Scene != null; Seats[0].In = held ? default : input; if (Online) TakeHands(dt, held); else if (Coop || Split) Seats[1].In = held ? default : second;
         if (Match != null) { foreach (var s in Seats) SlowAim(dt, s); input = Seats[0].In; } else if (Coop) foreach (var s in Seats) SlowBubble(dt, s); else UpdateSlowMo(dt, input = Seats[0].In);
         double real = dt; dt *= TimeScale;
         Time += dt;
@@ -89,7 +89,7 @@ public sealed partial class World
             p.Radius = Math.Max(p.Radius, .24 + (p.Target - .24) * (1 - Math.Pow(1 - p.Age / 2, 3)));
         }
         Each(() => { if (InBloodPool()) BloodyBoots = 1; else if (BloodyBoots > 0) BloodyBoots = Math.Max(0, BloodyBoots - dt * .032); });
-        if (Match != null) As(You, MarkExplored);
+        if (Match != null) { As(You, MarkExplored); if (Split) As(Seats[1], MarkExplored); }
         else
         {
             foreach (var s in Seats) As(s, () => UpdateFinisher(!Coop ? dt : s.Exec != null ? dt * s.Scale : dt, s.In.Execute));

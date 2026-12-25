@@ -12,7 +12,7 @@ public struct BodyHit { public Part Part; public double T, Px, Py, Pz, Nx, Ny, N
 public sealed class LimbEvent { public Seat Victim = null!, By = null!; public Part Part; public V3 At; public bool Caught; }
 public sealed class KillEvent { public Seat Victim = null!; public Seat? By; }
 
-/// <summary>Deathmatch: you against computer opponents in one level. The first with 10 kills wins, or whoever leads after 3 minutes.</summary>
+/// <summary>Deathmatch: you against computer opponents, or two players with half the screen each (Split), in one level. The first with 10 kills wins, or whoever leads after 3 minutes.</summary>
 public sealed partial class World
 {
     public const int KillLimit = 10; public const double MatchTime = 180, MatchRespawn = 3.5, FocusMax = 2.2;

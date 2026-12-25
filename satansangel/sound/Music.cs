@@ -55,8 +55,8 @@ public sealed class Music
     public bool Hears(string name, object? d, double far, bool others = false)
     {
         if (w.Match == null) return true; var p = w.Lead.P; V3 at;
-        if (d is KillEvent k) return k.Victim == w.Lead || k.By == w.Lead; if (d is LimbEvent l && (l.Victim == w.Lead || l.By == w.Lead)) return true;
-        if (name.StartsWith("player:") || name.StartsWith("weapon:") || name.StartsWith("harpoon:") || name.StartsWith("sword:") || name.StartsWith("exec:")) { if (w.Me == w.Lead) return true; if (!others) return false; at = new V3(w.Player.X, w.Player.Y, w.Player.Z); }
+        if (d is KillEvent k) return w.Heard(k.Victim) || w.Heard(k.By); if (d is LimbEvent l && (w.Heard(l.Victim) || w.Heard(l.By))) return true;
+        if (name.StartsWith("player:") || name.StartsWith("weapon:") || name.StartsWith("harpoon:") || name.StartsWith("sword:") || name.StartsWith("exec:")) { if (w.Heard(w.Me)) return true; if (!others) return false; at = new V3(w.Player.X, w.Player.Y, w.Player.Z); }
         else if ((d as Enemy ?? (d as DieEvent)?.E ?? (d as SeverEvent)?.E) is { } e) at = new V3(e.X, e.Y, e.Z); else return true;
         double dist = M.Hypot(at.X - p.X, at.Z - p.Z); return dist <= far && (dist <= 14 || w.Physics.HasLOS(p.X, p.EyeY, p.Z, at.X, at.Y + 1.4, at.Z));
     }
@@ -66,7 +66,7 @@ public sealed class Music
         w = world; heat = tail = 0; Intensity = .05; cue = Mood.Title; chord = bar = step = 0; var bus = w.Bus;
         void Spike(double v) { heat = Math.Min(.65, heat + v); tail = Math.Max(tail, 4.8); }
         foreach (var (name, v, far) in new[] { ("enemy:alert", .18, 28), ("enemy:roar", .24, 32), ("enemy:charge", .22, 24), ("weapon:fire", .11, 20), ("harpoon:hook", .16, 0), ("enemy:gib", .18, 22), ("enemy:die", .14, 22) }) bus.On(name, d => { if (Hears(name, d, far, name == "weapon:fire")) Spike(v); });
-        bus.On("player:sever", d => { if (!Hears("player:sever", d, 0)) return; Spike(.28); Accent(true); }); bus.On("player:eliminated", d => { if (!Hears("player:eliminated", d, 0)) return; Spike(.24); Accent(false); }); bus.On("harpoon:draw", _ => { if (w.Me == w.Lead) heat = Math.Max(heat, .14); });
+        bus.On("player:sever", d => { if (!Hears("player:sever", d, 0)) return; Spike(.28); Accent(true); }); bus.On("player:eliminated", d => { if (!Hears("player:eliminated", d, 0)) return; Spike(.24); Accent(false); }); bus.On("harpoon:draw", _ => { if (w.Heard(w.Me)) heat = Math.Max(heat, .14); });
         bus.On("player:hurt", d => { if (Hears("player:hurt", d, 0)) Spike(Math.Min(.32, .14 + ((HurtEvent)d!).Dmg * .008)); });
         bus.On("harpoon:fling", _ => { Spike(.24); Accent(true); }); bus.On("enemy:splat", d => { if (!Hears("enemy:splat", d, 22)) return; Spike(.22); Accent(true); }); bus.On("exec:start", _ => { Spike(.3); Accent(false); });
         bus.On("pickup:take", _ => { if (Volume <= .01) return; lock (s) { double t = s.Time + .04; int i = 0; foreach (int up in new[] { 0, 7, 12, 15, 19 }) Bell(t + i++ * .14, theme.Root + 12 + up, .16, 3.8); } });

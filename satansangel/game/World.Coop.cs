@@ -23,7 +23,9 @@ public sealed class Seat
 public sealed partial class World
 {
     public const double BubbleR = 15; const double BubbleEdge = 5, RespawnTime = 5;
-    public readonly Seat[] Seats; public bool Coop => Seats.Length > 1 && Match == null;
+    public readonly Seat[] Seats; public bool Coop => Seats.Length > 1 && Match == null; /// <summary>A deathmatch of two people at this PC, each with half the screen.</summary>
+    public bool Split => Match is { Humans: 2 } && !Online; /// <summary>Two people share this screen, together or against each other.</summary>
+    public bool Shared => !Online && (Coop || Split);
     /// <summary>Whose turn it is. When something is announced on the Bus, this is the player it is about.</summary>
     public Seat Me { get; private set; }
     /// <summary>Who the enemies are after right now: the nearest living player.</summary>
@@ -36,13 +38,15 @@ public sealed partial class World
     void LetGoOf(Enemy e) { foreach (var s in Seats) if (s.Hook.Target == e) As(s, ReleaseHarpoon); }
     public bool AnyAlive { get { foreach (var s in Seats) if (s.P.Alive) return true; return false; } }
     /// <summary>How far the nearest player is, alive or not.</summary>
-    public double Far(double x, double z) { double d = double.PositiveInfinity; if (Match != null || Online) return M.Hypot(x - Lead.P.X, z - Lead.P.Z); foreach (var s in Seats) d = Math.Min(d, M.Hypot(x - s.P.X, z - s.P.Z)); return d; }
+    public double Far(double x, double z) { double d = double.PositiveInfinity; if (Match != null && !Split || Online) return M.Hypot(x - Lead.P.X, z - Lead.P.Z); foreach (var s in Seats) if (s.Bot == null) d = Math.Min(d, M.Hypot(x - s.P.X, z - s.P.Z)); return d; }
     /// <summary>The first player, or the second while the first is down: decides which level you are in.</summary>
-    Seat First => Seats[0].P.Alive || !Coop || !Seats[1].P.Alive ? Seats[0] : Seats[1];
+    Seat First => Seats[0].P.Alive || !(Coop || Split) || !Seats[1].P.Alive ? Seats[0] : Seats[1];
     /// <summary>Whose ears and eyes count at this PC.</summary>
-    public Seat Lead => Match != null ? Watched : Online ? You : First;
+    public Seat Lead => Split ? First : Match != null ? Watched : Online ? You : First;
+    /// <summary>Somebody whose sounds are heard here as their own: the leading player, or both when two share the screen.</summary>
+    public bool Heard(Seat? s) => s != null && (s == Lead || Split && s.Bot == null);
     /// <summary>What slow motion does to the sound (0 to 1), and how fast time sounds. With two players about half as strong.</summary>
-    public (double Slow, double Scale) Hush => Match != null || Online ? Bubbles ? HushMatch : (Seats[0].Slow, Seats[0].Scale) : !Coop ? (SlowMo, TimeScale) : (Math.Max(Seats[0].Slow, Seats[1].Slow) * .45, 1 - (1 - Math.Min(Seats[0].Scale, Seats[1].Scale)) * .45);
+    public (double Slow, double Scale) Hush => Match != null && !Split || Online ? Bubbles ? HushMatch : (Seats[0].Slow, Seats[0].Scale) : !Coop && !Split ? (SlowMo, TimeScale) : (Math.Max(Seats[0].Slow, Seats[1].Slow) * .45, 1 - (1 - Math.Min(Seats[0].Scale, Seats[1].Scale)) * .45);
     (double, double) HushMatch
     {
         get
